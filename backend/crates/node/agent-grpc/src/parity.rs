@@ -16,18 +16,35 @@ use agent_core::lifecycle::{
 use agent_core::media::{MediaDownload, MediaKind};
 use agent_core::network::{FirewallRuleSpec, VpcSubnetConfig, VpcTunnelConfig};
 use agent_core::provider::{ExternalId, ProgressSink};
+use agent_core::transfer::{ExportRequest, ImportRequest};
 use futures::Stream;
 use leaf_kernel::error::DomainError;
 use leaf_proto::agent::v1;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::mapping::status_from_error;
+use crate::mapping::{
+    backup_completed_to_proto, backup_store_from_proto, file_entry_to_proto,
+    instance_configuration_from_proto, status_from_error, status_from_file_error,
+};
 use crate::service::NodeAgentService;
+use agent_core::backups::{
+    BackupProgressSink, CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest,
+    RestoreBackupRequest as CoreRestoreBackupRequest,
+};
+use agent_core::files::{RootPath, validate_permissions};
 
 /// A progress stream shared by the parity operations.
 pub type ProgressStream =
     Pin<Box<dyn Stream<Item = Result<v1::ProvisionProgress, tonic::Status>> + Send>>;
+
+/// The progress stream a backup creation reports.
+pub type BackupStream =
+    Pin<Box<dyn Stream<Item = Result<v1::BackupProgress, tonic::Status>> + Send>>;
+
+/// The progress stream a transfer run reports.
+pub type TransferStream =
+    Pin<Box<dyn Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Send>>;
 
 impl NodeAgentService {
     /// Run a progress-reporting operation in the background and stream it.
@@ -69,6 +86,44 @@ impl NodeAgentService {
                         .send(Ok(v1::ProvisionProgress {
                             event: Some(v1::provision_progress::Event::Failure(
                                 v1::provision_progress::Failure {
+                                    error: error.to_string(),
+                                },
+                            )),
+                        }))
+                        .await;
+                }
+            }
+        });
+
+        Box::pin(ReceiverStream::new(rx))
+    }
+
+    /// Run a transfer-reporting operation in the background and stream it.
+    fn spawn_transfer<F, Fut>(operation: F) -> TransferStream
+    where
+        F: FnOnce(Box<dyn ProgressSink>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Vec<u8>, DomainError>> + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<Result<v1::TransferProgress, tonic::Status>>(16);
+
+        tokio::spawn(async move {
+            let sink: Box<dyn ProgressSink> = Box::new(TransferSink { sender: tx.clone() });
+
+            match operation(sink).await {
+                Ok(archive) => {
+                    let _ = tx
+                        .send(Ok(v1::TransferProgress {
+                            event: Some(v1::transfer_progress::Event::Completed(
+                                v1::transfer_progress::Completed { archive },
+                            )),
+                        }))
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(Ok(v1::TransferProgress {
+                            event: Some(v1::transfer_progress::Event::Failed(
+                                v1::transfer_progress::Failed {
                                     error: error.to_string(),
                                 },
                             )),
@@ -660,6 +715,195 @@ impl NodeAgentService {
         Ok(tonic::Response::new(v1::MigrateDiskResponse {}))
     }
 
+    /// Cancel an in-progress transfer and discard staged data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_cancel_transfer(
+        &self,
+        request: v1::CancelTransferRequest,
+    ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .cancel_transfer(&ExternalId::new(request.provider_id))
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::CancelTransferResponse {}))
+    }
+
+    /// Export an instance for transfer, streaming progress and the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the credential refusal or the provider's failure mapped to a
+    /// gRPC status.
+    pub async fn parity_export_instance(
+        &self,
+        request: v1::ExportInstanceRequest,
+    ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
+        self.transfer_verifier()?
+            .verify_instance_transfer(
+                &request.provider_id,
+                &request.source_node,
+                &request.target_node,
+                &request.allocations,
+                &request.credential,
+            )
+            .map_err(|error| status_from_file_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .transfer_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let export = ExportRequest {
+            target_node: request.target_node,
+            allocations: request.allocations,
+        };
+        let stream = Self::spawn_transfer(move |progress| async move {
+            provider.export_instance(&id, export, progress).await
+        });
+        Ok(tonic::Response::new(stream))
+    }
+
+    /// Import an exported instance on the receiving node, streaming progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns the credential refusal or the provider's failure mapped to a
+    /// gRPC status.
+    pub async fn parity_import_instance(
+        &self,
+        request: v1::ImportInstanceRequest,
+    ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
+        self.transfer_verifier()?
+            .verify_instance_transfer(
+                &request.provider_id,
+                &request.source_node,
+                &request.target_node,
+                &request.allocations,
+                &request.credential,
+            )
+            .map_err(|error| status_from_file_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .transfer_for_import(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let import = ImportRequest {
+            source_node: request.source_node,
+            target_node: request.target_node,
+            allocations: request.allocations,
+        };
+        let archive = request.archive;
+        let stream = Self::spawn_transfer(move |progress| async move {
+            provider
+                .import_instance(&id, import, &archive, progress)
+                .await
+                .map(|()| Vec::new())
+        });
+        Ok(tonic::Response::new(stream))
+    }
+
+    /// Replace an instance's full configuration; applying the same
+    /// configuration twice leaves the instance unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_update_instance_config(
+        &self,
+        request: v1::UpdateInstanceConfigRequest,
+    ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
+        let config = instance_configuration_from_proto(&request)
+            .map_err(|error| status_from_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .update_config(&id, config)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::UpdateInstanceConfigResponse {}))
+    }
+
+    /// Run an instance's install script, streaming progress and the outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_run_install_script(
+        &self,
+        request: v1::RunInstallScriptRequest,
+    ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let stream = Self::spawn_progress(move |progress| async move {
+            provider
+                .run_install_script(&id, progress)
+                .await
+                .map(|()| None)
+        });
+        Ok(tonic::Response::new(stream))
+    }
+
+    /// Push a suspension state change to an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_set_instance_suspended(
+        &self,
+        request: v1::SetInstanceSuspendedRequest,
+    ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .set_suspended(&id, request.suspended)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::SetInstanceSuspendedResponse {}))
+    }
+
+    /// Read the latest install output for an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_get_install_logs(
+        &self,
+        request: v1::GetInstallLogsRequest,
+    ) -> Result<tonic::Response<v1::GetInstallLogsResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let logs = provider
+            .install_logs(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::GetInstallLogsResponse { logs }))
+    }
+
     /// Change the guest hostname.
     ///
     /// # Errors
@@ -704,6 +948,9 @@ impl NodeAgentService {
 
     /// Restore an instance from a backup archive.
     ///
+    /// A request naming a backup store restores through the backup provider;
+    /// a request naming only an archive keeps the node-local lifecycle path.
+    ///
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
@@ -711,15 +958,63 @@ impl NodeAgentService {
         &self,
         request: v1::RestoreBackupRequest,
     ) -> Result<tonic::Response<v1::RestoreBackupResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .restore_backup(&ExternalId::new(request.provider_id), &request.archive)
-            .await
-            .map_err(|error| status_from_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        if !request.url.trim().is_empty() {
+            if request.store.is_some()
+                || !request.archive.trim().is_empty()
+                || !request.backup_id.trim().is_empty()
+            {
+                return Err(tonic::Status::invalid_argument(
+                    "a restore names one source",
+                ));
+            }
+            let provider = self
+                .registry_ref()
+                .backups_for_instance(&id)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            provider
+                .restore_backup_from_url(&id, &request.url, request.truncate)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        } else if let Some(store) = request.store.as_ref() {
+            let store =
+                backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
+            store
+                .require_location()
+                .map_err(|error| status_from_error(&error))?;
+            let provider = self
+                .registry_ref()
+                .backups_for_instance(&id)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            provider
+                .restore_backup(
+                    &id,
+                    CoreRestoreBackupRequest {
+                        backup_id: request.backup_id,
+                        store,
+                        truncate: request.truncate,
+                    },
+                )
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        } else {
+            if request.archive.trim().is_empty() {
+                return Err(tonic::Status::invalid_argument(
+                    "a restore needs an archive, a backup store, or a URL",
+                ));
+            }
+            let provider = self
+                .registry_ref()
+                .lifecycle_for_instance(&id)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            provider
+                .restore_backup(&id, &request.archive)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        }
         Ok(tonic::Response::new(v1::RestoreBackupResponse {}))
     }
 
@@ -1073,6 +1368,546 @@ impl NodeAgentService {
             stderr: output.stderr,
         }))
     }
+    // --- Files --------------------------------------------------------------
+
+    /// List one directory of an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_list_files(
+        &self,
+        request: v1::ListFilesRequest,
+    ) -> Result<tonic::Response<v1::ListFilesResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entries = provider
+            .list_files(&id, &path)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::ListFilesResponse {
+            entries: entries.into_iter().map(file_entry_to_proto).collect(),
+        }))
+    }
+
+    /// Search recursively under a root for entries matching a pattern.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_search_files(
+        &self,
+        request: v1::SearchFilesRequest,
+    ) -> Result<tonic::Response<v1::SearchFilesResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entries = provider
+            .search_files(&id, &path, &request.pattern)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::SearchFilesResponse {
+            entries: entries.into_iter().map(file_entry_to_proto).collect(),
+        }))
+    }
+
+    /// Read a file's bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_read_file(
+        &self,
+        request: v1::ReadFileRequest,
+    ) -> Result<tonic::Response<v1::ReadFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let file = provider
+            .read_file(&id, &path, request.max_bytes)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::ReadFileResponse {
+            content: file.content,
+            entry: Some(file_entry_to_proto(file.entry)),
+        }))
+    }
+
+    /// Write a file's bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_write_file(
+        &self,
+        request: v1::WriteFileRequest,
+    ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
+        agent_core::check_upload_size(self.upload_limit_bytes(), 0, size)
+            .map_err(|error| status_from_file_error(&error))?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .write_file(&id, &path, &request.content)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::WriteFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Create a directory inside an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_create_directory(
+        &self,
+        request: v1::CreateDirectoryRequest,
+    ) -> Result<tonic::Response<v1::CreateDirectoryResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .create_directory(&id, &path)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::CreateDirectoryResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Rename or move an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_rename_file(
+        &self,
+        request: v1::RenameFileRequest,
+    ) -> Result<tonic::Response<v1::RenameFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let source = root_path(&request.source)?;
+        let destination = root_path(&request.destination)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .rename_file(&id, &source, &destination)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::RenameFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Copy an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_copy_file(
+        &self,
+        request: v1::CopyFileRequest,
+    ) -> Result<tonic::Response<v1::CopyFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let source = root_path(&request.source)?;
+        let destination = root_path(&request.destination)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .copy_file(&id, &source, &destination)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::CopyFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Delete exact paths or wildcard patterns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_delete_files(
+        &self,
+        request: v1::DeleteFilesRequest,
+    ) -> Result<tonic::Response<v1::DeleteFilesResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let paths = request
+            .paths
+            .iter()
+            .map(|path| root_path(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let deleted = provider
+            .delete_files(&id, &paths)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::DeleteFilesResponse { deleted }))
+    }
+
+    /// Change an entry's permission bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_chmod_file(
+        &self,
+        request: v1::ChmodFileRequest,
+    ) -> Result<tonic::Response<v1::ChmodFileResponse>, tonic::Status> {
+        validate_permissions(&request.permissions)
+            .map_err(|error| status_from_file_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .chmod_file(&id, &path, &request.permissions)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::ChmodFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Compress entries into an archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_compress_files(
+        &self,
+        request: v1::CompressFilesRequest,
+    ) -> Result<tonic::Response<v1::CompressFilesResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let destination = root_path(&request.destination)?;
+        let sources = request
+            .sources
+            .iter()
+            .map(|path| root_path(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .compress_files(&id, &destination, &sources, &request.format)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::CompressFilesResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Decompress an archive into a directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_decompress_file(
+        &self,
+        request: v1::DecompressFileRequest,
+    ) -> Result<tonic::Response<v1::DecompressFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let source = root_path(&request.source)?;
+        let destination = root_path(&request.destination)?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entries = provider
+            .decompress_file(&id, &source, &destination)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::DecompressFileResponse {
+            entries: entries.into_iter().map(file_entry_to_proto).collect(),
+        }))
+    }
+
+    /// Download a URL into an instance directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_pull_file(
+        &self,
+        request: v1::PullFileRequest,
+    ) -> Result<tonic::Response<v1::PullFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let directory = root_path(&request.directory)?;
+        directory
+            .join(&request.filename)
+            .map_err(|error| status_from_file_error(&error))?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .pull_file(
+                &id,
+                &request.url,
+                &directory,
+                &request.filename,
+                &request.header,
+            )
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::PullFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    /// Download a file through a signed transfer token.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_download_file(
+        &self,
+        request: v1::DownloadFileRequest,
+    ) -> Result<tonic::Response<v1::DownloadFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        self.transfer_verifier()?
+            .verify_download(id.as_str(), &path, &request.token)
+            .map_err(|error| status_from_file_error(&error))?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let content = provider
+            .download_file(&id, &path, &request.token)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::DownloadFileResponse {
+            content,
+            entry: None,
+        }))
+    }
+
+    /// Upload a file through a signed transfer token.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_upload_file(
+        &self,
+        request: v1::UploadFileRequest,
+    ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let path = root_path(&request.path)?;
+        let verifier = self.transfer_verifier()?;
+        verifier
+            .verify_upload(id.as_str(), &path, &request.token)
+            .map_err(|error| status_from_file_error(&error))?;
+        let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
+        let limit = verifier
+            .check_upload_size(request.max_bytes, size)
+            .map_err(|error| status_from_file_error(&error))?;
+        let provider = self
+            .registry_ref()
+            .files_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let entry = provider
+            .upload_file(&id, &path, &request.content, &request.token, limit)
+            .await
+            .map_err(|error| status_from_file_error(&error))?;
+        Ok(tonic::Response::new(v1::UploadFileResponse {
+            entry: Some(file_entry_to_proto(entry)),
+        }))
+    }
+
+    // --- Backups ------------------------------------------------------------
+
+    /// Start a backup and stream its progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns a status when the request is invalid or the provider cannot
+    /// serve backups.
+    pub async fn parity_create_backup(
+        &self,
+        request: v1::CreateBackupRequest,
+    ) -> Result<tonic::Response<BackupStream>, tonic::Status> {
+        if request.backup_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("a backup needs an id"));
+        }
+        if request.name.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("a backup needs a name"));
+        }
+        let store = request
+            .store
+            .as_ref()
+            .ok_or_else(|| tonic::Status::invalid_argument("a backup needs a store"))?;
+        let store = backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
+
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .backups_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let backup_id = request.backup_id.clone();
+        let core_request = CreateBackupRequest {
+            backup_id: request.backup_id,
+            name: request.name,
+            ignored_files: request.ignored_files,
+            include_configuration: request.include_configuration,
+            configuration: request.configuration,
+            store,
+        };
+
+        let (tx, rx) = mpsc::channel::<Result<v1::BackupProgress, tonic::Status>>(16);
+        tokio::spawn(async move {
+            let sink: Box<dyn BackupProgressSink> =
+                Box::new(BackupStreamSink { sender: tx.clone() });
+            match provider.create_backup(&id, core_request, sink).await {
+                Ok(archive) => {
+                    let _ = tx
+                        .send(Ok(v1::BackupProgress {
+                            event: Some(v1::backup_progress::Event::Completed(
+                                backup_completed_to_proto(archive),
+                            )),
+                        }))
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(Ok(v1::BackupProgress {
+                            event: Some(v1::backup_progress::Event::Failed(
+                                v1::backup_progress::Failed {
+                                    backup_id,
+                                    error: error.to_string(),
+                                },
+                            )),
+                        }))
+                        .await;
+                }
+            }
+        });
+
+        Ok(tonic::Response::new(Box::pin(ReceiverStream::new(rx))))
+    }
+
+    /// Delete a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_delete_backup(
+        &self,
+        request: v1::DeleteBackupRequest,
+    ) -> Result<tonic::Response<v1::DeleteBackupResponse>, tonic::Status> {
+        if request.backup_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("a backup needs an id"));
+        }
+        let store = request
+            .store
+            .as_ref()
+            .ok_or_else(|| tonic::Status::invalid_argument("a delete needs a store"))?;
+        let store = backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
+        store
+            .require_location()
+            .map_err(|error| status_from_error(&error))?;
+
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .backups_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .delete_backup(
+                &id,
+                DeleteBackupRequest {
+                    backup_id: request.backup_id,
+                    store,
+                },
+            )
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::DeleteBackupResponse {}))
+    }
+
+    /// Download a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns a status when the request is invalid, the provider does not
+    /// serve backups, or the archive cannot be read.
+    pub async fn parity_download_backup(
+        &self,
+        request: v1::DownloadBackupRequest,
+    ) -> Result<tonic::Response<v1::DownloadBackupResponse>, tonic::Status> {
+        if request.backup_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("a backup needs an id"));
+        }
+        let store = request
+            .store
+            .as_ref()
+            .ok_or_else(|| tonic::Status::invalid_argument("a download needs a store"))?;
+        let store = backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
+        store
+            .require_location()
+            .map_err(|error| status_from_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .backups_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let content = provider
+            .download_backup(
+                &id,
+                DownloadBackupRequest {
+                    backup_id: request.backup_id,
+                    store,
+                },
+            )
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::DownloadBackupResponse { content }))
+    }
 }
 
 /// The protocol form of a media kind.
@@ -1118,6 +1953,37 @@ impl StreamSink {
     }
 }
 
+/// Turns a transfer's progress into the protocol's messages.
+struct TransferSink {
+    sender: mpsc::Sender<Result<v1::TransferProgress, tonic::Status>>,
+}
+
+impl TransferSink {
+    async fn send(&self, event: v1::transfer_progress::Event) {
+        let _ = self
+            .sender
+            .send(Ok(v1::TransferProgress { event: Some(event) }))
+            .await;
+    }
+}
+
+#[async_trait::async_trait]
+impl ProgressSink for TransferSink {
+    async fn step(&mut self, message: &str, percent: Option<u32>) {
+        self.send(v1::transfer_progress::Event::Step(
+            v1::transfer_progress::Step {
+                message: message.to_owned(),
+                percent,
+            },
+        ))
+        .await;
+    }
+
+    async fn succeeded(&mut self, _id: &ExternalId) {}
+
+    async fn failed(&mut self, _error: &DomainError) {}
+}
+
 #[async_trait::async_trait]
 impl ProgressSink for StreamSink {
     async fn step(&mut self, message: &str, percent: Option<u32>) {
@@ -1147,4 +2013,31 @@ impl ProgressSink for StreamSink {
         ))
         .await;
     }
+}
+
+/// The progress sink a backup creation streams through.
+struct BackupStreamSink {
+    sender: mpsc::Sender<Result<v1::BackupProgress, tonic::Status>>,
+}
+
+#[async_trait::async_trait]
+impl BackupProgressSink for BackupStreamSink {
+    async fn step(&mut self, message: &str, percent: Option<u32>) {
+        let _ = self
+            .sender
+            .send(Ok(v1::BackupProgress {
+                event: Some(v1::backup_progress::Event::Step(
+                    v1::backup_progress::Step {
+                        message: message.to_owned(),
+                        percent,
+                    },
+                )),
+            }))
+            .await;
+    }
+}
+
+/// Parse a wire path and confine it to the instance root.
+fn root_path(path: &str) -> Result<RootPath, tonic::Status> {
+    RootPath::parse(path).map_err(|error| status_from_file_error(&error))
 }

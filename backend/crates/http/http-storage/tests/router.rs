@@ -478,13 +478,15 @@ async fn volumes_resize_attach_and_detach_through_the_domain_rules() {
             &app,
             "GET",
             &fixture.owner,
-            &format!("/api/v1/servers/{server_id}/volumes"),
+            &format!("/api/v1/servers/{server_id}/volumes?per_page=1&sort=name&direction=desc"),
             None,
         )
         .await,
     )
     .await;
-    assert_eq!(server_volumes.as_array().expect("a list").len(), 1);
+    assert_eq!(server_volumes["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(server_volumes["meta"]["per_page"], 1);
+    assert_eq!(server_volumes["meta"]["total"], 1);
 
     let refused_detach = call(
         &app,

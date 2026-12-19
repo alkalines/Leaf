@@ -7,4 +7,6 @@ pub mod service;
 #[cfg(test)]
 mod service_tests;
 
-pub use service::{NodeAgentService, NodeIdentity, NodeStatsSource, StreamTiming};
+pub use service::{
+    NodeAgentService, NodeIdentity, NodeStatsSource, NodeSystemSource, StreamTiming,
+};

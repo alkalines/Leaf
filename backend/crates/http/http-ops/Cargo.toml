@@ -23,6 +23,7 @@ tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+http-sessions.workspace = true
 http-core = { workspace = true, features = ["testing"] }
 domain-access = { workspace = true, features = ["fakes"] }
 domain-ops = { workspace = true, features = ["fakes"] }

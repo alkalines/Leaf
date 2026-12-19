@@ -39,6 +39,7 @@ import {
   type PageRequest,
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useServerAccess } from "@/features/servers/access"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { useOrganizations } from "@/features/settings/hooks"
 import { toApiError } from "@/lib/api"
@@ -61,6 +62,7 @@ type AccessRow = {
 /// Per-server access management for the owner, user subusers, and organizations.
 export function AccessControlPanel({ server }: { server: ServerView }) {
   const queryClient = useQueryClient()
+  const access = useServerAccess()
   const session = useSession()
   const organizations = useOrganizations()
   const [adding, setAdding] = useState(false)
@@ -308,7 +310,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         ]}
         rowActions={(row) => {
           const subuser = row.subuser
-          if (!subuser) {
+          if (!subuser || !access.fullAccess) {
             return []
           }
           const actions: RowAction[] = [
@@ -329,17 +331,21 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           ]
           return actions
         }}
-        actions={[
-          {
-            label: "Add subuser",
-            icon: UserPlus,
-            onClick: () => {
-              setNewEmail("")
-              setNewPermissions(DEFAULT_PERMISSIONS)
-              setAdding(true)
-            },
-          },
-        ]}
+        actions={
+          access.fullAccess
+            ? [
+                {
+                  label: "Add subuser",
+                  icon: UserPlus,
+                  onClick: () => {
+                    setNewEmail("")
+                    setNewPermissions(DEFAULT_PERMISSIONS)
+                    setAdding(true)
+                  },
+                },
+              ]
+            : []
+        }
       />
 
       <FormSheet

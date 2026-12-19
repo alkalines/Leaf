@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "addr2line"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59317f77929f0e679d39364702289274de2f0f0b22cbf50b2b8cff2169a0b27a"
+dependencies = [
+ "gimli",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -90,10 +99,15 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
+ "hmac 0.13.0",
  "leaf-kernel",
+ "reqwest 0.13.5",
  "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "workspace-hack",
 ]
 
@@ -287,8 +301,12 @@ name = "app-access"
 version = "0.1.0"
 dependencies = [
  "app-auth",
+ "app-operations",
  "domain-access",
  "domain-audit",
+ "domain-extensions",
+ "domain-notifications",
+ "domain-operations",
  "domain-servers",
  "domain-users",
  "jiff 1.1.1",
@@ -304,10 +322,12 @@ dependencies = [
 name = "app-api-keys"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "base64 0.23.1",
  "domain-access",
  "domain-api-keys",
  "domain-audit",
+ "domain-operations",
  "domain-organizations",
  "domain-users",
  "jiff 1.1.1",
@@ -341,8 +361,13 @@ dependencies = [
 name = "app-auth"
 version = "0.1.0"
 dependencies = [
+ "app-notifications",
+ "app-operations",
  "async-trait",
  "domain-audit",
+ "domain-notifications",
+ "domain-operations",
+ "domain-platform",
  "domain-sessions",
  "domain-users",
  "futures",
@@ -361,12 +386,17 @@ dependencies = [
 name = "app-backups"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "async-trait",
+ "domain-access",
  "domain-audit",
  "domain-backups",
+ "domain-extensions",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-servers",
+ "domain-settings",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
@@ -374,6 +404,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -417,6 +448,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-databases"
+version = "0.1.0"
+dependencies = [
+ "app-operations",
+ "async-trait",
+ "domain-audit",
+ "domain-databases",
+ "domain-servers",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-dns"
 version = "0.1.0"
 dependencies = [
@@ -438,6 +488,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-eggs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-eggs",
+ "futures",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-extensions"
+version = "0.1.0"
+dependencies = [
+ "domain-access",
+ "domain-extensions",
+ "leaf-kernel",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-firewall"
 version = "0.1.0"
 dependencies = [
@@ -453,6 +531,20 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-installer"
+version = "0.1.0"
+dependencies = [
+ "app-access",
+ "app-auth",
+ "domain-audit",
+ "domain-installer",
+ "domain-users",
+ "leaf-kernel",
+ "tokio",
  "workspace-hack",
 ]
 
@@ -477,16 +569,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-mounts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-mounts",
+ "futures",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-networking"
 version = "0.1.0"
 dependencies = [
+ "app-notifications",
  "async-trait",
  "domain-audit",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-platform",
  "domain-servers",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
@@ -494,6 +604,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -503,12 +614,14 @@ name = "app-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "domain-audit",
  "domain-nodes",
  "domain-servers",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -518,21 +631,44 @@ dependencies = [
 ]
 
 [[package]]
-name = "app-operations"
+name = "app-notifications"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-notifications",
+ "domain-platform",
+ "domain-settings",
+ "domain-users",
+ "leaf-kernel",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-operations"
+version = "0.1.0"
+dependencies = [
+ "app-notifications",
+ "async-trait",
  "domain-audit",
+ "domain-extensions",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
+ "domain-platform",
  "domain-servers",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -579,6 +715,7 @@ dependencies = [
 name = "app-platform"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "async-trait",
  "base64 0.23.1",
  "domain-audit",
@@ -607,23 +744,36 @@ dependencies = [
 name = "app-servers"
 version = "0.1.0"
 dependencies = [
+ "app-databases",
+ "app-mounts",
+ "app-notifications",
+ "app-operations",
  "async-trait",
+ "domain-access",
  "domain-audit",
  "domain-backups",
+ "domain-databases",
+ "domain-eggs",
+ "domain-extensions",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",
  "domain-servers",
  "domain-storage",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -634,6 +784,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "domain-extensions",
  "domain-settings",
  "leaf-kernel",
  "serde",
@@ -648,6 +799,7 @@ dependencies = [
  "app-sso",
  "async-trait",
  "base64 0.23.1",
+ "domain-extensions",
  "domain-organizations",
  "domain-sso",
  "domain-users",
@@ -673,6 +825,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "domain-nodes",
+ "domain-operations",
  "domain-servers",
  "domain-storage",
  "futures",
@@ -685,6 +838,12 @@ dependencies = [
  "uuid",
  "workspace-hack",
 ]
+
+[[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "argon2"
@@ -1416,6 +1575,9 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+dependencies = [
+ "allocator-api2",
+]
 
 [[package]]
 name = "bytemuck"
@@ -1598,6 +1760,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1667,6 +1838,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1700,6 +1880,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cpp_demangle"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0667304c32ea56cb4cd6d2d7c0cfe9a2f8041229db8c033af7f8d69492429def"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1722,6 +1911,153 @@ checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "cranelift-assembler-x64"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0487d91decce9a2d7e0ea1ed15462b15e446de12f5c425812c7aa5e35fe72217"
+dependencies = [
+ "cranelift-assembler-x64-meta",
+]
+
+[[package]]
+name = "cranelift-assembler-x64-meta"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "191b67d28ba1b977557df63d538cf7941df885e4071db668476df5ee2e3eea40"
+dependencies = [
+ "cranelift-srcgen",
+]
+
+[[package]]
+name = "cranelift-bforest"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6dc667f64a03015c29c0e7d4c20837b4d2a353354fa56dc8da7c3b026ad56e4"
+dependencies = [
+ "cranelift-entity",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-bitset"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d35c0205801aea47b2040cb7f546ebef04eaaa9bf739e18130ff245ad0d1f58"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-codegen"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e2ddbf249ae2d83eeba9ede2d630e3fe4ab52b8ed457f48b0f42837db2acdd"
+dependencies = [
+ "bumpalo",
+ "cranelift-assembler-x64",
+ "cranelift-bforest",
+ "cranelift-bitset",
+ "cranelift-codegen-meta",
+ "cranelift-codegen-shared",
+ "cranelift-control",
+ "cranelift-entity",
+ "cranelift-isle",
+ "gimli",
+ "hashbrown 0.17.2",
+ "libm",
+ "log",
+ "postcard",
+ "pulley-interpreter",
+ "regalloc2",
+ "rustc-hash",
+ "serde",
+ "serde_derive",
+ "sha2 0.10.9",
+ "smallvec",
+ "target-lexicon",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-codegen-meta"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d51e9d8f3305b3728ab7d5a6d7012167d4ac2a2ac4c384c77fa01ec0b475b757"
+dependencies = [
+ "cranelift-assembler-x64-meta",
+ "cranelift-codegen-shared",
+ "cranelift-srcgen",
+ "heck 0.5.0",
+ "pulley-interpreter",
+]
+
+[[package]]
+name = "cranelift-codegen-shared"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "041df7e0b0d62718eae8fc7f3760e8fe0a4f5f5d22742e10af69ea657048f6d9"
+
+[[package]]
+name = "cranelift-control"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d8d480044d682eae72505c937e5dab8e0be93c288f5224721e2ff69b289d42e"
+dependencies = [
+ "arbitrary",
+]
+
+[[package]]
+name = "cranelift-entity"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92b8d61e08826cd7184396a2a0243841939493125ac7c7197b5a5c177bf596d6"
+dependencies = [
+ "cranelift-bitset",
+ "serde",
+ "serde_derive",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "cranelift-frontend"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb523c497dee35c50df5bcab58d78d028663c5d2122b75d57c06295c1452c293"
+dependencies = [
+ "cranelift-codegen",
+ "hashbrown 0.17.2",
+ "log",
+ "smallvec",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-isle"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2979ad82be7544eac09e1390588a954c874052bd506469baa79a53fb264b0cd"
+
+[[package]]
+name = "cranelift-native"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4d64c2ab3f00f607aceb5d28b72638393c364fcf2b917e7b68edd24cbcc2122"
+dependencies = [
+ "cranelift-codegen",
+ "libc",
+ "mach2",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-srcgen"
+version = "0.138.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "315f24e933b8b99fc75f1955f2a4ec958408b5e92d8df596d199790ca69c5404"
 
 [[package]]
 name = "crc"
@@ -2277,6 +2613,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "uuid",
  "workspace-hack",
 ]
@@ -2299,6 +2636,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-databases"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-databases",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-eggs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-eggs",
+ "futures",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-extensions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "leaf-kernel",
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-firewall"
 version = "0.1.0"
 dependencies = [
@@ -2316,6 +2699,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-installer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-installer",
+ "domain-users",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-media"
 version = "0.1.0"
 dependencies = [
@@ -2327,6 +2726,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-mounts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-mounts",
+ "futures",
+ "leaf-kernel",
+ "serde",
  "tokio",
  "uuid",
  "workspace-hack",
@@ -2367,10 +2780,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-notifications",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-operations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-operations",
  "futures",
  "jiff 1.1.1",
@@ -2425,6 +2853,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "domain-platform",
+ "flate2",
  "futures",
  "hex",
  "hmac 0.13.0",
@@ -2433,6 +2862,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -2559,9 +2989,12 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "e2e"
 version = "0.1.0"
 dependencies = [
+ "app-databases",
+ "app-operations",
  "app-servers",
  "domain-audit",
  "domain-backups",
+ "domain-databases",
  "domain-networking",
  "domain-nodes",
  "domain-operations",
@@ -2664,6 +3097,18 @@ name = "email_address"
 version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
+
+[[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encoding_rs"
@@ -3046,6 +3491,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gimli"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bf7f043f89559805f8c7cacc432749b2fa0d0a0a9ee46ce47164ed5ba7f126c"
+dependencies = [
+ "fnv",
+ "hashbrown 0.16.1",
+ "indexmap 2.15.0",
+ "stable_deref_trait",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3177,6 +3634,11 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash 0.2.0",
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "hashlink"
@@ -3261,6 +3723,7 @@ dependencies = [
  "app-access",
  "axum",
  "domain-access",
+ "domain-extensions",
  "domain-servers",
  "domain-users",
  "http-core",
@@ -3335,8 +3798,11 @@ dependencies = [
  "domain-access",
  "domain-audit",
  "domain-backups",
+ "domain-extensions",
+ "domain-nodes",
  "domain-platform",
  "domain-servers",
+ "domain-settings",
  "futures",
  "http-core",
  "http-sessions",
@@ -3409,12 +3875,19 @@ dependencies = [
  "app-auth",
  "app-backups",
  "app-clustering",
+ "app-databases",
  "app-dns",
+ "app-eggs",
+ "app-extensions",
  "app-firewall",
+ "app-installer",
  "app-media",
+ "app-mounts",
  "app-networking",
  "app-nodes",
+ "app-notifications",
  "app-operations",
+ "app-ops",
  "app-organizations",
  "app-platform",
  "app-servers",
@@ -3427,11 +3900,18 @@ dependencies = [
  "domain-api-keys",
  "domain-audit",
  "domain-backups",
+ "domain-databases",
+ "domain-eggs",
+ "domain-extensions",
  "domain-firewall",
+ "domain-installer",
  "domain-media",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
+ "domain-ops",
  "domain-organizations",
  "domain-platform",
  "domain-servers",
@@ -3445,12 +3925,95 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tower",
  "tower-sessions",
  "tracing",
  "utoipa",
  "uuid",
  "workspace-hack",
+]
+
+[[package]]
+name = "http-databases"
+version = "0.1.0"
+dependencies = [
+ "app-databases",
+ "axum",
+ "domain-access",
+ "domain-databases",
+ "domain-servers",
+ "domain-settings",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-eggs"
+version = "0.1.0"
+dependencies = [
+ "app-eggs",
+ "app-operations",
+ "axum",
+ "domain-access",
+ "domain-audit",
+ "domain-eggs",
+ "domain-operations",
+ "futures",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-extensions"
+version = "0.1.0"
+dependencies = [
+ "app-extensions",
+ "app-operations",
+ "async-trait",
+ "axum",
+ "domain-access",
+ "domain-audit",
+ "domain-extensions",
+ "domain-operations",
+ "http-access",
+ "http-core",
+ "http-sessions",
+ "http-settings",
+ "http-users",
+ "leaf-kernel",
+ "plugin-host",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+ "zip",
 ]
 
 [[package]]
@@ -3481,6 +4044,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-installer"
+version = "0.1.0"
+dependencies = [
+ "app-installer",
+ "axum",
+ "domain-installer",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http-media"
 version = "0.1.0"
 dependencies = [
@@ -3491,6 +4073,34 @@ dependencies = [
  "domain-platform",
  "domain-servers",
  "futures",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-mounts"
+version = "0.1.0"
+dependencies = [
+ "app-mounts",
+ "app-operations",
+ "axum",
+ "domain-access",
+ "domain-audit",
+ "domain-mounts",
+ "domain-operations",
+ "domain-servers",
+ "futures",
+ "http-access",
  "http-core",
  "http-sessions",
  "leaf-kernel",
@@ -3541,12 +4151,17 @@ name = "http-nodes"
 version = "0.1.0"
 dependencies = [
  "app-nodes",
+ "app-operations",
  "app-servers",
  "axum",
  "domain-access",
+ "domain-api-keys",
+ "domain-audit",
  "domain-nodes",
+ "domain-operations",
  "domain-platform",
  "domain-servers",
+ "domain-settings",
  "futures",
  "http-core",
  "http-servers",
@@ -3556,6 +4171,27 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-notifications"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "domain-notifications",
+ "domain-servers",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
  "tokio",
  "tower",
  "tower-sessions",
@@ -3572,6 +4208,8 @@ dependencies = [
  "axum",
  "domain-access",
  "domain-audit",
+ "domain-extensions",
+ "domain-nodes",
  "domain-operations",
  "domain-platform",
  "domain-servers",
@@ -3603,6 +4241,7 @@ dependencies = [
  "domain-servers",
  "futures",
  "http-core",
+ "http-sessions",
  "leaf-kernel",
  "serde",
  "serde_json",
@@ -3643,24 +4282,31 @@ version = "0.1.0"
 dependencies = [
  "app-access",
  "app-clustering",
+ "app-operations",
  "app-platform",
  "app-servers",
+ "app-settings",
  "axum",
  "base64 0.23.1",
  "domain-access",
+ "domain-audit",
  "domain-operations",
  "domain-platform",
  "domain-servers",
+ "domain-settings",
  "domain-users",
+ "flate2",
  "futures",
  "hex",
  "http-core",
  "http-sessions",
+ "http-settings",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -3673,18 +4319,62 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-servers"
+name = "http-remote"
 version = "0.1.0"
 dependencies = [
+ "app-access",
+ "app-backups",
+ "app-eggs",
+ "app-nodes",
+ "app-operations",
  "app-servers",
  "axum",
  "domain-access",
  "domain-audit",
- "domain-media",
+ "domain-backups",
+ "domain-eggs",
  "domain-nodes",
+ "domain-notifications",
+ "domain-operations",
+ "domain-servers",
+ "domain-users",
+ "http-core",
+ "http-servers",
+ "http-sessions",
+ "http-users",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-servers"
+version = "0.1.0"
+dependencies = [
+ "app-eggs",
+ "app-mounts",
+ "app-operations",
+ "app-servers",
+ "app-settings",
+ "axum",
+ "domain-access",
+ "domain-audit",
+ "domain-eggs",
+ "domain-extensions",
+ "domain-media",
+ "domain-mounts",
+ "domain-nodes",
+ "domain-operations",
  "domain-organizations",
  "domain-platform",
  "domain-servers",
+ "domain-settings",
  "futures",
  "http-core",
  "http-sessions",
@@ -3730,14 +4420,19 @@ dependencies = [
 name = "http-settings"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "app-settings",
  "axum",
  "domain-access",
+ "domain-audit",
+ "domain-extensions",
+ "domain-operations",
  "domain-settings",
  "domain-users",
  "http-core",
  "http-sessions",
  "http-users",
+ "jiff 1.1.1",
  "leaf-kernel",
  "serde",
  "serde_json",
@@ -3756,6 +4451,7 @@ dependencies = [
  "app-sso",
  "axum",
  "domain-access",
+ "domain-extensions",
  "domain-organizations",
  "domain-sso",
  "domain-users",
@@ -4035,6 +4731,12 @@ dependencies = [
  "zerotrie",
  "zerovec",
 ]
+
+[[package]]
+name = "id-arena"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 
 [[package]]
 name = "ident_case"
@@ -4512,12 +5214,19 @@ dependencies = [
  "app-auth",
  "app-backups",
  "app-clustering",
+ "app-databases",
  "app-dns",
+ "app-eggs",
+ "app-extensions",
  "app-firewall",
+ "app-installer",
  "app-media",
+ "app-mounts",
  "app-networking",
  "app-nodes",
+ "app-notifications",
  "app-operations",
+ "app-ops",
  "app-organizations",
  "app-platform",
  "app-servers",
@@ -4530,15 +5239,23 @@ dependencies = [
  "chacha20poly1305",
  "crypto",
  "db-entities",
+ "db-migration",
  "domain-access",
  "domain-api-keys",
  "domain-audit",
+ "domain-databases",
+ "domain-extensions",
+ "domain-installer",
+ "domain-mounts",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
+ "domain-ops",
  "domain-organizations",
  "domain-platform",
  "domain-servers",
  "domain-sessions",
+ "domain-settings",
  "domain-sso",
  "domain-users",
  "governor",
@@ -4547,13 +5264,21 @@ dependencies = [
  "http-audit",
  "http-backups",
  "http-core",
+ "http-databases",
+ "http-eggs",
+ "http-extensions",
  "http-firewall",
+ "http-installer",
  "http-media",
+ "http-mounts",
  "http-networking",
  "http-nodes",
+ "http-notifications",
  "http-operations",
+ "http-ops",
  "http-organizations",
  "http-platform",
+ "http-remote",
  "http-servers",
  "http-sessions",
  "http-settings",
@@ -4571,12 +5296,18 @@ dependencies = [
  "panel-adapters",
  "persistence",
  "pki",
+ "plugin-host",
  "rand 0.10.5",
  "russh",
  "russh-sftp",
  "sea-orm",
+ "sea-orm-migration",
+ "semver",
+ "serde",
+ "serde_json",
  "sqlx",
  "sysinfo",
+ "tempfile",
  "tokio",
  "tower",
  "tower-http 0.7.1",
@@ -4586,6 +5317,7 @@ dependencies = [
  "tracing",
  "utoipa",
  "workspace-hack",
+ "zip",
 ]
 
 [[package]]
@@ -4593,6 +5325,7 @@ name = "leaf-config"
 version = "0.1.0"
 dependencies = [
  "figment",
+ "leaf-kernel",
  "serde",
  "workspace-hack",
 ]
@@ -4602,11 +5335,13 @@ name = "leaf-kernel"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "hex",
  "hmac 0.13.0",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "uuid",
@@ -4617,6 +5352,8 @@ name = "leaf-mailer"
 version = "0.1.0"
 dependencies = [
  "app-auth",
+ "async-trait",
+ "domain-platform",
  "leaf-config",
  "leaf-kernel",
  "lettre",
@@ -4657,26 +5394,54 @@ dependencies = [
  "apalis",
  "apalis-postgres",
  "app-audit",
+ "app-backups",
+ "app-databases",
+ "app-extensions",
+ "app-mounts",
  "app-nodes",
+ "app-notifications",
+ "app-operations",
+ "app-platform",
  "app-servers",
+ "app-settings",
+ "crypto",
  "domain-audit",
  "domain-backups",
+ "domain-extensions",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
+ "domain-platform",
  "domain-servers",
+ "domain-settings",
  "jiff 1.1.1",
  "jobs",
  "leaf-config",
  "leaf-kernel",
  "leaf-telemetry",
+ "panel-adapters",
  "persistence",
+ "plugin-host",
  "sea-orm",
+ "semver",
  "serde_json",
  "tokio",
  "tracing",
  "workspace-hack",
 ]
+
+[[package]]
+name = "leb128"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c83bff1d572d6b9aeef67ddfc8448e4a3737909cb28e81f97c791b9018703e52"
+
+[[package]]
+name = "leb128fmt"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "lettre"
@@ -4842,6 +5607,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4877,6 +5648,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memfd"
+version = "0.6.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "memoffset"
@@ -5231,6 +6011,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
+dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.2",
+ "indexmap 2.15.0",
+ "memchr",
+]
+
+[[package]]
 name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5404,9 +6196,17 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "db-migration",
+ "domain-backups",
+ "domain-databases",
+ "domain-eggs",
+ "domain-extensions",
+ "domain-nodes",
+ "domain-ops",
  "domain-platform",
  "domain-users",
  "flate2",
+ "hmac 0.13.0",
  "instant-acme",
  "jiff 1.1.1",
  "ldap3",
@@ -5416,12 +6216,17 @@ dependencies = [
  "rcgen",
  "reqwest 0.13.5",
  "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
+ "serde_yaml",
+ "sha2 0.11.3",
+ "sqlx",
  "sysinfo",
  "tar",
  "tokio",
  "tracing",
+ "url",
  "workspace-hack",
  "x509-parser",
 ]
@@ -5546,10 +6351,14 @@ dependencies = [
  "domain-api-keys",
  "domain-audit",
  "domain-backups",
+ "domain-databases",
+ "domain-eggs",
  "domain-firewall",
  "domain-media",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",
@@ -5727,6 +6536,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-extensions",
+ "hex",
+ "leaf-kernel",
+ "reqwest 0.13.5",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "wasmtime",
+ "wasmtime-wasi",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
 name = "pluralizer"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5797,6 +6631,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]
@@ -5960,12 +6806,15 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "async-trait",
+ "flate2",
  "futures",
  "incus-client",
  "leaf-kernel",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -5981,6 +6830,7 @@ dependencies = [
  "agent-core",
  "async-trait",
  "base64 0.23.1",
+ "flate2",
  "futures",
  "hmac 0.13.0",
  "leaf-kernel",
@@ -5988,6 +6838,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -6014,6 +6865,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "84bbb29c624230c4bd1047bbdb2aa47e41c860e9665ce62ba9504eebe91bf867"
 dependencies = [
  "pulldown-cmark",
+]
+
+[[package]]
+name = "pulley-interpreter"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3a1d8047611b10c383d1b0011ce2088fc520f3d1875c6d8687d41da6146ab26"
+dependencies = [
+ "cranelift-bitset",
+ "log",
+ "pulley-macros",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "pulley-macros"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7daf07875138903e599374224a5114653b908dbd5f1fc5471511f4876ef73218"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -6261,6 +7135,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "regalloc2"
+version = "0.15.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f96f9aafc8017a29aac9910047746450f7379d9e9bb9c7dae1cf6ff925aac4e0"
+dependencies = [
+ "allocator-api2",
+ "bumpalo",
+ "hashbrown 0.17.2",
+ "log",
+ "rustc-hash",
+ "serde",
+ "smallvec",
 ]
 
 [[package]]
@@ -6589,6 +7478,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustc-demangle"
+version = "0.1.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6623,6 +7518,16 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rustix-linux-procfs"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2fc84bf7e9aa16c4f2c758f27412dc9841341e16aa682d9c7ac308fe3ee12056"
+dependencies = [
+ "once_cell",
+ "rustix",
 ]
 
 [[package]]
@@ -6996,6 +7901,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -7795,6 +8704,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "target-lexicon"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7805,6 +8720,15 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "termcolor"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+dependencies = [
+ "winapi-util",
 ]
 
 [[package]]
@@ -8196,7 +9120,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49d0f9b7aa5def86d3a8d8ba926fe8c1990924dd715d2b5fc54a4aa3788c11c1"
 dependencies = [
  "base32",
- "constant_time_eq",
+ "constant_time_eq 0.4.2",
  "hmac 0.13.0",
  "percent-encoding",
  "rand 0.10.5",
@@ -8475,6 +9399,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8533,6 +9463,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unicode-xid"
@@ -8753,6 +9689,344 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasm-encoder"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "wasm-encoder"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.264.0",
+]
+
+[[package]]
+name = "wasm-metadata"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8997a297f42413bee775d73a750def062ee1ec4a6d904703cb08046c0296774d"
+dependencies = [
+ "anyhow",
+ "indexmap 2.15.0",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f5fa0a054ae153606df820eb0a84213e28cda41bbe04ba2628e71b6ba100fcb"
+dependencies = [
+ "bitflags",
+ "hashbrown 0.17.2",
+ "indexmap 2.15.0",
+ "semver",
+ "serde",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags",
+ "indexmap 2.15.0",
+ "semver",
+]
+
+[[package]]
+name = "wasmprinter"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b40c3aedc383a68866a7bae302578765c3f05c9e11ea6d242e5cc450f8300a26"
+dependencies = [
+ "anyhow",
+ "termcolor",
+ "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "wasmtime"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "165b619af78c258e1b1b33c3699ec415d04ca6ef99de1c917b624cb67192b21b"
+dependencies = [
+ "addr2line",
+ "async-trait",
+ "bitflags",
+ "bumpalo",
+ "cc",
+ "encoding_rs",
+ "futures",
+ "indexmap 2.15.0",
+ "libc",
+ "log",
+ "mach2",
+ "memfd",
+ "object",
+ "once_cell",
+ "postcard",
+ "pulley-interpreter",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_derive",
+ "smallvec",
+ "target-lexicon",
+ "wasmparser 0.263.0",
+ "wasmtime-environ",
+ "wasmtime-internal-component-macro",
+ "wasmtime-internal-component-util",
+ "wasmtime-internal-core",
+ "wasmtime-internal-cranelift",
+ "wasmtime-internal-fiber",
+ "wasmtime-internal-jit-debug",
+ "wasmtime-internal-jit-icache-coherence",
+ "wasmtime-internal-unwinder",
+ "wasmtime-internal-versioned-export-macros",
+ "wat",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-environ"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a72b22c8b5e3cfb6de7e4350a8e6be6a36142be59c04dd89d35e5c9cb541c3dc"
+dependencies = [
+ "anyhow",
+ "cpp_demangle",
+ "cranelift-bforest",
+ "cranelift-bitset",
+ "cranelift-entity",
+ "gimli",
+ "hashbrown 0.17.2",
+ "indexmap 2.15.0",
+ "log",
+ "object",
+ "postcard",
+ "rustc-demangle",
+ "semver",
+ "serde",
+ "serde_derive",
+ "smallvec",
+ "target-lexicon",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+ "wasmprinter",
+ "wasmtime-internal-component-util",
+ "wasmtime-internal-core",
+]
+
+[[package]]
+name = "wasmtime-internal-component-macro"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f3e4eda7c8cf1a119232ef35adb158ddf3aaf181ac42aa457fab86c67aaf0bb"
+dependencies = [
+ "anyhow",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "wasmtime-internal-component-util",
+ "wasmtime-internal-wit-bindgen",
+ "wit-parser",
+]
+
+[[package]]
+name = "wasmtime-internal-component-util"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5b4b88e8c53744298cd8f3f1a527fe0126442aa6ee433ecf35a6aab401d273a"
+
+[[package]]
+name = "wasmtime-internal-core"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a418801221f7debb689ec0a4cb5f4375745f974a62e804a64c4eb7e3ab7bd7b1"
+dependencies = [
+ "hashbrown 0.17.2",
+ "libm",
+ "serde",
+]
+
+[[package]]
+name = "wasmtime-internal-cranelift"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01e6eaed3059fea35b8b8084b56712a7065e93f8820e9071536e7a14124f38c4"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-entity",
+ "cranelift-frontend",
+ "cranelift-native",
+ "gimli",
+ "itertools 0.14.0",
+ "log",
+ "object",
+ "pulley-interpreter",
+ "smallvec",
+ "target-lexicon",
+ "thiserror 2.0.21",
+ "wasmparser 0.263.0",
+ "wasmtime-environ",
+ "wasmtime-internal-core",
+ "wasmtime-internal-unwinder",
+ "wasmtime-internal-versioned-export-macros",
+]
+
+[[package]]
+name = "wasmtime-internal-fiber"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98e4b3044447d281eee7c7525622b8ab0c8ca5e26dcd412238c3c3c5811ba782"
+dependencies = [
+ "cc",
+ "libc",
+ "rustix",
+ "wasmtime-environ",
+ "wasmtime-internal-versioned-export-macros",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-debug"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87ec0a8c7a4121d880defef126b091f90c1457ad8c2a6b6c02c3a7171ee4740f"
+dependencies = [
+ "cc",
+ "wasmtime-internal-versioned-export-macros",
+]
+
+[[package]]
+name = "wasmtime-internal-jit-icache-coherence"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7609c548a9c36113f7078b1f18854cb1ea36b013c7ac30db16f4c6d0b61c4150"
+dependencies = [
+ "libc",
+ "wasmtime-internal-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-internal-unwinder"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bca6825e6ab5096fd293dcfc5d7688fa748ac461bcf5291521b031a8d077095e"
+dependencies = [
+ "cranelift-codegen",
+ "log",
+ "object",
+ "wasmtime-environ",
+]
+
+[[package]]
+name = "wasmtime-internal-versioned-export-macros"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a55a46c66f6d1f4b5c2374d9ea7aef137b8131ab30b934ec1fd0ce3be67a4abe"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "wasmtime-internal-wit-bindgen"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9d0d7fde4493175c4f568eddd92d5a2243569d504a076683dadfd7f9a2e8a5d"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "heck 0.5.0",
+ "indexmap 2.15.0",
+ "wit-component",
+ "wit-parser",
+]
+
+[[package]]
+name = "wasmtime-wasi"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb8978b83085c49866e6801e28e4edde0dbd30867688958dfc14314302a066c6"
+dependencies = [
+ "async-trait",
+ "bitflags",
+ "bytes",
+ "futures",
+ "libc",
+ "rand 0.10.5",
+ "rustix",
+ "rustix-linux-procfs",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "wasmtime",
+ "wasmtime-wasi-io",
+ "wiggle",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmtime-wasi-io"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53b91abca384dbe1db43099a8d07d1d3af761b83bb46196a820b24c193975a6f"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "tracing",
+ "wasmtime",
+]
+
+[[package]]
+name = "wast"
+version = "35.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ef140f1b49946586078353a453a1d28ba90adfc54dde75710bc1931de204d68"
+dependencies = [
+ "leb128",
+]
+
+[[package]]
+name = "wast"
+version = "264.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
+dependencies = [
+ "bumpalo",
+ "leb128fmt",
+ "memchr",
+ "unicode-width",
+ "wasm-encoder 0.264.0",
+]
+
+[[package]]
+name = "wat"
+version = "1.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "503b6b35edf5f4dd672a2a3104a377744f340d65d10d4214546fe6892f956f93"
+dependencies = [
+ "wast 264.0.0",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8867,6 +10141,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "wiggle"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b3c0620eb40bb9041ddecc0891050498b4462cb731d2a0c5b20aa3098ea4cd4"
+dependencies = [
+ "bitflags",
+ "thiserror 2.0.21",
+ "tracing",
+ "wasmtime",
+ "wasmtime-environ",
+ "wiggle-macro",
+]
+
+[[package]]
+name = "wiggle-generate"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5127b69a5e98629a5e2f4e88c278ec317f801f4e3185228ba10cefe9f5cd00c5"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "wasmtime-environ",
+ "witx",
+]
+
+[[package]]
+name = "wiggle-macro"
+version = "51.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d023db00ce58bc2666984f3eb639771c0c21599518f7d0bebd0c1b93b9d725e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "wiggle-generate",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8881,6 +10195,15 @@ name = "winapi-i686-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "winapi-x86_64-pc-windows-gnu"
@@ -9135,7 +10458,9 @@ name = "wings-shim"
 version = "0.1.0"
 dependencies = [
  "agent-core",
+ "async-trait",
  "axum",
+ "jiff 1.1.1",
  "leaf-kernel",
  "serde",
  "serde_json",
@@ -9170,6 +10495,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "wit-component"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4189bd180353b942b788715519dff886517b540e648c6f6e5129f57429945bf7"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "indexmap 2.15.0",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "wasm-encoder 0.263.0",
+ "wasm-metadata",
+ "wasmparser 0.263.0",
+ "wit-parser",
+]
+
+[[package]]
+name = "wit-parser"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "874d6ce9db4261cb66980ab14f3da066b24292497b6f46f988c0d1b9b27913f3"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.2",
+ "id-arena",
+ "indexmap 2.15.0",
+ "log",
+ "semver",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "unicode-ident",
+ "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "witx"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e366f27a5cabcddb2706a78296a40b8fcc451e1a6aba2fc1d94b4a01bdaaef4b"
+dependencies = [
+ "anyhow",
+ "log",
+ "thiserror 1.0.69",
+ "wast 35.0.2",
+]
+
+[[package]]
 name = "wnaf"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9185,7 +10560,11 @@ dependencies = [
 name = "workspace-hack"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "aes-gcm",
+ "anyhow",
  "apalis-core",
+ "asn1-rs",
  "aws-lc-rs",
  "axum",
  "axum-core",
@@ -9199,24 +10578,42 @@ dependencies = [
  "chacha20 0.10.2",
  "chrono",
  "cipher 0.5.2",
+ "const-oid 0.10.3",
+ "crc32fast",
  "crossbeam-utils",
+ "crypto-bigint",
  "crypto-common 0.1.6",
  "crypto-common 0.2.2",
  "ctutils",
+ "curve25519-dalek",
+ "der 0.8.3",
+ "der-parser",
  "deranged",
+ "digest 0.10.7",
  "digest 0.11.3",
  "displaydoc",
+ "ecdsa",
+ "ed25519-dalek",
  "either",
+ "elliptic-curve",
+ "flate2",
+ "fnv",
  "form_urlencoded",
+ "futures",
  "futures-channel",
  "futures-core",
  "futures-io",
  "futures-sink",
  "futures-task",
  "futures-util",
+ "generic-array",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.4",
+ "ghash",
+ "gimli",
+ "hashbrown 0.16.1",
+ "hashbrown 0.17.2",
  "hmac 0.13.0",
  "hybrid-array",
  "hyper",
@@ -9225,12 +10622,21 @@ dependencies = [
  "indexmap 2.15.0",
  "inout 0.2.6",
  "jiff 1.1.1",
+ "lazy_static",
  "log",
  "memchr",
+ "num-integer",
  "num-traits",
+ "object",
  "once_cell",
+ "p384",
+ "p521",
  "percent-encoding",
+ "pkcs8 0.11.0",
+ "polyval",
+ "postcard",
  "prost",
+ "pulley-interpreter",
  "rand 0.10.5",
  "rand_core 0.6.4",
  "rcgen",
@@ -9243,18 +10649,22 @@ dependencies = [
  "rustls-webpki",
  "sea-orm",
  "sea-query",
+ "semver",
  "serde",
  "serde_core",
  "serde_json",
  "sha1 0.11.0",
+ "sha2 0.10.9",
  "sha2 0.11.3",
  "slab",
  "smallvec",
  "socket2",
+ "spki 0.8.1",
  "sqlx",
  "sqlx-core",
  "sqlx-macros",
  "sqlx-macros-core",
+ "sqlx-mysql",
  "sqlx-postgres",
  "subtle",
  "syn 2.0.119",
@@ -9269,12 +10679,19 @@ dependencies = [
  "tokio-util",
  "tonic",
  "tower",
+ "tower-sessions-core",
  "tracing",
  "tracing-core",
  "url",
  "uuid",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+ "wasmtime-environ",
+ "wasmtime-internal-core",
  "x509-parser",
+ "zerocopy",
  "zeroize",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -9458,6 +10875,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "zip"
+version = "9.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+dependencies = [
+ "constant_time_eq 0.6.2",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.4",
+ "indexmap 2.15.0",
+ "libc",
+ "memchr",
+ "nix 0.32.0",
+ "typed-path",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]

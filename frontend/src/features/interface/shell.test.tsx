@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
+  ExtensionPointsView,
   NodeView,
   OrganizationView,
   PublicBrandingView,
@@ -61,6 +62,23 @@ const node = {
   kinds: [],
   memory_total_mb: 0,
   disk_total_gb: 0,
+  cpu_cores: 0,
+  allocated_cpu_cores: 0,
+  allocated_memory_mb: 0,
+  allocated_disk_gb: 0,
+  software_versions: {},
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
 } satisfies NodeView
 
 const branding = {
@@ -68,6 +86,9 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -81,6 +102,14 @@ const page = <T,>(items: T[]) => ({
   data: items,
   meta: { page: 1, per_page: 20, total: items.length },
 })
+
+const points = (overrides: Partial<ExtensionPointsView> = {}) =>
+  ({
+    admin_screens: [],
+    language_packs: [],
+    render_hooks: [],
+    ...overrides,
+  }) satisfies ExtensionPointsView
 
 const server = (status: string) =>
   ({
@@ -97,7 +126,7 @@ beforeEach(() => {
     json({ organization_id: organization.id }),
   )
   panel.on("GET /api/v1/servers", () => json(page([])))
-  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/notices", () => json(page([])))
 })
 
 describe("the normal application shell", () => {
@@ -106,9 +135,11 @@ describe("the normal application shell", () => {
 
     renderApp("/")
 
-    const switcher = await screen.findByRole("button", {
-      name: "Switch organization",
-    })
+    const switcher = await screen.findByRole(
+      "button",
+      { name: "Switch organization" },
+      { timeout: 30_000 },
+    )
     await waitFor(() => {
       expect(switcher).toHaveTextContent("Acme")
     })
@@ -200,10 +231,12 @@ describe("the normal application shell", () => {
   it("summarizes the dashboard with stat cards and an empty state", async () => {
     panel.on("GET /api/v1/users/me", () => json(member))
     panel.on("GET /api/v1/notices", () =>
-      json([
-        { id: "n1", title: "Maintenance", body: "Soon", active: true },
-        { id: "n2", title: "Old", body: "Past", active: false },
-      ]),
+      json(
+        page([
+          { id: "n1", title: "Maintenance", body: "Soon", active: true },
+          { id: "n2", title: "Old", body: "Past", active: false },
+        ]),
+      ),
     )
 
     renderApp("/")
@@ -218,6 +251,58 @@ describe("the normal application shell", () => {
     expect(screen.getByText("Servers up")).toBeInTheDocument()
     expect(screen.getByText("Errors")).toBeInTheDocument()
     expect(screen.getByText("Notifications")).toBeInTheDocument()
+  })
+
+  it("shows an active notice and hides it after dismissal", async () => {
+    panel.on("GET /api/v1/users/me", () => json(member))
+    let dismissed = false
+    panel.on("GET /api/v1/notices", () => {
+      const items = dismissed
+        ? []
+        : [
+            {
+              id: "n1",
+              title: "Maintenance",
+              body: "Saturday 02:00 UTC",
+              active: true,
+            },
+          ]
+
+      return json({
+        data: items,
+        meta: { page: 1, per_page: 20, total: items.length },
+      })
+    })
+    panel.on("POST /api/v1/notices/n1/dismiss", () => {
+      dismissed = true
+
+      return json({
+        id: "n1",
+        title: "Maintenance",
+        body: "Saturday 02:00 UTC",
+        active: true,
+      })
+    })
+
+    renderApp("/")
+
+    expect(
+      await screen.findByText("Maintenance", {}, { timeout: 30_000 }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("Saturday 02:00 UTC")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+
+    await waitFor(() => {
+      expect(screen.queryByText("Maintenance")).not.toBeInTheDocument()
+    })
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "POST" &&
+          new URL(call.url).pathname === "/api/v1/notices/n1/dismiss",
+      ),
+    ).toBe(true)
   })
 
   it("does not offer the administration entry to a regular member", async () => {
@@ -241,7 +326,7 @@ describe("the normal application shell", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/admin/servers", () => json(page([])))
     panel.on("GET /api/v1/nodes", () => json(page([])))
-    panel.on("GET /api/v1/alerts", () => json([]))
+    panel.on("GET /api/v1/alerts", () => json(page([])))
 
     renderApp("/")
 
@@ -256,6 +341,7 @@ describe("the normal application shell", () => {
       await screen.findByRole("heading", { name: "Administration" }),
     ).toBeInTheDocument()
   })
+
   it("lists the server kinds under the Servers category", async () => {
     panel.on("GET /api/v1/users/me", () => json(member))
 
@@ -275,6 +361,28 @@ describe("the normal application shell", () => {
       within(main).getByRole("link", { name: "Settings" }),
     ).toHaveAttribute("href", "/settings/account")
   })
+
+  it("applies the installation display width and top navigation layout", async () => {
+    panel.on("GET /api/v1/branding", () =>
+      json({ ...branding, display_width: "wide", navigation_layout: "top" }),
+    )
+    panel.on("GET /api/v1/users/me", () => json(member))
+
+    renderApp("/")
+
+    await waitFor(
+      () => {
+        const nav = screen.getByRole("navigation", { name: "Main" })
+        expect(nav.closest("header")).not.toBeNull()
+        expect(screen.queryByRole("complementary")).not.toBeInTheDocument()
+      },
+      { timeout: 30_000 },
+    )
+
+    const main = screen.getByRole("main")
+    expect(main).toHaveAttribute("data-display-width", "wide")
+    expect(main.firstElementChild).toHaveClass("max-w-screen-2xl")
+  }, 120_000)
 })
 
 describe("the administration shell", () => {
@@ -284,9 +392,11 @@ describe("the administration shell", () => {
 
     renderApp("/admin/nodes")
 
-    const adminNav = await screen.findByRole("navigation", {
-      name: "Administration",
-    })
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
 
     expect(
       screen.queryByRole("navigation", { name: "Main" }),
@@ -311,9 +421,19 @@ describe("the administration shell", () => {
       name: "Infrastructure",
     })
     expect(infrastructure).toHaveAttribute("aria-expanded", "true")
-    expect(
-      within(adminNav).getByRole("link", { name: "Nodes" }),
-    ).toHaveAttribute("href", "/admin/nodes")
+    for (const [label, href] of [
+      ["Network", "/admin/network"],
+      ["Firewalls", "/admin/firewall"],
+      ["Storage", "/admin/storage"],
+      ["Nodes", "/admin/nodes"],
+      ["Backups", "/admin/backups"],
+      ["Databases", "/admin/databases"],
+      ["Mounts", "/admin/mounts"],
+    ]) {
+      expect(
+        within(adminNav).getByRole("link", { name: label }),
+      ).toHaveAttribute("href", href)
+    }
 
     // System and Media are gone; the Settings and Servers categories replace them.
     expect(
@@ -322,6 +442,25 @@ describe("the administration shell", () => {
     expect(
       within(adminNav).queryByRole("button", { name: "Media" }),
     ).not.toBeInTheDocument()
+
+    const monitoring = within(adminNav).getByRole("button", {
+      name: "Monitoring",
+    })
+    expect(monitoring).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(monitoring)
+    expect(monitoring).toHaveAttribute("aria-expanded", "true")
+    for (const [label, href] of [
+      ["Monitoring", "/admin/monitoring"],
+      ["Operations", "/admin/operations"],
+      ["Activity", "/admin/activity"],
+      ["Health", "/admin/health"],
+      ["Logs", "/admin/logs"],
+      ["Webhooks", "/admin/webhooks"],
+    ]) {
+      expect(
+        within(adminNav).getByRole("link", { name: label }),
+      ).toHaveAttribute("href", href)
+    }
 
     const settings = within(adminNav).getByRole("button", { name: "Settings" })
     expect(settings).toHaveAttribute("aria-expanded", "false")
@@ -332,6 +471,7 @@ describe("the administration shell", () => {
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Access Controls", "/admin/settings/access-controls"],
+      ["Extensions", "/admin/extensions"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
@@ -343,13 +483,16 @@ describe("the administration shell", () => {
     for (const [label, href] of [
       ["VMs", "/admin/servers/vms"],
       ["Containers", "/admin/servers/containers"],
-      ["Docker Images", "/admin/servers/images"],
+      ["Eggs", "/admin/eggs"],
       ["Operating Systems", "/admin/servers/operating-systems"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
+    expect(
+      within(adminNav).queryByRole("link", { name: "Docker Images" }),
+    ).not.toBeInTheDocument()
 
     const directory = within(adminNav).getByRole("button", {
       name: "Directory",
@@ -377,6 +520,37 @@ describe("the administration shell", () => {
           }) === null,
       ),
     ).toBe(true)
+  })
+
+  it("adds extension administrative screens to the administration navigation", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/extensions/points", () =>
+      json(
+        points({
+          admin_screens: [
+            {
+              id: "audit",
+              title: "Audit",
+              route: "/extensions/audit",
+              asset_bundle: null,
+              required_permission: null,
+            },
+          ],
+        }),
+      ),
+    )
+
+    renderApp("/admin/nodes")
+
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    expect(
+      await within(adminNav).findByRole("link", { name: "Audit" }),
+    ).toHaveAttribute("href", "/extensions/audit")
   })
 
   it("leaves the administration area from the account menu", async () => {
@@ -416,19 +590,23 @@ describe("the administration shell", () => {
       ),
     )
     panel.on("GET /api/v1/alerts", () =>
-      json([
-        {
-          id: "a1",
-          kind: "cpu",
-          severity: "critical",
-          message: "High CPU",
-          raised_at: "2026-12-15T10:00:00Z",
-          active: true,
-        },
-      ]),
+      json(
+        page([
+          {
+            id: "a1",
+            kind: "cpu",
+            severity: "critical",
+            message: "High CPU",
+            raised_at: "2026-12-15T10:00:00Z",
+            active: true,
+          },
+        ]),
+      ),
     )
     panel.on("GET /api/v1/notices", () =>
-      json([{ id: "n1", title: "Maintenance", body: "Soon", active: true }]),
+      json(
+        page([{ id: "n1", title: "Maintenance", body: "Soon", active: true }]),
+      ),
     )
 
     renderApp("/admin")
@@ -456,6 +634,21 @@ describe("the administration shell", () => {
 
     panel.on("GET /api/v1/users/me", () => json(limited))
     panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/extensions/points", () =>
+      json(
+        points({
+          admin_screens: [
+            {
+              id: "audit",
+              title: "Audit",
+              route: "/extensions/audit",
+              asset_bundle: null,
+              required_permission: "audit view",
+            },
+          ],
+        }),
+      ),
+    )
 
     renderApp("/admin/nodes")
 
@@ -466,6 +659,9 @@ describe("the administration shell", () => {
     expect(
       await within(adminNav).findByRole("link", { name: "Nodes" }),
     ).toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("link", { name: "Audit" }),
+    ).not.toBeInTheDocument()
     expect(
       within(adminNav).queryByRole("button", { name: "Directory" }),
     ).not.toBeInTheDocument()

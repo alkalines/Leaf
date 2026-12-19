@@ -5,11 +5,16 @@
 //! so a fake transport can assert the exact requests a provider sends. An
 //! operation Incus does not expose answers [`DomainError::Unsupported`].
 
+use agent_core::backups::{
+    BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
+    CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
+    STORE_NODE_LOCAL,
+};
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::exec::{ExecOutput, ExecProvider};
 use agent_core::lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
+    RebuildRequest, ResizeRequest,
 };
 use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
 use agent_core::network::{
@@ -21,12 +26,18 @@ use agent_core::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use leaf_kernel::error::DomainError;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::api::IncusError;
-use crate::provider::IncusProvider;
+use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
 
 /// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
 fn domain_error(error: &IncusError) -> DomainError {
@@ -40,6 +51,78 @@ fn domain_error(error: &IncusError) -> DomainError {
             DomainError::unavailable(detail.clone())
         }
     }
+}
+
+/// The Incus backup name for a panel backup id.
+///
+/// Incus names a backup inside its instance, so the panel's id is mapped to a
+/// stable, prefixed name with only the characters Incus accepts.
+fn backup_name(backup_id: &str) -> String {
+    let mut name = String::with_capacity(backup_id.len() + 12);
+    name.push_str("leaf-backup-");
+    for ch in backup_id.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            name.push(ch);
+        } else {
+            name.push('-');
+        }
+    }
+    name
+}
+
+/// The Incus backup name a delete, restore, or download addresses.
+fn backup_name_for(backup_id: &str, location: &str) -> Result<String, DomainError> {
+    if !backup_id.trim().is_empty() {
+        return Ok(backup_name(backup_id));
+    }
+    let name = location.rsplit('/').next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return Err(DomainError::validation("location", "must name a backup"));
+    }
+    Ok(name.to_owned())
+}
+
+/// Incus keeps backups inside the daemon on its node.
+fn require_node_local_store(store: &BackupStore) -> Result<(), DomainError> {
+    if store.schema() == STORE_NODE_LOCAL {
+        Ok(())
+    } else {
+        Err(DomainError::unsupported(format!(
+            "backup store schema `{}` on incus",
+            store.schema()
+        )))
+    }
+}
+
+/// The SHA-256 checksum of an archive as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut checksum = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        use std::fmt::Write as _;
+        let _ = write!(checksum, "{byte:02x}");
+    }
+    checksum
+}
+
+/// The current time in milliseconds since the Unix epoch.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+/// The Incus name of an instance, refusing an unknown one before the store is
+/// inspected.
+async fn instance_name(provider: &IncusProvider, id: &ExternalId) -> Result<String, DomainError> {
+    let name = IncusProvider::name_of(id);
+    provider
+        .api()
+        .request("GET", &format!("/instances/{name}"), None)
+        .await
+        .map_err(|error| domain_error(&error))?;
+    Ok(name)
 }
 
 /// The metadata array of a recursive list response.
@@ -670,6 +753,192 @@ impl LifecycleProvider for IncusProvider {
             .map_err(|error| domain_error(&error))
             .map(|_| ())
     }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the configuration maps every panel field to its Incus settings and devices in one request"
+    )]
+    async fn update_config(
+        &self,
+        id: &ExternalId,
+        config: InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        if config.cores == 0 || config.memory_mb == 0 || config.disk_gb == 0 {
+            return Err(DomainError::validation(
+                "configuration",
+                "resources must be positive",
+            ));
+        }
+        if config.image.trim().is_empty() {
+            return Err(DomainError::validation("image", "blank"));
+        }
+        let process_configuration = if config.process_configuration.trim().is_empty() {
+            "{}"
+        } else {
+            config.process_configuration.trim()
+        };
+        let process_document: Value = serde_json::from_str(process_configuration)
+            .map_err(|error| DomainError::validation("process_configuration", error.to_string()))?;
+        if !process_document.is_object() {
+            return Err(DomainError::validation(
+                "process_configuration",
+                "must be a JSON object",
+            ));
+        }
+        let allocations = config
+            .allocations
+            .iter()
+            .map(|allocation| {
+                json!({
+                    "id": allocation.id,
+                    "ip": allocation.ip,
+                    "port": allocation.port,
+                    "primary": allocation.primary,
+                })
+            })
+            .collect::<Vec<_>>();
+        let allocations_json = serde_json::to_string(&allocations)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let mut settings = Map::new();
+        settings.insert(
+            "limits.cpu".to_owned(),
+            Value::String(config.cores.to_string()),
+        );
+        settings.insert(
+            "limits.memory".to_owned(),
+            Value::String(format!("{}MiB", config.memory_mb)),
+        );
+        for (key, value) in &config.environment {
+            settings.insert(format!("environment.{key}"), Value::String(value.clone()));
+        }
+        settings.insert(
+            "user.leaf.image".to_owned(),
+            Value::String(config.image.clone()),
+        );
+        settings.insert(
+            "user.leaf.startup".to_owned(),
+            Value::String(config.startup.clone()),
+        );
+        settings.insert(
+            "user.leaf.process_configuration".to_owned(),
+            Value::String(process_configuration.to_owned()),
+        );
+        settings.insert(
+            "user.leaf.allocations".to_owned(),
+            Value::String(allocations_json),
+        );
+
+        let name = IncusProvider::name_of(id);
+        let existing = self
+            .api()
+            .request("GET", &format!("/instances/{name}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let existing_devices = existing
+            .pointer("/metadata/devices")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut devices = Map::new();
+        devices.insert(
+            "root".to_owned(),
+            json!({
+                "type": "disk",
+                "path": "/",
+                "pool": "leaf",
+                "size": format!("{}GiB", config.disk_gb),
+            }),
+        );
+        let mut mount_names = BTreeSet::new();
+        for (index, mount) in config.mounts.iter().enumerate() {
+            if mount.source.trim().is_empty() {
+                return Err(DomainError::validation(
+                    "mounts",
+                    "source must not be blank",
+                ));
+            }
+            if mount.target.trim().is_empty() {
+                return Err(DomainError::validation(
+                    "mounts",
+                    "target must not be blank",
+                ));
+            }
+            let device = format!("leaf-mount-{index}");
+            mount_names.insert(device.clone());
+            devices.insert(
+                device,
+                json!({
+                    "type": "disk",
+                    "source": mount.source,
+                    "path": mount.target,
+                    "readonly": mount.read_only,
+                }),
+            );
+        }
+        for existing_name in existing_devices.keys() {
+            if existing_name.starts_with("leaf-mount-") && !mount_names.contains(existing_name) {
+                devices.insert(existing_name.clone(), Value::Null);
+            }
+        }
+        let body = json!({
+            "config": Value::Object(settings),
+            "devices": Value::Object(devices),
+        });
+        self.api()
+            .request("PATCH", &format!("/instances/{name}"), Some(body))
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn set_suspended(&self, id: &ExternalId, suspended: bool) -> Result<(), DomainError> {
+        let body = json!({
+            "config": {
+                "user.leaf.suspended": if suspended { "true" } else { "false" },
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn install_logs(&self, _id: &ExternalId) -> Result<String, DomainError> {
+        Ok(String::new())
+    }
+
+    async fn cancel_transfer(&self, id: &ExternalId) -> Result<(), DomainError> {
+        let name = IncusProvider::name_of(id);
+        let active = self.transfers().remove(&name);
+        match active {
+            Some(transfer) => {
+                transfer.cancelled.store(true, Ordering::SeqCst);
+                match transfer.kind {
+                    TransferKind::Export { backup } => {
+                        let _ = self.api().delete_backup(&name, &backup).await;
+                    }
+                    TransferKind::Import { operation } => {
+                        if let Some(operation) = operation {
+                            let _ = self.api().cancel_operation(&operation).await;
+                        }
+                        let _ = self.api().delete(&name).await;
+                    }
+                }
+                Ok(())
+            }
+            None => self
+                .api()
+                .get(&name)
+                .await
+                .map(|_| ())
+                .map_err(|error| domain_error(&error)),
+        }
+    }
 }
 
 #[async_trait]
@@ -946,6 +1215,213 @@ impl ExecProvider for IncusProvider {
             stdout,
             stderr,
         })
+    }
+}
+
+#[async_trait]
+impl BackupProvider for IncusProvider {
+    fn supports_backups(&self) -> bool {
+        true
+    }
+
+    async fn create_backup(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+        mut progress: Box<dyn BackupProgressSink>,
+    ) -> Result<BackupArchive, DomainError> {
+        if request.backup_id.trim().is_empty() {
+            return Err(DomainError::validation("backup_id", "must not be blank"));
+        }
+        if request.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "must not be blank"));
+        }
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let backup = backup_name(&request.backup_id);
+        progress.step("creating the backup", Some(30)).await;
+        self.api()
+            .create_backup(&name, &backup, None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        // The archive is exported once to measure it and checksum it; the
+        // panel reports both with the storage location inside Incus.
+        let archive = match self.api().export_backup_file(&name, &backup).await {
+            Ok(archive) => archive,
+            Err(error) => {
+                let _ = self.api().delete_backup(&name, &backup).await;
+                return Err(domain_error(&error));
+            }
+        };
+        let size_bytes = u64::try_from(archive.len()).unwrap_or(u64::MAX);
+        let checksum = sha256_hex(&archive);
+        progress.step("the backup completed", Some(100)).await;
+        Ok(BackupArchive {
+            backup_id: request.backup_id,
+            status: BackupStatus::Successful,
+            size_bytes,
+            checksum,
+            location: format!("{name}/{backup}"),
+            completed_at_unix_ms: now_unix_ms(),
+        })
+    }
+
+    async fn delete_backup(
+        &self,
+        id: &ExternalId,
+        request: DeleteBackupRequest,
+    ) -> Result<(), DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .delete_backup(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn restore_backup(
+        &self,
+        id: &ExternalId,
+        request: RestoreBackupRequest,
+    ) -> Result<(), DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .restore_backup(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn download_backup(
+        &self,
+        id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<Vec<u8>, DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .export_backup_file(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+}
+
+#[async_trait]
+impl TransferProvider for IncusProvider {
+    fn supports_transfers(&self) -> bool {
+        true
+    }
+
+    async fn export_instance(
+        &self,
+        id: &ExternalId,
+        _request: ExportRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<Vec<u8>, DomainError> {
+        let name = IncusProvider::name_of(id);
+        let backup = format!("leaf-transfer-{}", uuid::Uuid::now_v7());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.transfers().insert(
+            name.clone(),
+            ActiveTransfer {
+                kind: TransferKind::Export {
+                    backup: backup.clone(),
+                },
+                cancelled: cancelled.clone(),
+            },
+        );
+        progress.step("exporting the instance", Some(30)).await;
+        let result = async {
+            self.api()
+                .create_backup(&name, &backup, None)
+                .await
+                .map_err(|error| domain_error(&error))?;
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DomainError::conflict("the transfer was cancelled"));
+            }
+            let archive = self
+                .api()
+                .export_backup_file(&name, &backup)
+                .await
+                .map_err(|error| domain_error(&error))?;
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DomainError::conflict("the transfer was cancelled"));
+            }
+            Ok(archive)
+        }
+        .await;
+        let _ = self.api().delete_backup(&name, &backup).await;
+        self.transfers().remove(&name);
+        match result {
+            Ok(archive) => {
+                progress.step("exported", Some(100)).await;
+                Ok(archive)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn import_instance(
+        &self,
+        id: &ExternalId,
+        _request: ImportRequest,
+        archive: &[u8],
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let name = IncusProvider::name_of(id);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.transfers().insert(
+            name.clone(),
+            ActiveTransfer {
+                kind: TransferKind::Import { operation: None },
+                cancelled: cancelled.clone(),
+            },
+        );
+        progress.step("importing the instance", Some(30)).await;
+        let result = async {
+            let operation = self
+                .api()
+                .start_import(archive)
+                .await
+                .map_err(|error| domain_error(&error))?;
+            if let Some(operation) = operation {
+                if let Some(active) = self.transfers().get_mut(&name) {
+                    active.kind = TransferKind::Import {
+                        operation: Some(operation.clone()),
+                    };
+                }
+                if cancelled.load(Ordering::SeqCst) {
+                    let _ = self.api().cancel_operation(&operation).await;
+                    return Err(DomainError::conflict("the transfer was cancelled"));
+                }
+                self.api()
+                    .wait(&operation)
+                    .await
+                    .map_err(|error| domain_error(&error))?;
+            }
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DomainError::conflict("the transfer was cancelled"));
+            }
+            Ok(())
+        }
+        .await;
+        if result.is_err() && cancelled.load(Ordering::SeqCst) {
+            let _ = self.api().delete(&name).await;
+        }
+        self.transfers().remove(&name);
+        match result {
+            Ok(()) => {
+                progress.step("imported", Some(100)).await;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 

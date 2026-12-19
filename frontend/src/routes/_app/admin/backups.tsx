@@ -10,11 +10,15 @@ import {
   deleteBackupDestination,
   deleteBackupPlan,
   type HistoryView,
-  listPanelBackups,
   type PanelBackupView,
   recordPanelBackup,
   testBackupDestination,
 } from "@/client"
+import {
+  BackupHostsSection,
+  BackupSettingsSection,
+  OrphanedBackupsSection,
+} from "@/components/admin/backup-extra"
 import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
@@ -31,14 +35,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction } from "@/features/admin/kit"
-import {
-  fetchPage,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/backups")({
   beforeLoad: async ({ context }) => {
@@ -52,6 +50,7 @@ type DestinationDraft = {
   kind: string
   directory: string
   bucket: string
+  credentials: string
 }
 
 const emptyDestinationDraft: DestinationDraft = {
@@ -59,6 +58,7 @@ const emptyDestinationDraft: DestinationDraft = {
   kind: "local",
   directory: "",
   bucket: "",
+  credentials: "",
 }
 
 type PlanDraft = {
@@ -66,6 +66,7 @@ type PlanDraft = {
   type: string
   target: string
   cron: string
+  scheme: string
   time: string
   rotation: string
 }
@@ -75,6 +76,7 @@ const emptyPlanDraft: PlanDraft = {
   type: "full",
   target: "",
   cron: "0 0 * * *",
+  scheme: "always_full",
   time: "00:00",
   rotation: "3",
 }
@@ -85,40 +87,6 @@ type PanelDraft = {
 }
 
 const emptyPanelDraft: PanelDraft = { location: "", size: "0" }
-
-/// Panel backups are returned as a plain array, so page and search them here.
-async function fetchPanelBackupsPage(
-  request: PageRequest,
-): Promise<Page<PanelBackupView>> {
-  try {
-    const { data } = await listPanelBackups({ throwOnError: true })
-    const backups = data ?? []
-    const filteredRows = filterItems(backups, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const filtered =
-      term === ""
-        ? filteredRows
-        : filteredRows.filter((backup) =>
-            [
-              backup.location,
-              backup.created_at,
-              String(backup.size_bytes),
-            ].some((value) => value.toLowerCase().includes(term)),
-          )
-    const start = (request.page - 1) * request.perPage
-
-    return {
-      data: filtered.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: filtered.length,
-      },
-    }
-  } catch (error) {
-    throw toApiError(error)
-  }
-}
 
 function BackupsScreen() {
   const invalidate = [
@@ -157,6 +125,9 @@ function BackupsScreen() {
         ...(destinationDraft.bucket === ""
           ? {}
           : { bucket: destinationDraft.bucket }),
+        ...(destinationDraft.credentials === ""
+          ? {}
+          : { credentials: destinationDraft.credentials }),
       },
       throwOnError: true,
     })
@@ -170,6 +141,7 @@ function BackupsScreen() {
       body: {
         name: planDraft.name,
         backup_type: planDraft.type,
+        scheme: planDraft.scheme,
         target: planDraft.target,
         frequency_cron: planDraft.cron,
         run_time: planDraft.time,
@@ -551,8 +523,15 @@ function BackupsScreen() {
           `${backup.created_at}-${backup.location}-${backup.size_bytes}`
         }
         queryKey={["backups", "panel"]}
-        query={fetchPanelBackupsPage}
+        query={(request) =>
+          fetchPage<PanelBackupView>("/api/v1/backups/panel", request)
+        }
         searchPlaceholder="Search panel backups…"
+        filters={[
+          { key: "location", label: "Location", type: "text" },
+          { key: "created_at", label: "Created", type: "text" },
+          { key: "size_bytes", label: "Size", type: "text" },
+        ]}
         showRowActions={false}
         actions={[
           {
@@ -618,6 +597,15 @@ function BackupsScreen() {
             setDestinationDraft({ ...destinationDraft, bucket })
           }
         />
+        <Field
+          id="dest-credentials"
+          label="Credentials"
+          type="password"
+          value={destinationDraft.credentials}
+          onChange={(credentials) =>
+            setDestinationDraft({ ...destinationDraft, credentials })
+          }
+        />
       </FormSheet>
 
       <FormSheet
@@ -663,6 +651,13 @@ function BackupsScreen() {
           label="Frequency cron"
           value={planDraft.cron}
           onChange={(cron) => setPlanDraft({ ...planDraft, cron })}
+          required
+        />
+        <Field
+          id="backup-plan-scheme"
+          label="Backup scheme"
+          value={planDraft.scheme}
+          onChange={(scheme) => setPlanDraft({ ...planDraft, scheme })}
           required
         />
         <Field
@@ -776,6 +771,10 @@ function BackupsScreen() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <BackupHostsSection />
+      <BackupSettingsSection />
+      <OrphanedBackupsSection />
     </div>
   )
 }

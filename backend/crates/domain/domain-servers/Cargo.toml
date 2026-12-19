@@ -17,6 +17,7 @@ async-trait.workspace = true
 futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, optional = true }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

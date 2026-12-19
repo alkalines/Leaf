@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+domain-extensions.workspace = true
 domain-settings.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true

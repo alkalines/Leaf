@@ -280,3 +280,60 @@ Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` que
 - Exact radius (`0.25rem` vs `0.375rem`) and density are tuning knobs; the user will fine-tune during implementation without changing specs or tasks.
 - The Access category is rebranded to **Directory** in this plan; alternatives are Identity, Tenancy, or Accounts. Renaming later is a label/key change in `ADMIN_CATEGORIES` and the navigation tests.
 - Monitoring metric storage, collection boundary, and retention are decided in `add-node-monitoring`.
+
+## Parity merge (origin/main PR #19)
+
+`origin/main` at `0abc22a` merged `feat/add-pelican-parity` (archived as `2026-12-18-add-pelican-parity`, plus `2026-12-18-fix-pelican-parity-wiring`). The merge base is `a63b37f`. The branch has not yet applied tasks 1–6 (tokens, primitives, opaque shells, base components, copy sweep, design contract and style guard); its delivered work is the admin IA (7–13), `ResourceTable`/`FormSheet` (14, 21, 26, 27), server routes/sidebar (16–17), access control (18), container settings cleanup (19), server pages/settings (20), power controls (22), and firewall modes (23–25). The merge must port origin/main behavior into that stack, not restore the old one.
+
+### Backend and API changes
+
+- **Paged envelopes:** list endpoints that previously returned bare arrays now return `{ data, meta }` (`Page<T>`). This affects server power actions, addresses, volumes, disks, backups, IP log, bandwidth, samples, alerts, files, containers, installers, applications, IP pool addresses, API credentials, notices, email templates, hooks, imports, passthrough, node groups, server groups, SSO sign-in providers, identities, and passkeys. HEAD call sites and test mocks must unwrap `data.data` or use `fetchPage`.
+- **Query contracts:** origin/main adds per-endpoint query structs with field-specific filters plus `sort`, `direction`, `page`, and `per_page` (cap 100). HEAD's `SearchPageQuery` sends `search` and a URL-encoded JSON `filter` (cap 200) and is ignored by the new query structs. Affected HEAD screens: roles, nodes, backups, admin servers, hooks, and every screen on a rewritten endpoint. `docs/agents/rest-api.md` and `http-api` spec also disagree on the cap.
+- **Semantic conflicts:** clone is administrator-only on HEAD (from `add-user-server-clone-migration`) but owner/full-access on origin/main; suspension is owner-or-admin on HEAD but requires `ServerUpdate` on origin/main's HTTP handler; Activity Log reads the audit ledger (`GET /servers/{id}/audit-logs`) on HEAD while origin/main adds the operational activity feed (`GET /servers/{id}/activity`); SFTP credentials are readable through HEAD's new `GET /servers/{id}/sftp/credentials` while origin/main is POST-only "shown once"; organization ownership semantics differ between HEAD's `ServerAccess` and origin/main's `AppState::server_access`; HEAD adds role `assigned_users`, IP group nameservers/scope/range endpoint, and media group artwork that origin/main lacks.
+- **Generated files:** `backend/openapi.json` and `frontend/src/client/*` conflict and must be regenerated with `just gen-api` after the backend settles. `frontend/src/routeTree.gen.ts` regenerates after the route files settle.
+
+### Administration UI changes
+
+origin/main adds screens and capabilities on the pre-minimal-interface stack (`DataTable`, `DataGridCard`, `UserRowActions`, inline `FormRow` stacks, `Dialog` forms, filled `Badge` pills, `rounded-xl` surfaces, and `useTranslation` everywhere):
+
+| Capability | origin/main route | Gate | Placement in this change |
+|---|---|---|---|
+| Global activity feed | `/admin/activity` | `log list` | Monitoring category |
+| Database hosts | `/admin/databases` | `database list`/`view` | Infrastructure category |
+| Eggs | `/admin/eggs` | `egg list`/`view` | Servers category, replacing the Docker Images placeholder |
+| Extensions | `/admin/extensions` | `settings view`/`list` | Settings category |
+| Panel health | `/admin/health` | `health view` | Monitoring category |
+| Panel logs | `/admin/logs` | `log list`/`view` | Monitoring category |
+| Mounts | `/admin/mounts` | `mount list`/`view` | Infrastructure category |
+| Webhooks | `/admin/webhooks` | `log list` | Monitoring category |
+| Node detail | `/admin/nodes/$nodeId` | `node view` | Drill-down from Infrastructure > Nodes |
+| Extension admin screens | catch-all `/_app/$` | screen permission | Admin sidebar links from extension points |
+
+Existing admin screens were rewritten on the old stack and must keep the HEAD `ResourceTable`/`FormSheet` versions, porting only new behavior: notices audience/user selection and editing, panel update status and database restore confirmation (`confirm: true`), backup destinations credentials and the hosts/settings/orphaned sections, node name link to detail, and panel runtime settings. Route conflicts keep HEAD's layouts and redirects (`/admin/access`, `/admin/dns`, `/admin/panel`, `/admin/platform`, `/admin/clustering`, `/admin/media/*`, `/admin/servers`); origin/main's tests and e2e specs must move to the new paths. `routes/_app/admin/nodes.tsx` must become a layout or be replaced by `nodes/index.tsx` so `/admin/nodes/$nodeId` renders.
+
+### Server UI changes
+
+origin/main adds server-detail tabs and providers: `ServerAccessProvider` and `useServerAccessQuery` (`GET /servers/{id}/access`), console command submission/history and console preferences, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Transfers, Webhooks, Configuration, Tools, Console settings, and admin Limits/Install logs. HEAD replaced tabs with the server-scoped sidebar and routed pages; origin/main's `detail/tabs.ts` and `Tabs` screen are discarded. The merge keeps HEAD's `$serverId.tsx` layout and child routes, adds child routes for retained capabilities, and extends `ServerShell` pages. HEAD's `storage-page`, `backups-page`, `firewall`, `access-control`, `settings-page`, `sftp-card`, `rescue`, `console-page`, `monitoring-page`, and `sidebar-usage` remain authoritative; origin/main's `infrastructure.tsx`, `lifecycle.tsx`, `subusers.tsx`, `tools.tsx`, and `stats-chart.tsx` are modify/delete conflicts whose unique behavior must be salvaged into the routed pages or explicitly deferred. `Console` merges HEAD's VNC/Serial switch with origin/main's command history, preferences, and error banner. `ServersList` ports hostname/organization creation fields from origin/main.
+
+### Shared frontend systems
+
+- **Localization:** origin/main adds `lib/i18n` (`LanguageProvider`, `useTranslation`, `en-US` and `pt-BR` catalogs) and converts all auth, admin, shell, dialog, spinner, installer, and server components. HEAD's new screens are hardcoded English and have no catalog keys. The `pt-BR` catalog conflicts with the repository's English-only rule.
+- **Extensions and render hooks:** `lib/extensions` loads `/extensions/points`, registers language packs, exposes `adminScreens`, and `lib/render-hooks` renders eight positions (`footer-start`, `footer-end`, `header-actions`, `header-widgets`, `page-components`, `server-tabs`, `console-widgets`, `form-steps`). These providers, the catch-all route, shell links, and hook placements must merge into HEAD's `_app.tsx`, `AppShell`, `AdminShell`, `ServerShell`, `AuthLayout`, and console page. `server-tabs` has no tab bar after this change.
+- **Installer:** new unauthenticated `/installer` wizard on old kit fields, raw checkboxes, and filled badges; restyle with HEAD primitives.
+- **Branding and appearance:** `display_width`, `navigation_layout` (top navigation), `default_language`, `useOptionalBranding`, console row/font preferences in account customization, and larger test timeouts.
+- **Shells and account menu:** keep HEAD's collapsible Servers navigation, Back to dashboard placement, account menu order, separators, and Leave Admin Dashboard behavior; add i18n labels, extension links, render hooks, and display-width handling. Apply the opaque flat shell rule (remove `backdrop-blur` and the Admin pill).
+
+### Test and doc impact
+
+HEAD tests that mock list endpoints as arrays must move to `Page` envelopes (placement, addresses, power actions, backups, volumes, disks, alerts, notices, credentials, email templates, hooks, SSO providers, passkeys). origin/main tests that render old routes, tabs, categories, inline forms, or `DataTable` interaction must move to the merged routes, `ResourceTable`/`FormSheet` actions, and HEAD copy. E2E `flow.spec.ts` and `parity.spec.ts` must follow the merged navigation and sheet flow. `docs/agents/frontend.md` conflicts on shell/route lines; `docs/agents/interface.md` and `rest-api.md` stay HEAD-owned with origin/main behavior added.
+
+### Approved merge decisions
+
+- **D1 Localization:** keep the interface in English; i18n is a future PR. Adapt origin/main's translated components to English literals, do not adopt `LanguageProvider`/catalogs/language packs in this merge, and leave the localization work for a separate change.
+- **D2 Query contract:** extend origin/main's per-endpoint query structs with HEAD's `search` and shared structured `filter` parser so Advanced Search works everywhere; keep the `per_page` cap at 200 and align main's `http-api` spec.
+- **D3 Server pages:** add core parity routes now — Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, plus admin-only Transfers and Webhooks; keep Server settings as its three cards; defer Lifecycle/Tools/Configuration/Console settings and drop the dead Containers tab. Adopt `ServerAccessProvider` for per-server page and control gating.
+- **D4 Admin navigation:** place new screens in existing categories — Monitoring gets Activity, Health, Logs, Webhooks; Infrastructure gets Databases, Mounts, and the Nodes drill-down; Servers gets Eggs replacing the Docker Images placeholder; Settings gets Extensions. Keep Containers and Container Settings placeholders.
+- **D5 Access rules:** keep HEAD's administrator-only clone and owner-or-admin suspend; update origin/main's tests and spec.
+- **D6 Activity source:** switch the server Activity Log to origin/main's operational activity feed (`GET /servers/{id}/activity`); keep the audit endpoint for audit APIs and admin Audit Logs.
+- **D7 Visual base timing:** implement tasks 1–6 now (tokens, primitives, opaque shells, base components, design contract, style guard) before/while adapting the merged UI.
+- **D8 Extensions and render hooks:** keep extension admin screens as permission-filtered sidebar links; render the `server-tabs` hook in the server layout for plugin compatibility and document that server pages are routes.

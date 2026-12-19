@@ -50,6 +50,7 @@ pub struct StorageService {
     disks: Arc<dyn DiskRepository>,
     gateway: Arc<dyn NodeGateway>,
     machines: Arc<dyn ServerRepository>,
+    tasks: Arc<dyn domain_operations::TaskRepository>,
 }
 
 impl StorageService {
@@ -62,6 +63,7 @@ impl StorageService {
         disks: Arc<dyn DiskRepository>,
         gateway: Arc<dyn NodeGateway>,
         machines: Arc<dyn ServerRepository>,
+        tasks: Arc<dyn domain_operations::TaskRepository>,
     ) -> Self {
         Self {
             pools,
@@ -70,7 +72,41 @@ impl StorageService {
             disks,
             gateway,
             machines,
+            tasks,
         }
+    }
+
+    /// Queue and start a task for a volume operation.
+    async fn start_volume_task(
+        &self,
+        subject: domain_operations::TaskSubject,
+    ) -> Result<domain_operations::Task, DomainError> {
+        let now = jiff::Timestamp::now();
+        let mut task = domain_operations::Task::queued(
+            domain_operations::TaskId::new(),
+            domain_operations::TaskType::Volume,
+            subject,
+            None,
+            now,
+        );
+        self.tasks.create(&task).await?;
+        task.start(now)?;
+        self.tasks.update(&task).await?;
+        Ok(task)
+    }
+
+    /// Close a task with its outcome.
+    async fn finish_volume_task(
+        &self,
+        mut task: domain_operations::Task,
+        outcome: Result<serde_json::Value, String>,
+    ) -> Result<(), DomainError> {
+        let now = jiff::Timestamp::now();
+        match outcome {
+            Ok(result) => task.succeed(result, now)?,
+            Err(error) => task.fail(error, now)?,
+        }
+        self.tasks.update(&task).await
     }
 
     /// Register a storage pool.
@@ -210,7 +246,23 @@ impl StorageService {
             new.pool_id,
             new.format,
         )?;
-        self.volumes.create(&volume).await?;
+        let task = self
+            .start_volume_task(domain_operations::TaskSubject::Volume(
+                volume.id().as_uuid(),
+            ))
+            .await?;
+        if let Err(error) = self.volumes.create(&volume).await {
+            let _ = self.finish_volume_task(task, Err(error.to_string())).await;
+            return Err(error);
+        }
+        self.finish_volume_task(
+            task,
+            Ok(serde_json::json!({
+                "volume": volume.id().to_string(),
+                "name": volume.name(),
+            })),
+        )
+        .await?;
         Ok(volume)
     }
 
@@ -274,7 +326,21 @@ impl StorageService {
         }
         let attached = self.volumes.list_by_server(server_id).await?.len();
         volume.attach(server_id, attached)?;
-        self.volumes.update(&volume).await?;
+        let task = self
+            .start_volume_task(domain_operations::TaskSubject::Server(server_id))
+            .await?;
+        if let Err(error) = self.volumes.update(&volume).await {
+            let _ = self.finish_volume_task(task, Err(error.to_string())).await;
+            return Err(error);
+        }
+        self.finish_volume_task(
+            task,
+            Ok(serde_json::json!({
+                "volume": volume.id().to_string(),
+                "server": server_id.to_string(),
+            })),
+        )
+        .await?;
         Ok(volume)
     }
 
@@ -303,8 +369,21 @@ impl StorageService {
                 .is_some_and(|server| server.status() == domain_servers::ServerStatus::Running),
             None => false,
         };
+        let subject = match volume.server_id() {
+            Some(server_id) => domain_operations::TaskSubject::Server(server_id),
+            None => domain_operations::TaskSubject::Volume(volume.id().as_uuid()),
+        };
         volume.detach(running, hot_unplug_supported)?;
-        self.volumes.update(&volume).await?;
+        let task = self.start_volume_task(subject).await?;
+        if let Err(error) = self.volumes.update(&volume).await {
+            let _ = self.finish_volume_task(task, Err(error.to_string())).await;
+            return Err(error);
+        }
+        self.finish_volume_task(
+            task,
+            Ok(serde_json::json!({ "volume": volume.id().to_string() })),
+        )
+        .await?;
         Ok(volume)
     }
 
@@ -337,7 +416,23 @@ impl StorageService {
                 .saturating_mul(1_073_741_824);
             pool.ensure_free_space(delta)?;
         }
-        self.volumes.update(&volume).await?;
+        let task = self
+            .start_volume_task(domain_operations::TaskSubject::Volume(
+                volume.id().as_uuid(),
+            ))
+            .await?;
+        if let Err(error) = self.volumes.update(&volume).await {
+            let _ = self.finish_volume_task(task, Err(error.to_string())).await;
+            return Err(error);
+        }
+        self.finish_volume_task(
+            task,
+            Ok(serde_json::json!({
+                "volume": volume.id().to_string(),
+                "size_gb": volume.size_gb(),
+            })),
+        )
+        .await?;
         Ok(volume)
     }
 
@@ -354,7 +449,17 @@ impl StorageService {
             .await?
             .ok_or_else(|| DomainError::not_found("volume"))?;
         volume.ensure_deletable()?;
-        self.volumes.delete(id).await
+        let task = self
+            .start_volume_task(domain_operations::TaskSubject::Volume(
+                volume.id().as_uuid(),
+            ))
+            .await?;
+        if let Err(error) = self.volumes.delete(id).await {
+            let _ = self.finish_volume_task(task, Err(error.to_string())).await;
+            return Err(error);
+        }
+        self.finish_volume_task(task, Ok(serde_json::json!({ "volume": id.to_string() })))
+            .await
     }
 
     /// Record a server disk.

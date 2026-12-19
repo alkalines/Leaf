@@ -3,29 +3,42 @@ import {
   Activity,
   Archive,
   ArrowLeft,
+  ArrowLeftRight,
+  Bell,
+  CalendarClock,
+  Database,
+  Files,
+  FolderOpen,
   HardDrive,
   LifeBuoy,
   Monitor,
+  Network,
+  Rocket,
   ScrollText,
   Settings2,
   Shield,
   Users,
+  Webhook,
 } from "lucide-react"
 import type { ReactNode } from "react"
+import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
 import { UserButton } from "@/components/auth/user/user-button"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { useServerAccessQuery } from "@/features/servers/access"
 import { useServer } from "@/features/servers/detail/server"
 import { ServerPowerActions } from "@/features/servers/power-actions"
 import { SidebarUsage } from "@/features/servers/sidebar-usage"
+import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 
 const navClass =
   "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
 /// The shell for server detail routes: a server-scoped sidebar whose pages
-/// follow the server's kind, with power controls and live usage under the
-/// server name and the organization switcher at the bottom.
+/// follow the server's kind and the caller's server access, with power controls
+/// and live usage under the server name and the organization switcher at the
+/// bottom.
 export function ServerShell({
   serverId,
   children,
@@ -34,65 +47,156 @@ export function ServerShell({
   children: ReactNode
 }) {
   const server = useServer(serverId)
+  const accessQuery = useServerAccessQuery(serverId)
+  const session = useSession()
   const detail = server.data
+  const access = accessQuery.data
+  const account = session.data
+  const canAdmin = account
+    ? hasAnyPermission(account, [
+        "server update",
+        "server delete",
+        "server power",
+      ])
+    : false
+  const canManageBackups = account
+    ? hasAnyPermission(account, ["backup list", "backup create"])
+    : false
+  const canUpdateServers = account
+    ? hasPermission(account, "server update")
+    : false
+  const canWebhooks = account ? hasPermission(account, "log list") : false
   const backTo =
     detail?.kind === "container" ? "/servers/containers" : "/servers/vms"
-  const kindPage =
-    detail?.kind === "vm"
-      ? ({
-          to: "/servers/$serverId/rescue",
-          label: "Rescue",
-          icon: LifeBuoy,
-        } as const)
-      : null
   const pages = [
     {
       to: "/servers/$serverId",
       label: "Console",
       icon: Monitor,
       exact: true,
+      allowed: access?.can("websocket.connect") ?? false,
     },
     {
       to: "/servers/$serverId/monitoring",
       label: "Monitoring",
       icon: Activity,
       exact: false,
+      allowed: true,
     },
     {
       to: "/servers/$serverId/activity",
       label: "Activity Log",
       icon: ScrollText,
       exact: false,
+      allowed: access?.can("activity.read") ?? false,
     },
     {
       to: "/servers/$serverId/firewall",
       label: "Firewall",
       icon: Shield,
       exact: false,
+      allowed: access?.fullAccess ?? false,
     },
     {
       to: "/servers/$serverId/access-control",
       label: "Access Control",
       icon: Users,
       exact: false,
+      allowed: access?.can("user.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/files",
+      label: "Files",
+      icon: Files,
+      exact: false,
+      allowed: access?.can("file.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/schedules",
+      label: "Schedules",
+      icon: CalendarClock,
+      exact: false,
+      allowed: access?.can("schedule.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/databases",
+      label: "Databases",
+      icon: Database,
+      exact: false,
+      allowed: access?.can("database.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/mounts",
+      label: "Mounts",
+      icon: FolderOpen,
+      exact: false,
+      allowed: access?.can("mount.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/allocations",
+      label: "Allocations",
+      icon: Network,
+      exact: false,
+      allowed: access?.can("allocation.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/startup",
+      label: "Startup",
+      icon: Rocket,
+      exact: false,
+      allowed: access?.can("startup.read") ?? false,
+    },
+    {
+      to: "/servers/$serverId/notifications",
+      label: "Notifications",
+      icon: Bell,
+      exact: false,
+      allowed: true,
     },
     {
       to: "/servers/$serverId/storage",
       label: "Volumes & Disks",
       icon: HardDrive,
       exact: false,
+      allowed: access?.fullAccess ?? false,
     },
     {
       to: "/servers/$serverId/backups",
       label: "Backups",
       icon: Archive,
       exact: false,
+      allowed: (access?.can("backup.read") ?? false) || canManageBackups,
     },
     {
       to: "/servers/$serverId/settings",
       label: "Server settings",
       icon: Settings2,
       exact: false,
+      allowed:
+        (access?.canAny(["settings.rename", "settings.description"]) ??
+          false) ||
+        canUpdateServers,
+    },
+    {
+      to: "/servers/$serverId/rescue",
+      label: "Rescue",
+      icon: LifeBuoy,
+      exact: false,
+      allowed: detail?.kind === "vm" && (access?.fullAccess ?? false),
+    },
+    {
+      to: "/servers/$serverId/transfers",
+      label: "Transfers",
+      icon: ArrowLeftRight,
+      exact: false,
+      allowed: canAdmin,
+    },
+    {
+      to: "/servers/$serverId/webhooks",
+      label: "Webhooks",
+      icon: Webhook,
+      exact: false,
+      allowed: canWebhooks,
     },
   ] as const
 
@@ -124,32 +228,28 @@ export function ServerShell({
           </div>
         ) : null}
 
-        {detail ? (
+        {detail && access ? (
           <nav
             aria-label="Server"
             className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
           >
-            {pages.map((page) => {
-              const Icon = page.icon
-              return (
-                <Link
-                  key={page.to}
-                  to={page.to}
-                  params={{ serverId }}
-                  activeOptions={{ exact: page.exact }}
-                  className={navClass}
-                >
-                  <Icon className="size-4" />
-                  {page.label}
-                </Link>
-              )
-            })}
-            {kindPage ? (
-              <Link to={kindPage.to} params={{ serverId }} className={navClass}>
-                <kindPage.icon className="size-4" />
-                {kindPage.label}
-              </Link>
-            ) : null}
+            {pages
+              .filter((page) => page.allowed)
+              .map((page) => {
+                const Icon = page.icon
+                return (
+                  <Link
+                    key={page.to}
+                    to={page.to}
+                    params={{ serverId }}
+                    activeOptions={{ exact: page.exact }}
+                    className={navClass}
+                  >
+                    <Icon className="size-4" />
+                    {page.label}
+                  </Link>
+                )
+              })}
           </nav>
         ) : null}
 

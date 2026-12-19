@@ -49,6 +49,7 @@ fn new_role(name: &str, permissions: &[Permission]) -> NewRole {
         name: name.to_owned(),
         permissions: permissions.iter().copied().collect(),
         node_ids: None,
+        ..NewRole::default()
     }
 }
 
@@ -167,6 +168,7 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
             actor(),
             root.id(),
             RoleChanges {
+                extension_permissions: None,
                 name: Some("Superuser".to_owned()),
                 permissions: None,
                 node_ids: None,
@@ -184,6 +186,7 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
                 name: None,
                 permissions: Some(BTreeSet::from([Permission::NodeList])),
                 node_ids: None,
+                ..RoleChanges::default()
             },
         )
         .await
@@ -298,6 +301,7 @@ async fn a_node_restricted_user_sees_only_their_nodes() {
             NewRole {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView, Permission::NodeUpdate]),
+                extension_permissions: BTreeSet::new(),
                 node_ids: Some(BTreeSet::from([mine])),
             },
         )
@@ -333,6 +337,7 @@ async fn an_unrestricted_role_lifts_the_restriction() {
             NewRole {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView]),
+                extension_permissions: BTreeSet::new(),
                 node_ids: Some(BTreeSet::from([mine])),
             },
         )
@@ -371,6 +376,7 @@ async fn removing_a_node_leaves_the_restriction_intact() {
             NewRole {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView]),
+                extension_permissions: BTreeSet::new(),
                 node_ids: Some(BTreeSet::from([gone, present])),
             },
         )
@@ -411,6 +417,7 @@ async fn updating_a_role_changes_its_grants_and_restriction() {
             actor(),
             role.id(),
             RoleChanges {
+                extension_permissions: None,
                 name: Some("after".to_owned()),
                 permissions: Some(BTreeSet::from([Permission::ServerCreate])),
                 node_ids: Some(Some(BTreeSet::from([node]))),
@@ -479,6 +486,7 @@ async fn role_create_and_update_record_entries() {
             NewRole {
                 name: "operators".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeList]),
+                extension_permissions: BTreeSet::new(),
                 node_ids: Some(BTreeSet::from([node])),
             },
         )
@@ -505,6 +513,7 @@ async fn role_create_and_update_record_entries() {
             admin,
             created.id(),
             RoleChanges {
+                extension_permissions: None,
                 name: Some("renamed".to_owned()),
                 permissions: Some(BTreeSet::from([Permission::ServerCreate])),
                 node_ids: Some(Some(BTreeSet::from([other_node]))),
@@ -568,6 +577,7 @@ async fn unchanged_role_update_is_suppressed_and_delete_is_recorded() {
             admin,
             created.id(),
             RoleChanges {
+                extension_permissions: None,
                 name: Some("renamed".to_owned()),
                 permissions: None,
                 node_ids: None,

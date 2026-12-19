@@ -91,13 +91,16 @@ export function Field({
   )
 }
 
-/// A query returning an array or a page's data, with an empty fallback.
+/// A query returning an array or a page's data, with an empty fallback. Pass
+/// `enabled: false` to skip the request, for data the caller may not read.
 export function useList<T>(
   queryKey: readonly unknown[],
   fetcher: () => Promise<T[]>,
+  enabled = true,
 ) {
   return useQuery({
     queryKey,
+    enabled,
     queryFn: async () => {
       try {
         return await fetcher()

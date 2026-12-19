@@ -19,6 +19,8 @@ pub enum ServerStatus {
     Running,
     /// The instance exists and is powered off.
     Stopped,
+    /// An administrator suspended the server.
+    Suspended,
     /// The last operation failed; the record carries the reason.
     Error,
     /// The instance is being removed.
@@ -33,6 +35,12 @@ pub enum ServerStatus {
     Resizing,
     /// The instance is booted into the rescue image.
     Rescuing,
+    /// The egg install script is running.
+    Installing,
+    /// The initial install failed.
+    InstallFailed,
+    /// A reinstall failed.
+    ReinstallFailed,
     /// The instance's disks are being restored from a backup.
     RestoringBackup,
 }
@@ -40,11 +48,12 @@ pub enum ServerStatus {
 impl ServerStatus {
     /// Every status, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 11] {
+    pub fn all() -> [Self; 15] {
         [
             Self::Provisioning,
             Self::Running,
             Self::Stopped,
+            Self::Suspended,
             Self::Error,
             Self::Deleting,
             Self::Rebuilding,
@@ -52,6 +61,9 @@ impl ServerStatus {
             Self::Migrating,
             Self::Resizing,
             Self::Rescuing,
+            Self::Installing,
+            Self::InstallFailed,
+            Self::ReinstallFailed,
             Self::RestoringBackup,
         ]
     }
@@ -67,6 +79,7 @@ impl ServerStatus {
                 | Self::Migrating
                 | Self::Resizing
                 | Self::Rescuing
+                | Self::Installing
                 | Self::RestoringBackup
         )
     }
@@ -78,6 +91,7 @@ impl ServerStatus {
             Self::Provisioning => "provisioning",
             Self::Running => "running",
             Self::Stopped => "stopped",
+            Self::Suspended => "suspended",
             Self::Error => "error",
             Self::Deleting => "deleting",
             Self::Rebuilding => "rebuilding",
@@ -85,6 +99,9 @@ impl ServerStatus {
             Self::Migrating => "migrating",
             Self::Resizing => "resizing",
             Self::Rescuing => "rescuing",
+            Self::Installing => "installing",
+            Self::InstallFailed => "install_failed",
+            Self::ReinstallFailed => "reinstall_failed",
             Self::RestoringBackup => "restoring_backup",
         }
     }
@@ -104,6 +121,7 @@ impl FromStr for ServerStatus {
             "provisioning" => Ok(Self::Provisioning),
             "running" => Ok(Self::Running),
             "stopped" => Ok(Self::Stopped),
+            "suspended" => Ok(Self::Suspended),
             "error" => Ok(Self::Error),
             "deleting" => Ok(Self::Deleting),
             "rebuilding" => Ok(Self::Rebuilding),
@@ -111,6 +129,9 @@ impl FromStr for ServerStatus {
             "migrating" => Ok(Self::Migrating),
             "resizing" => Ok(Self::Resizing),
             "rescuing" => Ok(Self::Rescuing),
+            "installing" => Ok(Self::Installing),
+            "install_failed" => Ok(Self::InstallFailed),
+            "reinstall_failed" => Ok(Self::ReinstallFailed),
             "restoring_backup" => Ok(Self::RestoringBackup),
             other => Err(DomainError::validation(
                 "status",

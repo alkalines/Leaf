@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose, SanType,
+    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DistinguishedName,
+    DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType,
 };
 use thiserror::Error;
 
@@ -153,6 +153,34 @@ impl CertificateAuthority {
     /// Returns [`PkiError`] when the files cannot be written.
     pub fn issue_panel_client_cert(&self, name: &str) -> Result<Issued, PkiError> {
         self.issue(name, ExtendedKeyUsagePurpose::ClientAuth)
+    }
+
+    /// Sign a node's certificate signing request under the given name.
+    ///
+    /// The CSR's requested subject and extensions are replaced with the node's
+    /// name and server-auth usage, so a request cannot obtain another identity
+    /// or a client certificate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PkiError`] when the CSR cannot be parsed or verified, or the
+    /// certificate cannot be signed.
+    pub fn sign_node_csr(&self, node: &str, csr_pem: &str) -> Result<String, PkiError> {
+        let mut csr = CertificateSigningRequestParams::from_pem(csr_pem)?;
+
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, node);
+        csr.params.distinguished_name = name;
+        csr.params.subject_alt_names = vec![SanType::DnsName(node.try_into()?)];
+        csr.params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        csr.params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
+        csr.params.is_ca = IsCa::NoCa;
+
+        let cert = csr.signed_by(&self.issuer)?;
+        Ok(cert.pem())
     }
 
     fn issue(&self, name: &str, usage: ExtendedKeyUsagePurpose) -> Result<Issued, PkiError> {

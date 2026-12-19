@@ -31,6 +31,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { useServer } from "./server"
@@ -58,6 +59,7 @@ export function SettingsPage({ serverId }: { serverId: string }) {
 }
 
 function ServerSettings({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [name, setName] = useState(server.name)
@@ -187,55 +189,59 @@ function ServerSettings({ server }: { server: ServerView }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <ErrorAlert error={dangerError} />
-          <div className="flex flex-wrap gap-2">
-            {server.suspended ? (
-              <Button
-                variant="outline"
-                disabled={unsuspend.isPending}
-                onClick={() => unsuspend.mutate()}
-              >
-                Unsuspend
-              </Button>
-            ) : (
+          {access.fullAccess ? (
+            <div className="flex flex-wrap gap-2">
+              {server.suspended ? (
+                <Button
+                  variant="outline"
+                  disabled={unsuspend.isPending}
+                  onClick={() => unsuspend.mutate()}
+                >
+                  Unsuspend
+                </Button>
+              ) : (
+                <Button
+                  variant="destructive"
+                  disabled={suspend.isPending}
+                  onClick={() => suspend.mutate()}
+                >
+                  Suspend
+                </Button>
+              )}
               <Button
                 variant="destructive"
-                disabled={suspend.isPending}
-                onClick={() => suspend.mutate()}
+                disabled={remove.isPending}
+                onClick={() => setConfirmDelete(true)}
               >
-                Suspend
+                Delete
               </Button>
-            )}
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => setConfirmDelete(true)}
-            >
-              Delete
-            </Button>
-          </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete server</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {server.name}? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {access.fullAccess ? (
+        <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete server</AlertDialogTitle>
+              <AlertDialogDescription>
+                Delete {server.name}? This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      ) : null}
     </div>
   )
 }

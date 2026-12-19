@@ -76,11 +76,17 @@ export type AdminSection = {
     | "storage"
     | "nodes"
     | "backups"
+    | "databases"
+    | "mounts"
     | "monitoring"
     | "operations"
+    | "activity"
+    | "health"
+    | "logs"
+    | "webhooks"
     | "vms"
     | "containers"
-    | "docker-images"
+    | "eggs"
     | "operating-systems"
     | "users"
     | "organizations"
@@ -88,6 +94,7 @@ export type AdminSection = {
     | "virtualization-settings"
     | "container-settings"
     | "access-controls"
+    | "extensions"
     | "billing-invoices"
     | "billing-expenses"
     | "billing-products"
@@ -101,11 +108,17 @@ export type AdminSection = {
     | "/admin/storage"
     | "/admin/nodes"
     | "/admin/backups"
+    | "/admin/databases"
+    | "/admin/mounts"
     | "/admin/monitoring"
     | "/admin/operations"
+    | "/admin/activity"
+    | "/admin/health"
+    | "/admin/logs"
+    | "/admin/webhooks"
     | "/admin/servers/vms"
     | "/admin/servers/containers"
-    | "/admin/servers/images"
+    | "/admin/eggs"
     | "/admin/servers/operating-systems"
     | "/admin/users"
     | "/admin/organizations"
@@ -113,6 +126,7 @@ export type AdminSection = {
     | "/admin/settings/virtualization"
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
+    | "/admin/extensions"
     | "/admin/billing/invoices"
     | "/admin/billing/expenses"
     | "/admin/billing/products"
@@ -170,6 +184,18 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["backup list"],
   },
   {
+    key: "databases",
+    label: "Databases",
+    to: "/admin/databases",
+    permissions: ["database list", "database view"],
+  },
+  {
+    key: "mounts",
+    label: "Mounts",
+    to: "/admin/mounts",
+    permissions: ["mount list", "mount view"],
+  },
+  {
     key: "monitoring",
     label: "Monitoring",
     to: "/admin/monitoring",
@@ -180,6 +206,30 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     label: "Operations",
     to: "/admin/operations",
     permissions: ["monitoring view", "log list"],
+  },
+  {
+    key: "activity",
+    label: "Activity",
+    to: "/admin/activity",
+    permissions: ["log list"],
+  },
+  {
+    key: "health",
+    label: "Health",
+    to: "/admin/health",
+    permissions: ["health view"],
+  },
+  {
+    key: "logs",
+    label: "Logs",
+    to: "/admin/logs",
+    permissions: ["log list", "log view"],
+  },
+  {
+    key: "webhooks",
+    label: "Webhooks",
+    to: "/admin/webhooks",
+    permissions: ["log list"],
   },
   {
     key: "vms",
@@ -194,10 +244,10 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: [ROOT_ADMIN_PERMISSION],
   },
   {
-    key: "docker-images",
-    label: "Docker Images",
-    to: "/admin/servers/images",
-    permissions: [ROOT_ADMIN_PERMISSION],
+    key: "eggs",
+    label: "Eggs",
+    to: "/admin/eggs",
+    permissions: ["egg list", "egg view"],
   },
   {
     key: "operating-systems",
@@ -262,6 +312,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["role list"],
   },
   {
+    key: "extensions",
+    label: "Extensions",
+    to: "/admin/extensions",
+    permissions: ["settings view", "settings list"],
+  },
+  {
     key: "billing-invoices",
     label: "Invoices",
     to: "/admin/billing/invoices",
@@ -320,12 +376,21 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("storage"),
       section("nodes"),
       section("backups"),
+      section("databases"),
+      section("mounts"),
     ],
   },
   {
     key: "monitoring",
     label: "Monitoring",
-    sections: [section("monitoring"), section("operations")],
+    sections: [
+      section("monitoring"),
+      section("operations"),
+      section("activity"),
+      section("health"),
+      section("logs"),
+      section("webhooks"),
+    ],
   },
   {
     key: "servers",
@@ -333,7 +398,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     sections: [
       section("vms"),
       section("containers"),
-      section("docker-images"),
+      section("eggs"),
       section("operating-systems"),
     ],
   },
@@ -350,6 +415,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("virtualization-settings"),
       section("container-settings"),
       section("access-controls"),
+      section("extensions"),
     ],
   },
   {

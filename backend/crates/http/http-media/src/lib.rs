@@ -866,6 +866,14 @@ pub async fn refresh_node_media(
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &[node])
+        .await
+        .map_err(ApiError::from)?;
+    if !visible.contains(&node) {
+        return Err(leaf_kernel::error::DomainError::not_found("node").into());
+    }
     state
         .media
         .refresh_availability(node)

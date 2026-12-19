@@ -26,11 +26,15 @@
 - **THEN** the entry omits client address and user agent
 
 ### Requirement: Server Activity Log page
-The server detail SHALL provide an Activity Log page backed by the server audit feed in place of the power-history view, using the shared audit list with no delete, prune, or edit controls.
+The server detail SHALL provide an Activity Log page backed by the server's operational activity feed (`GET /api/v1/servers/{id}/activity`) in place of the power-history view, with no delete, prune, or edit controls. The server audit feed endpoint remains available for audit consumers.
 
 #### Scenario: Activity Log page replaces power history
 - **WHEN** the user opens the server's Activity Log page
-- **THEN** the server audit feed renders in the shared data grid and no power-history page is offered
+- **THEN** the operational activity feed renders in the shared data grid and no power-history page is offered
+
+#### Scenario: Activity Log respects permissions
+- **WHEN** a user without activity read access opens the server
+- **THEN** the Activity Log page link is not offered
 
 ## MODIFIED Requirements
 

@@ -2,10 +2,10 @@
 # The API end-to-end stack, inside the toolchain container.
 #
 # Agent, API, worker and the suite share one container so they share one network
-# namespace: the panel reaches the agent at 127.0.0.1, and the suite reaches the
-# API at 127.0.0.1. The database, migrations and certificates are already in
-# place when this runs — `just e2e` does those from the host, where `docker
-# compose exec postgres` is available.
+# namespace: the panel reaches the agent at the container's hostname, and the
+# suite reaches the API at 127.0.0.1. The database, migrations and certificates
+# are already in place when this runs — `just e2e` does those from the host,
+# where `docker compose exec postgres` is available.
 #
 # Every process this script starts is stopped by the trap, and the logs of a
 # failed run are printed, so a red e2e names the step that broke.
@@ -59,7 +59,7 @@ node_name="agent"
 
 log "starting the mock agent"
 AGENT_NODE_ID="$node_name" \
-    AGENT_BIND="127.0.0.1:7171" \
+    AGENT_BIND="0.0.0.0:7171" \
     AGENT_PKI_DIR="$pki_dir" \
     cargo run -q -p leaf-agent -- --mock >"$tmp/agent.log" 2>&1 &
 pids+=($!)
@@ -114,6 +114,9 @@ wait_for_port
 log "running the API suite"
 cargo nextest run -p e2e --features e2e
 
+# The browser suite registers its own node through the screen. Loopback is
+# refused, so it needs the container hostname the panel resolves to itself.
+printf '%s\n' "$HOSTNAME" > /workspace/.e2e-node-hostname
 # The browser suite signs in as the account this suite just registered, so it
 # cannot start before this line.
 touch /workspace/.e2e-api-done

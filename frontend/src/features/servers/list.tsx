@@ -38,6 +38,7 @@ import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { errorMessage } from "@/features/sessions/hooks"
+import { useOrganizations } from "@/features/settings/hooks"
 import { keys } from "@/lib/api"
 
 const SERVER_STATES = [
@@ -106,6 +107,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
+  const [hostname, setHostname] = useState("")
+  const [organizationId, setOrganizationId] = useState("")
   const [nodeId, setNodeId] = useState("")
   const [cores, setCores] = useState("2")
   const [memory, setMemory] = useState("1024")
@@ -115,6 +118,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [planId, setPlanId] = useState("")
   const [ipv6, setIpv6] = useState("no")
   const [vpcId, setVpcId] = useState("")
+  const organizations = useOrganizations()
 
   // The placement read is open to any session and carries no node address, so a
   // regular user can choose where their server goes without administering the
@@ -125,7 +129,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
       try {
         const { data } = await listPlacement({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch {
         return []
       }
@@ -199,6 +203,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
           memory_mb: Number(memory),
           disk_gb: Number(disk),
           image: "images:alpine/3.22",
+          ...(hostname === "" ? {} : { hostname }),
+          ...(organizationId === "" ? {} : { organization_id: organizationId }),
           ...(templateId === "" ? {} : { template_id: templateId }),
           ...(isoId === "" ? {} : { iso_id: isoId }),
           ...(planId === "" ? {} : { plan_id: planId }),
@@ -220,6 +226,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
     onSuccess: () => {
       setOpen(false)
       setName("")
+      setHostname("")
+      setOrganizationId("")
       setTemplateId("")
       setIsoId("")
       setPlanId("")
@@ -278,6 +286,14 @@ export function ServersList({ kind }: { kind: ServerKind }) {
               />
             </div>
             <div className="flex flex-col gap-1.5">
+              <Label htmlFor="hostname">Hostname</Label>
+              <Input
+                id="hostname"
+                value={hostname}
+                onChange={(event) => setHostname(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="node">Node</Label>
               <Select
                 value={nodeId === "" ? undefined : nodeId}
@@ -294,6 +310,21 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="organization">Owner</Label>
+              <SelectInput
+                id="organization"
+                value={organizationId}
+                onChange={setOrganizationId}
+              >
+                <SelectOption value="">Personal</SelectOption>
+                {(organizations.data ?? []).map((organization) => (
+                  <SelectOption key={organization.id} value={organization.id}>
+                    {organization.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="template">Template</Label>

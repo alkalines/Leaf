@@ -19,8 +19,9 @@ pub struct InstanceSpec {
     disk_gb: u64,
     image: String,
     extras: BTreeMap<String, String>,
+    template_id: Option<String>,
+    iso_id: Option<String>,
 }
-
 impl InstanceSpec {
     /// Validate and build a spec.
     ///
@@ -58,6 +59,8 @@ impl InstanceSpec {
             disk_gb,
             image,
             extras,
+            template_id: None,
+            iso_id: None,
         })
     }
 
@@ -95,6 +98,32 @@ impl InstanceSpec {
     #[must_use]
     pub fn extras(&self) -> &BTreeMap<String, String> {
         &self.extras
+    }
+
+    /// The OS template the instance is created from, when one was selected.
+    #[must_use]
+    pub fn template_id(&self) -> Option<&str> {
+        self.template_id.as_deref()
+    }
+
+    /// The ISO the instance is created from, when one was selected.
+    #[must_use]
+    pub fn iso_id(&self) -> Option<&str> {
+        self.iso_id.as_deref()
+    }
+
+    /// Select the OS template the instance is created from.
+    #[must_use]
+    pub fn with_template_id(mut self, template_id: impl Into<String>) -> Self {
+        self.template_id = Some(template_id.into());
+        self
+    }
+
+    /// Select the ISO the instance is created from.
+    #[must_use]
+    pub fn with_iso_id(mut self, iso_id: impl Into<String>) -> Self {
+        self.iso_id = Some(iso_id.into());
+        self
     }
 }
 

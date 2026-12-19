@@ -199,6 +199,22 @@ impl MediaService {
                 jiff::Timestamp::now(),
             )?;
             self.tasks.update(&task).await?;
+        } else {
+            let now = jiff::Timestamp::now();
+            let mut task = domain_operations::Task::queued(
+                domain_operations::TaskId::new(),
+                domain_operations::TaskType::TemplateCreate,
+                domain_operations::TaskSubject::Template(template.id().as_uuid()),
+                None,
+                now,
+            );
+            self.tasks.create(&task).await?;
+            task.start(now)?;
+            task.succeed(
+                serde_json::json!({ "template": template.id().to_string() }),
+                now,
+            )?;
+            self.tasks.update(&task).await?;
         }
         Ok(template)
     }

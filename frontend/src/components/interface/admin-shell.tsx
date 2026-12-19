@@ -10,8 +10,11 @@ import {
   Container,
   Cpu,
   CreditCard,
+  Database,
+  Egg,
+  FolderInput,
   HardDrive,
-  Image,
+  HeartPulse,
   KeyRound,
   LayoutGrid,
   ListChecks,
@@ -19,6 +22,7 @@ import {
   Network,
   Package,
   Plug,
+  Puzzle,
   Receipt,
   ScrollText,
   Server,
@@ -26,17 +30,21 @@ import {
   Shield,
   Users,
   Wallet,
+  Webhook,
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
   type AdminCategory,
   type AdminSection,
+  hasPermission,
   visibleCategories,
   visibleRootSections,
 } from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
 import { useSession } from "@/features/sessions/hooks"
-import { BrandingFooter, Brandmark } from "@/lib/branding"
+import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
+import { useExtensionPoints } from "@/lib/extensions"
+import { RenderHook } from "@/lib/render-hooks"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   network: Network,
@@ -44,11 +52,17 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   storage: HardDrive,
   nodes: Cpu,
   backups: Archive,
+  databases: Database,
+  mounts: FolderInput,
   monitoring: Activity,
   operations: ListChecks,
+  activity: Activity,
+  health: HeartPulse,
+  logs: ScrollText,
+  webhooks: Webhook,
   vms: Server,
   containers: Container,
-  "docker-images": Image,
+  eggs: Egg,
   "operating-systems": Monitor,
   users: Users,
   organizations: Building2,
@@ -56,6 +70,7 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   "virtualization-settings": LayoutGrid,
   "container-settings": Container,
   "access-controls": KeyRound,
+  extensions: Puzzle,
   "billing-invoices": Receipt,
   "billing-expenses": Wallet,
   "billing-products": Package,
@@ -82,8 +97,17 @@ const subnavClass =
 /// dashboard directly below the brand link.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
+  const { branding } = useBranding()
+  const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
   const rootSections = session.data ? visibleRootSections(session.data) : []
+  const screens = adminScreens.filter(
+    (screen) =>
+      !screen.required_permission ||
+      (session.data
+        ? hasPermission(session.data, screen.required_permission)
+        : false),
+  )
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
@@ -124,9 +148,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
         >
           <Brandmark className="truncate" />
-          <span className="ml-auto rounded-md bg-muted px-1.5 py-0.5 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-            Admin
-          </span>
+          <span className="ml-auto text-xs text-muted-foreground">Admin</span>
         </Link>
 
         <Link to="/" className={subnavClass}>
@@ -202,23 +224,50 @@ export function AdminShell({ children }: { children: ReactNode }) {
               })}
             </div>
           ) : null}
+
+          {screens.length > 0 ? (
+            <div className="flex flex-col gap-0.5 border-t pt-2 md:mt-2">
+              {screens.map((screen) => (
+                <Link key={screen.id} to={screen.route} className={subnavClass}>
+                  <Puzzle className="size-4" />
+                  {screen.title}
+                </Link>
+              ))}
+            </div>
+          ) : null}
         </nav>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur">
-          <span className="truncate text-sm text-muted-foreground">
-            Administration
-          </span>
-          <UserButton inAdmin />
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background px-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="truncate text-sm text-muted-foreground">
+              Administration
+            </span>
+            <RenderHook position="header-widgets" />
+          </div>
+          <div className="flex items-center gap-2">
+            <RenderHook position="header-actions" />
+            <UserButton inAdmin />
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-col gap-6",
+              branding.display_width === "wide"
+                ? "max-w-screen-2xl"
+                : "max-w-6xl",
+            )}
+          >
+            <RenderHook position="page-components" />
             {children}
           </div>
         </main>
+        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
+        <RenderHook position="footer-end" />
       </div>
     </div>
   )

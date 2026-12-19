@@ -1,8 +1,14 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { installPanel, json } from "@/test/panel"
+import { installPanel, json, type Panel, problem } from "@/test/panel"
 import { Console } from "./console"
+
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
 
 /// A stand-in for the browser's WebSocket, so a test drives both directions.
 class FakeSocket {
@@ -34,15 +40,26 @@ class FakeSocket {
   emit(data: string) {
     this.onmessage?.({ data })
   }
+
+  /// Drop the connection the way a network failure does.
+  drop(code = 1006) {
+    this.readyState = 3
+    this.onclose?.({ code })
+  }
 }
 
 /// The terminal is a canvas-backed widget that jsdom does not lay out, so the
 /// component is exercised through the xterm instance it builds.
 const written: string[] = []
 const typed: ((input: string) => void)[] = []
+const terminals: { options: { rows?: number; fontSize?: number } }[] = []
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    constructor(options: { rows?: number; fontSize?: number }) {
+      terminals.push({ options })
+    }
+
     loadAddon() {}
 
     open() {}
@@ -59,6 +76,8 @@ vi.mock("@xterm/xterm", () => ({
       return { dispose: () => {} }
     }
 
+    resize() {}
+
     dispose() {}
   },
 }))
@@ -68,17 +87,6 @@ vi.mock("@xterm/addon-fit", () => ({
     fit() {}
   },
 }))
-
-beforeEach(() => {
-  FakeSocket.instances = []
-  written.length = 0
-  typed.length = 0
-  vi.stubGlobal("WebSocket", FakeSocket)
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
 
 /// Stand-in for the noVNC RFB client, recording what the console attached.
 const rfbAttachments: { url: string; password?: string }[] = []
@@ -98,9 +106,49 @@ vi.mock("@novnc/novnc", () => ({
   },
 }))
 
+let panel: Panel
+
+const account = (customization?: Record<string, unknown>) => ({
+  id: "6a1c1f1e-0000-4000-8000-000000000001",
+  email: "owner@example.com",
+  is_admin: false,
+  two_factor_active: false,
+  customization,
+})
+
+function renderConsole(
+  props: Partial<{ serverId: string; kind: string; running: boolean }> = {},
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0 } },
+  })
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <Console serverId="s1" kind="container" running {...props} />
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  panel = installPanel()
+  panel.on("GET /api/v1/users/me", () => json(account()))
+  panel.on("GET /api/v1/servers/s1/commands/history", () => json(page([])))
+  FakeSocket.instances = []
+  written.length = 0
+  typed.length = 0
+  terminals.length = 0
+  rfbAttachments.length = 0
+  vi.stubGlobal("WebSocket", FakeSocket)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe("the console", () => {
   it("writes what the panel sends and sends what is typed", async () => {
-    render(<Console serverId="s1" kind="container" running />)
+    renderConsole()
 
     await waitFor(() => {
       expect(FakeSocket.instances).toHaveLength(1)
@@ -117,8 +165,102 @@ describe("the console", () => {
     expect(socket.sent).toEqual(["ls\n"])
   })
 
+  it("submits a command to the command endpoint and shows it in the terminal", async () => {
+    let body: unknown
+    panel.on("POST /api/v1/servers/s1/commands", async (request) => {
+      body = await request.json()
+
+      return json({ output: "hello from the command\n" })
+    })
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    const input = screen.getByLabelText("Command")
+    await userEvent.type(input, "echo hello{enter}")
+
+    await waitFor(() => {
+      expect(written.join("")).toContain("echo hello")
+    })
+    expect(written.join("")).toContain("hello from the command\n")
+    expect(body).toEqual({ command: "echo hello" })
+    expect(input).toHaveValue("")
+  })
+
+  it("recalls previous commands from history with the arrow keys", async () => {
+    panel.on("GET /api/v1/servers/s1/commands/history", () =>
+      json(page(["uptime", "ls -la"])),
+    )
+
+    renderConsole()
+
+    const input = screen.getByLabelText("Command")
+    await userEvent.type(input, "{arrowup}")
+    await waitFor(() => {
+      expect(input).toHaveValue("ls -la")
+    })
+
+    await userEvent.type(input, "{arrowup}")
+    await waitFor(() => {
+      expect(input).toHaveValue("uptime")
+    })
+
+    await userEvent.type(input, "{arrowdown}")
+    await waitFor(() => {
+      expect(input).toHaveValue("ls -la")
+    })
+  })
+
+  it("applies the user's console row and font preferences", async () => {
+    panel.on("GET /api/v1/users/me", () =>
+      json(account({ console_rows: 40, console_font_size: 16 })),
+    )
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(terminals).toHaveLength(1)
+    })
+    expect(terminals[0].options).toMatchObject({ rows: 40, fontSize: 16 })
+  })
+
+  it("shows an error banner when the console websocket closes unexpectedly", async () => {
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].drop()
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent(/connection closed unexpectedly/i)
+    expect(within(alert).getByRole("link")).toHaveAttribute(
+      "href",
+      "/settings/activity",
+    )
+  })
+
+  it("surfaces the refusal when a command cannot be sent", async () => {
+    panel.on("POST /api/v1/servers/s1/commands", () =>
+      problem(502, "the server is not running"),
+    )
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    const input = screen.getByLabelText("Command")
+    await userEvent.type(input, "uptime{enter}")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the server is not running",
+    )
+  })
+
   it("attaches noVNC to the VNC websocket for a virtual machine", async () => {
-    const panel = installPanel()
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
       json({
         host: "127.0.0.1",
@@ -127,9 +269,8 @@ describe("the console", () => {
         keymap: "de-de",
       }),
     )
-    rfbAttachments.length = 0
 
-    render(<Console serverId="s1" kind="vm" running />)
+    renderConsole({ kind: "vm" })
 
     await waitFor(() => {
       expect(rfbAttachments).toHaveLength(1)
@@ -151,7 +292,7 @@ describe("the console", () => {
     rfbAttachments.length = 0
     FakeSocket.instances.length = 0
 
-    render(<Console serverId="s1" kind="vm" running />)
+    renderConsole({ kind: "vm" })
 
     await waitFor(() => {
       expect(rfbAttachments).toHaveLength(1)
@@ -174,12 +315,11 @@ describe("the console", () => {
   })
 
   it("shows the error when the VNC session cannot open", async () => {
-    const panel = installPanel()
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
       json({ detail: "the virtual machine is not running", status: 409 }, 409),
     )
 
-    render(<Console serverId="s1" kind="vm" running />)
+    renderConsole({ kind: "vm" })
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "the virtual machine is not running",
@@ -187,7 +327,7 @@ describe("the console", () => {
   })
 
   it("asks to start a stopped server", () => {
-    render(<Console serverId="s1" kind="container" running={false} />)
+    renderConsole({ running: false })
 
     expect(screen.getByText(/Start the server/)).toBeInTheDocument()
     expect(FakeSocket.instances).toHaveLength(0)

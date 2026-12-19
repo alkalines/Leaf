@@ -22,7 +22,16 @@ pub struct Model {
     pub disk_gb: i64,
     pub image: String,
     pub status: String,
+    pub description: Option<String>,
     pub error_reason: Option<String>,
+    pub short_id: String,
+    pub external_id: Option<String>,
+    pub icon: Option<String>,
+    pub skip_install_scripts: bool,
+    pub installed: bool,
+    pub install_time: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub docker_labels: Json,
     pub provider_id: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub extras: Json,
@@ -44,6 +53,14 @@ pub struct Model {
     pub plan_id: Option<Uuid>,
     pub reinstall_limit: i32,
     pub reinstall_count: i32,
+    pub swap_mb: i64,
+    pub io_weight: i32,
+    pub cpu_percent: i32,
+    pub cpu_threads: Option<String>,
+    pub oom_killer: bool,
+    pub database_limit: i32,
+    pub allocation_limit: i32,
+    pub backup_limit: i32,
     #[sea_orm(column_type = "JsonBinary")]
     pub advanced: Json,
     #[sea_orm(column_type = "JsonBinary")]
@@ -52,6 +69,10 @@ pub struct Model {
     pub pending_node: Option<Uuid>,
     pub vnc_keymap: String,
     pub vnc_password_ciphertext: Option<String>,
+    pub egg_id: Option<Uuid>,
+    pub startup: Option<String>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub egg_variables: Json,
 }
 
 /// A server points at its owner and node; the repository filters by the id

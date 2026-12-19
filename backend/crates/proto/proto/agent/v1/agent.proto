@@ -9,8 +9,21 @@ service NodeAgent {
   // serves, and the versions of the software it runs.
   rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfo);
 
+  // Push the node's configuration to the agent.
+  rpc UpdateNodeConfig(UpdateNodeConfigRequest) returns (UpdateNodeConfigResponse);
+
   // Node-level resource readings, repeated until the caller cancels.
   rpc StreamNodeStats(NodeStatsRequest) returns (stream NodeStats);
+
+  // System information about the host the agent runs on.
+  rpc GetNodeSystemInfo(NodeSystemInfoRequest) returns (NodeSystemInfo);
+
+  // IP addresses assigned to the host the agent runs on.
+  rpc ListAddresses(ListAddressesRequest) returns (ListAddressesResponse);
+
+  // Recent agent log lines and endpoint information, with secrets redacted.
+  rpc CollectDiagnostics(CollectDiagnosticsRequest)
+      returns (CollectDiagnosticsResponse);
 
   // Instance-level resource readings, repeated until the caller cancels.
   rpc StreamInstanceStats(InstanceStatsRequest) returns (stream InstanceStats);
@@ -58,9 +71,26 @@ service NodeAgent {
   rpc Resize(ResizeRequest) returns (stream ProvisionProgress);
   rpc Migrate(MigrateRequest) returns (stream ProvisionProgress);
   rpc MigrateDisk(MigrateDiskRequest) returns (MigrateDiskResponse);
+  rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
+  // Export an instance for transfer to another node, streaming progress. The
+  // stream ends with `completed`, carrying the exported archive, or `failed`
+  // with the reason.
+  rpc ExportInstance(ExportInstanceRequest) returns (stream TransferProgress);
+  // Import an instance exported from another node, streaming progress.
+  rpc ImportInstance(ImportInstanceRequest) returns (stream TransferProgress);
   rpc SetHostname(SetHostnameRequest) returns (SetHostnameResponse);
   rpc SetRootPassword(SetRootPasswordRequest) returns (SetRootPasswordResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+  // Replace an instance's full configuration; idempotent.
+  rpc UpdateInstanceConfig(UpdateInstanceConfigRequest)
+      returns (UpdateInstanceConfigResponse);
+  // Run an instance's install script, streaming progress and the outcome.
+  rpc RunInstallScript(RunInstallScriptRequest) returns (stream ProvisionProgress);
+  // Push a suspension state change to an instance.
+  rpc SetInstanceSuspended(SetInstanceSuspendedRequest)
+      returns (SetInstanceSuspendedResponse);
+  // Read the latest install output for an instance.
+  rpc GetInstallLogs(GetInstallLogsRequest) returns (GetInstallLogsResponse);
 
   // --- Network -------------------------------------------------------------
   rpc ApplyFirewall(ApplyFirewallRequest) returns (ApplyFirewallResponse);
@@ -83,6 +113,30 @@ service NodeAgent {
       returns (AttachPassthroughDeviceResponse);
   rpc DetachPassthroughDevice(DetachPassthroughDeviceRequest)
       returns (DetachPassthroughDeviceResponse);
+
+  // --- Files ---------------------------------------------------------------
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  rpc SearchFiles(SearchFilesRequest) returns (SearchFilesResponse);
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+  rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
+  rpc RenameFile(RenameFileRequest) returns (RenameFileResponse);
+  rpc CopyFile(CopyFileRequest) returns (CopyFileResponse);
+  rpc DeleteFiles(DeleteFilesRequest) returns (DeleteFilesResponse);
+  rpc ChmodFile(ChmodFileRequest) returns (ChmodFileResponse);
+  rpc CompressFiles(CompressFilesRequest) returns (CompressFilesResponse);
+  rpc DecompressFile(DecompressFileRequest) returns (DecompressFileResponse);
+  rpc PullFile(PullFileRequest) returns (PullFileResponse);
+  rpc DownloadFile(DownloadFileRequest) returns (DownloadFileResponse);
+  rpc UploadFile(UploadFileRequest) returns (UploadFileResponse);
+
+  // --- Backups -------------------------------------------------------------
+  // Start a backup and stream its progress; the last event is completion or
+  // failure with the reason.
+  rpc CreateBackup(CreateBackupRequest) returns (stream BackupProgress);
+  rpc DeleteBackup(DeleteBackupRequest) returns (DeleteBackupResponse);
+  // Download a backup archive from its store.
+  rpc DownloadBackup(DownloadBackupRequest) returns (DownloadBackupResponse);
 
   // --- Tools ---------------------------------------------------------------
   // Run one non-interactive command inside an instance and capture its output.
@@ -129,9 +183,33 @@ message InstanceSpec {
   uint64 disk_gb = 4;
   string image = 5;
   map<string, string> extras = 6;
+  // The OS template the instance is created from, when one was selected.
+  string template_id = 7;
+  // The ISO the instance is created from, when one was selected.
+  string iso_id = 8;
 }
 
 message NodeInfoRequest {}
+
+message UpdateNodeConfigRequest {
+  string node_id = 1;
+  string name = 2;
+  string hostname = 3;
+  int32 port = 4;
+  string scheme = 5;
+  bool behind_proxy = 6;
+  int32 daemon_listen_port = 7;
+  int32 daemon_connect_port = 8;
+  int32 daemon_sftp_port = 9;
+  string sftp_alias = 10;
+  string base_directory = 11;
+  int64 upload_size_bytes = 12;
+  bool public = 13;
+  string description = 14;
+  repeated string tags = 15;
+}
+
+message UpdateNodeConfigResponse {}
 
 message NodeInfo {
   string node_id = 1;
@@ -151,6 +229,41 @@ message NodeStats {
   uint64 disk_used_gb = 4;
   uint64 disk_total_gb = 5;
   int64 observed_at_unix_ms = 6;
+  uint64 rx_bytes = 7;
+  uint64 tx_bytes = 8;
+  repeated StoragePoolUsage storage_pools = 9;
+}
+
+message StoragePoolUsage {
+  string name = 1;
+  uint64 total_bytes = 2;
+  uint64 used_bytes = 3;
+}
+
+message NodeSystemInfoRequest {}
+
+message NodeSystemInfo {
+  string hostname = 1;
+  string os = 2;
+  string kernel = 3;
+  string architecture = 4;
+  uint32 cpu_cores = 5;
+  uint64 memory_total_mb = 6;
+  uint64 disk_total_gb = 7;
+  string cpu_model = 8;
+}
+
+message ListAddressesRequest {}
+
+message ListAddressesResponse {
+  repeated string ip_addresses = 1;
+}
+
+message CollectDiagnosticsRequest {}
+
+message CollectDiagnosticsResponse {
+  repeated string log_lines = 1;
+  map<string, string> endpoints = 2;
 }
 
 message InstanceStatsRequest {
@@ -164,6 +277,8 @@ message InstanceStats {
   uint64 memory_limit_mb = 4;
   uint64 disk_used_gb = 5;
   int64 observed_at_unix_ms = 6;
+  uint64 rx_bytes = 7;
+  uint64 tx_bytes = 8;
 }
 
 message CreateInstanceRequest {
@@ -455,6 +570,54 @@ message MigrateDiskRequest {
 
 message MigrateDiskResponse {}
 
+message CancelTransferRequest {
+  string provider_id = 1;
+}
+
+message CancelTransferResponse {}
+
+// Where an exported instance goes and the credential that authorizes it.
+message ExportInstanceRequest {
+  string provider_id = 1;
+  string source_node = 2;
+  string target_node = 3;
+  repeated string allocations = 4;
+  string credential = 5;
+}
+
+// An exported archive to import and the credential that authorizes it.
+message ImportInstanceRequest {
+  string provider_id = 1;
+  string source_node = 2;
+  string target_node = 3;
+  repeated string allocations = 4;
+  string credential = 5;
+  bytes archive = 6;
+}
+
+// One step or the final outcome of a transfer run. The stream ends with
+// `completed` or `failed`. For an export, `completed` carries the archive.
+message TransferProgress {
+  message Step {
+    string message = 1;
+    optional uint32 percent = 2;
+  }
+
+  message Completed {
+    bytes archive = 1;
+  }
+
+  message Failed {
+    string error = 1;
+  }
+
+  oneof event {
+    Step step = 1;
+    Completed completed = 2;
+    Failed failed = 3;
+  }
+}
+
 message SetHostnameRequest {
   string provider_id = 1;
   string hostname = 2;
@@ -471,10 +634,69 @@ message SetRootPasswordResponse {}
 
 message RestoreBackupRequest {
   string provider_id = 1;
+  // An archive already on the node, used when no backup store or URL is named.
   string archive = 2;
+  // Whether to remove existing files before extracting the archive.
+  bool truncate = 3;
+  // The panel's backup identifier, when restoring a recorded backup. Empty
+  // with a store restores the store location directly.
+  string backup_id = 4;
+  // The store holding the archive; absent for a node-local archive path or URL.
+  BackupStore store = 5;
+  // A public archive URL to download and restore; absent otherwise.
+  string url = 6;
 }
 
 message RestoreBackupResponse {}
+
+// The resources, environment, and process configuration of an instance.
+message InstanceAllocation {
+  string id = 1;
+  string ip = 2;
+  uint32 port = 3;
+  bool primary = 4;
+}
+
+message InstanceMount {
+  string source = 1;
+  string target = 2;
+  bool read_only = 3;
+}
+
+message UpdateInstanceConfigRequest {
+  string provider_id = 1;
+  uint32 cores = 2;
+  uint64 memory_mb = 3;
+  uint64 disk_gb = 4;
+  string image = 5;
+  map<string, string> environment = 6;
+  string startup = 7;
+  repeated InstanceAllocation allocations = 8;
+  repeated InstanceMount mounts = 9;
+  // The egg's process configuration as a JSON document.
+  string process_configuration = 10;
+}
+
+message UpdateInstanceConfigResponse {}
+
+message RunInstallScriptRequest {
+  string provider_id = 1;
+}
+
+message SetInstanceSuspendedRequest {
+  string provider_id = 1;
+  bool suspended = 2;
+}
+
+message SetInstanceSuspendedResponse {}
+
+message GetInstallLogsRequest {
+  string provider_id = 1;
+}
+
+message GetInstallLogsResponse {
+  string logs = 1;
+}
 
 // --- Network ---------------------------------------------------------------
 
@@ -612,6 +834,258 @@ message ExecInstanceResponse {
   int32 exit_code = 1;
   string stdout = 2;
   string stderr = 3;
+}
+
+// --- Files -----------------------------------------------------------------
+
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_FILE = 1;
+  FILE_KIND_DIRECTORY = 2;
+  FILE_KIND_SYMLINK = 3;
+}
+
+// One entry inside an instance's root. Paths always start with `/` and are
+// resolved inside that root.
+message FileEntry {
+  string path = 1;
+  string name = 2;
+  FileKind kind = 3;
+  uint64 size_bytes = 4;
+  // Octal permission text, for example `644`.
+  string permissions = 5;
+  int64 modified_at_unix_ms = 6;
+  // Whether the node lets the file manager overwrite this entry.
+  bool editable = 7;
+}
+
+message ListFilesRequest {
+  string provider_id = 1;
+  string path = 2;
+}
+
+message ListFilesResponse {
+  repeated FileEntry entries = 1;
+}
+
+message SearchFilesRequest {
+  string provider_id = 1;
+  string path = 2;
+  string pattern = 3;
+}
+
+message SearchFilesResponse {
+  repeated FileEntry entries = 1;
+}
+
+message ReadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  // The configured edit limit in bytes; zero uses the node's default.
+  uint64 max_bytes = 3;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+  FileEntry entry = 2;
+}
+
+message WriteFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  bytes content = 3;
+}
+
+message WriteFileResponse {
+  FileEntry entry = 1;
+}
+
+message CreateDirectoryRequest {
+  string provider_id = 1;
+  string path = 2;
+}
+
+message CreateDirectoryResponse {
+  FileEntry entry = 1;
+}
+
+// Rename or move an entry inside the instance root.
+message RenameFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message RenameFileResponse {
+  FileEntry entry = 1;
+}
+
+message CopyFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message CopyFileResponse {
+  FileEntry entry = 1;
+}
+
+// Delete exact paths or wildcard patterns expanded against the listing.
+message DeleteFilesRequest {
+  string provider_id = 1;
+  repeated string paths = 2;
+}
+
+message DeleteFilesResponse {
+  repeated string deleted = 1;
+}
+
+message ChmodFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  // Octal permission text, for example `644`.
+  string permissions = 3;
+}
+
+message ChmodFileResponse {
+  FileEntry entry = 1;
+}
+
+message CompressFilesRequest {
+  string provider_id = 1;
+  string destination = 2;
+  repeated string sources = 3;
+  // Archive format; empty lets the provider pick from the destination name.
+  string format = 4;
+}
+
+message CompressFilesResponse {
+  FileEntry entry = 1;
+}
+
+message DecompressFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message DecompressFileResponse {
+  repeated FileEntry entries = 1;
+}
+
+message PullFileRequest {
+  string provider_id = 1;
+  string url = 2;
+  string directory = 3;
+  string filename = 4;
+  // An optional HTTP header sent with the pull request.
+  string header = 5;
+}
+
+message PullFileResponse {
+  FileEntry entry = 1;
+}
+
+// A signed download: the token is minted by the panel and verified by the
+// agent before the filesystem is touched.
+message DownloadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  string token = 3;
+}
+
+message DownloadFileResponse {
+  bytes content = 1;
+  FileEntry entry = 2;
+}
+
+message UploadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  string token = 3;
+  bytes content = 4;
+  // The node's upload size limit in bytes; zero uses the node's default.
+  uint64 max_bytes = 5;
+}
+
+message UploadFileResponse {
+  FileEntry entry = 1;
+}
+
+// --- Backups ---------------------------------------------------------------
+
+enum BackupStatus {
+  BACKUP_STATUS_UNSPECIFIED = 0;
+  BACKUP_STATUS_IN_PROGRESS = 1;
+  BACKUP_STATUS_SUCCESSFUL = 2;
+  BACKUP_STATUS_FAILED = 3;
+}
+
+// Where a backup archive is stored. `schema` is `node_local`, `s3`, or an
+// extension-registered adapter name.
+message BackupStore {
+  string schema = 1;
+  map<string, string> configuration = 2;
+  // The archive key or path inside the store; for a create the node may fill
+  // it in when empty.
+  string location = 3;
+}
+
+message CreateBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  string name = 3;
+  repeated string ignored_files = 4;
+  bool include_configuration = 5;
+  bytes configuration = 6;
+  BackupStore store = 7;
+}
+
+// One step or the final outcome of a backup run. The stream ends with
+// `completed` or `failed`.
+message BackupProgress {
+  message Step {
+    string message = 1;
+    optional uint32 percent = 2;
+  }
+
+  message Completed {
+    string backup_id = 1;
+    BackupStatus status = 2;
+    uint64 size_bytes = 3;
+    string checksum = 4;
+    string location = 5;
+    int64 completed_at_unix_ms = 6;
+  }
+
+  message Failed {
+    string backup_id = 1;
+    string error = 2;
+  }
+
+  oneof event {
+    Step step = 1;
+    Completed completed = 2;
+    Failed failed = 3;
+  }
+}
+
+message DeleteBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  BackupStore store = 3;
+}
+
+message DeleteBackupResponse {}
+
+message DownloadBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  BackupStore store = 3;
+}
+
+message DownloadBackupResponse {
+  bytes content = 1;
 }
 
 // --- Activity ----------------------------------------------------------------

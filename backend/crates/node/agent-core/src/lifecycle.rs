@@ -1,6 +1,7 @@
 //! Lifecycle operations on an existing instance: rebuild, clone, rescue,
 //! resize, migrate, disk migration, hostname and root password.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -69,6 +70,53 @@ pub struct MigrateDiskRequest {
     pub to_pool: String,
     /// An optional target disk format.
     pub format: Option<String>,
+}
+
+/// One allocation as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceAllocation {
+    /// The allocation id.
+    pub id: String,
+    /// The bound IP address.
+    pub ip: String,
+    /// The bound port.
+    pub port: u16,
+    /// Whether this is the primary allocation.
+    pub primary: bool,
+}
+
+/// One mount as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceMount {
+    /// The path on the node.
+    pub source: String,
+    /// The path inside the instance.
+    pub target: String,
+    /// Whether the instance mounts it read-only.
+    pub read_only: bool,
+}
+
+/// The full configuration of an instance on its node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceConfiguration {
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image the instance runs.
+    pub image: String,
+    /// Environment variables, including the panel's `SERVER_*` values.
+    pub environment: BTreeMap<String, String>,
+    /// The startup command with placeholders resolved.
+    pub startup: String,
+    /// The allocations bound to the instance.
+    pub allocations: Vec<InstanceAllocation>,
+    /// The mounts that apply to the instance.
+    pub mounts: Vec<InstanceMount>,
+    /// The egg's process configuration as a JSON document.
+    pub process_configuration: String,
 }
 
 /// Lifecycle operations a provider may serve.
@@ -173,6 +221,15 @@ pub trait LifecycleProvider: Send + Sync {
         Err(DomainError::unsupported("disk migrate"))
     }
 
+    /// Cancel an in-progress transfer and discard its staged data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's own failure.
+    async fn cancel_transfer(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     /// Change the guest hostname.
     ///
     /// # Errors
@@ -197,6 +254,54 @@ pub trait LifecycleProvider: Send + Sync {
         Err(DomainError::unsupported("root password"))
     }
 
+    /// Replace the instance's full configuration; applying the same
+    /// configuration twice leaves the instance unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// configuration updates, or the provider's own failure.
+    async fn update_config(
+        &self,
+        _id: &ExternalId,
+        _config: InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("configuration update"))
+    }
+
+    /// Run the instance's install script, reporting progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// install scripts, or the provider's own failure.
+    async fn run_install_script(
+        &self,
+        _id: &ExternalId,
+        _progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("install script"))
+    }
+
+    /// Push a suspension state change to the instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// suspension, or the provider's own failure.
+    async fn set_suspended(&self, _id: &ExternalId, _suspended: bool) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("suspension"))
+    }
+
+    /// Read the latest install output for the instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not keep
+    /// install output, or the provider's own failure.
+    async fn install_logs(&self, _id: &ExternalId) -> Result<String, DomainError> {
+        Err(DomainError::unsupported("install logs"))
+    }
     /// Restore an instance from a backup archive on the node.
     ///
     /// # Errors

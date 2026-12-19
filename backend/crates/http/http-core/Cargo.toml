@@ -18,25 +18,34 @@ testing = [
     "domain-sessions/fakes",
     "domain-settings/fakes",
     "domain-organizations/fakes",
+    "domain-ops/fakes",
     "domain-sso/fakes",
     "domain-media/fakes",
     "domain-storage/fakes",
     "domain-networking/fakes",
     "domain-firewall/fakes",
     "domain-backups/fakes",
+    "domain-databases/fakes",
     "domain-operations/fakes",
     "domain-platform/fakes",
     "leaf-kernel/fakes",
+    "domain-eggs/fakes",
+    "domain-mounts/fakes",
+    "domain-notifications/fakes",
+    "domain-installer/fakes",
     "domain-audit/fakes",
 ]
 
 [dependencies]
 app-auth.workspace = true
+app-notifications.workspace = true
 app-audit.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
+app-eggs.workspace = true
 app-access.workspace = true
 app-settings.workspace = true
+app-extensions.workspace = true
 app-organizations.workspace = true
 app-sso.workspace = true
 app-api-keys.workspace = true
@@ -45,26 +54,37 @@ app-storage.workspace = true
 app-networking.workspace = true
 app-firewall.workspace = true
 app-backups.workspace = true
+app-mounts.workspace = true
+app-databases.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true
+app-ops.workspace = true
 app-platform.workspace = true
+app-installer.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
+domain-extensions.workspace = true
 domain-audit.workspace = true
 domain-api-keys.workspace = true
 domain-servers.workspace = true
+domain-eggs.workspace = true
 domain-platform.workspace = true
 domain-operations.workspace = true
+domain-notifications.workspace = true
+domain-ops.workspace = true
 domain-users.workspace = true
 domain-nodes.workspace = true
 domain-media.workspace = true
 domain-storage.workspace = true
 domain-networking.workspace = true
 domain-firewall.workspace = true
+domain-mounts.workspace = true
 domain-backups.workspace = true
+domain-databases.workspace = true
 domain-sessions.workspace = true
 domain-settings.workspace = true
 domain-organizations.workspace = true
+domain-installer.workspace = true
 domain-sso.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
@@ -78,6 +98,7 @@ tower-sessions.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 jiff.workspace = true
+tokio.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]

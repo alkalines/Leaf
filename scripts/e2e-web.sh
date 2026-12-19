@@ -75,9 +75,10 @@ if [ ! -f "$api_done" ]; then
     exit 1
 fi
 
+node_hostname="$(cat .e2e-node-hostname)"
 echo "e2e-web: running the browser suite"
 status=0
-E2E_API_URL="$api_url" bun run --cwd frontend test:e2e || status=$?
+E2E_API_URL="$api_url" E2E_NODE_HOSTNAME="$node_hostname" bun run --cwd frontend test:e2e || status=$?
 
 # The container is waiting for the hold file, so it only exits once that exists.
 # Writing it here, before the wait, is what lets the stack finish at all.

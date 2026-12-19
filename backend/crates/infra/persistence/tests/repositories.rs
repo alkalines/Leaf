@@ -37,9 +37,17 @@ async fn connect_locked() -> DatabaseConnection {
 
 /// Empty the panel tables, in foreign-key order.
 async fn clear(connection: &DatabaseConnection) {
+    connection
+        .execute_unprepared(
+            "SET leaf.activity_prune = 'on';
+             DELETE FROM activity_subjects;
+             DELETE FROM activity_logs;
+             RESET leaf.activity_prune;",
+        )
+        .await
+        .expect("clearing the activity tables");
     for table in [
         "email_changes",
-        "passkeys",
         "linked_identities",
         "identity_providers",
         "auth_tokens",
@@ -50,9 +58,12 @@ async fn clear(connection: &DatabaseConnection) {
         "organization_members",
         "organizations",
         "device_sessions",
+        "server_notification_preferences",
         "sso_challenges",
         "power_actions",
         "allocations",
+        "schedule_tasks",
+        "schedules",
         "servers",
         "nodes",
         "settings",
@@ -367,6 +378,41 @@ async fn pg_settings_repository_honours_the_contract() {
     .await;
 }
 
+#[tokio::test]
+async fn pg_settings_repository_applies_the_installation_default_language_to_new_settings() {
+    use domain_settings::SettingsRepository as _;
+    use persistence::PgSettingsRepository;
+
+    let connection = connect_locked().await;
+    clear(&connection).await;
+    let repository = PgSettingsRepository::new(connection).with_default_language("pt-BR");
+
+    let settings = repository
+        .load_panel_settings()
+        .await
+        .expect("the defaults load");
+    assert_eq!(settings.default_language(), "pt-BR");
+
+    let changed = settings
+        .apply(&domain_settings::PanelSettingsUpdate {
+            default_language: Some("en-US".to_owned()),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .expect("a valid update");
+    repository
+        .save_panel_settings(&changed)
+        .await
+        .expect("saves");
+    assert_eq!(
+        repository
+            .load_panel_settings()
+            .await
+            .expect("the settings reload")
+            .default_language(),
+        "en-US"
+    );
+}
+
 /// The token contract cases, seeded with a real user: `auth_tokens.user_id`
 /// is a foreign key, and the shared contract builds tokens for a fresh
 /// random user id, so the seeded variant runs the same cases here.
@@ -619,6 +665,44 @@ async fn device_session_issuer_stores_a_handoff_session() {
     assert_eq!(stored.name(), "Handoff");
 }
 
+#[tokio::test]
+async fn activity_logs_reject_direct_updates() {
+    let connection = connect_locked().await;
+    clear(&connection).await;
+    connection
+        .execute_unprepared(
+            "INSERT INTO activity_logs (id, event, occurred_at, actor_type, properties, source)
+             VALUES ('0195f0a0-0000-7000-8000-000000000001', 'server:start', now(), 'system', '{}'::jsonb, 'panel')",
+        )
+        .await
+        .expect("seeding an activity record");
+
+    let update = connection
+        .execute_unprepared(
+            "UPDATE activity_logs SET event = 'server:stop' WHERE id = '0195f0a0-0000-7000-8000-000000000001'",
+        )
+        .await;
+    assert!(update.is_err(), "updating an activity record must fail");
+    clear(&connection).await;
+}
+
+#[tokio::test]
+async fn pg_notification_preference_repository_honours_the_contract() {
+    use domain_notifications::NotificationPreferenceRepository;
+    use persistence::PgNotificationPreferenceRepository;
+
+    let connection = connect_locked().await;
+
+    domain_notifications::ports::run_notification_preference_contract(|| {
+        let connection = connection.clone();
+        async move {
+            Arc::new(PgNotificationPreferenceRepository::new(connection))
+                as Arc<dyn NotificationPreferenceRepository>
+        }
+    })
+    .await;
+}
+
 /// Insert the user and organization rows SSO contract seeds point at.
 async fn sso_seed(connection: &DatabaseConnection) -> domain_sso::SsoSeed {
     use leaf_kernel::id::{OrganizationId, UserId};
@@ -639,4 +723,78 @@ async fn sso_seed(connection: &DatabaseConnection) -> domain_sso::SsoSeed {
         .await
         .expect("inserting the contract organization");
     seed
+}
+
+#[tokio::test]
+async fn pg_schedule_repository_honours_the_contract() {
+    use domain_servers::schedule::Seed;
+    use leaf_kernel::id::{NodeId, ServerId, UserId};
+    use persistence::PgScheduleRepository;
+
+    let connection = connect_locked().await;
+
+    domain_servers::schedule::run_contract(|| {
+        let connection = connection.clone();
+
+        async move {
+            clear(&connection).await;
+            let owner = UserId::new();
+            let node = NodeId::new();
+            insert_user(&connection, owner).await;
+            insert_node(&connection, node).await;
+            let seed = Seed {
+                server: ServerId::new(),
+                other_server: ServerId::new(),
+            };
+            insert_server(&connection, seed.server, owner, node).await;
+            insert_server(&connection, seed.other_server, owner, node).await;
+            let repository: Arc<dyn domain_servers::ScheduleRepository> =
+                Arc::new(PgScheduleRepository::new(connection));
+            (repository, seed)
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_placement_lock_serializes_across_connections() {
+    use domain_servers::ServerRepository as _;
+    use leaf_kernel::id::NodeId;
+    use persistence::PgServerRepository;
+
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set by `just test-db`");
+    let first = PgServerRepository::new(
+        Database::connect(&url)
+            .await
+            .expect("the dev database accepts connections"),
+    );
+    let second = PgServerRepository::new(
+        Database::connect(&url)
+            .await
+            .expect("the dev database accepts connections"),
+    );
+    let node = NodeId::new();
+
+    let held = first.lock_placement(node).await.expect("the first lock");
+    let (acquired, waiting) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let lock = second
+            .lock_placement(node)
+            .await
+            .expect("the second lock eventually succeeds");
+        let _ = acquired.send(());
+        lock.release().await.expect("released");
+    });
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), waiting)
+            .await
+            .is_err(),
+        "the second lock waits while the first is held"
+    );
+    held.release().await.expect("the first lock is released");
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("the second lock acquires after release")
+        .expect("the task finishes");
 }

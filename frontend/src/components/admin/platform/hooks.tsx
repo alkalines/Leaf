@@ -19,7 +19,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { fetchArrayPage } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const hooksKey = ["platform", "hooks"] as const
@@ -129,11 +129,10 @@ export function HooksSettings() {
         getRowLabel={(hook) => hook.extension}
         queryKey={hooksKey}
         query={(request) =>
-          fetchArrayPage<HookView>(
-            "/api/v1/hooks",
-            { ...request, filters: { point: hookPoint } },
-            (hook) => `${hook.point} ${hook.extension}`,
-          )
+          fetchPage<HookView>("/api/v1/hooks", {
+            ...request,
+            filters: { point: hookPoint },
+          })
         }
         searchPlaceholder="Search hooks…"
         rowActions={(hook) => {

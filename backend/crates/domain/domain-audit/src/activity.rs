@@ -4,8 +4,9 @@ use leaf_kernel::id::{ActivityEntryId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::context::AuditContext;
 use crate::entry::{Actor, AuditSubject, normalize_timestamp};
-use crate::event::{AuditEvent, AuditSource, EventScope};
+use crate::event::{AuditEvent, AuditSource, AuthMethod, EventScope};
 use crate::redaction::{DEFAULT_MAX_PROPERTY_BYTES, bound_text, redact_properties};
 
 /// The input for appending an operational activity record.
@@ -435,4 +436,21 @@ pub struct DaemonActivityRecord {
     /// The reported RFC 3339 timestamp.
     #[serde(default)]
     pub timestamp: Option<String>,
+}
+
+impl AuditContext {
+    /// Start an operational activity draft carrying this context's actor,
+    /// client address, and source.
+    #[must_use]
+    pub fn activity(&self, event: AuditEvent, occurred_at: jiff::Timestamp) -> ActivityDraft {
+        let source = match self.actor().auth_method() {
+            Some(AuthMethod::ApiKey) => AuditSource::Api,
+            Some(AuthMethod::Agent) => AuditSource::Agent,
+            Some(AuthMethod::System) => AuditSource::System,
+            _ => AuditSource::Panel,
+        };
+        ActivityDraft::new(event, Some(self.actor().clone()), occurred_at)
+            .with_ip(self.ip().map(str::to_owned))
+            .with_source(source)
+    }
 }

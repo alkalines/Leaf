@@ -8,12 +8,15 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
 use domain_media::IsoRepository;
 use domain_nodes::NodeRepository;
-use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
+use domain_servers::{
+    NewScheduleTask, ScheduleTask, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+};
 use futures::{SinkExt, StreamExt};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, ScheduleTaskId, ServerId, UserId};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
@@ -33,6 +36,31 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
         .oneshot(request)
         .await
         .expect("the router answers")
+}
+
+async fn set_rate_limit(
+    harness: &Harness,
+    action: domain_settings::RateLimitActionSetting,
+    limit: u32,
+) {
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        action,
+        domain_settings::RateLimitSetting::new(limit, 60).expect("valid"),
+    );
+    harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    harness
+        .state
+        .apply_panel_settings(&harness.state.settings.current_panel_settings())
+        .expect("applied");
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
@@ -137,6 +165,18 @@ async fn fixture() -> Fixture {
     )
     .expect("a valid node");
     harness.nodes.create(&node).await.expect("stored");
+
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        65500,
+    );
+    harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
 
     let server = provisioned(ServerOwner::User(owner.id()), node.id(), "mine");
     harness.servers.create(&server).await.expect("stored");
@@ -255,7 +295,10 @@ async fn a_power_action_is_accepted_and_appears_in_the_history() {
     let history = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .uri(format!(
+                "/api/v1/servers/{}/power-actions?status=requested&per_page=1&sort=action&direction=desc",
+                fixture.server
+            ))
             .header("cookie", &fixture.owner)
             .body(Body::empty())
             .expect("a valid request"),
@@ -269,8 +312,11 @@ async fn a_power_action_is_accepted_and_appears_in_the_history() {
         .expect("a readable body");
     let records: serde_json::Value = serde_json::from_slice(&body).expect("a history document");
 
-    assert_eq!(records[0]["action"], "stop", "{records}");
-    assert_eq!(records[0]["status"], "requested", "{records}");
+    assert_eq!(records["data"][0]["action"], "stop", "{records}");
+    assert_eq!(records["data"][0]["status"], "requested", "{records}");
+    assert_eq!(records["meta"]["page"], 1);
+    assert_eq!(records["meta"]["per_page"], 1);
+    assert_eq!(records["meta"]["total"], 1);
 }
 
 #[tokio::test]
@@ -329,6 +375,123 @@ async fn creating_a_server_returns_202_and_enqueues_provisioning() {
         enqueued[0],
         domain_servers::job::Job::Provision { .. }
     ));
+}
+
+#[tokio::test]
+async fn creating_a_server_with_a_hostname_stores_it() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"named","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","hostname":"web-1.example.com"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["hostname"], "web-1.example.com", "{view}");
+}
+
+#[tokio::test]
+async fn creating_a_server_with_an_invalid_hostname_is_422() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"bad","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","hostname":"-bad.example.com"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fixture.harness.jobs.enqueued(),
+        Vec::<domain_servers::job::Job>::new()
+    );
+}
+
+#[tokio::test]
+async fn an_organization_owner_creates_a_server_owned_by_the_organization() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"shared","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","organization_id":"{org}"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["owner_type"], "organization", "{view}");
+    assert_eq!(view["organization_id"], org.to_string(), "{view}");
+}
+
+#[tokio::test]
+async fn creating_a_server_for_an_organization_without_management_is_forbidden() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"taken","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","organization_id":"{org}"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.stranger)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        fixture.harness.jobs.enqueued(),
+        Vec::<domain_servers::job::Job>::new()
+    );
 }
 
 #[tokio::test]
@@ -400,8 +563,9 @@ async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
     let listed_body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
         .await
         .expect("a readable body");
-    let addresses: Vec<serde_json::Value> =
-        serde_json::from_slice(&listed_body).expect("addresses");
+    let page: serde_json::Value =
+        serde_json::from_slice(&listed_body).expect("a page of addresses");
+    let addresses = page["data"].as_array().expect("addresses");
     assert!(
         addresses.iter().any(|address| address["ipv6"] == true),
         "{addresses:?}"
@@ -412,6 +576,26 @@ async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
             .any(|address| address["primary"] == true && address["ipv6"] == false),
         "{addresses:?}"
     );
+
+    let filtered = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/servers/{id}/addresses?ipv6=true&per_page=1&sort=address&direction=desc"
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let filtered = axum::body::to_bytes(filtered.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let filtered: serde_json::Value = serde_json::from_slice(&filtered).expect("a page");
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["ipv6"], true);
+    assert_eq!(filtered["meta"]["total"], 1);
 
     let stranger = send(
         &app,
@@ -536,6 +720,8 @@ async fn the_owner_receives_stats_frames() {
 
     assert_eq!(stats["memory_limit_mb"], 1024, "{stats}");
     assert_eq!(stats["cpu_centi"], 25, "{stats}");
+    assert_eq!(stats["rx_bytes"], 4096, "{stats}");
+    assert_eq!(stats["tx_bytes"], 2048, "{stats}");
 }
 
 #[tokio::test]
@@ -734,7 +920,10 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     let listed = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/servers/{}/console-sessions", server.id()))
+            .uri(format!(
+                "/api/v1/servers/{}/console-sessions?per_page=1&sort=started_at&direction=desc",
+                server.id()
+            ))
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -744,11 +933,13 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
         .await
         .expect("a readable body");
-    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a list");
-    let items = sessions.as_array().expect("an array");
+    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let items = sessions["data"].as_array().expect("an array");
     assert_eq!(items.len(), 1, "{sessions}");
     assert_eq!(items[0]["keymap"], "en-us", "{sessions}");
     assert_eq!(items[0]["port"], 5900, "{sessions}");
+    assert_eq!(sessions["meta"]["per_page"], 1);
+    assert_eq!(sessions["meta"]["total"], 1);
 }
 
 async fn lifecycle_call(
@@ -1012,7 +1203,9 @@ async fn configuration_is_administrator_only_and_suspension_allows_owner() {
     )
     .await;
     assert_eq!(suspend.status(), StatusCode::OK);
-    assert_eq!(lifecycle_json(suspend).await["suspended"], true);
+    let suspended = lifecycle_json(suspend).await;
+    assert_eq!(suspended["suspended"], true);
+    assert_eq!(suspended["status"], "suspended");
 
     let unsuspend = lifecycle_call(
         app,
@@ -1023,7 +1216,9 @@ async fn configuration_is_administrator_only_and_suspension_allows_owner() {
     )
     .await;
     assert_eq!(unsuspend.status(), StatusCode::OK);
-    assert_eq!(lifecycle_json(unsuspend).await["suspended"], false);
+    let unsuspended = lifecycle_json(unsuspend).await;
+    assert_eq!(unsuspended["suspended"], false);
+    assert_eq!(unsuspended["status"], "stopped");
 }
 
 #[expect(
@@ -1059,7 +1254,7 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
     )
     .await;
     assert_eq!(rebuild.status(), StatusCode::ACCEPTED);
-    assert_eq!(lifecycle_json(rebuild).await["status"], "rebuilding");
+    assert_eq!(lifecycle_json(rebuild).await["status"], "installing");
     assert!(
         lifecycle
             .harness
@@ -1158,6 +1353,53 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
     )
     .await;
     assert_eq!(disabled.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn game_servers_reinstall_without_a_template_or_root_password() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let container_path = format!("/api/v1/servers/{}/reinstall", fixture.server);
+    let container = lifecycle_call(&app, "POST", &fixture.owner, &container_path, None).await;
+    assert_eq!(container.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut game = Server::new(
+        ServerId::new(),
+        ServerOwner::User(fixture.owner_id),
+        fixture.node,
+        "game".to_owned(),
+        ServerKind::Game,
+        spec(),
+    )
+    .expect("a valid server");
+    game.set_provider_id(Some("fake-game".to_owned()));
+    game.mark_running().expect("running");
+    fixture.harness.servers.create(&game).await.expect("stored");
+    let game_path = format!("/api/v1/servers/{}/reinstall", game.id());
+
+    let stranger = lifecycle_call(&app, "POST", &fixture.stranger, &game_path, None).await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+
+    let reinstalled = lifecycle_call(&app, "POST", &fixture.owner, &game_path, None).await;
+    assert_eq!(reinstalled.status(), StatusCode::ACCEPTED);
+    let body = lifecycle_json(reinstalled).await;
+    assert_eq!(body["status"], "installing");
+    assert_eq!(body["reinstall_count"], 1);
+    assert!(
+        fixture.harness.jobs.enqueued().iter().any(|job| matches!(
+            job,
+            domain_servers::job::Job::Rebuild {
+                server_id,
+                template,
+                root_password,
+                ..
+            } if *server_id == game.id()
+                && template.is_empty()
+                && root_password.is_empty()
+        )),
+        "{:?}",
+        fixture.harness.jobs.enqueued()
+    );
 }
 
 #[tokio::test]
@@ -1431,6 +1673,2918 @@ async fn an_administrator_filters_servers_by_owner_and_organization() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+async fn subuser_cookie(fixture: &Fixture, email: &str, permissions: &[&str]) -> String {
+    let user = fixture
+        .harness
+        .state
+        .auth
+        .register(email, "pw")
+        .await
+        .expect("registers");
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        fixture.server,
+        user.id(),
+        ServerPermissionSet::from_names(permissions.iter().copied()),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("stored");
+    let app = app(&fixture.harness);
+    login(&app, email, "pw").await
+}
+
+async fn read_access(app: &Router, cookie: &str, server: ServerId) -> serde_json::Value {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{server}/access"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+
+    serde_json::from_slice(&body).expect("an access document")
+}
+
+#[tokio::test]
+async fn the_access_endpoint_reports_what_each_caller_may_do_on_the_server() {
+    let fixture = fixture().await;
+    let subuser = subuser_cookie(&fixture, "sub@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let owner = read_access(&app, &fixture.owner, fixture.server).await;
+    assert_eq!(owner["full_access"], true, "{owner}");
+    let owner_permissions = owner["permissions"].as_array().expect("a list");
+    assert!(owner_permissions.contains(&"backup.read".into()), "{owner}");
+
+    let admin = read_access(&app, &fixture.admin, fixture.server).await;
+    assert_eq!(admin["full_access"], true, "{admin}");
+
+    let limited = read_access(&app, &subuser, fixture.server).await;
+    assert_eq!(limited["full_access"], false, "{limited}");
+    let limited_permissions = limited["permissions"].as_array().expect("a list");
+    assert!(
+        limited_permissions.contains(&"file.read".into()),
+        "{limited}"
+    );
+    assert!(
+        limited_permissions.contains(&"websocket.connect".into()),
+        "{limited}"
+    );
+    assert!(
+        !limited_permissions.contains(&"backup.read".into()),
+        "{limited}"
+    );
+
+    let hidden = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/access", fixture.server))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_subuser_without_control_start_is_refused_a_power_action() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "sub@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_subuser_with_control_restart_restarts_the_server() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "restarter@example.com", &["control.restart"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"restart"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn a_subuser_with_websocket_connect_receives_stats_frames() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "watcher@example.com", &[]).await;
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/stats/stream", fixture.server),
+        &cookie,
+    )
+    .await;
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("a frame arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+
+    assert!(
+        matches!(frame, Message::Text(_)),
+        "expected text, got {frame:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_subuser_without_console_permission_cannot_open_the_console() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "no-console@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &cookie)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn console_websocket_throttles_unauthorized_callers_separately() {
+    let fixture = fixture().await;
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::Websocket,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let refused = subuser_cookie(&fixture, "no-console-limit@example.com", &["file.read"]).await;
+    let request = || {
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &refused)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request")
+    };
+    let first = send(&app, request()).await;
+    assert_eq!(first.status(), StatusCode::FORBIDDEN);
+    let throttled = send(&app, request()).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = response_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    let address = serve(&fixture.harness).await;
+    let socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    drop(socket);
+}
+
+#[tokio::test]
+async fn a_subuser_with_console_permission_opens_the_console() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "console@example.com", &["control.console"]).await;
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &cookie,
+    )
+    .await;
+    socket
+        .send(Message::Text("echo me".into()))
+        .await
+        .expect("the frame is sent");
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+
+    assert_eq!(frame, Message::Binary(b"echo me".to_vec().into()));
+}
+
+#[tokio::test]
+async fn renaming_a_server_records_activity() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"renamed"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
+    let record = records
+        .iter()
+        .find(|record| record.event() == domain_audit::AuditEvent::ServerRename)
+        .expect("a rename record");
+
+    assert_eq!(
+        record.actor().and_then(domain_audit::Actor::user_id),
+        Some(fixture.owner_id)
+    );
+    assert_eq!(record.properties()["old"], "mine");
+    assert_eq!(record.properties()["new"], "renamed");
+}
+
+#[tokio::test]
+async fn server_limits_default_to_zero_quotas_and_validate_updates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"limited","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22"}}"#,
+        fixture.node
+    );
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id = server["id"].as_str().expect("id").to_owned();
+    assert_eq!(server["swap_mb"], 0);
+    assert_eq!(server["io_weight"], 500);
+    assert_eq!(server["oom_killer"], true);
+    assert_eq!(server["database_limit"], 0);
+    assert_eq!(server["allocation_limit"], 0);
+    assert_eq!(server["backup_limit"], 0);
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{id}/limits"))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"swap_mb":-1,"cpu_percent":200,"database_limit":3}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(updated.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["swap_mb"], -1);
+    assert_eq!(server["cpu_percent"], 200);
+    assert_eq!(server["database_limit"], 3);
+
+    let invalid = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{id}/limits"))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"io_weight":2000}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn description_changes_respect_the_editable_flag_and_record_activity() {
+    let mut fixture = fixture().await;
+    let enabled = app(&fixture.harness);
+
+    let changed = send(
+        &enabled,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"description":"primary web"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(changed.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["description"], "primary web");
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerDescriptionUpdate)
+    );
+
+    fixture.harness.state.editable_descriptions = false;
+    let disabled = app(&fixture.harness);
+    let refused = send(
+        &disabled,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"description":"not allowed"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn resources_return_the_latest_reading() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/resources", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let stats: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(stats["memory_limit_mb"].is_number());
+    assert_eq!(stats["rx_bytes"], 4096, "{stats}");
+    assert_eq!(stats["tx_bytes"], 2048, "{stats}");
+}
+
+#[tokio::test]
+async fn suspend_pushes_state_is_a_no_op_twice_and_refuses_during_transfer() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let suspended = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(suspended.status(), StatusCode::OK);
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "set_suspended fake-container true")
+    );
+
+    let again = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("set_suspended"))
+            .count(),
+        1
+    );
+
+    let unsuspended = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/unsuspend", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unsuspended.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(unsuspended.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["suspended"], false);
+
+    let mut migrating = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    migrating.begin_migrate(NodeId::new()).expect("migrating");
+    fixture
+        .harness
+        .servers
+        .update(&migrating)
+        .await
+        .expect("updated");
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn force_delete_removes_the_record_when_the_node_is_unreachable() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let mut server = provisioned(ServerOwner::User(fixture.owner_id), NodeId::new(), "orphan");
+    server.set_provider_id(Some("missing-instance".to_owned()));
+    fixture
+        .harness
+        .servers
+        .create(&server)
+        .await
+        .expect("stored");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}?force=true", server.id()))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(body["node_error"].is_string());
+    assert!(
+        fixture
+            .harness
+            .servers
+            .find_by_id(server.id())
+            .await
+            .expect("reads")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the allocation scenario covers add, limit, edit, release, promotion, and last-allocation refusal"
+)]
+async fn owner_allocations_add_update_release_and_keep_one() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let mut fixture = fixture().await;
+    fixture.harness.state.features = http_core::ClientFeatures::new(true, true);
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 2, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    for port in [25565, 25566, 25567] {
+        let allocation = Allocation::new(
+            Id::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("ip"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
+    let app = app(&fixture.harness);
+
+    let first = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(first.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let first: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(first["primary"], true);
+    let first_id = first["id"].as_str().expect("id").to_owned();
+
+    let second = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(second.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let second: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let second_id = second["id"].as_str().expect("id").to_owned();
+    assert_eq!(second["primary"], false);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations?per_page=1&sort=port&direction=desc",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed: serde_json::Value = response_json(listed).await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(listed["meta"]["page"], 1);
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 2);
+
+    let third = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(third.status(), StatusCode::CONFLICT);
+
+    let noted = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{first_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"notes":"primary port","show_port":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(noted.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(noted.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let noted: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(noted["notes"], "primary port");
+    assert_eq!(noted["show_port"], false);
+    assert_eq!(noted["address"], "10.0.0.5");
+
+    let released = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{first_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(released.status(), StatusCode::NO_CONTENT);
+    let remaining = fixture
+        .harness
+        .servers
+        .find_allocation(second_id.parse().expect("id"))
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(remaining.is_primary());
+
+    let last = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{second_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(last.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn client_allocation_creation_is_rate_limited_per_server() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let mut fixture = fixture().await;
+    fixture.harness.state.features = http_core::ClientFeatures::new(true, true);
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 3, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    for port in [25565, 25566, 25567] {
+        let allocation = Allocation::new(
+            Id::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("ip"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::AllocationCreate,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let refused = subuser_cookie(&fixture, "no-alloc@example.com", &["file.read"]).await;
+    let add = |cookie: String| {
+        let app = app.clone();
+        let server = fixture.server;
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/servers/{server}/allocations"))
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+    assert_eq!(add(refused.clone()).await.status(), StatusCode::FORBIDDEN);
+    let throttled = add(refused).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = response_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    assert_eq!(
+        add(fixture.owner.clone()).await.status(),
+        StatusCode::CREATED
+    );
+    let limited = add(fixture.owner.clone()).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the metadata scenario covers lookup, icon, scripts, labels, logs, and install state"
+)]
+#[tokio::test]
+async fn server_metadata_endpoints_cover_icons_scripts_labels_logs_and_lookup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let get = |path: String, cookie: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .uri(path)
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+
+    let response = get(
+        format!("/api/v1/servers/{}", fixture.server),
+        fixture.owner.clone(),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let short_id = server["short_id"].as_str().expect("short id").to_owned();
+    assert_eq!(short_id.len(), 8);
+    assert_eq!(server["installed"], true);
+
+    let looked_up = get(
+        format!("/api/v1/servers/lookup?short_id={short_id}"),
+        fixture.admin.clone(),
+    )
+    .await;
+    assert_eq!(looked_up.status(), StatusCode::OK);
+
+    let icon = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/icon", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"icon":"data:image/png;base64,AA=="}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(icon.status(), StatusCode::OK);
+    let removed = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}/icon", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+
+    let skip = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/skip-install-scripts",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"skip":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(skip.status(), StatusCode::OK);
+
+    let labels = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}/labels", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"labels":{"tier":"game"}}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(labels.status(), StatusCode::OK);
+
+    let logs = get(
+        format!("/api/v1/servers/{}/install-logs", fixture.server),
+        fixture.admin.clone(),
+    )
+    .await;
+    assert_eq!(logs.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(logs.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let logs: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(
+        logs["logs"]
+            .as_str()
+            .expect("logs")
+            .contains("install output")
+    );
+
+    let uninstalled = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/install-state", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"installed":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uninstalled.status(), StatusCode::OK);
+    let blocked = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn console_commands_run_record_history_and_refuse_offline_servers() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/commands", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"command":"status"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(body["output"].as_str().is_some());
+
+    let history = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/commands/history?command=stat&per_page=1&sort=command",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(history.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(history.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let commands: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(commands["data"], serde_json::json!(["status"]));
+    assert_eq!(commands["meta"]["total"], 1);
+
+    let mut stopped = provisioned(ServerOwner::User(fixture.owner_id), fixture.node, "stopped");
+    stopped.mark_stopped().expect("stopped");
+    fixture
+        .harness
+        .servers
+        .create(&stopped)
+        .await
+        .expect("stored");
+    let offline = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/commands", stopped.id()))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"command":"status"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(offline.status(), StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn automatic_placement_selects_a_node_and_binds_a_free_allocation() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"auto","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id: leaf_kernel::id::ServerId = server["id"].as_str().expect("id").parse().expect("uuid");
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(id));
+
+    let mut node = fixture
+        .harness
+        .nodes
+        .find_by_id(fixture.node)
+        .await
+        .expect("reads")
+        .expect("exists");
+    node.set_capacity_details(1, 512, 5, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.update(&node).await.expect("updated");
+    let no_capacity = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"too-big","kind":"container","cores":4,"memory_mb":4096,"disk_gb":50,"image":"images:alpine/3.22"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(no_capacity.status(), StatusCode::CONFLICT);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the transfer scenario covers reservation, power blocking, node reports, and cancellation"
+)]
+#[tokio::test]
+async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/transfer", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"target_node":"{target_id}","allocations":["{}"]}}"#,
+                allocation.id()
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(started.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let transfer: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(transfer["status"], "in_progress");
+    assert!(
+        fixture
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Transfer { .. })),
+        "the transfer job is queued"
+    );
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(fixture.server));
+
+    let power = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(power.status(), StatusCode::CONFLICT);
+
+    let old_success = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/servers/{}/transfer/report",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"from":"old","success":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(old_success.status(), StatusCode::CONFLICT);
+
+    let new_success = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/servers/{}/transfer/report",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"from":"new","success":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(new_success.status(), StatusCode::OK);
+    let moved = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(moved.node_id(), target_id);
+    let primary = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(primary.is_primary());
+
+    let cancel = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}/transfer", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(cancel.status(), StatusCode::NOT_ACCEPTABLE);
+}
+
+#[tokio::test]
+async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let mut target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    target
+        .set_capacity_details(8, 4096, 100, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    let start = |body: String| {
+        let app = app.clone();
+        let cookie = fixture.admin.clone();
+        let path = format!("/api/v1/nodes/{}/transfer-batches", fixture.node);
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("cookie", cookie)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+
+    let started = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(started.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let batch: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let batch_id = batch["id"].as_str().expect("id").to_owned();
+    assert_eq!(batch["items"][0]["status"], "queued");
+    let conflict = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    let cancel = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/transfer-batches/{batch_id}"))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(cancel.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(cancel.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let cancelled: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(cancelled["status"], "cancelled");
+
+    let mut tiny = fixture
+        .harness
+        .nodes
+        .find_by_id(target_id)
+        .await
+        .expect("reads")
+        .expect("exists");
+    tiny.set_capacity_details(1, 256, 1, 0, 0, 0).expect("tiny");
+    fixture.harness.nodes.update(&tiny).await.expect("updated");
+    let no_capacity = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(no_capacity.status(), StatusCode::NOT_ACCEPTABLE);
+}
+
+async fn schedule_call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+async fn schedule_json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("the body reads");
+    serde_json::from_slice(&bytes).expect("a JSON document")
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the schedule scenario covers creation, validation, update, timezone, deletion, and activity"
+)]
+async fn schedules_crud_validate_cron_and_compute_next_run() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC",
+            "active": true,
+            "online_only": false
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    assert_eq!(created["name"], "daily");
+    assert_eq!(created["next_run_at"], "2026-12-16T04:00:00Z");
+    assert_eq!(created["active"], true);
+    assert_eq!(created["online_only"], false);
+    assert_eq!(created["tasks"].as_array().map(Vec::len), Some(0));
+    let schedule_id = created["id"].as_str().expect("the schedule id").to_owned();
+
+    let listed = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}?name=daily&per_page=1&sort=name&direction=desc"),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = schedule_json(listed).await;
+    assert_eq!(listed["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
+
+    let invalid = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "broken",
+            "minute": "61",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC"
+        })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
+        Some(1),
+        "an invalid schedule is not saved"
+    );
+
+    let one = format!("{base}/{schedule_id}");
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &fixture.owner,
+        &one,
+        Some(serde_json::json!({ "hour": "6" })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = schedule_json(updated).await;
+    assert_eq!(updated["hour"], "6");
+    assert_eq!(updated["next_run_at"], "2026-12-16T06:00:00Z");
+
+    let zoned = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "new-york",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "America/New_York"
+        })),
+    )
+    .await;
+    assert_eq!(zoned.status(), StatusCode::CREATED);
+    assert_eq!(
+        schedule_json(zoned).await["next_run_at"],
+        "2026-12-16T09:00:00Z"
+    );
+
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(schedule_json(fetched).await["name"], "daily");
+
+    let removed = schedule_call(&app, "DELETE", &fixture.owner, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let missing = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
+    for event in [
+        domain_audit::AuditEvent::ServerScheduleCreate,
+        domain_audit::AuditEvent::ServerScheduleUpdate,
+        domain_audit::AuditEvent::ServerScheduleDelete,
+    ] {
+        assert!(
+            records.iter().any(|record| record.event() == event),
+            "a {event:?} activity record exists"
+        );
+    }
+}
+
+#[tokio::test]
+async fn manual_schedule_run_is_accepted_and_logged() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "nightly",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "active": false
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+
+    let response = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("{base}/{schedule_id}/execute"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(
+        fixture.harness.jobs.enqueued().iter().any(|job| matches!(
+            job,
+            domain_servers::job::Job::RunSchedule { schedule_id: id } if *id == schedule_id
+        )),
+        "the manual run enqueues the worker job"
+    );
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerScheduleExecute),
+        "a schedule execute activity record exists"
+    );
+
+    let stranger = schedule_call(
+        &app,
+        "POST",
+        &fixture.stranger,
+        &format!("{base}/{schedule_id}/execute"),
+        None,
+    )
+    .await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn deleting_a_schedule_cascades_its_tasks() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+
+    let task = ScheduleTask::new(
+        ScheduleTaskId::new(),
+        NewScheduleTask {
+            schedule_id,
+            action: "power".to_owned(),
+            payload: "restart".to_owned(),
+            sequence: 1,
+            offset_seconds: 60,
+            queued: false,
+            continue_on_failure: false,
+        },
+    )
+    .expect("a valid task");
+    fixture
+        .harness
+        .state
+        .schedules
+        .schedules()
+        .create_task(&task)
+        .await
+        .expect("the task is stored");
+
+    let one = format!("{base}/{schedule_id}");
+    let removed = schedule_call(&app, "DELETE", &fixture.owner, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert!(
+        fixture
+            .harness
+            .state
+            .schedules
+            .schedules()
+            .list_tasks(schedule_id)
+            .await
+            .expect("listing tasks succeeds")
+            .is_empty(),
+        "deleting a schedule removes its tasks"
+    );
+    let missing = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn schedule_endpoints_enforce_server_permissions() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let body = serde_json::json!({
+        "name": "daily",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*"
+    });
+
+    let stranger_list = schedule_call(&app, "GET", &fixture.stranger, &base, None).await;
+    assert_eq!(stranger_list.status(), StatusCode::NOT_FOUND);
+    let stranger_create =
+        schedule_call(&app, "POST", &fixture.stranger, &base, Some(body.clone())).await;
+    assert_eq!(stranger_create.status(), StatusCode::NOT_FOUND);
+
+    let reader = subuser_cookie(&fixture, "schedule-reader@example.com", &["schedule.read"]).await;
+    let reader_list = schedule_call(&app, "GET", &reader, &base, None).await;
+    assert_eq!(reader_list.status(), StatusCode::OK);
+    let reader_create = schedule_call(&app, "POST", &reader, &base, Some(body.clone())).await;
+    assert_eq!(reader_create.status(), StatusCode::FORBIDDEN);
+
+    let creator = subuser_cookie(
+        &fixture,
+        "schedule-creator@example.com",
+        &["schedule.create"],
+    )
+    .await;
+    let created = schedule_call(&app, "POST", &creator, &base, Some(body)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let one = format!(
+        "{base}/{}",
+        created["id"].as_str().expect("the schedule id")
+    );
+    let creator_update = schedule_call(
+        &app,
+        "PATCH",
+        &creator,
+        &one,
+        Some(serde_json::json!({ "hour": "5" })),
+    )
+    .await;
+    assert_eq!(creator_update.status(), StatusCode::FORBIDDEN);
+
+    let manager = subuser_cookie(
+        &fixture,
+        "schedule-manager@example.com",
+        &["schedule.update", "schedule.delete"],
+    )
+    .await;
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &manager,
+        &one,
+        Some(serde_json::json!({ "hour": "5" })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let removed = schedule_call(&app, "DELETE", &manager, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn schedule_creation_is_rate_limited_per_server() {
+    let fixture = fixture().await;
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::ScheduleCreate,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let body = |name: &str| {
+        serde_json::json!({
+            "name": name,
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC",
+            "active": true,
+            "online_only": false
+        })
+    };
+    let refused = subuser_cookie(&fixture, "no-schedule@example.com", &["file.read"]).await;
+    let denied = schedule_call(&app, "POST", &refused, &base, Some(body("denied"))).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let throttled = schedule_call(&app, "POST", &refused, &base, Some(body("again"))).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = schedule_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    let created = schedule_call(&app, "POST", &fixture.owner, &base, Some(body("daily"))).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let limited = schedule_call(&app, "POST", &fixture.owner, &base, Some(body("hourly"))).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+async fn response_json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body");
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+#[tokio::test]
+async fn binary_prefix_reports_2048_mb_as_2_gib() {
+    let fixture = fixture().await;
+    fixture.harness.gateway.set_memory_limit_mb(2048);
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            display_units: Some(domain_settings::DisplayUnits::Binary),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let app = app(&fixture.harness);
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/resources", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let stats = response_json(response).await;
+    assert_eq!(stats["memory_limit_mb"], 2048);
+    assert_eq!(stats["memory_limit_display"], "2 GiB");
+}
+
+#[tokio::test]
+async fn client_allocations_use_the_configured_port_range_and_create_one() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let fixture = fixture().await;
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 2, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    let outside = Allocation::new(
+        Id::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        30000,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&outside)
+        .await
+        .expect("stored");
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_allocations_enabled: Some(true),
+            allocation_creation_enabled: Some(true),
+            allocation_port_range: Some(
+                domain_settings::PortRange::new(25565, 25570).expect("range"),
+            ),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let app = app(&fixture.harness);
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "{:?}",
+        response.status()
+    );
+    let allocation = response_json(response).await;
+    let port = allocation["port"].as_u64().expect("port");
+    assert!(
+        (25565..=25570).contains(&port),
+        "the allocation port {port} is inside the configured range"
+    );
+}
+
+#[tokio::test]
+async fn transfer_batch_timeout_marks_waiting_items_failed() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let mut target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    target
+        .set_capacity_details(8, 4096, 100, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{}/transfer-batches", fixture.node))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+                fixture.server
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    fixture
+        .harness
+        .state
+        .transfers
+        .drive_batches(0)
+        .await
+        .expect("starts the item");
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            transfer_batch_timeout_minutes: Some(60),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture.harness.fixed_clock.advance(61 * 60);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/nodes/{}/transfer-batches?status=completed&per_page=1&sort=status",
+                fixture.node
+            ))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let batches = response_json(listed).await;
+    assert_eq!(batches["data"][0]["status"], "completed");
+    assert_eq!(batches["data"][0]["items"][0]["status"], "failed");
+    assert!(
+        batches["data"][0]["items"][0]["error"]
+            .as_str()
+            .expect("error")
+            .contains("timed out")
+    );
+    assert_eq!(batches["meta"]["total"], 1);
+}
+
+#[tokio::test]
+async fn demo_mode_restricts_accounts_to_read_only_server_permissions() {
+    let fixture = fixture().await;
+    let mut environment = app_settings::SettingsEnvironment::default();
+    environment.set_demo_mode(true);
+    fixture.harness.state.settings.set_environment(environment);
+    let app = app(&fixture.harness);
+
+    let read = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+
+    let rename = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"hijacked"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rename.status(), StatusCode::FORBIDDEN);
+
+    let power = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(power.status(), StatusCode::FORBIDDEN);
+}
+async fn create_schedule(app: &Router, cookie: &str, server: ServerId, name: &str) -> String {
+    let base = format!("/api/v1/servers/{server}/schedules");
+    let response = schedule_call(
+        app,
+        "POST",
+        cookie,
+        &base,
+        Some(serde_json::json!({
+            "name": name,
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    schedule_json(response).await["id"]
+        .as_str()
+        .expect("the schedule id")
+        .to_owned()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the task scenario covers creation, offset bounds, reordering, deletion, limits, and activity"
+)]
+async fn schedule_tasks_crud_reorder_and_validate() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let schedule_id = create_schedule(&app, &fixture.owner, fixture.server, "daily").await;
+    let tasks = format!(
+        "/api/v1/servers/{}/schedules/{schedule_id}/tasks",
+        fixture.server
+    );
+    let one = format!("/api/v1/servers/{}/schedules/{schedule_id}", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "restart",
+            "offset": 60
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let first = schedule_json(created).await;
+    assert_eq!(first["action"], "power");
+    assert_eq!(first["payload"], "restart");
+    assert_eq!(first["sequence"], 1);
+    assert_eq!(first["offset"], 60);
+    let first_id = first["id"].as_str().expect("the task id").to_owned();
+
+    let out_of_range = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 901
+        })),
+    )
+    .await;
+    assert_eq!(out_of_range.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unknown = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "explode",
+            "payload": "x",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let backup_at_zero = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "backup",
+            "payload": "",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(backup_at_zero.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("the server exists");
+    server.set_feature_limits(domain_servers::FeatureLimits::new(0, 0, 1));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updates");
+
+    let backup = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "backup",
+            "payload": "",
+            "offset": 30
+        })),
+    )
+    .await;
+    assert_eq!(backup.status(), StatusCode::CREATED);
+    let backup = schedule_json(backup).await;
+    assert_eq!(backup["sequence"], 2);
+    let backup_id = backup["id"]
+        .as_str()
+        .expect("the backup task id")
+        .to_owned();
+
+    let command = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(command.status(), StatusCode::CREATED);
+    let command = schedule_json(command).await;
+    assert_eq!(command["sequence"], 3);
+    let command_id = command["id"]
+        .as_str()
+        .expect("the command task id")
+        .to_owned();
+
+    let removed = schedule_call(
+        &app,
+        "DELETE",
+        &fixture.owner,
+        &format!("{tasks}/{backup_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    let schedule = schedule_json(fetched).await;
+    let listed = schedule["tasks"].as_array().expect("tasks");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], first_id);
+    assert_eq!(listed[0]["sequence"], 1);
+    assert_eq!(listed[1]["id"], command_id);
+    assert_eq!(listed[1]["sequence"], 2);
+
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &fixture.owner,
+        &format!("{tasks}/{command_id}"),
+        Some(serde_json::json!({
+            "sequence": 1,
+            "payload": "say bye",
+            "offset": 900,
+            "queued": true,
+            "continue_on_failure": true
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = schedule_json(updated).await;
+    assert_eq!(updated["sequence"], 1);
+    assert_eq!(updated["payload"], "say bye");
+    assert_eq!(updated["offset"], 900);
+    assert_eq!(updated["queued"], true);
+    assert_eq!(updated["continue_on_failure"], true);
+
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    let schedule = schedule_json(fetched).await;
+    let listed = schedule["tasks"].as_array().expect("tasks");
+    assert_eq!(listed[0]["id"], command_id);
+    assert_eq!(listed[0]["sequence"], 1);
+    assert_eq!(listed[1]["id"], first_id);
+    assert_eq!(listed[1]["sequence"], 2);
+
+    for _ in 0..8 {
+        let added = schedule_call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &tasks,
+            Some(serde_json::json!({
+                "action": "power",
+                "payload": "start",
+                "offset": 0
+            })),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+    }
+    let over_limit = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(over_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
+    for event in [
+        domain_audit::AuditEvent::ServerTaskCreate,
+        domain_audit::AuditEvent::ServerTaskUpdate,
+        domain_audit::AuditEvent::ServerTaskDelete,
+    ] {
+        assert!(
+            records.iter().any(|record| record.event() == event),
+            "a {event:?} activity record exists"
+        );
+    }
+}
+
+#[tokio::test]
+async fn schedule_task_action_permissions_and_scoping_are_enforced() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let schedule_id = create_schedule(&app, &fixture.owner, fixture.server, "daily").await;
+    let tasks = format!(
+        "/api/v1/servers/{}/schedules/{schedule_id}/tasks",
+        fixture.server
+    );
+
+    let stranger = schedule_call(
+        &app,
+        "POST",
+        &fixture.stranger,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+
+    let reader = subuser_cookie(&fixture, "task-reader@example.com", &["schedule.read"]).await;
+    let reader_create = schedule_call(
+        &app,
+        "POST",
+        &reader,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(reader_create.status(), StatusCode::FORBIDDEN);
+
+    let updater = subuser_cookie(&fixture, "task-updater@example.com", &["schedule.update"]).await;
+    let denied = schedule_call(
+        &app,
+        "POST",
+        &updater,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let operator = subuser_cookie(
+        &fixture,
+        "task-operator@example.com",
+        &["schedule.update", "control.console"],
+    )
+    .await;
+    let allowed = schedule_call(
+        &app,
+        "POST",
+        &operator,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::CREATED);
+    let allowed = schedule_json(allowed).await;
+    let task_id = allowed["id"].as_str().expect("the task id").to_owned();
+
+    let denied_update = schedule_call(
+        &app,
+        "PATCH",
+        &updater,
+        &format!("{tasks}/{task_id}"),
+        Some(serde_json::json!({ "payload": "say bye" })),
+    )
+    .await;
+    assert_eq!(denied_update.status(), StatusCode::FORBIDDEN);
+
+    let deleted = schedule_call(
+        &app,
+        "DELETE",
+        &updater,
+        &format!("{tasks}/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+}
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round-trip scenario covers export, import, re-export, listing, and task fields"
+)]
+#[tokio::test]
+async fn schedules_export_and_import_round_trip() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+    for task in [
+        ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: "power".to_owned(),
+                payload: "restart".to_owned(),
+                sequence: 1,
+                offset_seconds: 60,
+                queued: false,
+                continue_on_failure: false,
+            },
+        )
+        .expect("a valid task"),
+        ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: "command".to_owned(),
+                payload: "say hello".to_owned(),
+                sequence: 2,
+                offset_seconds: 120,
+                queued: true,
+                continue_on_failure: true,
+            },
+        )
+        .expect("a valid task"),
+    ] {
+        fixture
+            .harness
+            .state
+            .schedules
+            .schedules()
+            .create_task(&task)
+            .await
+            .expect("the task is stored");
+    }
+
+    let exported = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}/{schedule_id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(exported.status(), StatusCode::OK);
+    let exported = schedule_json(exported).await;
+    assert_eq!(exported["version"], 1);
+    assert_eq!(exported["name"], "daily");
+    assert_eq!(exported["minute"], "0");
+    assert_eq!(exported["hour"], "4");
+    assert_eq!(exported["day_of_month"], "*");
+    assert_eq!(exported["month"], "*");
+    assert_eq!(exported["day_of_week"], "*");
+    assert_eq!(exported["timezone"], "UTC");
+    assert_eq!(exported["active"], true);
+    assert_eq!(exported["online_only"], false);
+    let exported_tasks = exported["tasks"].as_array().expect("tasks");
+    assert_eq!(exported_tasks.len(), 2);
+    assert_eq!(exported_tasks[0]["action"], "power");
+    assert_eq!(exported_tasks[0]["payload"], "restart");
+    assert_eq!(exported_tasks[0]["offset"], 60);
+    assert_eq!(exported_tasks[0]["queued"], false);
+    assert_eq!(exported_tasks[0]["continue_on_failure"], false);
+    assert_eq!(exported_tasks[1]["action"], "command");
+    assert_eq!(exported_tasks[1]["payload"], "say hello");
+    assert_eq!(exported_tasks[1]["offset"], 120);
+    assert_eq!(exported_tasks[1]["queued"], true);
+    assert_eq!(exported_tasks[1]["continue_on_failure"], true);
+
+    let imported = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("{base}/import"),
+        Some(serde_json::json!({ "document": exported })),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let imported = schedule_json(imported).await;
+    assert_ne!(imported["id"], created["id"]);
+    assert_eq!(imported["name"], "daily");
+    assert_eq!(imported["minute"], "0");
+    assert_eq!(imported["hour"], "4");
+    assert_eq!(imported["day_of_month"], "*");
+    assert_eq!(imported["month"], "*");
+    assert_eq!(imported["day_of_week"], "*");
+    assert_eq!(imported["timezone"], "UTC");
+    assert_eq!(imported["active"], true);
+    assert_eq!(imported["online_only"], false);
+    assert_eq!(imported["next_run_at"], created["next_run_at"]);
+    let imported_tasks = imported["tasks"].as_array().expect("tasks");
+    assert_eq!(imported_tasks.len(), 2);
+    for (imported_task, exported_task) in imported_tasks.iter().zip(exported_tasks) {
+        for field in [
+            "action",
+            "payload",
+            "offset",
+            "queued",
+            "continue_on_failure",
+        ] {
+            assert_eq!(
+                imported_task[field], exported_task[field],
+                "task field {field}"
+            );
+        }
+    }
+    assert_eq!(imported_tasks[0]["sequence"], 1);
+    assert_eq!(imported_tasks[1]["sequence"], 2);
+
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let imported_id = imported["id"].as_str().expect("the imported id");
+    let reexported = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}/{imported_id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(reexported.status(), StatusCode::OK);
+    assert_eq!(schedule_json(reexported).await, exported);
+}
+
+#[tokio::test]
+async fn schedule_import_rejects_invalid_documents() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let import_path = format!("{base}/import");
+    let mut document = serde_json::json!({
+        "version": 1,
+        "name": "broken",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*",
+        "timezone": "UTC",
+        "active": true,
+        "online_only": false,
+        "tasks": [{
+            "action": "explode",
+            "payload": "",
+            "offset": 0,
+            "queued": false,
+            "continue_on_failure": false
+        }]
+    });
+
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": document })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = schedule_json(rejected).await;
+    assert_eq!(problem["status"], 422);
+    let errors = problem["errors"]["tasks"].as_array().expect("task errors");
+    assert!(
+        errors.iter().any(|message| {
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("unknown task action `explode`"))
+        }),
+        "unexpected problem: {problem}"
+    );
+
+    document["tasks"][0]["action"] = serde_json::json!("power");
+    document["tasks"][0]["payload"] = serde_json::json!("explode");
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": document })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let malformed = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({
+            "document": { "version": 1, "name": "broken" }
+        })),
+    )
+    .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut invalid_cron = document.clone();
+    invalid_cron["tasks"] = serde_json::json!([]);
+    invalid_cron["minute"] = serde_json::json!("61");
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": invalid_cron })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = schedule_json(rejected).await;
+    assert!(problem["errors"]["minute"].is_array());
+
+    let empty = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
+        Some(0),
+        "no invalid document creates a schedule"
+    );
+}
+
+#[tokio::test]
+async fn schedule_import_reads_a_document_from_a_url() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let import_path = format!("{base}/import");
+    let document = serde_json::json!({
+        "version": 1,
+        "name": "from-url",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*",
+        "timezone": "UTC",
+        "active": true,
+        "online_only": false,
+        "tasks": [{
+            "action": "power",
+            "payload": "restart",
+            "offset": 60,
+            "queued": false,
+            "continue_on_failure": false
+        }]
+    });
+    let payload = document.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+    let address = listener.local_addr().expect("a bound address");
+    let server = tokio::spawn(async move {
+        let route = axum::routing::get(move || {
+            let document = payload.clone();
+            async move { axum::Json(document) }
+        });
+        let _ = axum::serve(listener, Router::new().route("/schedule.json", route)).await;
+    });
+
+    let imported = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({
+            "url": format!("http://{address}/schedule.json")
+        })),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let imported = schedule_json(imported).await;
+    assert_eq!(imported["name"], "from-url");
+    assert_eq!(imported["tasks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(imported["tasks"][0]["action"], "power");
+    assert_eq!(imported["tasks"][0]["payload"], "restart");
+
+    let invalid = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "url": "ftp://example.test/schedule.json" })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    server.abort();
+}
+
+#[test]
+fn openapi_document_lists_schedule_import_and_export() {
+    let document = http_servers::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+    assert!(paths.contains_key("/api/v1/servers/{id}/schedules/import"));
+    assert!(paths.contains_key("/api/v1/servers/{id}/schedules/{schedule}/export"));
+}
+
+#[test]
+fn openapi_document_lists_reinstall() {
+    let document = http_servers::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+    assert!(paths.contains_key("/api/v1/servers/{id}/reinstall"));
+}
+
+#[tokio::test]
+async fn task_types_list_builtins_and_extension_actions() {
+    let fixture = fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                task_types: vec![domain_extensions::TaskTypeDefinition {
+                    action: "audit_flush".into(),
+                    permission: domain_access::ServerPermission::StartupUpdate,
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&fixture.harness);
+
+    let response = schedule_call(&app, "GET", &fixture.owner, "/api/v1/task-types", None).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let tasks = schedule_json(response).await;
+    let tasks = tasks["data"].as_array().expect("task types");
+    for action in ["power", "command", "delete_files", "backup", "audit_flush"] {
+        assert!(
+            tasks.iter().any(|task| task["action"] == action),
+            "missing task type {action}"
+        );
+    }
+    let audit = tasks
+        .iter()
+        .find(|task| task["action"] == "audit_flush")
+        .expect("extension action listed");
+    assert_eq!(audit["extension"], "audit");
+
+    let filtered = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        "/api/v1/task-types?extension=audit&per_page=1&sort=action&direction=desc",
+        None,
+    )
+    .await;
+    let filtered = schedule_json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["action"], "audit_flush");
+    assert_eq!(filtered["meta"]["total"], 1);
+    assert_eq!(audit["permissions"], serde_json::json!(["startup.update"]));
+
+    let anonymous = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/task-types")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_power_action_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"stop"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:power.stop")
+        .await;
+    assert_eq!(recorded, Some(key_id));
+}
+
+#[tokio::test]
+async fn settings_changes_are_refused_with_409_in_every_conflict_state() {
+    let states = [
+        "suspended",
+        "installing",
+        "uninstalled",
+        "restoring",
+        "migrating",
+        "maintenance",
+    ];
+    for state in states {
+        let fixture = fixture().await;
+        if state == "maintenance" {
+            let mut node = fixture
+                .harness
+                .nodes
+                .find_by_id(fixture.node)
+                .await
+                .expect("reads")
+                .expect("exists");
+            node.set_status(domain_nodes::NodeStatus::Maintenance);
+            fixture.harness.nodes.update(&node).await.expect("updated");
+        } else {
+            let mut server = fixture
+                .harness
+                .servers
+                .find_by_id(fixture.server)
+                .await
+                .expect("reads")
+                .expect("exists");
+            match state {
+                "suspended" => server.suspend().expect("suspended"),
+                "installing" => server.start_install().expect("installing"),
+                "uninstalled" => server.set_installed(false, jiff::Timestamp::now()),
+                "restoring" => server.begin_restore().expect("restoring"),
+                "migrating" => server.begin_migrate(NodeId::new()).expect("migrating"),
+                other => panic!("unknown state {other}"),
+            }
+            fixture
+                .harness
+                .servers
+                .update(&server)
+                .await
+                .expect("updated");
+        }
+
+        let app = app(&fixture.harness);
+        let path = format!("/api/v1/servers/{}", fixture.server);
+        let rename = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "name": "renamed" })),
+        )
+        .await;
+        assert_eq!(rename.status(), StatusCode::CONFLICT, "{state}: rename");
+
+        let description = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "description": "changed" })),
+        )
+        .await;
+        assert_eq!(
+            description.status(),
+            StatusCode::CONFLICT,
+            "{state}: description"
+        );
+
+        let image = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "image": "images:alpine/3.22" })),
+        )
+        .await;
+        assert_eq!(image.status(), StatusCode::CONFLICT, "{state}: image");
+
+        let icon = lifecycle_call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &format!("{path}/icon"),
+            Some(serde_json::json!({ "icon": "data:image/png;base64,AA==" })),
+        )
+        .await;
+        assert_eq!(icon.status(), StatusCode::CONFLICT, "{state}: upload icon");
+
+        let remove_icon = lifecycle_call(
+            &app,
+            "DELETE",
+            &fixture.owner,
+            &format!("{path}/icon"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            remove_icon.status(),
+            StatusCode::CONFLICT,
+            "{state}: remove icon"
+        );
+    }
 }
 
 #[tokio::test]

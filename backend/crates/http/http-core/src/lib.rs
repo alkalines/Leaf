@@ -6,11 +6,14 @@
 
 use std::sync::Arc;
 
-use app_access::{ClientFeatures, SubuserService};
+use app_access::SubuserService;
+pub use app_access::{ClientFeatures, RateLimitAction, RateLimitSubject};
 use app_auth::AuthService;
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
+use app_databases::DatabaseService;
 use app_firewall::FirewallService;
+use app_installer::InstallerService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
@@ -23,9 +26,10 @@ use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use domain_access::{Permission, PermissionSet};
+use domain_access::{Permission, PermissionSet, ServerAccess};
+use domain_servers::{Server, ServerOwner};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::UserId;
+use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tower_sessions::Session;
@@ -55,14 +59,33 @@ pub struct AppState {
     pub auth: Arc<AuthService>,
     /// Device sessions: tracking, expiry, renaming and revocation.
     pub session_service: Arc<app_auth::SessionService>,
+    /// Panel health checks.
+    pub health: Arc<app_ops::HealthService>,
+    /// Panel log files and their support upload.
+    pub logs: Arc<app_ops::LogService>,
+    /// Optional secret that protects the public health endpoint.
+    pub health_secret: Option<String>,
     /// `VirtAI` settings, containers, files, SFTP, and installers.
     pub tools: Arc<ToolsService>,
     /// Panel operations, notifications, and panel security settings.
     pub panel: Arc<PanelService>,
+    /// Notification delivery and per-server preferences.
+    pub notifications: Arc<app_notifications::NotificationService>,
     /// Node administration and liveness.
     pub nodes: Arc<NodeService>,
+    /// Egg template administration and variables.
+    pub eggs: Arc<app_eggs::EggService>,
+    /// Egg catalog refresh, search, and catalog/URL install.
+    pub egg_catalog: Arc<app_eggs::EggCatalogService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
+    /// Database hosts and server databases.
+    pub databases: Arc<DatabaseService>,
+    /// Server startup selection, variable editing, and resolved commands.
+    pub startup: Arc<app_servers::StartupService>,
+    /// Provider-facing server configuration: environment, startup, mounts, and
+    /// egg process configuration.
+    pub configuration: Arc<app_servers::ConfigurationService>,
     /// Server subuser management and the server access helper.
     pub subusers: Arc<SubuserService>,
     /// Media: templates, ISOs, groups, and distributions.
@@ -75,12 +98,20 @@ pub struct AppState {
     pub firewall: Arc<FirewallService>,
     /// Backup destinations, plans, records, and restores.
     pub backups: Arc<BackupService>,
+    /// Server schedules and their tasks.
+    pub schedules: Arc<app_servers::ScheduleService>,
     /// Tasks, audit logs, and monitoring.
     pub operations: Arc<OperationsService>,
     /// Audit ledger queries, recording, integrity, and reconciliation.
     pub audit: Arc<app_audit::AuditService>,
     /// Node groups, server groups, and high availability.
     pub clustering: Arc<ClusteringService>,
+    /// Whether administrator actions are hidden from member activity feeds.
+    pub activity_hide_admin: Arc<std::sync::atomic::AtomicBool>,
+    /// Webhook configuration and delivery.
+    pub webhooks: Arc<app_operations::WebhookService>,
+    /// Mount administration, associations, and server mount resolution.
+    pub mounts: Arc<app_mounts::MountService>,
     /// Plans, notices, email, recipes, hooks, and panel operations.
     pub platform: Arc<PlatformService>,
     /// DNS servers, zones, records, reverse zones, plans, and forwarding.
@@ -89,6 +120,16 @@ pub struct AppState {
     pub cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
     /// Client feature flags.
     pub features: ClientFeatures,
+    /// Per-resource rate limits for resource-consuming actions.
+    pub rate_limiter: Arc<app_access::RateLimiter>,
+    /// Signs and verifies direct file transfer grants.
+    pub transfer_signer: Arc<leaf_kernel::transfer::TransferSigner>,
+    /// Whether owners may edit server descriptions.
+    pub editable_descriptions: bool,
+    /// Server node transfer use cases.
+    pub transfers: Arc<app_servers::transfer::TransferService>,
+    /// Transfer records for feeds and callbacks.
+    pub transfer_repo: Arc<dyn domain_servers::TransferRepository>,
     /// Role and permission use cases.
     pub access: Arc<app_access::AccessService>,
     /// Organization use cases.
@@ -105,6 +146,183 @@ pub struct AppState {
     pub api_keys: Option<Arc<app_api_keys::ApiKeyService>>,
     /// The clock, for session expiry checks.
     pub clock: Arc<dyn leaf_kernel::clock::Clock>,
+    /// First-run installer flow.
+    pub installer: Arc<InstallerService>,
+    /// Extension points contributed by enabled extensions.
+    pub extensions: Arc<domain_extensions::ExtensionPointRegistry>,
+    /// Extension management, hub, and host settings.
+    pub extension_service: Arc<app_extensions::ExtensionService>,
+}
+
+impl AppState {
+    /// Load a server and resolve the caller's access to it.
+    ///
+    /// The access helper combines administrative permissions, node scope,
+    /// ownership or organization membership, and any subuser grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible to the
+    /// caller, and propagates storage failures.
+    pub async fn server_access(
+        &self,
+        user_id: UserId,
+        permissions: &PermissionSet,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        let server = self
+            .servers
+            .servers()
+            .find_by_id(server_id)
+            .await
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+        let allowed_nodes = self
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let subuser_permissions = self
+            .subusers
+            .subuser_permissions(server.id(), user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let memberships = self
+            .organizations
+            .memberships_of_user(user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let actor_organizations: std::collections::BTreeSet<_> = memberships
+            .iter()
+            .map(domain_organizations::Membership::organization_id)
+            .collect();
+        let (owner_id, owner_organization) = match server.owner() {
+            ServerOwner::User(owner) => (Some(owner), None),
+            ServerOwner::Organization(organization) => (None, Some(organization)),
+        };
+        let access = ServerAccess::new(
+            user_id,
+            permissions.clone(),
+            allowed_nodes,
+            owner_id,
+            server.node_id(),
+            subuser_permissions,
+        )
+        .with_organization_owner(owner_organization, actor_organizations)
+        .with_read_only(self.settings.demo_mode());
+        if !access.is_visible() {
+            return Err(ApiError::from(DomainError::not_found("server")));
+        }
+
+        Ok((server, access))
+    }
+
+    /// The client feature flags after applying runtime settings over the
+    /// configured defaults.
+    #[must_use]
+    pub fn effective_features(&self) -> ClientFeatures {
+        let panel = self.settings.current_panel_settings();
+        self.features
+            .with_allocations_enabled(
+                self.features.allocations_enabled() || panel.client_allocations_enabled(),
+            )
+            .with_databases_enabled(
+                self.features.databases_enabled() && panel.client_databases_enabled(),
+            )
+            .with_databases_allow_random(
+                self.features.databases_allow_random() && panel.client_databases_allow_random(),
+            )
+    }
+
+    /// Whether owners may edit server descriptions after runtime settings.
+    #[must_use]
+    pub fn editable_descriptions_enabled(&self) -> bool {
+        self.editable_descriptions
+            && self
+                .settings
+                .current_panel_settings()
+                .editable_server_descriptions()
+    }
+
+    /// Apply saved runtime settings to the services that read them at run
+    /// time: activity hiding and per-action rate limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a configured policy is invalid.
+    pub fn apply_panel_settings(
+        &self,
+        settings: &domain_settings::PanelSettings,
+    ) -> Result<(), DomainError> {
+        self.activity_hide_admin.store(
+            settings.activity_hide_admin(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        for action in domain_settings::RateLimitActionSetting::ALL {
+            let mapped = match action {
+                domain_settings::RateLimitActionSetting::Websocket => {
+                    app_access::RateLimitAction::WebsocketConnect
+                }
+                domain_settings::RateLimitActionSetting::AllocationCreate => {
+                    app_access::RateLimitAction::AllocationCreate
+                }
+                domain_settings::RateLimitActionSetting::BackupRestore => {
+                    app_access::RateLimitAction::BackupRestore
+                }
+                domain_settings::RateLimitActionSetting::DatabaseCreate => {
+                    app_access::RateLimitAction::DatabaseCreate
+                }
+                domain_settings::RateLimitActionSetting::ScheduleCreate => {
+                    app_access::RateLimitAction::ScheduleCreate
+                }
+                domain_settings::RateLimitActionSetting::SubuserCreate => {
+                    app_access::RateLimitAction::SubuserCreate
+                }
+                domain_settings::RateLimitActionSetting::FilePull => {
+                    app_access::RateLimitAction::FilePull
+                }
+            };
+            let configured = settings.rate_limit(*action);
+            let policy =
+                app_access::RateLimitPolicy::new(configured.limit(), configured.period_seconds())?;
+            self.rate_limiter.set_policy(mapped, policy);
+        }
+        self.extension_service.apply_settings(
+            settings.extension_safe_mode(),
+            settings.extension_development_mode(),
+            settings.extension_import_size_limit_bytes(),
+        )?;
+        Ok(())
+    }
+
+    /// Whether administrator actions are hidden from member feeds.
+    #[must_use]
+    pub fn hide_admin_activity(&self) -> bool {
+        self.activity_hide_admin
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Admit a rate-limited request or refuse it with `429`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `429` when the request exceeds its action's allowance.
+    pub fn check_rate_limit(
+        &self,
+        action: app_access::RateLimitAction,
+        subject: app_access::RateLimitSubject,
+        user_id: UserId,
+        authorized: bool,
+    ) -> Result<(), ApiError> {
+        self.rate_limiter
+            .check(app_access::RateLimitRequest {
+                action,
+                subject,
+                user_id,
+                authorized,
+            })
+            .map_err(ApiError::from)
+    }
 }
 
 /// What a valid API key resolves to.
@@ -222,6 +440,38 @@ impl ApiError {
         )
     }
 
+    /// An upstream node failed to answer.
+    #[must_use]
+    pub fn bad_gateway(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            "bad-gateway",
+            "Bad gateway",
+            detail,
+        )
+    }
+
+    /// A node agent could not be reached.
+    #[must_use]
+    pub fn unreachable(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unreachable",
+            "Node unreachable",
+            detail,
+        )
+    }
+    /// A caller exceeded a rate limit.
+    #[must_use]
+    pub fn too_many_requests(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate-limited",
+            "Too many requests",
+            detail,
+        )
+    }
+
     fn new(status: StatusCode, kind: &str, title: &str, detail: impl Into<String>) -> Self {
         Self {
             status,
@@ -254,9 +504,13 @@ impl From<DomainError> for ApiError {
                     (*field).to_owned(),
                     vec![reason.clone()],
                 )]));
-
                 return problem;
             }
+            DomainError::NotAcceptable(_) => (
+                StatusCode::NOT_ACCEPTABLE,
+                "not-acceptable",
+                "Not acceptable",
+            ),
             DomainError::NotFound { .. } => (StatusCode::NOT_FOUND, "not-found", "Not found"),
             DomainError::Conflict(_) => (StatusCode::CONFLICT, "conflict", "Conflict"),
             DomainError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Not allowed"),
@@ -317,6 +571,7 @@ pub const MAX_PER_PAGE: u64 = 200;
 
 /// `?page=1&per_page=25`, with the documented defaults and cap.
 #[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PageQuery {
     /// The 1-based page number.
     pub page: Option<u64>,
@@ -354,6 +609,87 @@ impl PageQuery {
             },
         }
     }
+}
+/// The direction a collection is sorted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    /// Smallest or earliest first.
+    Asc,
+    /// Largest or latest first.
+    Desc,
+}
+
+impl SortDirection {
+    /// Parse `asc` or `desc`; an absent value is ascending.
+    ///
+    /// # Errors
+    ///
+    /// Returns `422` for any other value.
+    pub fn parse(text: Option<&str>) -> Result<Self, ApiError> {
+        match text.map(str::trim).filter(|value| !value.is_empty()) {
+            None | Some("asc") => Ok(Self::Asc),
+            Some("desc") => Ok(Self::Desc),
+            Some(other) => Err(ApiError::from(DomainError::validation(
+                "direction",
+                format!("unknown sort direction `{other}`"),
+            ))),
+        }
+    }
+
+    /// Apply the direction to an ordering.
+    #[must_use]
+    pub fn apply(self, ordering: std::cmp::Ordering) -> std::cmp::Ordering {
+        match self {
+            Self::Asc => ordering,
+            Self::Desc => ordering.reverse(),
+        }
+    }
+}
+
+/// Resolve the sort key of a collection request.
+///
+/// # Errors
+///
+/// Returns `422` for a key outside `allowed`.
+pub fn resolve_sort<'a>(
+    sort: Option<&'a str>,
+    default: &'a str,
+    allowed: &[&'a str],
+) -> Result<&'a str, ApiError> {
+    let key = sort
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default);
+    if allowed.contains(&key) {
+        Ok(key)
+    } else {
+        Err(ApiError::from(DomainError::validation(
+            "sort",
+            format!("unknown sort key `{key}`"),
+        )))
+    }
+}
+
+/// Sort items in place by a string key, honoring the direction.
+pub fn sort_strings<T, F>(items: &mut [T], direction: SortDirection, mut key: F)
+where
+    F: FnMut(&T) -> String,
+{
+    items.sort_by(|left, right| direction.apply(key(left).cmp(&key(right))));
+}
+
+/// Normalize a text filter to lowercase, treating blanks as absent.
+#[must_use]
+pub fn text_filter(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Whether `value` contains the normalized `filter`, when one is set.
+#[must_use]
+pub fn text_matches(value: &str, filter: Option<&str>) -> bool {
+    filter.is_none_or(|needle| value.to_lowercase().contains(needle))
 }
 
 /// The largest number of rules one request may carry.
@@ -521,9 +857,29 @@ impl FilterGroup {
     }
 }
 
+/// Deserialize an optional query number, treating a blank value as absent.
+///
+/// # Errors
+///
+/// Returns a serde error when the value is present and not a `u64`.
+fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => text
+            .parse::<u64>()
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
+}
+
 /// `?page=1&per_page=25&search=text&filter=...`: a page request with an optional
 /// search term and structured advanced-search rules.
 #[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchPageQuery {
     /// The 1-based page number.
     #[serde(default, deserialize_with = "deserialize_optional_u64")]
@@ -544,6 +900,23 @@ impl SearchPageQuery {
         PageQuery {
             page: self.page,
             per_page: self.per_page,
+        }
+    }
+
+    /// Assemble the shared search and page view from an endpoint's own query
+    /// fields.
+    #[must_use]
+    pub fn from_parts(
+        page: Option<u64>,
+        per_page: Option<u64>,
+        search: Option<&str>,
+        filter: Option<&str>,
+    ) -> Self {
+        Self {
+            page,
+            per_page,
+            search: search.map(str::to_owned),
+            filter: filter.map(str::to_owned),
         }
     }
 
@@ -691,6 +1064,21 @@ impl CurrentUser {
             Err(ApiError::forbidden())
         }
     }
+
+    /// Load a server and resolve this caller's access to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible.
+    pub async fn server_access(
+        &self,
+        state: &AppState,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        state
+            .server_access(self.id, &self.permissions, server_id)
+            .await
+    }
 }
 
 /// The identity a handler acts as, resolved from a session cookie or a bearer
@@ -731,6 +1119,11 @@ impl Actor {
         }
     }
 
+    /// Whether the identity came from an API key.
+    #[must_use]
+    pub fn from_api_key(&self) -> bool {
+        self.from_api_key
+    }
     /// Whether the actor is a Root Admin.
     #[must_use]
     pub fn is_root_admin(&self) -> bool {
@@ -741,6 +1134,21 @@ impl Actor {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.permissions.is_admin()
+    }
+
+    /// Load a server and resolve this actor's access to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible.
+    pub async fn server_access(
+        &self,
+        state: &AppState,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        state
+            .server_access(self.user_id, &self.permissions, server_id)
+            .await
     }
 }
 
@@ -1008,7 +1416,13 @@ pub struct Health {
     pub status: String,
 }
 
-/// `GET /health`.
+/// `GET /health`: whether the panel process is serving.
+#[utoipa::path(
+    get,
+    path = "/api/v1/health",
+    operation_id = "health",
+    responses((status = 200, body = Health))
+)]
 pub async fn health() -> Json<Health> {
     Json(Health {
         status: "ok".to_owned(),
@@ -1018,6 +1432,18 @@ pub async fn health() -> Json<Health> {
 /// The health route, which the E2E flow and compose wait for.
 pub fn health_router() -> axum::Router<AppState> {
     axum::Router::new().route("/api/v1/health", axum::routing::get(health))
+}
+
+/// The `OpenAPI` paths this crate owns.
+#[must_use]
+pub fn document() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(health), components(schemas(Health)))]
+    struct Document;
+
+    use utoipa::OpenApi as _;
+
+    Document::openapi()
 }
 
 /// Refuse non-administrator write requests while the panel is in maintenance
@@ -1038,6 +1464,22 @@ pub async fn maintenance_guard(
         method,
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     ) {
+        return next
+            .run(axum::extract::Request::from_parts(parts, body))
+            .await;
+    }
+    let bypass = parts
+        .headers
+        .get("x-maintenance-bypass")
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    if let Some(token) = bypass
+        && state
+            .platform
+            .maintenance_bypass_valid(&token)
+            .await
+            .is_ok_and(|valid| valid)
+    {
         return next
             .run(axum::extract::Request::from_parts(parts, body))
             .await;
@@ -1073,6 +1515,108 @@ pub struct PageOf<T> {
     pub data: Vec<T>,
     /// Where this page sits in the whole.
     pub meta: PageMeta,
+}
+
+/// Record an administrative audit entry for `actor` with `event`, `subject`,
+/// optional `changes`, and `properties`.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn record_admin_audit(
+    state: &AppState,
+    actor: &Actor,
+    event: domain_audit::AuditEvent,
+    subject: domain_audit::AuditSubject,
+    changes: Vec<domain_audit::FieldChange>,
+    properties: serde_json::Value,
+) -> Result<(), ApiError> {
+    let draft = actor
+        .audit()
+        .draft(event, state.clock.now())
+        .with_outcome(domain_audit::AuditOutcome::Success)
+        .with_subject(subject)
+        .with_changes(changes)
+        .with_properties(properties);
+    state.audit.record(&draft).await.map_err(ApiError::from)?;
+    Ok(())
+}
+
+/// Record an operational activity entry for a server action.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn record_server_activity(
+    state: &AppState,
+    audit: &domain_audit::AuditContext,
+    event: domain_audit::AuditEvent,
+    server_id: ServerId,
+    properties: serde_json::Value,
+) -> Result<(), ApiError> {
+    let draft = audit
+        .activity(event, state.clock.now())
+        .with_server(server_id)
+        .with_subject(domain_audit::AuditSubject::server(server_id, None))
+        .with_properties(properties);
+    state
+        .audit
+        .record_activity(&draft)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(())
+}
+
+/// Build the server service actor for an authenticated request.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor_for(
+    state: &AppState,
+    user_id: UserId,
+    is_admin: bool,
+    access_token: Option<leaf_kernel::id::ApiKeyId>,
+) -> Result<app_servers::service::Actor, ApiError> {
+    let memberships = state
+        .organizations
+        .memberships_of_user(user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let audit = match access_token {
+        Some(token) => domain_audit::AuditContext::from_actor(
+            domain_audit::Actor::user_with_token(user_id, user_id.to_string(), None, token),
+        ),
+        None => domain_audit::AuditContext::user(user_id),
+    };
+    Ok(app_servers::service::Actor {
+        user_id,
+        is_admin,
+        organizations: memberships
+            .into_iter()
+            .map(|membership| (membership.organization_id(), membership.role()))
+            .collect(),
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?,
+        server_access: None,
+        access_token,
+        audit,
+    })
+}
+
+/// Build the server service actor for a request actor.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor(
+    state: &AppState,
+    actor: &Actor,
+) -> Result<app_servers::service::Actor, ApiError> {
+    server_actor_for(state, actor.user_id, actor.is_admin(), actor.token_id).await
 }
 
 #[cfg(test)]
@@ -1174,7 +1718,7 @@ mod tests {
 
         let page = query.filter_and_paginate(
             vec!["web-1".to_owned(), "db-1".to_owned(), "web-2".to_owned()],
-            |item| item.clone(),
+            std::clone::Clone::clone,
         );
 
         assert_eq!(page.data, ["web-1"]);
@@ -1188,7 +1732,7 @@ mod tests {
             ..SearchPageQuery::default()
         };
 
-        let matching = query.matching(vec![1, 2, 3], |item| item.to_string());
+        let matching = query.matching(vec![1, 2, 3], std::string::ToString::to_string);
 
         assert_eq!(matching, [1, 2, 3]);
     }
@@ -1336,47 +1880,4 @@ mod tests {
         assert_eq!(page.meta.total, 1);
         assert_eq!(page.data[0]["name"], "one");
     }
-}
-
-/// Build the server service actor for an authenticated request.
-///
-/// # Errors
-///
-/// Propagates organization membership and node-visibility lookup failures.
-pub async fn server_actor_for(
-    state: &AppState,
-    user_id: UserId,
-    is_admin: bool,
-) -> Result<app_servers::service::Actor, ApiError> {
-    let memberships = state
-        .organizations
-        .memberships_of_user(user_id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(app_servers::service::Actor {
-        user_id,
-        is_admin,
-        organizations: memberships
-            .into_iter()
-            .map(|membership| (membership.organization_id(), membership.role()))
-            .collect(),
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user_id)
-            .await
-            .map_err(ApiError::from)?,
-        audit: domain_audit::AuditContext::user(user_id),
-    })
-}
-
-/// Build the server service actor for a request actor.
-///
-/// # Errors
-///
-/// Propagates organization membership and node-visibility lookup failures.
-pub async fn server_actor(
-    state: &AppState,
-    actor: &Actor,
-) -> Result<app_servers::service::Actor, ApiError> {
-    server_actor_for(state, actor.user_id, actor.is_admin()).await
 }

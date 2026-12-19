@@ -86,7 +86,7 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
           throwOnError: true,
         })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }

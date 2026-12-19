@@ -1,8 +1,14 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Plus, Trash2 } from "lucide-react"
+import { Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
-import { createNotice, deleteNotice, type NoticeView } from "@/client"
+import {
+  createNotice,
+  deleteNotice,
+  listUsers,
+  type NoticeView,
+  updateNotice,
+} from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -17,41 +23,79 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { fetchArrayPage } from "@/features/admin/query"
+import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { keys, toApiError } from "@/lib/api"
 
 const noticesKey = ["platform", "notices"] as const
 
 type NoticeDraft = {
   title: string
   body: string
+  audience: string
+  users: string[]
 }
 
 const emptyDraft: NoticeDraft = {
   title: "",
   body: "",
+  audience: "all",
+  users: [],
 }
 
 /// User notices shown in the panel.
 export function NoticesSettings() {
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<NoticeDraft>(emptyDraft)
   const [deleting, setDeleting] = useState<NoticeView | null>(null)
 
-  const create = useMutation({
+  const users = useQuery({
+    queryKey: keys.users,
+    enabled: open && draft.audience === "users",
+    queryFn: async () => {
+      try {
+        const { data } = await listUsers({ throwOnError: true })
+
+        return data?.data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  function closeSheet() {
+    setOpen(false)
+    setEditingId(null)
+    setDraft(emptyDraft)
+  }
+
+  const save = useMutation({
     mutationFn: async () => {
-      await createNotice({
-        body: { title: draft.title, body: draft.body, audience: "all" },
-        throwOnError: true,
-      })
+      const body = {
+        title: draft.title,
+        body: draft.body,
+        audience: draft.audience,
+        users: draft.audience === "users" ? draft.users : [],
+      }
+      if (editingId === null) {
+        await createNotice({ body, throwOnError: true })
+      } else {
+        await updateNotice({
+          path: { id: editingId },
+          body,
+          throwOnError: true,
+        })
+      }
     },
     onSuccess: () => {
-      setCreating(false)
-      setDraft(emptyDraft)
+      closeSheet()
       void queryClient.invalidateQueries({ queryKey: noticesKey })
     },
   })
@@ -66,7 +110,16 @@ export function NoticesSettings() {
     },
   })
 
-  const failure = create.error ?? remove.error
+  const failure = save.error ?? remove.error
+
+  function toggleUser(id: string) {
+    setDraft((current) => ({
+      ...current,
+      users: current.users.includes(id)
+        ? current.users.filter((userId) => userId !== id)
+        : [...current.users, id],
+    }))
+  }
 
   const columns = useMemo<ColumnDef<DataGridFeatures, NoticeView>[]>(
     () => [
@@ -90,6 +143,16 @@ export function NoticesSettings() {
           <DataGridColumnHeader title="Body" column={column} visibility />
         ),
         cell: ({ row }) => row.original.body,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "audience",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Audience" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.audience,
         enableSorting: false,
         enableHiding: true,
         enableResizing: false,
@@ -123,16 +186,24 @@ export function NoticesSettings() {
         getRowId={(notice) => notice.id}
         getRowLabel={(notice) => notice.title}
         queryKey={noticesKey}
-        query={(request) =>
-          fetchArrayPage<NoticeView>(
-            "/api/v1/notices",
-            request,
-            (notice) => `${notice.title} ${notice.body}`,
-          )
-        }
+        query={(request) => fetchPage<NoticeView>("/api/v1/notices", request)}
         searchPlaceholder="Search notices…"
         rowActions={(notice) => {
           const actions: RowAction[] = [
+            {
+              label: "Edit",
+              icon: Pencil,
+              onSelect: () => {
+                setEditingId(notice.id)
+                setDraft({
+                  title: notice.title,
+                  body: notice.body,
+                  audience: notice.audience,
+                  users: notice.users,
+                })
+                setOpen(true)
+              },
+            },
             {
               label: "Delete",
               icon: Trash2,
@@ -148,22 +219,25 @@ export function NoticesSettings() {
             label: "Add notice",
             icon: Plus,
             onClick: () => {
+              setEditingId(null)
               setDraft(emptyDraft)
-              setCreating(true)
+              setOpen(true)
             },
           },
         ]}
       />
 
       <FormSheet
-        open={creating}
-        onOpenChange={setCreating}
-        title="Add notice"
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeSheet()
+        }}
+        title={editingId === null ? "Add notice" : "Edit notice"}
         description="Publish a notice to panel users."
-        submitLabel="Create notice"
-        pending={create.isPending}
-        error={create.error}
-        onSubmit={() => create.mutate()}
+        submitLabel={editingId === null ? "Create notice" : "Save notice"}
+        pending={save.isPending}
+        error={save.error ?? users.error}
+        onSubmit={() => save.mutate()}
       >
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="notice-title">Title</Label>
@@ -187,11 +261,44 @@ export function NoticesSettings() {
             }
           />
         </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="notice-audience">Audience</Label>
+          <SelectInput
+            id="notice-audience"
+            value={draft.audience}
+            onChange={(audience) => setDraft({ ...draft, audience })}
+          >
+            <SelectOption value="all">All users</SelectOption>
+            <SelectOption value="admins">Administrators</SelectOption>
+            <SelectOption value="users">Selected users</SelectOption>
+          </SelectInput>
+        </div>
+        {draft.audience === "users" ? (
+          <div className="flex flex-col gap-1.5">
+            <Label>Users</Label>
+            <div className="max-h-40 overflow-y-auto rounded-lg border p-2">
+              {(users.data ?? []).map((user) => (
+                <label
+                  key={user.id}
+                  htmlFor={`notice-user-${user.id}`}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <Checkbox
+                    id={`notice-user-${user.id}`}
+                    checked={draft.users.includes(user.id)}
+                    onCheckedChange={() => toggleUser(user.id)}
+                  />
+                  {user.email}
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </FormSheet>
 
       <AlertDialog
         open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
+        onOpenChange={(next) => !next && setDeleting(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>

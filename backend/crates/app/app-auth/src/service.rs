@@ -7,6 +7,7 @@ use std::sync::Arc;
 use domain_audit::{
     Actor, AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, AuthMethod, FieldChange,
 };
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_sessions::SessionRepository;
 use domain_users::{
     AppearanceMode, AuthSettingsRepository, AuthToken, DirectoryAuthenticator, Email, LdapSettings,
@@ -159,6 +160,7 @@ pub struct LoginPolicy {
 pub struct AuthService {
     ports: AuthPorts,
     throttle_state: LoginThrottleState,
+    notifier: Option<Arc<dyn Notifier>>,
 }
 
 impl AuthService {
@@ -168,6 +170,23 @@ impl AuthService {
         Self {
             ports,
             throttle_state: LoginThrottleState::default(),
+            notifier: None,
+        }
+    }
+
+    /// Attach the notifier used for account events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the account action that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    async fn notify(&self, recipient: UserId, event: NotificationEvent) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(recipient, event).await;
         }
     }
 
@@ -242,6 +261,8 @@ impl AuthService {
             .with_subject(user_subject(&user))
             .with_properties(json!({ "is_admin": user.is_admin() }));
         self.ports.audit.append(&draft).await?;
+        self.notify(user.id(), NotificationEvent::AccountCreated)
+            .await;
 
         Ok(user)
     }
@@ -316,7 +337,8 @@ impl AuthService {
             let code = self.issue_email_code(user.id()).await?;
             self.ports
                 .mailer
-                .send_two_factor_code(user.email().as_str(), &code)?;
+                .send_two_factor_code(user.email().as_str(), &code)
+                .await?;
         }
         if !user.recovery_codes().is_empty() {
             methods.push(ChallengeMethod::Recovery);
@@ -409,6 +431,7 @@ impl AuthService {
         self.ports
             .mailer
             .send_password_reset(user.email().as_str(), &token)
+            .await
     }
 
     /// Complete a password reset with a single-use token.
@@ -445,6 +468,8 @@ impl AuthService {
         let context = AuditContext::from_actor(user_actor(&user, AuthMethod::Token));
         self.record_password_changed(&context, &user, "reset", revoked)
             .await?;
+        self.notify(user.id(), NotificationEvent::PasswordChanged)
+            .await;
 
         Ok(())
     }
@@ -462,6 +487,7 @@ impl AuthService {
         self.ports
             .mailer
             .send_email_verification(user.email().as_str(), &token)
+            .await
     }
 
     /// Complete email verification with a single-use token.
@@ -962,6 +988,7 @@ impl AuthService {
         let revoked = self.ports.sessions.delete_by_user(id).await?;
         self.record_password_changed(&context, &user, "change", revoked)
             .await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }
@@ -996,6 +1023,7 @@ impl AuthService {
         let revoked = self.ports.sessions.delete_others(id, keep).await?;
         self.record_password_changed(&context, &user, "change", revoked)
             .await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }
@@ -1022,6 +1050,7 @@ impl AuthService {
         let revoked = self.ports.sessions.delete_by_user(id).await?;
         self.record_password_changed(&context, &user, "admin_reset", revoked)
             .await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }

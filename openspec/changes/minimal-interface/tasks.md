@@ -2,36 +2,36 @@
 
 ## 1. Tokens
 
-- [ ] 1.1 Redefine the neutral palette, flat surface aliases (`--card`, `--sidebar`), single radius scale, and border values in `frontend/src/index.css`; verify `bun run build` succeeds and branding overrides still apply.
-- [ ] 1.2 Confirm semantic tokens are used only for status and key values by scanning `frontend/src` for tinted backgrounds and filled status chips; record the list of call sites to update.
+- [x] 1.1 Redefine the neutral palette, flat surface aliases (`--card`, `--sidebar`), single radius scale, and border values in `frontend/src/index.css`; verify `bun run build` succeeds and branding overrides still apply.
+- [x] 1.2 Confirm semantic tokens are used only for status and key values by scanning `frontend/src` for tinted backgrounds and filled status chips; record the list of call sites to update.
 
 ## 2. Shared primitives
 
-- [ ] 2.1 Restyle `PageHeader`, `Surface`, `SettingsGroup`, `SettingsRow`, and `EmptyState` in `frontend/src/components/interface/primitives.tsx` to the flat neutral style; verify existing primitive consumers render and `bun run test` passes.
-- [ ] 2.2 Restyle `StatCard` so the card stays neutral and tone applies to the value and status detail; update any test asserting the old tinted card and verify the dashboard test passes.
+- [x] 2.1 Restyle `PageHeader`, `Surface`, `SettingsGroup`, `SettingsRow`, and `EmptyState` in `frontend/src/components/interface/primitives.tsx` to the flat neutral style; verify existing primitive consumers render and `bun run test` passes.
+- [x] 2.2 Restyle `StatCard` so the card stays neutral and tone applies to the value and status detail; update any test asserting the old tinted card and verify the dashboard test passes.
 
 ## 3. Shells
 
-- [ ] 3.1 Make the `AppShell` and `AdminShell` headers and sidebars opaque and flat, remove the admin badge pill, and keep sticky behavior and borders; verify `frontend/src/features/interface/shell.test.tsx` passes.
+- [x] 3.1 Make the `AppShell` and `AdminShell` headers and sidebars opaque and flat, remove the admin badge pill, and keep sticky behavior and borders; verify `frontend/src/features/interface/shell.test.tsx` passes.
 - [ ] 3.2 Check the normal and admin shells at desktop and narrow widths in light and dark; verify no translucent or blurred chrome remains.
 
 ## 4. Base components
 
-- [ ] 4.1 Align `button`, `badge`, `card`, `input`, `textarea`, and `label` with the token radius, border, and status-label style; verify `bun run lint` and `bun run test` pass.
-- [ ] 4.2 Align `dialog`, `alert-dialog`, `dropdown-menu`, `select`, `popover`, and `tabs` to flat bordered surfaces with opacity-only motion; verify overlay tests and manual open/close in a browser pass.
-- [ ] 4.3 Map the ReUI data grid surface and border variables to the neutral tokens without editing its internals; verify admin list screens render with flat surfaces.
+- [x] 4.1 Align `button`, `badge`, `card`, `input`, `textarea`, and `label` with the token radius, border, and status-label style; verify `bun run lint` and `bun run test` pass.
+- [x] 4.2 Align `dialog`, `alert-dialog`, `dropdown-menu`, `select`, `popover`, and `tabs` to flat bordered surfaces with opacity-only motion; verify overlay tests and manual open/close in a browser pass.
+- [x] 4.3 Map the ReUI data grid surface and border variables to the neutral tokens without editing its internals; verify admin list screens render with flat surfaces.
 
 ## 5. Screen sweep and copy
 
-- [ ] 5.1 Apply the primitives and remove one-off decorative styles across dashboard, servers, settings, organization, auth, and admin screens; verify each screen's existing component tests pass.
+- [x] 5.1 Apply the primitives and remove one-off decorative styles across dashboard, servers, settings, organization, auth, and admin screens; verify each screen's existing component tests pass.
 - [ ] 5.2 Tighten titles, descriptions, and empty-state copy on the swept screens per the concise copy requirement; verify no filler or duplicated labels remain.
-- [ ] 5.3 Update `docs/agents/interface.md` to point at the design contract, note that `components/ui` is customized, map ReUI variables to the neutral tokens, and document the new administration categories and placeholder policy.
+- [x] 5.3 Update `docs/agents/interface.md` to point at the design contract, note that `components/ui` is customized, map ReUI variables to the neutral tokens, and document the new administration categories and placeholder policy.
 
 ## 6. Design contract and enforcement
 
-- [ ] 6.1 Write `docs/agents/interface-design.md` with the token roles, allowed primitives, forbidden utilities, composition rules, and review checklist; verify every rule matches the implemented base.
-- [ ] 6.2 Add `frontend/scripts/check-interface-style.ts` rejecting the forbidden utilities with a per-line `// interface-style: allowed — <reason>` escape, wire it into the frontend `lint` script, and verify `bun run lint` fails on a seeded violation and passes after reverting it.
-- [ ] 6.3 Update `AGENTS.md` Conventions and Read before to make the minimal visual language and `docs/agents/interface-design.md` mandatory for interface work; verify the references resolve.
+- [x] 6.1 Write `docs/agents/interface-design.md` with the token roles, allowed primitives, forbidden utilities, composition rules, and review checklist; verify every rule matches the implemented base.
+- [x] 6.2 Add `frontend/scripts/check-interface-style.ts` rejecting the forbidden utilities with a per-line `// interface-style: allowed — <reason>` escape, wire it into the frontend `lint` script, and verify `bun run lint` fails on a seeded violation and passes after reverting it.
+- [x] 6.3 Update `AGENTS.md` Conventions and Read before to make the minimal visual language and `docs/agents/interface-design.md` mandatory for interface work; verify the references resolve.
 
 ## 7. Admin navigation model
 
@@ -88,8 +88,8 @@
 
 ## 16. Server navigation and pages
 
-- [ ] 16.1 Add `GET /api/v1/servers/{id}/audit-logs` with a server audit scope limited to the server's read access, a forced server filter, and hidden client details for non-administrators; write red backend tests first and verify the focused tests (the endpoint, scope, and tests are written; cargo could not run because the Docker socket is unreachable).
-- [ ] 16.2 Regenerate the OpenAPI client with `just gen-api` (blocked: the Docker socket is unreachable; the frontend calls the endpoint through the existing audit URL helper and `AuditListResponse` type).
+- [x] 16.1 Add `GET /api/v1/servers/{id}/audit-logs` with a server audit scope limited to the server's read access, a forced server filter, and hidden client details for non-administrators; write red backend tests first and verify the focused tests.
+- [x] 16.2 Regenerate the OpenAPI client with `just gen-api`; the frontend calls the endpoint through the existing audit URL helper and `AuditListResponse` type.
 - [x] 16.3 Split the servers area into `/servers/vms` and `/servers/containers`, redirect `/servers` to the virtual machines list, make Servers a collapsible sidebar category with both lists, and fix the kind in the creation dialog; write red component tests first.
 - [x] 16.4 Replace the server tab screen with a server-scoped sidebar shell and routes: Console index, Activity Log, Firewall, Access Control, Server settings, plus Rescue for virtual machines; write red component tests first.
 - [x] 16.5 Merge the console and VNC settings into the Console page with a VNC/Serial switch defaulting to VNC, move VNC settings into Server settings, replace Power history with Activity Log, and rename Subusers to Access Control; update the tests.
@@ -103,7 +103,7 @@
 
 ## 18. Access control remake
 
-- [ ] 18.1 Add the assigned user count to the role API response (`RoleView.assigned_users`) and assert it over HTTP in the role router tests; the code and test are written, but backend checks are blocked because the Docker socket is unreachable.
+- [x] 18.1 Add the assigned user count to the role API response (`RoleView.assigned_users`) and assert it over HTTP in the role router tests.
 - [x] 18.2 Rebuild the admin Access Controls screen as a single roles table with permission and user counts, the permanent Root Admin row, and a role sheet with the role name, tabbed permission categories with select-all, and a node restriction multi-select that accepts nodes or a whole region; write red component tests first, then verify they pass.
 - [x] 18.3 Rebuild the server Access Control page with a subuser table, add and edit permission sheets using the tabbed server permission catalog, and remove confirmation; write red component tests first, then verify they pass.
 - [x] 18.4 Update the access-control delta specs, design, and interface docs, then run the frontend checks and `openspec validate --all --strict`.
@@ -129,7 +129,7 @@
 
 - [x] 21.1 Add red component tests for the shared table behavior: fit layout without horizontal scroll, empty body text with footer present, consistent footer, generated pinned row-actions column with opt-out, column visibility menu, header actions button group, built-in search button, and advanced search rules sent as structured filters.
 - [x] 21.2 Rebuild `ResourceTable` with the shared shell: fit column sizing and truncation, always-rendered footer, empty state inside the table body, generated `rowActions` column with `showRowActions`, `actions` array rendered in a `ButtonGroup`, built-in Search/Advanced search/Columns toolbar, applied-filter chips, and filter schema builder.
-- [ ] 21.3 Extend the page request and `fetchPage` with the structured `filter` query parameter, and add the shared backend filter parser with allowlisted fields/operators, typed value parsing, and `422` rejection of unknown fields or operators; write red backend tests first.
+- [x] 21.3 Extend the page request and `fetchPage` with the structured `filter` query parameter, and add the shared backend filter parser with allowlisted fields/operators, typed value parsing, and `422` rejection of unknown fields or operators; write red backend tests first.
 - [x] 21.4 Migrate every frontend table to the shared shell: replace manual `actions` columns with `rowActions`, replace header action fragments with arrays, remove fixed column sizes and custom empty copy, move filter forms into filter schemas, delete `DataGridCard`, `DataTable`, and `UserRowActions`, and convert the server list table to `ResourceTable`.
 - [x] 21.5 Update the interface spec, design, and interface/rest-api agent docs, run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`; report backend checks as blocked when Docker is unreachable.
 
@@ -169,3 +169,14 @@
 
 - [x] 27.1 Default `ResourceTable` header actions to the neutral outline variant, keep the firewall Save action primary, and add a red assertion for the default action variant; verify red then green.
 - [x] 27.2 Update the interface delta spec, design, and interface agent doc, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 28. Pelican parity merge (origin/main PR #19)
+
+- [x] 28.1 Merge `origin/main` into the branch and resolve conflicts on the decisions approved for D1–D8; regenerate `frontend/src/routeTree.gen.ts` with the router generator.
+- [x] 28.2 Resolve backend conflicts keeping HEAD's IP groups, media artwork, role `assigned_users`, server audit feed, SFTP read endpoint, and the approved clone/suspend/access semantics alongside origin/main's parity endpoints; regenerate `backend/openapi.json` and the frontend client with `just gen-api`.
+- [x] 28.3 Adapt every HEAD frontend call site and test mock to origin/main's paged response envelopes and the approved query contract (power actions, addresses, volumes, disks, backups, pool addresses, alerts, notices, credentials, email templates, hooks, SSO providers, passkeys).
+- [x] 28.4 Merge origin/main's shared frontend systems (English-only per D1, extensions, render hooks, installer, branding display width and navigation layout, appearance console preferences) into HEAD's root providers, shells, and routes without regressing HEAD's navigation, account menu, or opaque chrome.
+- [x] 28.5 Merge origin/main's admin capabilities into HEAD's categories and `ResourceTable`/`FormSheet` stack per D4, including notices audience/editing, panel update status and restore confirmation, backup destinations credentials and extra sections, node detail route, and runtime settings.
+- [x] 28.6 Merge origin/main's server capabilities into HEAD's server-scoped sidebar and routed pages per D3, including `ServerAccess` gating, console command history/preferences, files, schedules, databases, mounts, allocations, startup, notifications, transfers, webhooks, and the retained backup behavior.
+- [x] 28.7 Adapt origin/main's admin and server tests and e2e specs (`parity-screens`, `panel`, `backups`, `node-detail`, `extensions`, `extension-points`, `render-hooks`, `access-views`, `files-tab`, `parity-tabs`, `flow.spec`, `parity.spec`) to the merged routes, sheets, and copy; update OpenSpec deltas, design, and agent docs.
+- [ ] 28.8 Final verification: frontend `bun run lint`, `bun run test`, and `bun run build` are green; backend workspace tests and clippy are green; `openspec validate --all --strict` passes. `just verify` (and Playwright e2e) remain blocked because the Docker socket is unreachable.

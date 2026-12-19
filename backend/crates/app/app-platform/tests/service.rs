@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use app_platform::{PanelPorts, PanelService, PlatformService};
+use base64::Engine as _;
 use domain_audit::{
     AuditContract, AuditEntry, AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType,
 };
@@ -58,10 +59,12 @@ fn panel_fixture() -> PanelFixture {
         templates: Arc::new(InMemoryTemplateRepository::default()),
         isos: Arc::new(InMemoryIsoRepository::default()),
         ip_pools: Arc::new(InMemoryIpPoolRepository::default()),
+        archives: Arc::new(leaf_kernel::fakes::InMemoryArchiveStore::default()),
         settings: Arc::new(InMemoryPanelSettingsRepository::default()),
         email_templates: Arc::new(InMemoryEmailTemplateRepository::default()),
         servers: Arc::new(InMemoryServerRepository::default()),
         update_key: UPDATE_KEY.to_owned(),
+        mail_overrides: std::collections::BTreeMap::new(),
         audit: contract.sink.clone(),
     });
     PanelFixture {
@@ -155,12 +158,15 @@ async fn hostname_change_records_actor_subject_and_previous_value_and_unchanged_
 async fn applying_an_update_records_success_and_failure() {
     let fixture = panel_fixture();
     let actor = UserId::new();
-    let manifest = UpdateManifest::sign("9.9.9".to_owned(), b"payload".to_vec(), UPDATE_KEY);
+    let payload = base64::engine::general_purpose::STANDARD
+        .decode("H4sIAAAAAAAACgtzDQr29PdjoCUwMDAwMDMxAdMGBgboNEgWiQ0SNzcwNGRQMGCgAygtLkksYjCgi12DEFjqWepZcg20K0bBKBgFo2AUMNAZAABHB5ucAAgAAA==")
+        .expect("a valid update archive");
+    let manifest = UpdateManifest::sign("9.9.9".to_owned(), payload, UPDATE_KEY);
     fixture.updates.set(Some(manifest));
 
     let version = fixture
         .service
-        .apply_update(actor)
+        .apply_update(actor, domain_platform::UpdateRequest::default())
         .await
         .expect("update applied");
     assert_eq!(version, "9.9.9");
@@ -183,12 +189,13 @@ async fn applying_an_update_records_success_and_failure() {
 
     fixture.updates.set(Some(UpdateManifest {
         version: "9.9.10".to_owned(),
+        checksum: String::new(),
         signature: "bad".to_owned(),
         payload: b"payload".to_vec(),
     }));
     let error = fixture
         .service
-        .apply_update(actor)
+        .apply_update(actor, domain_platform::UpdateRequest::default())
         .await
         .expect_err("signature refused");
     assert!(matches!(error, DomainError::Validation { .. }), "{error}");
@@ -273,7 +280,7 @@ async fn database_tools_and_mail_record_actions() {
         .expect("backup");
     fixture
         .service
-        .restore_database(actor, vec![1, 2, 3])
+        .restore_database(actor, vec![1, 2, 3], true)
         .await
         .expect("restore");
     fixture

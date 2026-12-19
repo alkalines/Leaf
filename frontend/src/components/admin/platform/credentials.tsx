@@ -26,7 +26,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
-import { fetchArrayPage } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const credentialsKey = ["platform", "credentials"] as const
@@ -161,12 +161,7 @@ export function ApiCredentialsSettings() {
         getRowLabel={(credential) => credential.key_id}
         queryKey={credentialsKey}
         query={(request) =>
-          fetchArrayPage<CredentialView>(
-            "/api/v1/api-credentials",
-            request,
-            (credential) =>
-              `${credential.memo} ${credential.key_id} ${credential.owner_id}`,
-          )
+          fetchPage<CredentialView>("/api/v1/api-credentials", request)
         }
         searchPlaceholder="Search credentials…"
         filters={[

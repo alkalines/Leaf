@@ -10,6 +10,7 @@ import {
   getPanelHostname,
   getPanelInfo,
   getPanelOperations,
+  getPanelUpdateStatus,
   issuePanelCertificate,
   repairPanelDatabase,
   restartPanelServices,
@@ -24,6 +25,16 @@ import {
 } from "@/client"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -38,7 +49,11 @@ import {
 } from "@/features/admin/kit"
 import { filterItems } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
+import { useSession } from "@/features/sessions/hooks"
+import { isRootAdmin } from "./permissions"
 export function AdminPanelSections() {
+  const session = useSession()
+  const root = session.data ? isRootAdmin(session.data) : false
   const hostname = useList(["panel", "hostname"], async () => {
     const { data } = await getPanelHostname({ throwOnError: true })
 
@@ -54,6 +69,15 @@ export function AdminPanelSections() {
 
     return data ? [data] : []
   })
+  const updateStatus = useList(
+    ["panel", "update-status"],
+    async () => {
+      const { data } = await getPanelUpdateStatus({ throwOnError: true })
+
+      return data ? [data] : []
+    },
+    root,
+  )
   const certificate = useList(["panel", "certificate"], async () => {
     try {
       const { data } = await getPanelCertificate({ throwOnError: true })
@@ -85,6 +109,7 @@ export function AdminPanelSections() {
     ["panel", "certificate"],
     ["panel", "license"],
     ["panel", "cloud"],
+    ["panel", "update-status"],
   ]
 
   const [hostnameValue, setHostnameValue] = useText(
@@ -98,6 +123,11 @@ export function AdminPanelSections() {
   }, invalidate)
 
   const current = operations.data?.[0]
+  const updateStatusRecord = updateStatus.data?.[0]
+  const updateEntryEnabled =
+    updateStatusRecord?.dashboard_entry_enabled ??
+    current?.update_entry_enabled ??
+    true
   const toggleMaintenance = useAction(async () => {
     await setMaintenance({
       body: { enabled: !(current?.maintenance ?? false) },
@@ -119,7 +149,7 @@ export function AdminPanelSections() {
     )
   }, invalidate)
   const applyUpdate = useAction(async () => {
-    await applyPanelUpdate({ throwOnError: true })
+    await applyPanelUpdate({ body: {}, throwOnError: true })
   }, invalidate)
 
   const restartServices = useAction(async () => {
@@ -135,15 +165,17 @@ export function AdminPanelSections() {
     })
   }, invalidate)
 
-  const [backupContent, setBackupContent] = useState("")
+  const [backupLocation, setBackupLocation] = useState("")
+  const [restoreContent, setRestoreContent] = useText()
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false)
   const backupDb = useAction(async () => {
     const { data } = await backupPanelDatabase({ throwOnError: true })
-    setBackupContent(data?.content_base64 ?? "")
+    setBackupLocation(data?.location ?? "")
+    setRestoreContent(data?.content_base64 ?? "")
   }, invalidate)
-  const [restoreContent, setRestoreContent] = useText()
   const restoreDb = useAction(async () => {
     await restorePanelDatabase({
-      body: { content_base64: restoreContent },
+      body: { content_base64: restoreContent, confirm: true },
       throwOnError: true,
     })
   }, invalidate)
@@ -260,7 +292,8 @@ export function AdminPanelSections() {
           toggleMaintenance.error ??
           toggleUpdate.error ??
           checkUpdate.error ??
-          applyUpdate.error
+          applyUpdate.error ??
+          updateStatus.error
         }
       >
         {current ? (
@@ -268,11 +301,18 @@ export function AdminPanelSections() {
             Maintenance:{" "}
             <Badge variant={current.maintenance ? "secondary" : "outline"}>
               {current.maintenance ? "on" : "off"}
-            </Badge>{" "}
-            Update running:{" "}
-            <Badge variant={current.update_running ? "secondary" : "outline"}>
-              {current.update_running ? "yes" : "no"}
             </Badge>
+            {updateEntryEnabled ? (
+              <>
+                {" "}
+                Update running:{" "}
+                <Badge
+                  variant={current.update_running ? "secondary" : "outline"}
+                >
+                  {current.update_running ? "yes" : "no"}
+                </Badge>
+              </>
+            ) : null}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -286,33 +326,81 @@ export function AdminPanelSections() {
               ? "Disable maintenance"
               : "Enable maintenance"}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={toggleUpdate.isPending}
-            onClick={() => toggleUpdate.mutate(undefined)}
-          >
-            {current?.update_running ? "Finish update" : "Start update"}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={checkUpdate.isPending}
-            onClick={() => checkUpdate.mutate(undefined)}
-          >
-            Check update
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={applyUpdate.isPending}
-            onClick={() => applyUpdate.mutate(undefined)}
-          >
-            Apply update
-          </Button>
+          {updateEntryEnabled ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={toggleUpdate.isPending}
+                onClick={() => toggleUpdate.mutate(undefined)}
+              >
+                {current?.update_running ? "Finish update" : "Start update"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={checkUpdate.isPending}
+                onClick={() => checkUpdate.mutate(undefined)}
+              >
+                Check update
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={applyUpdate.isPending}
+                onClick={() => applyUpdate.mutate(undefined)}
+              >
+                Apply update
+              </Button>
+            </>
+          ) : null}
         </div>
-        {updateAvailable ? (
+        {updateEntryEnabled && updateAvailable ? (
           <p className="text-sm text-muted-foreground">{updateAvailable}</p>
+        ) : null}
+        {updateEntryEnabled && updateStatusRecord ? (
+          <div className="flex flex-col gap-2 text-sm">
+            <p className="text-muted-foreground">
+              Update {updateStatusRecord.state ?? "idle"}:{" "}
+              {updateStatusRecord.current_version}
+              {updateStatusRecord.target_version
+                ? ` -> ${updateStatusRecord.target_version}`
+                : ""}
+            </p>
+            {updateStatusRecord.steps.length > 0 ? (
+              <ul className="flex flex-col gap-1">
+                {updateStatusRecord.steps.map((step) => (
+                  <li key={step.step} className="flex items-center gap-2">
+                    <Badge
+                      variant={
+                        step.state === "failed"
+                          ? "destructive"
+                          : step.state === "running"
+                            ? "secondary"
+                            : "outline"
+                      }
+                    >
+                      {step.state}
+                    </Badge>
+                    <span>{step.step}</span>
+                    {step.reason ? (
+                      <span className="text-muted-foreground">
+                        {step.reason}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {updateStatusRecord.failed_step ? (
+              <p className="text-destructive">
+                Failed at {updateStatusRecord.failed_step}
+                {updateStatusRecord.reason
+                  ? `: ${updateStatusRecord.reason}`
+                  : ""}
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </Section>
 
@@ -375,15 +463,15 @@ export function AdminPanelSections() {
             Repair database
           </Button>
         </div>
-        {backupContent !== "" ? (
+        {backupLocation !== "" ? (
           <p className="text-xs break-all text-muted-foreground">
-            {backupContent}
+            Archive location: {backupLocation}
           </p>
         ) : null}
         <FormRow
           submit="Restore database"
           pending={restoreDb.isPending}
-          onSubmit={() => restoreDb.mutate(undefined)}
+          onSubmit={() => setRestoreConfirmOpen(true)}
         >
           <Field
             id="restore-content"
@@ -393,6 +481,33 @@ export function AdminPanelSections() {
             required
           />
         </FormRow>
+        <AlertDialog
+          open={restoreConfirmOpen}
+          onOpenChange={setRestoreConfirmOpen}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Restore panel database</AlertDialogTitle>
+              <AlertDialogDescription>
+                This replaces the current panel database with the supplied
+                backup. This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={restoreDb.isPending}
+                onClick={() => {
+                  setRestoreConfirmOpen(false)
+                  restoreDb.mutate(undefined)
+                }}
+              >
+                Restore database
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </Section>
 
       <ResourceTable
@@ -413,7 +528,7 @@ export function AdminPanelSections() {
             query: { q: term },
             throwOnError: true,
           })
-          const hits = filterItems(data ?? [], request.filter)
+          const hits = filterItems(data?.data ?? [], request.filter)
           const start = (request.page - 1) * request.perPage
           return {
             data: hits.slice(start, start + request.perPage),

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: In-browser terminal
-The server detail SHALL present the console on the server's Console page at the server index, with a terminal attached to the console WebSocket: typed input is sent and instance output is rendered. For VMs the page SHALL default to the noVNC client attached to the VNC session instead of a placeholder and SHALL offer a corner switch between VNC and the serial console, where the serial console attaches the terminal to the console WebSocket. The keymap SHALL follow the server's configuration.
+The server detail SHALL present the console on the Console page at the server index, with a terminal attached to the console WebSocket and noVNC for VMs with a VNC/Serial switch. The page SHALL support command submission with in-page history, apply console row and font preferences, and show an error banner on socket failure.
 
 #### Scenario: Typing reaches the instance
 - **WHEN** the user types in the Console page of a running server
@@ -24,3 +24,11 @@ The server detail SHALL present the console on the server's Console page at the 
 #### Scenario: Container console at the server index
 - **WHEN** the user opens a container's server index
 - **THEN** the terminal is attached to the console WebSocket
+
+#### Scenario: Command history and preferences
+- **WHEN** the user submits a command and opens the Console page with configured rows
+- **THEN** the command appears in the console, history recalls it, and the terminal opens with the configured rows
+
+#### Scenario: Console socket failure shown
+- **WHEN** the console WebSocket closes unexpectedly
+- **THEN** an error banner explains the failure with a troubleshooting link

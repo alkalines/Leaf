@@ -122,7 +122,12 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
-  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () =>
+    json(page([])),
+  )
+  panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
+    json({ full_access: true, permissions: [] }),
+  )
 })
 
 describe("the server firewall page", () => {

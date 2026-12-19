@@ -146,7 +146,7 @@ export function ColorPickerContent({
         <ColorPickerPrimitive.Content
           data-slot="color-picker-content"
           className={cn(
-            "flex w-64 flex-col gap-3 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none",
+            "flex w-64 flex-col gap-3 rounded-md border bg-popover p-3 text-popover-foreground outline-none",
             className,
           )}
           {...props}
@@ -190,7 +190,7 @@ export function ColorPickerAreaThumb({
     <ColorPickerPrimitive.AreaThumb
       data-slot="color-picker-area-thumb"
       className={cn(
-        "size-4 rounded-full border-2 border-white shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "size-4 rounded-full border-2 border-white outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...props}
@@ -231,7 +231,7 @@ export function ColorPickerSlider({
       />
       <ColorPickerPrimitive.ChannelSliderThumb
         data-slot="color-picker-slider-thumb"
-        className="size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     </ColorPickerPrimitive.ChannelSlider>
   )

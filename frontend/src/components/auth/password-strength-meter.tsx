@@ -6,10 +6,14 @@ const STRENGTH_SEGMENTS = [1, 2, 3, 4] as const
 type FilledLevel = "weak" | "fair" | "good" | "strong"
 
 const segmentColors: Record<FilledLevel, string> = {
+  // interface-style: allowed — password strength status segment
   weak: "bg-destructive",
-  fair: "bg-amber-500",
-  good: "bg-sky-500",
-  strong: "bg-emerald-500",
+  // interface-style: allowed — password strength status segment
+  fair: "bg-warning",
+  // interface-style: allowed — password strength status segment
+  good: "bg-info",
+  // interface-style: allowed — password strength status segment
+  strong: "bg-success",
 }
 
 const LEVEL_LABELS: Record<FilledLevel, string> = {

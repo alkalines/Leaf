@@ -1,4 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router"
+import { useServerAccess } from "@/features/servers/access"
 import { RescuePanel } from "@/features/servers/detail/rescue"
 import { useServer } from "@/features/servers/detail/server"
 import { errorMessage } from "@/features/sessions/hooks"
@@ -10,6 +11,7 @@ export const Route = createFileRoute("/_app/servers/$serverId/rescue")({
 function ServerRescueRoute() {
   const { serverId } = Route.useParams()
   const server = useServer(serverId)
+  const access = useServerAccess()
 
   if (server.isError) {
     return (
@@ -23,7 +25,7 @@ function ServerRescueRoute() {
     return <p className="text-sm text-muted-foreground">Loading</p>
   }
 
-  if (server.data.kind !== "vm") {
+  if (server.data.kind !== "vm" || !access.fullAccess) {
     return <Navigate to="/servers/$serverId" params={{ serverId }} replace />
   }
 

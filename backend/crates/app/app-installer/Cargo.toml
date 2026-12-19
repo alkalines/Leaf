@@ -1,0 +1,24 @@
+[package]
+name = "app-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-installer.workspace = true
+domain-audit.workspace = true
+app-auth.workspace = true
+app-access.workspace = true
+leaf-kernel.workspace = true
+tokio.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-installer = { path = "../../domain/domain-installer", features = ["fakes"] }
+domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

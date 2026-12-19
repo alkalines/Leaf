@@ -3,6 +3,7 @@ import { AdminShell } from "@/components/interface/admin-shell"
 import { AppShell } from "@/components/interface/app-shell"
 import { ServerShell } from "@/components/interface/server-shell"
 import { requireSession } from "@/features/sessions/guard"
+import { useExtensionPoints } from "@/lib/extensions"
 
 /// The authenticated area. The guard runs once, before the layout renders, so
 /// no page has to remember to check. Administration routes swap the whole
@@ -33,7 +34,11 @@ function AppLayout() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/")
+  const { adminScreens } = useExtensionPoints()
+  const inAdmin =
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    adminScreens.some((screen) => screen.route === pathname)
   const serverId = serverIdFromPath(pathname)
 
   if (inAdmin) {

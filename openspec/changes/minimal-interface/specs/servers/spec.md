@@ -22,19 +22,27 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 - **THEN** the dialog has no kind control and creates the list's kind
 
 ### Requirement: Server pages
-The server detail SHALL present its pages as routes reached from a server-scoped sidebar: Console at the server index, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, plus Rescue for virtual machines. A container SHALL NOT have a Containers page. Access Control SHALL replace the Subusers label, and a kind-only page opened on the wrong kind SHALL return to the server's Console.
+The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, Server settings, Rescue for virtual machines, and Transfers and Webhooks for permitted administrators.
 
 #### Scenario: Virtual machine pages
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Containers
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Containers
 
 #### Scenario: Container pages
 - **WHEN** a user opens a container
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings, and does not offer Containers or Rescue
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, and Server settings, and does not offer Containers or Rescue
 
 #### Scenario: Access Control replaces Subusers
 - **WHEN** a user opens the server's Access Control page
 - **THEN** the subuser list and management controls appear under the Access Control label
+
+#### Scenario: Server pages follow server access
+- **WHEN** a subuser lacks the permission for a server page
+- **THEN** the page link and its controls are hidden
+
+#### Scenario: Admin-only server pages
+- **WHEN** a caller lacks administrator permissions
+- **THEN** Transfers and Webhooks are not offered
 
 #### Scenario: Wrong kind returns to Console
 - **WHEN** a container is opened at the Rescue route
@@ -81,7 +89,7 @@ The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts 
 - **WHEN** a user opens a server's Console page
 - **THEN** the console renders without usage charts or a specification summary
 
-### Requirement: Server settings
+### Requirement: Server settings page
 The Server settings page SHALL show a Server details card, an SFTP Credentials card, and a Danger zone card in that order for both kinds, without tabs. The Server details card SHALL edit the server name, description, and tags in one form and save them through the server and notes endpoints. The Danger zone card SHALL suspend, unsuspend, or delete the server for the owner or an administrator, with Delete confirmed by a dialog. Delete SHALL NOT appear in the server header.
 
 #### Scenario: Server details card saves identity
@@ -91,6 +99,10 @@ The Server settings page SHALL show a Server details card, an SFTP Credentials c
 #### Scenario: Owner suspends and deletes the server
 - **WHEN** the owner presses Suspend and then Delete in the Danger zone and confirms
 - **THEN** the server is suspended through the suspend endpoint and deleted through the delete endpoint, and the interface returns to the server's kind list
+
+#### Scenario: Admin-only clone stays off the settings page
+- **WHEN** a non-administrator opens Server settings
+- **THEN** no Clone or Migration controls appear
 
 ### Requirement: SFTP credentials card
 The SFTP Credentials card SHALL show IP, Username, and Password in three boxes, with a URL box below showing the sftp:// URL and a Connect to SFTP button on its side; values SHALL be blurred until credentials are generated. When credentials exist, the card SHALL mask the username and password by default, and a ButtonGroup in the card header SHALL hold a loop-icon Generate/Regenerate button and an eye-icon Show/Hide toggle.
@@ -224,3 +236,15 @@ The owner or an administrator SHALL suspend a server, which stops the instance a
 #### Scenario: Unsuspend clears suspension
 - **WHEN** the owner unsuspends a suspended server
 - **THEN** the server reports not suspended and can be started
+
+#### Scenario: Suspend pushes state to node
+- **WHEN** the owner or an administrator suspends a server whose node is reachable
+- **THEN** the node receives the suspended configuration and stops the instance
+
+#### Scenario: Suspend during transfer refused
+- **WHEN** the owner or an administrator suspends a server with an active transfer
+- **THEN** the response is 409
+
+#### Scenario: Suspension no-op
+- **WHEN** the owner or an administrator suspends an already suspended server
+- **THEN** the server stays suspended and no state change is recorded

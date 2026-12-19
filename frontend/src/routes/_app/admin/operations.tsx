@@ -6,7 +6,6 @@ import {
   type AlertView,
   acknowledgeAlert,
   cancelTask,
-  listAlerts,
   type TaskView,
 } from "@/client"
 import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
@@ -15,14 +14,8 @@ import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge } from "@/components/ui/badge"
 import { useAction } from "@/features/admin/kit"
-import {
-  fetchPage,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/operations")({
   beforeLoad: async ({ context }) => {
@@ -33,36 +26,6 @@ export const Route = createFileRoute("/_app/admin/operations")({
   },
   component: OperationsScreen,
 })
-
-/// Alerts are returned as a plain array, so page and search them here.
-async function fetchAlertsPage(request: PageRequest): Promise<Page<AlertView>> {
-  try {
-    const { data } = await listAlerts({ throwOnError: true })
-    const alerts = data ?? []
-    const filteredRows = filterItems(alerts, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const filtered =
-      term === ""
-        ? filteredRows
-        : filteredRows.filter((alert) =>
-            [alert.kind, alert.severity, alert.message].some((value) =>
-              value.toLowerCase().includes(term),
-            ),
-          )
-    const start = (request.page - 1) * request.perPage
-
-    return {
-      data: filtered.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: filtered.length,
-      },
-    }
-  } catch (error) {
-    throw toApiError(error)
-  }
-}
 
 function OperationsScreen() {
   const invalidate = [
@@ -237,7 +200,7 @@ function OperationsScreen() {
         getRowId={(alert) => alert.id}
         getRowLabel={(alert) => alert.kind}
         queryKey={["operations", "alerts"]}
-        query={fetchAlertsPage}
+        query={(request) => fetchPage<AlertView>("/api/v1/alerts", request)}
         searchPlaceholder="Search alerts…"
         rowActions={(alert) => {
           const actions: RowAction[] = [

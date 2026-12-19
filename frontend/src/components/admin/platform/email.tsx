@@ -26,7 +26,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
-import { fetchArrayPage } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const templatesKey = ["platform", "email-templates"] as const
@@ -165,11 +165,7 @@ export function EmailSettings() {
         getRowLabel={(template) => template.kind}
         queryKey={templatesKey}
         query={(request) =>
-          fetchArrayPage<EmailTemplateView>(
-            "/api/v1/email/templates",
-            request,
-            (template) => `${template.kind} ${template.subject}`,
-          )
+          fetchPage<EmailTemplateView>("/api/v1/email/templates", request)
         }
         searchPlaceholder="Search templates…"
         rowActions={(template) => {

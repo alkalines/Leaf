@@ -49,6 +49,9 @@ where
     lists_every_node(build().await.as_ref()).await;
     reports_a_missing_node_as_absent(build().await.as_ref()).await;
     round_trips_kinds_and_capacity(build().await.as_ref()).await;
+    round_trips_readings(build().await.as_ref()).await;
+    round_trips_credentials(build().await.as_ref()).await;
+    round_trips_connection_and_service_fields(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -146,6 +149,116 @@ async fn round_trips_kinds_and_capacity(repository: &dyn NodeRepository) {
         .expect("the node is present");
     assert_eq!(updated.memory_total_mb(), 8192);
     assert_eq!(updated.disk_total_gb(), 400);
+}
+
+async fn round_trips_readings(repository: &dyn NodeRepository) {
+    let mut stored = node("readings");
+    stored.record_readings(crate::node::NodeReadings {
+        load_centi: 1_250,
+        memory_used_mb: 2_048,
+        disk_used_gb: 40,
+        storage_pools: vec![crate::gateway::StoragePoolReading {
+            name: "default".to_owned(),
+            total_bytes: 100 * 1024 * 1024 * 1024,
+            used_bytes: 40 * 1024 * 1024 * 1024,
+        }],
+        rx_bytes: 4_096,
+        tx_bytes: 8_192,
+    });
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found.readings(), stored.readings());
+
+    let mut updated = stored.clone();
+    updated.record_readings(crate::node::NodeReadings {
+        load_centi: 500,
+        memory_used_mb: 1_024,
+        disk_used_gb: 20,
+        storage_pools: Vec::new(),
+        rx_bytes: 1,
+        tx_bytes: 2,
+    });
+    repository.update(&updated).await.expect("update succeeds");
+    let reread = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(reread.readings(), updated.readings());
+}
+
+async fn round_trips_connection_and_service_fields(repository: &dyn NodeRepository) {
+    let mut stored = node("connection");
+    stored.set_scheme(crate::scheme::NodeScheme::Http);
+    stored.set_behind_proxy(true);
+    stored.set_daemon_connect_port(9443).expect("valid port");
+    stored.set_daemon_sftp_port(2222).expect("valid port");
+    stored.set_sftp_alias(Some("play.example.com".to_owned()));
+    stored
+        .set_base_directory("/srv/leaf")
+        .expect("absolute path");
+    stored.set_upload_size_bytes(1_048_576);
+    stored.set_public(false);
+    stored.set_description(Some("EU node".to_owned()));
+    stored
+        .set_tags(["eu".to_owned(), "web".to_owned()])
+        .expect("valid tags");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found, stored);
+
+    stored.set_daemon_connect_port(9555).expect("valid port");
+    stored.set_public(true);
+    stored.set_tags(["eu".to_owned()]).expect("valid tags");
+    repository.update(&stored).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated, stored);
+    assert_eq!(updated.daemon_listen_port(), 9555);
+}
+
+async fn round_trips_credentials(repository: &dyn NodeRepository) {
+    let mut stored = node("credentials");
+    let expires = "2026-12-16T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .expect("a valid instant");
+    stored
+        .set_credential("cipher-credential".to_owned(), expires)
+        .expect("valid credential");
+    stored
+        .set_enrollment_token("cipher-enrollment".to_owned(), expires)
+        .expect("valid enrollment token");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found, stored);
+
+    stored.clear_enrollment_token();
+    repository.update(&stored).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated, stored);
+    assert!(!updated.has_enrollment_token());
 }
 
 async fn deletes_a_node(repository: &dyn NodeRepository) {

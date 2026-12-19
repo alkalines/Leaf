@@ -25,6 +25,10 @@ pub enum Permission {
     NodeUpdate,
     /// Remove a node.
     NodeDelete,
+    /// Open a terminal session on a node.
+    NodeTerminal,
+    /// Rebuild a node's DHCP configuration.
+    DhcpRebuild,
     /// Read allocations.
     AllocationList,
     /// Read one allocation.
@@ -223,6 +227,18 @@ pub enum Permission {
     LogList,
     /// Read one log record.
     LogView,
+    /// Delete panel log files.
+    LogDelete,
+    /// Read database hosts.
+    DatabaseList,
+    /// Read one database host.
+    DatabaseView,
+    /// Create a database host.
+    DatabaseCreate,
+    /// Change a database host.
+    DatabaseUpdate,
+    /// Delete a database host.
+    DatabaseDelete,
     /// Read notices.
     NoticeList,
     /// Read one notice.
@@ -253,6 +269,8 @@ pub enum Permission {
     PanelView,
     /// Change panel operations.
     PanelUpdate,
+    /// Read the panel health checks.
+    HealthView,
     /// Read import sources.
     ImportList,
     /// Read one import source.
@@ -323,6 +341,36 @@ pub enum Permission {
     SubuserUpdate,
     /// Remove a subuser.
     SubuserDelete,
+    /// Read eggs.
+    EggList,
+    /// Read one egg.
+    EggView,
+    /// Create an egg.
+    EggCreate,
+    /// Change an egg or its variables.
+    EggUpdate,
+    /// Delete an egg.
+    EggDelete,
+    /// Read mounts.
+    MountList,
+    /// Read one mount.
+    MountView,
+    /// Create a mount.
+    MountCreate,
+    /// Change a mount.
+    MountUpdate,
+    /// Delete a mount.
+    MountDelete,
+    /// Read extensions.
+    ExtensionList,
+    /// Read one extension.
+    ExtensionView,
+    /// Import or install an extension.
+    ExtensionCreate,
+    /// Change, enable, disable, update, or reorder an extension.
+    ExtensionUpdate,
+    /// Uninstall an extension.
+    ExtensionDelete,
     /// The special grant held only by the Root Admin role.
     RootAdmin,
 }
@@ -335,6 +383,8 @@ impl Permission {
         Self::NodeCreate,
         Self::NodeUpdate,
         Self::NodeDelete,
+        Self::NodeTerminal,
+        Self::DhcpRebuild,
         Self::AllocationList,
         Self::AllocationView,
         Self::AllocationCreate,
@@ -418,6 +468,11 @@ impl Permission {
         Self::VpcUpdate,
         Self::VpcDelete,
         Self::FirewallList,
+        Self::DatabaseList,
+        Self::DatabaseView,
+        Self::DatabaseCreate,
+        Self::DatabaseUpdate,
+        Self::DatabaseDelete,
         Self::FirewallView,
         Self::FirewallCreate,
         Self::FirewallUpdate,
@@ -434,6 +489,7 @@ impl Permission {
         Self::PlanDelete,
         Self::LogList,
         Self::LogView,
+        Self::LogDelete,
         Self::NoticeList,
         Self::NoticeView,
         Self::NoticeCreate,
@@ -449,6 +505,7 @@ impl Permission {
         Self::RecipeDelete,
         Self::PanelView,
         Self::PanelUpdate,
+        Self::HealthView,
         Self::ImportList,
         Self::ImportView,
         Self::ImportCreate,
@@ -484,6 +541,21 @@ impl Permission {
         Self::SubuserCreate,
         Self::SubuserUpdate,
         Self::SubuserDelete,
+        Self::EggList,
+        Self::EggView,
+        Self::EggCreate,
+        Self::EggUpdate,
+        Self::EggDelete,
+        Self::MountList,
+        Self::MountView,
+        Self::MountCreate,
+        Self::MountUpdate,
+        Self::MountDelete,
+        Self::ExtensionList,
+        Self::ExtensionView,
+        Self::ExtensionCreate,
+        Self::ExtensionUpdate,
+        Self::ExtensionDelete,
         Self::RootAdmin,
     ];
 
@@ -500,6 +572,8 @@ impl Permission {
             Self::NodeCreate => "node create",
             Self::NodeUpdate => "node update",
             Self::NodeDelete => "node delete",
+            Self::NodeTerminal => "node terminal",
+            Self::DhcpRebuild => "dhcp rebuild",
             Self::AllocationList => "allocation list",
             Self::AllocationView => "allocation view",
             Self::AllocationCreate => "allocation create",
@@ -579,6 +653,11 @@ impl Permission {
             Self::DnsDelete => "dns delete",
             Self::VpcList => "vpc list",
             Self::VpcView => "vpc view",
+            Self::DatabaseList => "database list",
+            Self::DatabaseView => "database view",
+            Self::DatabaseCreate => "database create",
+            Self::DatabaseUpdate => "database update",
+            Self::DatabaseDelete => "database delete",
             Self::VpcCreate => "vpc create",
             Self::VpcUpdate => "vpc update",
             Self::VpcDelete => "vpc delete",
@@ -599,6 +678,7 @@ impl Permission {
             Self::PlanDelete => "plan delete",
             Self::LogList => "log list",
             Self::LogView => "log view",
+            Self::LogDelete => "log delete",
             Self::NoticeList => "notice list",
             Self::NoticeView => "notice view",
             Self::NoticeCreate => "notice create",
@@ -614,6 +694,7 @@ impl Permission {
             Self::RecipeDelete => "recipe delete",
             Self::PanelView => "panel view",
             Self::PanelUpdate => "panel update",
+            Self::HealthView => "health view",
             Self::ImportList => "import list",
             Self::ImportView => "import view",
             Self::ImportCreate => "import create",
@@ -649,6 +730,21 @@ impl Permission {
             Self::SubuserCreate => "subuser create",
             Self::SubuserUpdate => "subuser update",
             Self::SubuserDelete => "subuser delete",
+            Self::EggList => "egg list",
+            Self::EggView => "egg view",
+            Self::EggCreate => "egg create",
+            Self::EggUpdate => "egg update",
+            Self::EggDelete => "egg delete",
+            Self::MountList => "mount list",
+            Self::MountView => "mount view",
+            Self::MountCreate => "mount create",
+            Self::MountUpdate => "mount update",
+            Self::MountDelete => "mount delete",
+            Self::ExtensionList => "extension list",
+            Self::ExtensionView => "extension view",
+            Self::ExtensionCreate => "extension create",
+            Self::ExtensionUpdate => "extension update",
+            Self::ExtensionDelete => "extension delete",
             Self::RootAdmin => "root admin",
         }
     }
@@ -741,5 +837,17 @@ mod tests {
     #[test]
     fn an_unknown_permission_is_rejected() {
         assert!("node dance".parse::<Permission>().is_err());
+    }
+
+    #[test]
+    fn node_terminal_and_dhcp_rebuild_are_grantable_permissions() {
+        assert_eq!(
+            "node terminal".parse::<Permission>().expect("parses"),
+            Permission::NodeTerminal
+        );
+        assert_eq!(
+            "dhcp rebuild".parse::<Permission>().expect("parses"),
+            Permission::DhcpRebuild
+        );
     }
 }

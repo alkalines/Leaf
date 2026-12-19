@@ -60,7 +60,7 @@ function AdminOverview() {
       try {
         const { data } = await listAlerts({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }
@@ -73,7 +73,7 @@ function AdminOverview() {
       try {
         const { data } = await listNotices({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }
@@ -141,7 +141,7 @@ function AdminOverview() {
         <StatCard
           label="Notifications"
           value={activeNotices}
-          hint={`${noticeList.length} notices`}
+          hint={`${noticeList.length} total`}
           icon={Bell}
           tone="accent"
         />

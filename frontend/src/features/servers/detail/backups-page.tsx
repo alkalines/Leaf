@@ -39,7 +39,7 @@ async function fetchBackupsPage(
       path: { id: serverId },
       throwOnError: true,
     })
-    const backups = data ?? []
+    const backups = data?.data ?? []
     const filteredRows = filterItems(backups, request.filter)
     const term = request.search?.trim().toLowerCase() ?? ""
     const filtered =

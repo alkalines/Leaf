@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test"
 
+// The flow waits on the worker heartbeat and provisioning, which can take
+// longer than Playwright's default test budget on a busy machine.
+test.setTimeout(120_000)
+
 /// The full flow through the interface: sign in as the administrator the API
 /// suite left behind, register a node, watch the worker's heartbeat turn it
 /// online, then sign up as a plain user, create a server, and follow it to
@@ -31,21 +35,36 @@ test("an administrator brings a node online and a user runs a server on it", asy
   ).toBeVisible()
 
   // A node, which the worker's heartbeat turns online. The name is the
-  // certificate the mock agent serves, so it is the one the recipe issued.
+  // certificate the mock agent serves; the hostname is the container the panel
+  // resolves to itself, which the stack writes for this suite.
+  const nodeHostname = process.env.E2E_NODE_HOSTNAME ?? "agent"
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
-  await page.locator("#node-name").fill("agent")
-  await page.locator("#node-hostname").fill("127.0.0.1")
-  await page.locator("#node-port").fill("7171")
-  await page.locator("#node-location").fill("e2e")
-  await page.getByRole("button", { name: "Register node" }).click()
+  await page.getByRole("button", { name: "Add node" }).click()
+  const nodeSheet = page.getByRole("dialog")
+  await nodeSheet.locator("#create-node-name").fill("agent")
+  await nodeSheet.locator("#create-node-hostname").fill(nodeHostname)
+  await nodeSheet.locator("#create-node-port").fill("7171")
+  await nodeSheet.locator("#create-node-location").fill("e2e")
+  await nodeSheet.getByRole("button", { name: "Register" }).click()
 
   // The status comes from the API, so this waits on the worker, not the page.
   await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
     timeout: 60_000,
   })
+
+  // A free allocation, since creating a server needs one.
+  await page.getByRole("link", { name: "agent", exact: true }).click()
+  await page.getByRole("button", { name: "Add allocation" }).click()
+  const allocationSheet = page.getByRole("dialog")
+  await allocationSheet.locator("#allocation-ip").fill("10.0.0.11")
+  await allocationSheet.locator("#allocation-port").fill("25565")
+  await allocationSheet.getByRole("button", { name: "Add allocation" }).click()
+  await expect(
+    page.getByRole("cell", { name: "10.0.0.11:25565" }),
+  ).toBeVisible()
 
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Logout" }).click()

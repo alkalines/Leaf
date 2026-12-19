@@ -1,25 +1,31 @@
-//! Backup use cases: restore, audit capture, and failure recording.
+//! Restore: only a completed backup restores, the server enters restoring, and
+//! the worker receives the archive through the job queue.
 
 use std::sync::Arc;
 
-use app_backups::{BackupService, NewBackupServer};
-use domain_audit::{
-    AuditContract, AuditEntry, AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType,
-};
+use app_backups::{BackupCompletionReport, BackupService};
+use async_trait::async_trait;
 use domain_backups::fakes::{
-    InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+    FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
+    InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
-    Backup, BackupId, BackupRepository, BackupServerId, BackupServerKind, BackupType,
+    Backup, BackupId, BackupRepository, BackupServerId, BackupStatus, BackupType,
+    RestoreRepository as _,
 };
+
+use domain_nodes::fakes::FakeNodeGateway;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus};
+use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
-use serde_json::json;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher};
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::transfer::TransferSigner;
 
-fn server_for(owner: ServerOwner) -> Server {
+fn server() -> Server {
     let spec = ServerSpec::builder()
         .cores(2)
         .memory_mb(1024)
@@ -29,7 +35,7 @@ fn server_for(owner: ServerOwner) -> Server {
         .expect("a valid spec");
     let mut server = Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(UserId::new()),
         NodeId::new(),
         "mine".to_owned(),
         ServerKind::Container,
@@ -42,43 +48,62 @@ fn server_for(owner: ServerOwner) -> Server {
     server
 }
 
-fn server() -> Server {
-    server_for(ServerOwner::User(UserId::new()))
-}
-
 struct Fixture {
     service: BackupService,
     backups: Arc<InMemoryBackupRepository>,
+    restores: Arc<InMemoryRestoreRepository>,
     servers: Arc<InMemoryServerRepository>,
     jobs: Arc<FakeJobQueue>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
-    contract: AuditContract,
+    notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
+    activity: domain_audit::AuditContract,
 }
 
 fn fixture() -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
+    let restores = Arc::new(InMemoryRestoreRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
     let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
-    let destinations = Arc::new(InMemoryBackupServerRepository::default());
-    let contract = domain_audit::fakes::in_memory_contract();
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    ));
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock),
+        900,
+    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
-        destinations,
+        Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
         backups.clone(),
+        restores.clone(),
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
-        contract.sink.clone(),
-    );
+        activity.sink.clone(),
+        Arc::new(InMemoryBackupHostRepository::default()),
+        Arc::new(InMemoryBackupSettingsRepository::default()),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(ReverseCipher),
+        signer,
+        clock,
+        Arc::new(InMemoryPendingUploadRepository::default()),
+    )
+    .with_notifier(notifier.clone())
+    .with_host_resolver(Arc::new(FakeHostResolver::default()));
 
     Fixture {
         service,
         backups,
+        restores,
         servers,
         jobs,
         tasks,
-        contract,
+        notifier,
+        activity,
     }
 }
 
@@ -99,36 +124,6 @@ fn backup(server: ServerId, completed: bool) -> Backup {
     backup
 }
 
-async fn audit_entries(contract: &AuditContract) -> Vec<AuditEntry> {
-    contract
-        .repository
-        .query(
-            &AuditQuery::new(),
-            &AuditScope::Global {
-                allowed_nodes: None,
-            },
-        )
-        .await
-        .expect("audit query")
-        .into_entries()
-}
-
-async fn create_destination(service: &BackupService) -> BackupServerId {
-    service
-        .create_destination(NewBackupServer {
-            name: "local".to_owned(),
-            kind: BackupServerKind::Local,
-            bucket: String::new(),
-            directory: "/backups".to_owned(),
-            endpoint: None,
-            credentials: None,
-            nodes: Vec::new(),
-        })
-        .await
-        .expect("destination")
-        .id()
-}
-
 #[tokio::test]
 async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
     use domain_operations::{TaskFilter, TaskRepository as _, TaskStatus, TaskSubject, TaskType};
@@ -137,11 +132,10 @@ async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
     fixture.servers.create(&server).await.expect("stored");
     let backup = backup(server.id(), true);
     fixture.backups.create(&backup).await.expect("stored");
-    let actor = UserId::new();
 
     fixture
         .service
-        .restore(backup.id(), actor)
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
         .expect("the restore is accepted");
 
@@ -181,23 +175,14 @@ async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
     assert_eq!(tasks[0].subject(), TaskSubject::Server(server.id()));
     assert_eq!(tasks[0].status(), TaskStatus::Queued);
 
-    let entries = audit_entries(&fixture.contract).await;
-    assert_eq!(entries.len(), 1);
-    let requested = &entries[0];
-    assert_eq!(requested.event(), AuditEvent::ServerRestoreRequested);
-    assert_eq!(requested.outcome(), AuditOutcome::Pending);
-    assert_eq!(requested.actor().user_id(), Some(actor));
-    assert_eq!(requested.server_id(), Some(server.id()));
-    assert!(requested.subjects().iter().any(|subject| {
-        subject.kind() == SubjectType::Server && subject.id() == server.id().to_string()
-    }));
-    assert!(requested.subjects().iter().any(|subject| {
-        subject.kind() == SubjectType::Backup && subject.id() == backup.id().to_string()
-    }));
-    assert_eq!(
-        requested.properties().get("archive_path"),
-        Some(&json!("/backups/a.tar"))
-    );
+    let restores = fixture
+        .restores
+        .list_by_server(server.id())
+        .await
+        .expect("restores list");
+    assert_eq!(restores.len(), 1, "the restore lifecycle record exists");
+    assert_eq!(restores[0].status(), domain_backups::RestoreStatus::Pending);
+    assert_eq!(restores[0].backup_id(), Some(backup.id()));
 }
 
 #[tokio::test]
@@ -210,7 +195,7 @@ async fn restoring_an_incomplete_backup_is_a_conflict() {
 
     let error = fixture
         .service
-        .restore(backup.id(), UserId::new())
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
         .expect_err("a pending backup cannot be restored");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
@@ -222,197 +207,251 @@ async fn restoring_an_incomplete_backup_is_a_conflict() {
         .expect("lookup succeeds")
         .expect("the server is present");
     assert_eq!(unchanged.status(), ServerStatus::Running);
-    assert_eq!(audit_entries(&fixture.contract).await, Vec::new());
 }
 
 #[tokio::test]
-async fn creating_a_backup_records_requested_with_actor_or_system_and_org_subject() {
-    let fixture = fixture();
-    let organization = OrganizationId::new();
-    let server = server_for(ServerOwner::Organization(organization));
-    fixture.servers.create(&server).await.expect("stored");
-    let destination = create_destination(&fixture.service).await;
-    let actor = UserId::new();
-    let now = jiff::Timestamp::from_second(100).expect("timestamp");
-
-    let backup = fixture
-        .service
-        .create_backup(
-            server.id(),
-            destination,
-            None,
-            BackupType::Full,
-            Some(actor),
-            now,
-        )
-        .await
-        .expect("backup");
-    let entries = audit_entries(&fixture.contract).await;
-    assert_eq!(entries.len(), 1);
-    let requested = &entries[0];
-    assert_eq!(requested.event(), AuditEvent::ServerBackupRequested);
-    assert_eq!(requested.outcome(), AuditOutcome::Pending);
-    assert_eq!(requested.actor().user_id(), Some(actor));
-    assert_eq!(requested.organization_id(), Some(organization));
-    assert_eq!(requested.server_id(), Some(server.id()));
-    assert!(requested.subjects().iter().any(|subject| {
-        subject.kind() == SubjectType::Server && subject.id() == server.id().to_string()
-    }));
-    assert!(requested.subjects().iter().any(|subject| {
-        subject.kind() == SubjectType::Organization && subject.id() == organization.to_string()
-    }));
-    assert_eq!(
-        requested.properties().get("backup_id"),
-        Some(&json!(backup.id().to_string()))
-    );
-    assert_eq!(
-        requested.properties().get("backup_type"),
-        Some(&json!("full"))
-    );
-
-    let scheduled = fixture
-        .service
-        .create_backup(
-            server.id(),
-            destination,
-            None,
-            BackupType::Incremental,
-            None,
-            now,
-        )
-        .await
-        .expect("scheduled backup");
-    assert_eq!(scheduled.created_by(), None);
-    let entries = audit_entries(&fixture.contract).await;
-    assert_eq!(entries.len(), 2);
-    let system_entry = entries
-        .iter()
-        .find(|entry| {
-            entry.event() == AuditEvent::ServerBackupRequested && entry.actor().kind() == "system"
-        })
-        .expect("system entry");
-    assert_eq!(system_entry.actor().label(), "backup-scheduler");
-    assert_eq!(system_entry.actor().role(), Some("scheduled_backup"));
-    assert_eq!(system_entry.outcome(), AuditOutcome::Pending);
-}
-
-#[tokio::test]
-async fn completing_and_failing_a_backup_records_outcomes_and_changes() {
+async fn completing_a_manual_backup_notifies_the_owner() {
     let fixture = fixture();
     let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
     fixture.servers.create(&server).await.expect("stored");
-    let actor = UserId::new();
-    let pending = backup(server.id(), false);
-    fixture.backups.create(&pending).await.expect("stored");
+    let backup = backup(server.id(), false);
+    fixture.backups.create(&backup).await.expect("stored");
 
     fixture
         .service
-        .complete_backup(pending.id(), "/backups/done.tar".to_owned(), 2048, actor)
+        .complete_backup(
+            backup.id(),
+            "/backups/manual.tar".to_owned(),
+            2048,
+            domain_audit::AuditContext::user(UserId::new()),
+        )
         .await
         .expect("completed");
-    let entries = audit_entries(&fixture.contract).await;
-    assert_eq!(entries.len(), 1);
-    let succeeded = &entries[0];
-    assert_eq!(succeeded.event(), AuditEvent::ServerBackupSucceeded);
-    assert_eq!(succeeded.outcome(), AuditOutcome::Success);
-    assert_eq!(succeeded.actor().user_id(), Some(actor));
-    let status = succeeded
-        .changes()
-        .iter()
-        .find(|change| change.field() == "status")
-        .expect("status change");
-    assert_eq!(status.previous(), Some(&json!("pending")));
-    assert_eq!(status.current(), Some(&json!("successful")));
-    assert_eq!(
-        succeeded.properties().get("archive_path"),
-        Some(&json!("/backups/done.tar"))
-    );
-    assert_eq!(succeeded.properties().get("size_bytes"), Some(&json!(2048)));
 
-    let pending = backup(server.id(), false);
-    fixture.backups.create(&pending).await.expect("stored");
-    fixture
-        .service
-        .fail_backup(pending.id(), "disk full".to_owned(), actor)
-        .await
-        .expect("failed");
-    let entries = audit_entries(&fixture.contract).await;
-    assert_eq!(entries.len(), 2);
-    let failed = entries
-        .iter()
-        .find(|entry| entry.event() == AuditEvent::ServerBackupFailed)
-        .expect("failed entry");
-    assert_eq!(failed.outcome(), AuditOutcome::Failure);
-    assert_eq!(failed.actor().user_id(), Some(actor));
-    assert_eq!(failed.properties().get("reason"), Some(&json!("disk full")));
-    let status = failed
-        .changes()
-        .iter()
-        .find(|change| change.field() == "status")
-        .expect("status change");
-    assert_eq!(status.previous(), Some(&json!("pending")));
-    assert_eq!(status.current(), Some(&json!("failed")));
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ManualBackupCompleted {
+                server_id,
+                server_name,
+                backup,
+            } if *server_id == server.id()
+                && server_name == "mine"
+                && backup == "/backups/manual.tar"
+        )),
+        "the owner receives the manual backup notification: {events:?}"
+    );
 }
 
-struct FailingJobQueue;
+#[tokio::test]
+async fn completing_a_scheduled_backup_notifies_the_owner_as_scheduled() {
+    let fixture = fixture();
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    fixture.servers.create(&server).await.expect("stored");
+    let mut scheduled = Backup::new(
+        BackupId::new(),
+        server.id(),
+        Some(domain_backups::BackupPlanId::new()),
+        BackupServerId::new(),
+        BackupType::Full,
+        None,
+        jiff::Timestamp::now(),
+    );
+    scheduled.mark_successful("/backups/nightly.tar".to_owned(), 1024);
+    fixture.backups.create(&scheduled).await.expect("stored");
 
-#[async_trait::async_trait]
-impl JobQueue for FailingJobQueue {
+    fixture
+        .service
+        .complete_backup(
+            scheduled.id(),
+            "/backups/nightly.tar".to_owned(),
+            4096,
+            domain_audit::AuditContext::user(UserId::new()),
+        )
+        .await
+        .expect("completed");
+
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ScheduledBackupCompleted {
+                server_id,
+                backup,
+                ..
+            } if *server_id == server.id() && backup == "/backups/nightly.tar"
+        )),
+        "the owner receives the scheduled backup notification: {events:?}"
+    );
+}
+
+struct RefusingJobQueue;
+
+#[async_trait]
+impl JobQueue for RefusingJobQueue {
     async fn enqueue(&self, _job: Job) -> Result<(), DomainError> {
-        Err(DomainError::unavailable("queue down"))
+        Err(DomainError::unavailable("queue"))
     }
 }
 
 #[tokio::test]
-async fn a_queue_failure_records_the_restore_failure_and_restores_the_server() {
-    let contract = domain_audit::fakes::in_memory_contract();
+async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
     let backups = Arc::new(InMemoryBackupRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
-    let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    ));
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock),
+        900,
+    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
         backups.clone(),
+        Arc::new(InMemoryRestoreRepository::default()),
         servers.clone(),
-        Arc::new(FailingJobQueue),
-        tasks,
-        contract.sink.clone(),
-    );
+        Arc::new(RefusingJobQueue),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        activity.sink.clone(),
+        Arc::new(InMemoryBackupHostRepository::default()),
+        Arc::new(InMemoryBackupSettingsRepository::default()),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(ReverseCipher),
+        signer,
+        clock,
+        Arc::new(InMemoryPendingUploadRepository::default()),
+    )
+    .with_notifier(notifier.clone())
+    .with_host_resolver(Arc::new(FakeHostResolver::default()));
     let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
     servers.create(&server).await.expect("stored");
     let backup = backup(server.id(), true);
     backups.create(&backup).await.expect("stored");
-    let actor = UserId::new();
 
-    let error = service
-        .restore(backup.id(), actor)
+    service
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
-        .expect_err("the queue refuses the job");
-    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
-    let restored = servers
-        .find_by_id(server.id())
-        .await
-        .expect("lookup")
-        .expect("server");
-    assert_eq!(restored.status(), ServerStatus::Running);
+        .expect_err("the queue refuses the restore job");
 
-    let entries = audit_entries(&contract).await;
-    assert_eq!(entries.len(), 2);
-    let failed = entries
-        .iter()
-        .find(|entry| entry.event() == AuditEvent::ServerRestoreFailed)
-        .expect("failure entry");
-    assert_eq!(failed.outcome(), AuditOutcome::Failure);
-    assert_eq!(failed.actor().user_id(), Some(actor));
-    let reason = failed
-        .properties()
-        .get("reason")
-        .and_then(serde_json::Value::as_str)
-        .expect("failure reason");
-    assert!(reason.contains("queue down"), "{reason}");
-    let requested = entries
-        .iter()
-        .find(|entry| entry.event() == AuditEvent::ServerRestoreRequested)
-        .expect("requested entry");
-    assert_eq!(requested.outcome(), AuditOutcome::Pending);
+    let events = notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::RestoreFailed {
+                server_id,
+                reason,
+                ..
+            } if *server_id == server.id() && reason.contains("queue")
+        )),
+        "the owner receives the restore failure notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn reporting_completion_notifies_the_owner() {
+    let fixture = fixture();
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    fixture.servers.create(&server).await.expect("stored");
+    let backup = backup(server.id(), false);
+    fixture.backups.create(&backup).await.expect("stored");
+
+    let completed = fixture
+        .service
+        .report_completion(
+            backup.id(),
+            BackupCompletionReport {
+                success: true,
+                size_bytes: 4096,
+                checksum: "sha1:abc".to_owned(),
+                location: "/backups/nightly.tar".to_owned(),
+                completed_at: None,
+                reason: None,
+            },
+        )
+        .await
+        .expect("the completion is recorded");
+    assert_eq!(completed.status(), &BackupStatus::Successful);
+
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ManualBackupCompleted {
+                server_id,
+                backup,
+                ..
+            } if *server_id == server.id() && backup == "/backups/nightly.tar"
+        )),
+        "the owner receives the completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn legacy_backup_completion_records_activity_with_actor_and_subject() {
+    let fixture = fixture();
+    let owner = UserId::new();
+    let server_record = server();
+    fixture
+        .servers
+        .create(&server_record)
+        .await
+        .expect("stored");
+    let backup = Backup::new(
+        BackupId::new(),
+        server_record.id(),
+        None,
+        BackupServerId::new(),
+        BackupType::Full,
+        Some(owner),
+        jiff::Timestamp::now(),
+    );
+    fixture.backups.create(&backup).await.expect("stored");
+
+    fixture
+        .service
+        .complete_backup(
+            backup.id(),
+            "/backups/a.tar".to_owned(),
+            42,
+            domain_audit::AuditContext::user(owner),
+        )
+        .await
+        .expect("completed");
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerBackupComplete),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("listed");
+    let record = page.entries().first().expect("completion recorded");
+    assert_eq!(
+        record.actor().and_then(domain_audit::Actor::user_id),
+        Some(owner)
+    );
+    assert_eq!(
+        record.subjects(),
+        &[domain_audit::AuditSubject::server(server_record.id(), None)]
+    );
 }

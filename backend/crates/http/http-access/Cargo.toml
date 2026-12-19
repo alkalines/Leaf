@@ -9,6 +9,7 @@ publish.workspace = true
 http-core.workspace = true
 app-access.workspace = true
 domain-access.workspace = true
+domain-extensions.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true

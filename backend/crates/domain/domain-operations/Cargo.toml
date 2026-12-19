@@ -9,6 +9,7 @@ publish.workspace = true
 fakes = []
 
 [dependencies]
+domain-audit.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true

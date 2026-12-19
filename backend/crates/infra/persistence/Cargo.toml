@@ -16,13 +16,17 @@ domain-audit.workspace = true
 domain-access.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-eggs.workspace = true
 domain-media.workspace = true
+domain-databases.workspace = true
 domain-storage.workspace = true
 domain-networking.workspace = true
 domain-firewall.workspace = true
 domain-backups.workspace = true
 domain-operations.workspace = true
+domain-mounts.workspace = true
 domain-platform.workspace = true
+domain-notifications.workspace = true
 domain-sessions.workspace = true
 domain-organizations.workspace = true
 domain-api-keys.workspace = true
@@ -51,13 +55,17 @@ domain-storage = { path = "../../domain/domain-storage", features = ["fakes"] }
 domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
 domain-firewall = { path = "../../domain/domain-firewall", features = ["fakes"] }
 domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
+domain-databases = { path = "../../domain/domain-databases", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-notifications = { workspace = true, features = ["fakes"] }
 domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
 domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
 domain-api-keys = { path = "../../domain/domain-api-keys", features = ["fakes"] }
+domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
 domain-settings = { path = "../../domain/domain-settings", features = ["fakes"] }
+domain-mounts = { path = "../../domain/domain-mounts", features = ["fakes"] }
 domain-sso = { path = "../../domain/domain-sso", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 db-migration.workspace = true

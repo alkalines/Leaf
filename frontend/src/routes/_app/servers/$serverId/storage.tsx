@@ -1,4 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, Navigate } from "@tanstack/react-router"
+import { useServerAccess } from "@/features/servers/access"
 import { StoragePage } from "@/features/servers/detail/storage-page"
 
 export const Route = createFileRoute("/_app/servers/$serverId/storage")({
@@ -7,6 +8,11 @@ export const Route = createFileRoute("/_app/servers/$serverId/storage")({
 
 function ServerStorageRoute() {
   const { serverId } = Route.useParams()
+  const access = useServerAccess()
+
+  if (!access.fullAccess) {
+    return <Navigate to="/servers/$serverId" params={{ serverId }} replace />
+  }
 
   return <StoragePage serverId={serverId} />
 }

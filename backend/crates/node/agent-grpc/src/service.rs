@@ -7,12 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use agent_core::provider::ProgressSink;
 use agent_core::{
-    ConsoleInput, ConsoleSession, ExternalId, InstanceKind, InstanceProvider, InstanceStats,
-    NodeStats, ProviderRegistry,
+    ConsoleInput, ConsoleSession, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId, InstanceKind,
+    InstanceProvider, InstanceStats, NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry,
+    TransferVerifier,
 };
 use futures::{Stream, StreamExt};
 use leaf_kernel::error::DomainError;
@@ -23,6 +25,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
     kind_to_proto, power_from_proto, spec_from_proto, state_to_proto, status_from_error,
+    status_from_file_error,
 };
 
 /// The node identity the agent answers with.
@@ -64,12 +67,26 @@ where
     }
 }
 
+/// A source of host system facts, IP addresses, and diagnostics.
+pub trait NodeSystemSource: Send + Sync {
+    /// System information about the host.
+    fn system_info(&self) -> NodeSystemInfo;
+    /// IP addresses assigned to the host.
+    fn addresses(&self) -> Vec<String>;
+    /// Recent log lines and endpoint information.
+    fn diagnostics(&self) -> NodeDiagnostics;
+}
+
 /// The gRPC service the panel calls.
 pub struct NodeAgentService {
     registry: Arc<ProviderRegistry>,
     identity: NodeIdentity,
     timing: StreamTiming,
     node_stats: Arc<dyn NodeStatsSource>,
+    system: Arc<dyn NodeSystemSource>,
+    transfers: Option<Arc<TransferVerifier>>,
+    node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
+    upload_limit_bytes: Arc<AtomicU64>,
 }
 
 impl NodeAgentService {
@@ -79,13 +96,37 @@ impl NodeAgentService {
         registry: Arc<ProviderRegistry>,
         identity: NodeIdentity,
         node_stats: Arc<dyn NodeStatsSource>,
+        system: Arc<dyn NodeSystemSource>,
     ) -> Self {
         Self {
             registry,
             identity,
             timing: StreamTiming::default(),
             node_stats,
+            system,
+            transfers: None,
+            node_config: Arc::new(RwLock::new(None)),
+            upload_limit_bytes: Arc::new(AtomicU64::new(DEFAULT_UPLOAD_LIMIT_BYTES)),
         }
+    }
+    /// Cap regular file uploads at `bytes`; zero keeps the node default.
+    #[must_use]
+    pub fn with_upload_limit_bytes(self, bytes: u64) -> Self {
+        if bytes > 0 {
+            self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
+        }
+        self
+    }
+    /// The node's upload size limit in bytes.
+    #[must_use]
+    pub(crate) fn upload_limit_bytes(&self) -> u64 {
+        self.upload_limit_bytes.load(Ordering::Relaxed)
+    }
+    /// Attach the verifier that guards signed file transfers.
+    #[must_use]
+    pub fn with_transfer_verifier(mut self, verifier: Arc<TransferVerifier>) -> Self {
+        self.transfers = Some(verifier);
+        self
     }
     /// Emit readings faster, for tests and for a node under development.
     #[must_use]
@@ -99,6 +140,32 @@ impl NodeAgentService {
     pub fn registry_ref(&self) -> &ProviderRegistry {
         &self.registry
     }
+
+    /// The configuration most recently pushed by the panel, when any.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the config lock was poisoned by a panicking writer.
+    #[must_use]
+    pub fn node_config(&self) -> Option<v1::UpdateNodeConfigRequest> {
+        self.node_config
+            .read()
+            .expect("the node config lock is not poisoned")
+            .clone()
+    }
+    /// The verifier that guards signed file transfers.
+    ///
+    /// # Errors
+    ///
+    /// Returns `PERMISSION_DENIED` when the agent has no transfer signing key.
+    pub(crate) fn transfer_verifier(&self) -> Result<&TransferVerifier, tonic::Status> {
+        self.transfers.as_deref().ok_or_else(|| {
+            status_from_file_error(&agent_core::FileError::TransferRefused(
+                "the agent has no file transfer signing key".to_owned(),
+            ))
+        })
+    }
+
     fn provider_for_kind(
         &self,
         kind: InstanceKind,
@@ -292,6 +359,8 @@ fn instance_stats_to_proto(stats: &InstanceStats) -> v1::InstanceStats {
         memory_limit_mb: stats.memory_limit_mb,
         disk_used_gb: stats.disk_used_gb,
         observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
+        rx_bytes: stats.rx_bytes,
+        tx_bytes: stats.tx_bytes,
     }
 }
 
@@ -326,6 +395,27 @@ impl NodeAgent for NodeAgentService {
         }))
     }
 
+    async fn update_node_config(
+        &self,
+        request: tonic::Request<v1::UpdateNodeConfigRequest>,
+    ) -> Result<tonic::Response<v1::UpdateNodeConfigResponse>, tonic::Status> {
+        let config = request.into_inner();
+        if config.node_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("node_id is required"));
+        }
+        if let Ok(bytes) = u64::try_from(config.upload_size_bytes)
+            && bytes > 0
+        {
+            self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
+        }
+        *self
+            .node_config
+            .write()
+            .expect("the node config lock is not poisoned") = Some(config);
+
+        Ok(tonic::Response::new(v1::UpdateNodeConfigResponse {}))
+    }
+
     type StreamNodeStatsStream =
         Pin<Box<dyn Stream<Item = Result<v1::NodeStats, tonic::Status>> + Send>>;
 
@@ -347,6 +437,17 @@ impl NodeAgent for NodeAgentService {
                     disk_used_gb: reading.disk_used_gb,
                     disk_total_gb: reading.disk_total_gb,
                     observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
+                    rx_bytes: reading.rx_bytes,
+                    tx_bytes: reading.tx_bytes,
+                    storage_pools: reading
+                        .storage_pools
+                        .iter()
+                        .map(|pool| v1::StoragePoolUsage {
+                            name: pool.name.clone(),
+                            total_bytes: pool.total_bytes,
+                            used_bytes: pool.used_bytes,
+                        })
+                        .collect(),
                 };
 
                 if tx.send(Ok(message)).await.is_err() {
@@ -358,6 +459,45 @@ impl NodeAgent for NodeAgentService {
         });
 
         Ok(tonic::Response::new(Box::pin(ReceiverStream::new(rx))))
+    }
+
+    async fn get_node_system_info(
+        &self,
+        _request: tonic::Request<v1::NodeSystemInfoRequest>,
+    ) -> Result<tonic::Response<v1::NodeSystemInfo>, tonic::Status> {
+        let info = self.system.system_info();
+
+        Ok(tonic::Response::new(v1::NodeSystemInfo {
+            hostname: info.hostname,
+            os: info.os,
+            kernel: info.kernel,
+            architecture: info.architecture,
+            cpu_cores: info.cpu_cores,
+            memory_total_mb: info.memory_total_mb,
+            disk_total_gb: info.disk_total_gb,
+            cpu_model: info.cpu_model,
+        }))
+    }
+
+    async fn list_addresses(
+        &self,
+        _request: tonic::Request<v1::ListAddressesRequest>,
+    ) -> Result<tonic::Response<v1::ListAddressesResponse>, tonic::Status> {
+        Ok(tonic::Response::new(v1::ListAddressesResponse {
+            ip_addresses: self.system.addresses(),
+        }))
+    }
+
+    async fn collect_diagnostics(
+        &self,
+        _request: tonic::Request<v1::CollectDiagnosticsRequest>,
+    ) -> Result<tonic::Response<v1::CollectDiagnosticsResponse>, tonic::Status> {
+        let diagnostics = self.system.diagnostics().redacted();
+
+        Ok(tonic::Response::new(v1::CollectDiagnosticsResponse {
+            log_lines: diagnostics.log_lines,
+            endpoints: diagnostics.endpoints.into_iter().collect(),
+        }))
     }
 
     type StreamInstanceStatsStream =
@@ -493,6 +633,10 @@ impl NodeAgent for NodeAgentService {
     type CloneStream = crate::parity::ProgressStream;
     type ResizeStream = crate::parity::ProgressStream;
     type MigrateStream = crate::parity::ProgressStream;
+    type ExportInstanceStream = crate::parity::TransferStream;
+    type ImportInstanceStream = crate::parity::TransferStream;
+    type RunInstallScriptStream = crate::parity::ProgressStream;
+    type CreateBackupStream = crate::parity::BackupStream;
 
     async fn list_media(
         &self,
@@ -648,6 +792,27 @@ impl NodeAgent for NodeAgentService {
         self.parity_migrate_disk(request.into_inner()).await
     }
 
+    async fn cancel_transfer(
+        &self,
+        request: tonic::Request<v1::CancelTransferRequest>,
+    ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
+        self.parity_cancel_transfer(request.into_inner()).await
+    }
+
+    async fn export_instance(
+        &self,
+        request: tonic::Request<v1::ExportInstanceRequest>,
+    ) -> Result<tonic::Response<Self::ExportInstanceStream>, tonic::Status> {
+        self.parity_export_instance(request.into_inner()).await
+    }
+
+    async fn import_instance(
+        &self,
+        request: tonic::Request<v1::ImportInstanceRequest>,
+    ) -> Result<tonic::Response<Self::ImportInstanceStream>, tonic::Status> {
+        self.parity_import_instance(request.into_inner()).await
+    }
+
     async fn set_hostname(
         &self,
         request: tonic::Request<v1::SetHostnameRequest>,
@@ -660,6 +825,36 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::SetRootPasswordRequest>,
     ) -> Result<tonic::Response<v1::SetRootPasswordResponse>, tonic::Status> {
         self.parity_set_root_password(request.into_inner()).await
+    }
+
+    async fn update_instance_config(
+        &self,
+        request: tonic::Request<v1::UpdateInstanceConfigRequest>,
+    ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
+        self.parity_update_instance_config(request.into_inner())
+            .await
+    }
+
+    async fn run_install_script(
+        &self,
+        request: tonic::Request<v1::RunInstallScriptRequest>,
+    ) -> Result<tonic::Response<Self::RunInstallScriptStream>, tonic::Status> {
+        self.parity_run_install_script(request.into_inner()).await
+    }
+
+    async fn set_instance_suspended(
+        &self,
+        request: tonic::Request<v1::SetInstanceSuspendedRequest>,
+    ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
+        self.parity_set_instance_suspended(request.into_inner())
+            .await
+    }
+
+    async fn get_install_logs(
+        &self,
+        request: tonic::Request<v1::GetInstallLogsRequest>,
+    ) -> Result<tonic::Response<v1::GetInstallLogsResponse>, tonic::Status> {
+        self.parity_get_install_logs(request.into_inner()).await
     }
 
     async fn restore_backup(
@@ -767,6 +962,125 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::ExecInstanceRequest>,
     ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
         self.parity_exec_instance(request.into_inner()).await
+    }
+
+    async fn list_files(
+        &self,
+        request: tonic::Request<v1::ListFilesRequest>,
+    ) -> Result<tonic::Response<v1::ListFilesResponse>, tonic::Status> {
+        self.parity_list_files(request.into_inner()).await
+    }
+
+    async fn search_files(
+        &self,
+        request: tonic::Request<v1::SearchFilesRequest>,
+    ) -> Result<tonic::Response<v1::SearchFilesResponse>, tonic::Status> {
+        self.parity_search_files(request.into_inner()).await
+    }
+
+    async fn read_file(
+        &self,
+        request: tonic::Request<v1::ReadFileRequest>,
+    ) -> Result<tonic::Response<v1::ReadFileResponse>, tonic::Status> {
+        self.parity_read_file(request.into_inner()).await
+    }
+
+    async fn write_file(
+        &self,
+        request: tonic::Request<v1::WriteFileRequest>,
+    ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
+        self.parity_write_file(request.into_inner()).await
+    }
+
+    async fn create_directory(
+        &self,
+        request: tonic::Request<v1::CreateDirectoryRequest>,
+    ) -> Result<tonic::Response<v1::CreateDirectoryResponse>, tonic::Status> {
+        self.parity_create_directory(request.into_inner()).await
+    }
+
+    async fn rename_file(
+        &self,
+        request: tonic::Request<v1::RenameFileRequest>,
+    ) -> Result<tonic::Response<v1::RenameFileResponse>, tonic::Status> {
+        self.parity_rename_file(request.into_inner()).await
+    }
+
+    async fn copy_file(
+        &self,
+        request: tonic::Request<v1::CopyFileRequest>,
+    ) -> Result<tonic::Response<v1::CopyFileResponse>, tonic::Status> {
+        self.parity_copy_file(request.into_inner()).await
+    }
+
+    async fn delete_files(
+        &self,
+        request: tonic::Request<v1::DeleteFilesRequest>,
+    ) -> Result<tonic::Response<v1::DeleteFilesResponse>, tonic::Status> {
+        self.parity_delete_files(request.into_inner()).await
+    }
+
+    async fn chmod_file(
+        &self,
+        request: tonic::Request<v1::ChmodFileRequest>,
+    ) -> Result<tonic::Response<v1::ChmodFileResponse>, tonic::Status> {
+        self.parity_chmod_file(request.into_inner()).await
+    }
+
+    async fn compress_files(
+        &self,
+        request: tonic::Request<v1::CompressFilesRequest>,
+    ) -> Result<tonic::Response<v1::CompressFilesResponse>, tonic::Status> {
+        self.parity_compress_files(request.into_inner()).await
+    }
+
+    async fn decompress_file(
+        &self,
+        request: tonic::Request<v1::DecompressFileRequest>,
+    ) -> Result<tonic::Response<v1::DecompressFileResponse>, tonic::Status> {
+        self.parity_decompress_file(request.into_inner()).await
+    }
+
+    async fn pull_file(
+        &self,
+        request: tonic::Request<v1::PullFileRequest>,
+    ) -> Result<tonic::Response<v1::PullFileResponse>, tonic::Status> {
+        self.parity_pull_file(request.into_inner()).await
+    }
+
+    async fn download_file(
+        &self,
+        request: tonic::Request<v1::DownloadFileRequest>,
+    ) -> Result<tonic::Response<v1::DownloadFileResponse>, tonic::Status> {
+        self.parity_download_file(request.into_inner()).await
+    }
+
+    async fn upload_file(
+        &self,
+        request: tonic::Request<v1::UploadFileRequest>,
+    ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
+        self.parity_upload_file(request.into_inner()).await
+    }
+
+    async fn create_backup(
+        &self,
+        request: tonic::Request<v1::CreateBackupRequest>,
+    ) -> Result<tonic::Response<Self::CreateBackupStream>, tonic::Status> {
+        self.parity_create_backup(request.into_inner()).await
+    }
+
+    async fn delete_backup(
+        &self,
+        request: tonic::Request<v1::DeleteBackupRequest>,
+    ) -> Result<tonic::Response<v1::DeleteBackupResponse>, tonic::Status> {
+        self.parity_delete_backup(request.into_inner()).await
+    }
+
+    async fn download_backup(
+        &self,
+        request: tonic::Request<v1::DownloadBackupRequest>,
+    ) -> Result<tonic::Response<v1::DownloadBackupResponse>, tonic::Status> {
+        self.parity_download_backup(request.into_inner()).await
     }
 
     async fn drain_activity(

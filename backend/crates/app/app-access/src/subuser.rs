@@ -1,20 +1,67 @@
 //! `SubuserService`: server subuser management and the server permission
 //! catalog.
 
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use app_auth::PasswordHasher;
 use domain_access::{
     AccessEvent, AccessEvents, Permission, ServerAccess, ServerPermission, ServerPermissionArea,
     ServerPermissionSet, SftpRevoker, Subuser, SubuserId, SubuserRepository,
 };
+use domain_extensions::ExtensionPointRegistry;
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::{Server, ServerOwner, ServerRepository};
-use domain_users::{Email, User, UserRepository};
+use domain_users::{Email, User, UserRepository, Username};
+use jiff::{SignedDuration, Timestamp};
+use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+
+use crate::ratelimit::{RateLimitAction, RateLimitRequest, RateLimitSubject, RateLimiter};
+use domain_audit::{ActivityDraft, AuditEvent, AuditSink, AuditSubject};
 use rand::distr::{Alphanumeric, SampleString};
 
 use crate::actor::Actor;
+
+/// How many failed SFTP logins inside the window trigger throttling.
+pub const SFTP_FAILURE_LIMIT: usize = 5;
+/// The window in which failed SFTP logins count toward throttling, in seconds.
+pub const SFTP_FAILURE_WINDOW_SECS: i64 = 60;
+
+/// What Wings posts to authenticate an SFTP login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpLoginRequest {
+    /// `password` or `public_key`.
+    pub kind: String,
+    /// `user.server` with the server's full or short identifier.
+    pub username: String,
+    /// The password, or the authorized key line for `public_key`.
+    pub password: String,
+    /// The client address, when reported.
+    pub ip: Option<String>,
+}
+
+/// The outcome of one SFTP login attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SftpLoginOutcome {
+    /// The login was accepted with the server and effective permissions.
+    Accepted {
+        /// The server the login reaches.
+        server: ServerId,
+        /// The account username.
+        user: String,
+        /// The effective permission names.
+        permissions: Vec<String>,
+    },
+    /// The username, server, password, or key did not match.
+    InvalidCredentials,
+    /// The account exists but lacks `file.sftp`.
+    Denied,
+    /// Too many failures inside the throttle window.
+    Throttled,
+}
 
 /// A subuser assignment together with the account's email address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,10 +80,20 @@ pub struct SubuserService {
     hasher: Arc<dyn PasswordHasher>,
     revoker: Arc<dyn SftpRevoker>,
     events: Arc<dyn AccessEvents>,
+    rate_limiter: Arc<RateLimiter>,
+    audit: Arc<dyn AuditSink>,
+    notifier: Option<Arc<dyn Notifier>>,
+    extension_points: Option<Arc<ExtensionPointRegistry>>,
+    clock: Arc<dyn Clock>,
+    sftp_failures: Mutex<BTreeMap<String, Vec<Timestamp>>>,
 }
 
 impl SubuserService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the service takes its ports and cross-cutting limits directly"
+    )]
     #[must_use]
     pub fn new(
         subusers: Arc<dyn SubuserRepository>,
@@ -45,6 +102,8 @@ impl SubuserService {
         hasher: Arc<dyn PasswordHasher>,
         revoker: Arc<dyn SftpRevoker>,
         events: Arc<dyn AccessEvents>,
+        rate_limiter: Arc<RateLimiter>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             subusers,
@@ -53,9 +112,56 @@ impl SubuserService {
             hasher,
             revoker,
             events,
+            rate_limiter,
+            audit,
+            notifier: None,
+            extension_points: None,
+            clock: Arc::new(SystemClock),
+            sftp_failures: Mutex::default(),
         }
     }
 
+    /// Read time from `clock` instead of the system clock.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Attach the notifier used for subuser and account events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the subuser action that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    /// Attach the extension point registry so registered subuser permissions
+    /// can be granted.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// Every registered extension subuser permission name.
+    fn registered_extensions(&self) -> BTreeSet<String> {
+        self.extension_points.as_ref().map_or_default(|registry| {
+            registry
+                .subuser_permissions()
+                .into_iter()
+                .map(|permission| permission.name)
+                .collect()
+        })
+    }
+
+    async fn notify(&self, recipient: UserId, event: NotificationEvent) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(recipient, event).await;
+        }
+    }
     /// The server permission catalog, grouped by area.
     #[must_use]
     pub fn catalog() -> Vec<(ServerPermissionArea, Vec<ServerPermission>)> {
@@ -208,6 +314,14 @@ impl SubuserService {
         requested: &[String],
     ) -> Result<SubuserEntry, DomainError> {
         let (server, access) = self.management_access(actor, server_id).await?;
+        let authorized = access.admin_allows(Permission::SubuserCreate)
+            || access.allows(ServerPermission::UserCreate);
+        self.rate_limiter.check(RateLimitRequest {
+            action: RateLimitAction::SubuserCreate,
+            subject: RateLimitSubject::Server(server.id()),
+            user_id: actor.user_id(),
+            authorized,
+        })?;
         access
             .require_subuser_management(Permission::SubuserCreate, ServerPermission::UserCreate)?;
 
@@ -235,7 +349,8 @@ impl SubuserService {
             ));
         }
 
-        let permissions = clamp(requested, &access, Permission::SubuserCreate);
+        let registered = self.registered_extensions();
+        let permissions = clamp(requested, &access, Permission::SubuserCreate, &registered);
         let subuser = Subuser::new(SubuserId::new(), server.id(), user.id(), permissions);
         self.subusers.create(&subuser).await?;
 
@@ -249,7 +364,22 @@ impl SubuserService {
                 previous_permissions: None,
             })
             .await?;
-
+        self.record_activity(
+            actor,
+            AuditEvent::ServerSubuserCreate,
+            server.id(),
+            user.id(),
+            serde_json::Value::Null,
+        )
+        .await?;
+        self.notify(
+            user.id(),
+            NotificationEvent::SubuserAdded {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+        )
+        .await;
         Ok(SubuserEntry {
             subuser,
             email: user.email().as_str().to_owned(),
@@ -293,7 +423,8 @@ impl SubuserService {
             .ok_or_else(|| DomainError::not_found("subuser"))?;
 
         let previous = subuser.permissions().names();
-        let permissions = clamp(requested, &access, Permission::SubuserUpdate);
+        let registered = self.registered_extensions();
+        let permissions = clamp(requested, &access, Permission::SubuserUpdate, &registered);
         subuser.set_permissions(permissions);
         self.subusers.update(&subuser).await?;
 
@@ -308,6 +439,14 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
+        self.record_activity(
+            actor,
+            AuditEvent::ServerSubuserUpdate,
+            server.id(),
+            user_id,
+            serde_json::json!({ "permissions": subuser.permissions().names() }),
+        )
+        .await?;
 
         Ok(SubuserEntry { subuser, email })
     }
@@ -352,10 +491,25 @@ impl SubuserService {
                 subject_user_id: user_id,
                 server_id: server.id(),
                 permissions: Vec::new(),
-                previous_permissions: Some(previous),
+                previous_permissions: Some(previous.clone()),
             })
             .await?;
-
+        self.record_activity(
+            actor,
+            AuditEvent::ServerSubuserDelete,
+            server.id(),
+            user_id,
+            serde_json::json!({ "permissions": previous }),
+        )
+        .await?;
+        self.notify(
+            user_id,
+            NotificationEvent::SubuserRemoved {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+        )
+        .await;
         Ok(())
     }
 
@@ -378,12 +532,32 @@ impl SubuserService {
         Ok((server, access))
     }
 
+    async fn record_activity(
+        &self,
+        actor: &Actor,
+        event: AuditEvent,
+        server: ServerId,
+        user: UserId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let context = actor.audit_context();
+        let draft = context
+            .activity(event, Timestamp::now())
+            .with_server(server)
+            .with_subject(AuditSubject::server(server, None))
+            .with_subject(AuditSubject::user(user, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
+    }
+
     async fn create_regular_account(&self, email: Email) -> Result<User, DomainError> {
         let password = random_password();
         let hash = self.hasher.hash(&password)?;
         let user = User::new(UserId::new(), email, hash, false);
 
         self.users.create(&user).await?;
+        self.notify(user.id(), NotificationEvent::AccountCreated)
+            .await;
         Ok(user)
     }
 
@@ -401,6 +575,188 @@ impl SubuserService {
             .await?
             .ok_or_else(|| DomainError::not_found("server"))
     }
+    /// Validate one SFTP login from a node for a server on that node.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn authenticate_sftp(
+        &self,
+        node: NodeId,
+        request: &SftpLoginRequest,
+    ) -> Result<SftpLoginOutcome, DomainError> {
+        let now = self.clock.now();
+        if self.sftp_throttled(&request.username, now) {
+            return Ok(SftpLoginOutcome::Throttled);
+        }
+        let outcome = self.validate_sftp(node, request).await?;
+        match outcome {
+            SftpLoginOutcome::Accepted { .. } => {
+                self.sftp_failures
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&request.username);
+            }
+            SftpLoginOutcome::InvalidCredentials | SftpLoginOutcome::Denied => {
+                self.record_sftp_failure(&request.username, now);
+            }
+            SftpLoginOutcome::Throttled => {}
+        }
+        Ok(outcome)
+    }
+
+    async fn validate_sftp(
+        &self,
+        node: NodeId,
+        request: &SftpLoginRequest,
+    ) -> Result<SftpLoginOutcome, DomainError> {
+        let Some((username_text, server_ref)) = request.username.rsplit_once('.') else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Ok(username) = username_text.parse::<Username>() else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Some(server) = self
+            .servers
+            .list_by_node(node)
+            .await?
+            .into_iter()
+            .find(|server| {
+                server.id().to_string() == server_ref || server.short_id() == server_ref
+            })
+        else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Some(user) = self.users.find_by_username(&username).await? else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+
+        let authenticated = match request.kind.as_str() {
+            "public_key" => registered_ssh_keys(&user)
+                .iter()
+                .any(|key| key.trim() == request.password.trim()),
+            "password" => self.hasher.verify(&request.password, user.password_hash()),
+            _ => false,
+        };
+        if !authenticated {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        }
+
+        if user.is_admin()
+            || matches!(server.owner(), ServerOwner::User(owner) if owner == user.id())
+        {
+            return Ok(SftpLoginOutcome::Accepted {
+                server: server.id(),
+                user: username_text.to_owned(),
+                permissions: vec!["*".to_owned()],
+            });
+        }
+        let Some(subuser) = self
+            .subusers
+            .find_by_server_and_user(server.id(), user.id())
+            .await?
+        else {
+            self.record_sftp_denial(
+                &server,
+                &user,
+                username_text,
+                request,
+                "the user is not a subuser of this server",
+            )
+            .await?;
+            return Ok(SftpLoginOutcome::Denied);
+        };
+        if !subuser.permissions().contains(ServerPermission::FileSftp) {
+            self.record_sftp_denial(
+                &server,
+                &user,
+                username_text,
+                request,
+                "the user lacks file.sftp",
+            )
+            .await?;
+            return Ok(SftpLoginOutcome::Denied);
+        }
+        Ok(SftpLoginOutcome::Accepted {
+            server: server.id(),
+            user: username_text.to_owned(),
+            permissions: subuser
+                .permissions()
+                .iter()
+                .map(|permission| permission.as_str().to_owned())
+                .collect(),
+        })
+    }
+
+    async fn record_sftp_denial(
+        &self,
+        server: &Server,
+        user: &User,
+        username: &str,
+        request: &SftpLoginRequest,
+        reason: &str,
+    ) -> Result<(), DomainError> {
+        let ip = request
+            .ip
+            .as_deref()
+            .and_then(|text| text.parse::<IpAddr>().ok())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let draft = ActivityDraft::new(
+            AuditEvent::ServerSftpDenied,
+            Some(domain_audit::Actor::user(
+                user.id(),
+                user.email().as_str().to_owned(),
+                None,
+                domain_audit::AuthMethod::Session,
+            )),
+            Timestamp::now(),
+        )
+        .with_ip(Some(ip.to_string()))
+        .with_server(server.id())
+        .with_subject(AuditSubject::server(server.id(), None))
+        .with_properties(serde_json::json!({
+            "reason": reason,
+            "user": username,
+        }));
+        self.audit.append_activity(&draft).await?;
+        Ok(())
+    }
+
+    fn sftp_throttled(&self, key: &str, now: Timestamp) -> bool {
+        let mut failures = self
+            .sftp_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(entries) = failures.get_mut(key) else {
+            return false;
+        };
+        let cutoff = now - SignedDuration::from_secs(SFTP_FAILURE_WINDOW_SECS);
+        entries.retain(|at| *at > cutoff);
+        entries.len() >= SFTP_FAILURE_LIMIT
+    }
+
+    fn record_sftp_failure(&self, key: &str, now: Timestamp) {
+        self.sftp_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.to_owned())
+            .or_default()
+            .push(now);
+    }
+}
+
+/// The SSH public keys registered in a user's profile customization.
+fn registered_ssh_keys(user: &User) -> Vec<String> {
+    user.profile()
+        .customization()
+        .and_then(|value| value.get("ssh_keys"))
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|keys| {
+            keys.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
 }
 
 fn build_access(
@@ -422,25 +778,42 @@ fn build_access(
         subuser_permissions,
     )
     .with_organization_owner(owner_organization, actor.organizations().clone())
+    .with_read_only(actor.is_read_only())
 }
 
 fn clamp(
     requested: &[String],
     access: &ServerAccess,
     admin_permission: Permission,
+    registered_extensions: &BTreeSet<String>,
 ) -> ServerPermissionSet {
-    let held = if access.admin_allows(admin_permission) {
+    let grants_all = access.admin_allows(admin_permission) || access.holds_all_permissions();
+    let held = if grants_all {
         ServerPermissionSet::all()
     } else {
         access.effective_permissions()
     };
-    let asked = ServerPermissionSet::from_names(requested);
+    let allowed_extensions: BTreeSet<String> = if grants_all {
+        registered_extensions.clone()
+    } else {
+        access
+            .effective_permissions()
+            .extension_names()
+            .cloned()
+            .collect()
+    };
+    let asked = ServerPermissionSet::from_names_with_extensions(requested, registered_extensions);
     let allowed: Vec<ServerPermission> = asked
         .iter()
         .filter(|permission| held.contains(*permission))
         .collect();
+    let extensions: Vec<String> = asked
+        .extension_names()
+        .filter(|name| allowed_extensions.contains(*name))
+        .cloned()
+        .collect();
 
-    ServerPermissionSet::new(allowed)
+    ServerPermissionSet::with_extensions(allowed, extensions)
 }
 
 fn random_password() -> String {

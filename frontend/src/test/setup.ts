@@ -1,11 +1,15 @@
 import "@testing-library/jest-dom/vitest"
-import { cleanup } from "@testing-library/react"
+import { cleanup, configure } from "@testing-library/react"
 import { afterEach, vi } from "vitest"
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
+
+// Full-app route tests load the generated route tree and transform modules on
+// first use; a busy parallel suite needs more than the one-second default.
+configure({ asyncUtilTimeout: 10_000 })
 
 // Radix positions a popover by measuring, and jsdom implements neither the
 // observer nor the pointer capture the measurement uses. These stand-ins let a

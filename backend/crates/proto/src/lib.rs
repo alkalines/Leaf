@@ -69,6 +69,8 @@ mod tests {
             extras: [("port".to_owned(), "25565".to_owned())]
                 .into_iter()
                 .collect(),
+            template_id: "template-1".to_owned(),
+            iso_id: "iso-1".to_owned(),
         });
     }
 
@@ -107,6 +109,13 @@ mod tests {
             disk_used_gb: 40,
             disk_total_gb: 200,
             observed_at_unix_ms: 1_766_000_000_000,
+            rx_bytes: 1024,
+            tx_bytes: 2048,
+            storage_pools: vec![v1::StoragePoolUsage {
+                name: "default".to_owned(),
+                total_bytes: 100_000,
+                used_bytes: 20_000,
+            }],
         });
         round_trip(&v1::InstanceStats {
             provider_id: "abc123".to_owned(),
@@ -115,6 +124,27 @@ mod tests {
             memory_limit_mb: 4096,
             disk_used_gb: 8,
             observed_at_unix_ms: 1_766_000_000_000,
+            rx_bytes: 4096,
+            tx_bytes: 8192,
+        });
+        round_trip(&v1::NodeSystemInfo {
+            hostname: "node-1".to_owned(),
+            os: "Linux".to_owned(),
+            kernel: "6.8.0".to_owned(),
+            architecture: "x86_64".to_owned(),
+            cpu_cores: 8,
+            memory_total_mb: 16_384,
+            disk_total_gb: 500,
+            cpu_model: "Example CPU".to_owned(),
+        });
+        round_trip(&v1::ListAddressesResponse {
+            ip_addresses: vec!["10.0.0.5".to_owned(), "203.0.113.5".to_owned()],
+        });
+        round_trip(&v1::CollectDiagnosticsResponse {
+            log_lines: vec!["agent started".to_owned()],
+            endpoints: [("grpc_bind".to_owned(), "0.0.0.0:7171".to_owned())]
+                .into_iter()
+                .collect(),
         });
     }
 
@@ -171,7 +201,11 @@ mod tests {
             methods,
             [
                 "GetNodeInfo",
+                "UpdateNodeConfig",
                 "StreamNodeStats",
+                "GetNodeSystemInfo",
+                "ListAddresses",
+                "CollectDiagnostics",
                 "StreamInstanceStats",
                 "CreateInstance",
                 "DeleteInstance",
@@ -200,9 +234,16 @@ mod tests {
                 "Resize",
                 "Migrate",
                 "MigrateDisk",
+                "CancelTransfer",
+                "ExportInstance",
+                "ImportInstance",
                 "SetHostname",
                 "SetRootPassword",
                 "RestoreBackup",
+                "UpdateInstanceConfig",
+                "RunInstallScript",
+                "SetInstanceSuspended",
+                "GetInstallLogs",
                 "ApplyFirewall",
                 "RemoveFirewall",
                 "ConfigureVpcSubnet",
@@ -216,6 +257,23 @@ mod tests {
                 "ListPassthroughDevices",
                 "AttachPassthroughDevice",
                 "DetachPassthroughDevice",
+                "ListFiles",
+                "SearchFiles",
+                "ReadFile",
+                "WriteFile",
+                "CreateDirectory",
+                "RenameFile",
+                "CopyFile",
+                "DeleteFiles",
+                "ChmodFile",
+                "CompressFiles",
+                "DecompressFile",
+                "PullFile",
+                "DownloadFile",
+                "UploadFile",
+                "CreateBackup",
+                "DeleteBackup",
+                "DownloadBackup",
                 "ExecInstance",
                 "DrainActivity",
             ]
@@ -241,7 +299,11 @@ mod tests {
             streaming,
             [
                 ("GetNodeInfo", false, false),
+                ("UpdateNodeConfig", false, false),
                 ("StreamNodeStats", true, false),
+                ("GetNodeSystemInfo", false, false),
+                ("ListAddresses", false, false),
+                ("CollectDiagnostics", false, false),
                 ("StreamInstanceStats", true, false),
                 ("CreateInstance", true, false),
                 ("DeleteInstance", false, false),
@@ -270,9 +332,16 @@ mod tests {
                 ("Resize", true, false),
                 ("Migrate", true, false),
                 ("MigrateDisk", false, false),
+                ("CancelTransfer", false, false),
+                ("ExportInstance", true, false),
+                ("ImportInstance", true, false),
                 ("SetHostname", false, false),
                 ("SetRootPassword", false, false),
                 ("RestoreBackup", false, false),
+                ("UpdateInstanceConfig", false, false),
+                ("RunInstallScript", true, false),
+                ("SetInstanceSuspended", false, false),
+                ("GetInstallLogs", false, false),
                 ("ApplyFirewall", false, false),
                 ("RemoveFirewall", false, false),
                 ("ConfigureVpcSubnet", false, false),
@@ -286,6 +355,23 @@ mod tests {
                 ("ListPassthroughDevices", false, false),
                 ("AttachPassthroughDevice", false, false),
                 ("DetachPassthroughDevice", false, false),
+                ("ListFiles", false, false),
+                ("SearchFiles", false, false),
+                ("ReadFile", false, false),
+                ("WriteFile", false, false),
+                ("CreateDirectory", false, false),
+                ("RenameFile", false, false),
+                ("CopyFile", false, false),
+                ("DeleteFiles", false, false),
+                ("ChmodFile", false, false),
+                ("CompressFiles", false, false),
+                ("DecompressFile", false, false),
+                ("PullFile", false, false),
+                ("DownloadFile", false, false),
+                ("UploadFile", false, false),
+                ("CreateBackup", true, false),
+                ("DeleteBackup", false, false),
+                ("DownloadBackup", false, false),
                 ("ExecInstance", false, false),
                 ("DrainActivity", false, false),
             ]
@@ -320,5 +406,123 @@ mod tests {
 
         client::<tonic::transport::Channel>(std::marker::PhantomData);
         server::<u8>(std::marker::PhantomData);
+    }
+
+    #[test]
+    fn file_operations_round_trip() {
+        round_trip(&v1::ListFilesRequest {
+            provider_id: "abc".to_owned(),
+            path: "/".to_owned(),
+        });
+        round_trip(&v1::FileEntry {
+            path: "/server.properties".to_owned(),
+            name: "server.properties".to_owned(),
+            kind: v1::FileKind::File as i32,
+            size_bytes: 42,
+            permissions: "644".to_owned(),
+            modified_at_unix_ms: 1_766_000_000_000,
+            editable: true,
+        });
+        round_trip(&v1::ReadFileResponse {
+            content: b"motd=hello\n".to_vec(),
+            entry: Some(v1::FileEntry {
+                path: "/server.properties".to_owned(),
+                name: "server.properties".to_owned(),
+                kind: v1::FileKind::File as i32,
+                size_bytes: 11,
+                permissions: "644".to_owned(),
+                modified_at_unix_ms: 0,
+                editable: true,
+            }),
+        });
+        round_trip(&v1::DeleteFilesRequest {
+            provider_id: "abc".to_owned(),
+            paths: vec!["/logs/*.log".to_owned()],
+        });
+        round_trip(&v1::UploadFileRequest {
+            provider_id: "abc".to_owned(),
+            path: "/upload.txt".to_owned(),
+            token: "signed-token".to_owned(),
+            content: b"hello".to_vec(),
+            max_bytes: 1024,
+        });
+    }
+
+    #[test]
+    fn backup_operations_round_trip() {
+        round_trip(&v1::BackupStore {
+            schema: "s3".to_owned(),
+            configuration: [("bucket".to_owned(), "backups".to_owned())]
+                .into_iter()
+                .collect(),
+            location: "backups/server-1.tar.gz".to_owned(),
+        });
+        round_trip(&v1::CreateBackupRequest {
+            provider_id: "abc".to_owned(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: vec!["*.log".to_owned()],
+            include_configuration: true,
+            configuration: b"{}".to_vec(),
+            store: Some(v1::BackupStore {
+                schema: "node_local".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: String::new(),
+            }),
+        });
+        round_trip(&v1::BackupProgress {
+            event: Some(v1::backup_progress::Event::Completed(
+                v1::backup_progress::Completed {
+                    backup_id: "backup-1".to_owned(),
+                    status: v1::BackupStatus::Successful as i32,
+                    size_bytes: 2048,
+                    checksum: "sha256:abc".to_owned(),
+                    location: "/backups/backup-1.tar.gz".to_owned(),
+                    completed_at_unix_ms: 1_766_000_000_000,
+                },
+            )),
+        });
+        round_trip(&v1::DeleteBackupRequest {
+            provider_id: "abc".to_owned(),
+            backup_id: "backup-1".to_owned(),
+            store: Some(v1::BackupStore {
+                schema: "node_local".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: "/backups/backup-1.tar.gz".to_owned(),
+            }),
+        });
+    }
+
+    #[test]
+    fn transfer_operations_round_trip() {
+        round_trip(&v1::ExportInstanceRequest {
+            provider_id: "leaf-abc".to_owned(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: "token".to_owned(),
+        });
+        round_trip(&v1::ImportInstanceRequest {
+            provider_id: "leaf-abc".to_owned(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: "token".to_owned(),
+            archive: vec![1, 2, 3],
+        });
+        round_trip(&v1::TransferProgress {
+            event: Some(v1::transfer_progress::Event::Completed(
+                v1::transfer_progress::Completed {
+                    archive: vec![4, 5, 6],
+                },
+            )),
+        });
+        round_trip(&v1::TransferProgress {
+            event: Some(v1::transfer_progress::Event::Failed(
+                v1::transfer_progress::Failed {
+                    error: "disk full".to_owned(),
+                },
+            )),
+        });
     }
 }

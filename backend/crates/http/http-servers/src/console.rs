@@ -2,20 +2,23 @@
 //! VNC session, the console session history, and the VNC websocket proxy.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_servers::{ConsoleSession, ServerKind, ServerStatus};
 use futures::{SinkExt, StreamExt};
-use http_core::{ApiError, AppState, CurrentUser};
+use http_core::{
+    ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use app_servers::service::Actor as ServiceActor;
 
-use crate::{ServerView, actor, parse_server, view};
+use crate::{ServerView, parse_server, view};
 
 /// The server's VNC keymap as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -73,6 +76,25 @@ pub struct ConsoleSessionView {
     /// How long the session ran, in seconds.
     pub duration_seconds: i64,
 }
+/// The filters, sort, and page of console session history.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ConsoleSessionQuery {
+    /// Only sessions whose host contains this text, ignoring case.
+    pub host: Option<String>,
+    /// Sort key: `started_at`, `id`, `server_id`, or `host`; defaults to `started_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 200.
+    pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the host or keymap.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
+}
 
 /// `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
 ///
@@ -91,11 +113,17 @@ pub async fn get_keymap(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<KeymapView>, ApiError> {
-    let server = state
-        .servers
-        .get(actor(&state, user).await?, parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, _) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.token_id,
+        id,
+        &[],
+    )
+    .await?;
 
     Ok(Json(KeymapView {
         keymap: server.vnc_keymap().to_owned(),
@@ -121,13 +149,21 @@ pub async fn set_keymap(
     Path(id): Path<String>,
     Json(request): Json<KeymapRequest>,
 ) -> Result<Json<KeymapView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.token_id,
+        id,
+        &[],
+    )
+    .await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
-        .set_vnc_keymap(
-            actor(&state, user).await?,
-            parse_server(&id)?,
-            request.keymap,
-        )
+        .set_vnc_keymap(actor, id, request.keymap)
         .await
         .map_err(ApiError::from)?;
 
@@ -155,13 +191,21 @@ pub async fn set_password(
     Path(id): Path<String>,
     Json(request): Json<VncPasswordRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.token_id,
+        id,
+        &[],
+    )
+    .await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
-        .set_vnc_password(
-            actor(&state, user).await?,
-            parse_server(&id)?,
-            request.password,
-        )
+        .set_vnc_password(actor, id, request.password)
         .await
         .map_err(ApiError::from)?;
 
@@ -186,9 +230,20 @@ pub async fn open_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<VncSessionView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.token_id,
+        id,
+        &[domain_access::ServerPermission::ControlConsole],
+    )
+    .await?;
     let session = state
         .servers
-        .open_vnc_session(actor(&state, user).await?, parse_server(&id)?)
+        .open_vnc_session(actor, id)
         .await
         .map_err(ApiError::from)?;
 
@@ -210,24 +265,59 @@ pub async fn open_session(
     get,
     path = "/api/v1/servers/{id}/console-sessions",
     operation_id = "listServerConsoleSessions",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ConsoleSessionView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), ConsoleSessionQuery),
+    responses((status = 200, body = http_core::PageOf<ConsoleSessionView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn list_sessions(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ConsoleSessionView>>, ApiError> {
+    Query(query): Query<ConsoleSessionQuery>,
+) -> Result<Json<Page<ConsoleSessionView>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.token_id,
+        id,
+        &[],
+    )
+    .await?;
+    let host = text_filter(query.host.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "started_at",
+        &["started_at", "id", "server_id", "host"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let sessions = state
         .servers
-        .console_sessions(actor(&state, user).await?, parse_server(&id)?)
+        .console_sessions(actor, id)
         .await
         .map_err(ApiError::from)?;
     let now = jiff::Timestamp::now();
-
-    Ok(Json(
-        sessions.iter().map(|s| session_view(s, now)).collect(),
-    ))
+    let mut views: Vec<ConsoleSessionView> = sessions
+        .iter()
+        .map(|session| session_view(session, now))
+        .filter(|view| text_matches(&view.host, host.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "server_id" => view.server_id.clone(),
+        "host" => view.host.clone(),
+        _ => view.started_at.clone(),
+    });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.host, view.keymap)
+    })))
 }
 
 fn session_view(session: &ConsoleSession, now: jiff::Timestamp) -> ConsoleSessionView {
@@ -250,21 +340,50 @@ fn session_view(session: &ConsoleSession, now: jiff::Timestamp) -> ConsoleSessio
 /// between the browser's noVNC client and the node.
 ///
 /// # Errors
-///
-/// Returns `404` for a server the caller may not see, `409` when the VM is
-/// not running, `422` for a non-VM, and `400` for a non-websocket request.
+/// Returns `404` for a server the caller may not see, `429` when the server
+/// exceeds its websocket allowance, `409` when the VM is not running, `422`
+/// for a non-VM, and `400` for a non-websocket request.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/vnc",
+    operation_id = "openServerVnc",
+    params(("id" = String, description = "The server id")),
+    responses(
+        (status = 101, description = "WebSocket VNC stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 409, description = "server is not running"),
+        (status = 422, description = "not a virtual machine"),
+        (status = 429, description = "rate limited")
+    )
+)]
 pub async fn vnc_proxy(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    let actor = actor(&state, user).await?;
-    let server = state
-        .servers
-        .get(actor.clone(), parse_server(&id)?)
-        .await
+    let id = parse_server(&id)?;
+    let (server, access) = state.server_access(user.id, &user.permissions, id).await?;
+    let authorized = access.allows(domain_access::ServerPermission::WebsocketConnect)
+        && access.allows(domain_access::ServerPermission::ControlConsole);
+    state.check_rate_limit(
+        http_core::RateLimitAction::WebsocketConnect,
+        http_core::RateLimitSubject::Server(id),
+        user.id,
+        authorized,
+    )?;
+    access
+        .require_all(&[
+            domain_access::ServerPermission::WebsocketConnect,
+            domain_access::ServerPermission::ControlConsole,
+        ])
         .map_err(ApiError::from)?;
+    let actor = crate::actor_for(&state, user.id, user.is_admin, user.token_id)
+        .await?
+        .with_server_access(access);
     if server.kind() != ServerKind::Vm {
         return Err(DomainError::validation(
             "kind",

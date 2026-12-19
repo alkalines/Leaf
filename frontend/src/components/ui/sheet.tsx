@@ -28,7 +28,7 @@ function SheetOverlay({
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/20 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
       )}
       {...props}
@@ -52,10 +52,8 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          "fixed inset-y-0 z-50 flex h-full w-full max-w-[calc(100%-2rem)] flex-col gap-4 bg-popover p-4 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-300 ease-in-out outline-none sm:max-w-md data-open:animate-in data-closed:animate-out",
-          side === "right"
-            ? "right-0 border-l data-open:slide-in-from-right data-closed:slide-out-to-right"
-            : "left-0 border-r data-open:slide-in-from-left data-closed:slide-out-to-left",
+          "fixed inset-y-0 z-50 flex h-full w-full max-w-[calc(100%-2rem)] flex-col gap-4 bg-popover p-4 text-sm text-popover-foreground duration-150 ease-out outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+          side === "right" ? "right-0 border-l" : "left-0 border-r",
           className,
         )}
         {...props}

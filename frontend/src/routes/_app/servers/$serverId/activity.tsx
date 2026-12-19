@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { AuditLogView } from "@/features/audit/audit-log"
+import { ActivityLogPage } from "@/features/servers/detail/activity"
 
 export const Route = createFileRoute("/_app/servers/$serverId/activity")({
   component: ServerActivityRoute,
@@ -8,11 +8,5 @@ export const Route = createFileRoute("/_app/servers/$serverId/activity")({
 function ServerActivityRoute() {
   const { serverId } = Route.useParams()
 
-  return (
-    <AuditLogView
-      scope={{ kind: "server", serverId }}
-      title="Activity Log"
-      description="Audit entries recorded for this server."
-    />
-  )
+  return <ActivityLogPage serverId={serverId} />
 }

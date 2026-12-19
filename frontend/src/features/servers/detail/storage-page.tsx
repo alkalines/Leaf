@@ -40,11 +40,11 @@ async function fetchStoragePage(
   try {
     const [volumes, disks] = await Promise.all([
       listServerVolumes({ path: { id: serverId }, throwOnError: true }).then(
-        (response) => response.data ?? [],
+        (response) => response.data?.data ?? [],
       ),
       includeDisks
         ? listServerDisks({ path: { id: serverId }, throwOnError: true }).then(
-            (response) => response.data ?? [],
+            (response) => response.data?.data ?? [],
           )
         : Promise.resolve<ServerDiskView[]>([]),
     ])

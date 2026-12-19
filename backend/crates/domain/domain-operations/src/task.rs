@@ -79,12 +79,20 @@ identifier! {
     MonitoringSampleId,
     /// Identifier of a system alert.
     AlertId,
+    /// Identifier of an activity log record.
+    ActivityId,
+    /// Identifier of a webhook configuration.
+    WebhookId,
+    /// Identifier of a webhook delivery attempt.
+    WebhookDeliveryId,
 }
 
 /// What kind of long-running operation a task performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskType {
+    /// Provision a new server on its node.
+    Provision,
     /// Create a template from a server.
     TemplateCreate,
     /// Download a template onto the nodes.
@@ -103,6 +111,12 @@ pub enum TaskType {
     Resize,
     /// Migrate a server.
     Migrate,
+    /// Enable or disable rescue mode.
+    Rescue,
+    /// Create, resize, delete, attach, or detach a volume.
+    Volume,
+    /// Attach an ISO to a server.
+    IsoAttach,
     /// Import instances from another platform.
     Import,
     /// Convert a disk image.
@@ -118,8 +132,9 @@ pub enum TaskType {
 impl TaskType {
     /// Every type, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 14] {
+    pub fn all() -> [Self; 18] {
         [
+            Self::Provision,
             Self::TemplateCreate,
             Self::TemplateDownload,
             Self::IsoDownload,
@@ -129,6 +144,9 @@ impl TaskType {
             Self::Clone,
             Self::Resize,
             Self::Migrate,
+            Self::Rescue,
+            Self::Volume,
+            Self::IsoAttach,
             Self::Import,
             Self::Convert,
             Self::Recipe,
@@ -141,6 +159,7 @@ impl TaskType {
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Provision => "provision",
             Self::TemplateCreate => "template_create",
             Self::TemplateDownload => "template_download",
             Self::IsoDownload => "iso_download",
@@ -150,6 +169,9 @@ impl TaskType {
             Self::Clone => "clone",
             Self::Resize => "resize",
             Self::Migrate => "migrate",
+            Self::Rescue => "rescue",
+            Self::Volume => "volume",
+            Self::IsoAttach => "iso_attach",
             Self::Import => "import",
             Self::Convert => "convert",
             Self::Recipe => "recipe",
@@ -208,6 +230,8 @@ pub enum TaskSubject {
     Template(Uuid),
     /// A media asset.
     Media(Uuid),
+    /// A storage volume.
+    Volume(Uuid),
     /// The panel itself.
     Panel,
 }

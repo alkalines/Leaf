@@ -1,13 +1,15 @@
 //! Backup destinations and backup plans.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::NodeId;
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::cron::CronExpression;
 
 macro_rules! identifier {
     ($($(#[$meta:meta])* $name:ident),* $(,)?) => {
@@ -80,6 +82,10 @@ identifier! {
     BackupPlanId,
     /// Identifier of a backup record.
     BackupId,
+    /// Identifier of a restore attempt.
+    RestoreId,
+    /// Identifier of a backup host.
+    BackupHostId,
 }
 
 /// The storage kind a backup destination uses.
@@ -323,6 +329,61 @@ impl BackupServer {
     pub fn is_allowed_for(&self, node: NodeId) -> bool {
         self.nodes.is_empty() || self.nodes.contains(&node)
     }
+
+    /// The node backup store schema that reaches this destination.
+    #[must_use]
+    pub fn store_schema(&self) -> &'static str {
+        match self.kind {
+            BackupServerKind::Local => "node_local",
+            BackupServerKind::S3 => "s3",
+            other => other.as_str(),
+        }
+    }
+
+    /// The node backup store configuration that reaches this destination.
+    ///
+    /// The decrypted credentials may be a JSON object of store settings, such
+    /// as `{"access_key":"...","secret_key":"..."}`; any other text is kept as
+    /// the store's secret for object storage or as the destination credentials.
+    #[must_use]
+    pub fn store_configuration(&self, credentials: Option<&str>) -> BTreeMap<String, String> {
+        let mut configuration = BTreeMap::new();
+        let bucket = self.bucket.trim();
+        if !bucket.is_empty() {
+            configuration.insert("bucket".to_owned(), bucket.to_owned());
+        }
+        let directory = self.directory.trim();
+        if !directory.is_empty() {
+            configuration.insert("directory".to_owned(), directory.to_owned());
+        }
+        if let Some(endpoint) = self.endpoint.as_deref().map(str::trim)
+            && !endpoint.is_empty()
+        {
+            configuration.insert("endpoint".to_owned(), endpoint.to_owned());
+        }
+        if let Some(credentials) = credentials.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Ok(entries) = serde_json::from_str::<BTreeMap<String, String>>(credentials) {
+                configuration.extend(entries);
+            } else if self.kind == BackupServerKind::S3 {
+                configuration.insert("secret_key".to_owned(), credentials.to_owned());
+            } else {
+                configuration.insert("credentials".to_owned(), credentials.to_owned());
+            }
+        }
+        configuration
+    }
+
+    /// The archive location this destination stores for a server's backup.
+    #[must_use]
+    pub fn archive_location(&self, server_id: ServerId, backup_id: BackupId) -> String {
+        let archive = format!("{server_id}/{backup_id}.tar.gz");
+        let directory = self.directory.trim().trim_matches('/');
+        if self.kind == BackupServerKind::Local || directory.is_empty() {
+            archive
+        } else {
+            format!("{directory}/{archive}")
+        }
+    }
 }
 
 /// How a backup copies data relative to earlier backups.
@@ -363,17 +424,142 @@ impl BackupType {
     }
 }
 
+/// How a plan chooses full, differential, and incremental backups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupScheme {
+    /// Every run is a full backup.
+    #[default]
+    AlwaysFull,
+    /// A full backup each week and incremental backups on other days.
+    WeeklyFullDailyIncremental,
+    /// A monthly full backup, weekly differentials, and daily incrementals.
+    MonthlyFullWeeklyDifferentialDailyIncremental,
+    /// The plan's own backup type follows its cron expression.
+    CustomCron,
+}
+
+impl BackupScheme {
+    /// Every scheme, in declaration order.
+    #[must_use]
+    pub fn all() -> [Self; 4] {
+        [
+            Self::AlwaysFull,
+            Self::WeeklyFullDailyIncremental,
+            Self::MonthlyFullWeeklyDifferentialDailyIncremental,
+            Self::CustomCron,
+        ]
+    }
+
+    /// The wire form of the scheme.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AlwaysFull => "always_full",
+            Self::WeeklyFullDailyIncremental => "weekly_full_daily_incremental",
+            Self::MonthlyFullWeeklyDifferentialDailyIncremental => {
+                "monthly_full_weekly_differential_daily_incremental"
+            }
+            Self::CustomCron => "custom_cron",
+        }
+    }
+}
+
+impl fmt::Display for BackupScheme {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for BackupScheme {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::all()
+            .into_iter()
+            .find(|scheme| scheme.as_str() == text)
+            .ok_or_else(|| {
+                DomainError::validation("scheme", format!("unknown backup scheme `{text}`"))
+            })
+    }
+}
+
+/// The scheduling priority a backup process or its I/O runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupPriority {
+    /// Runs below normal priority.
+    Low,
+    /// Runs at the system default priority.
+    #[default]
+    Normal,
+    /// Runs above normal priority.
+    High,
+}
+
+impl BackupPriority {
+    /// Every priority, in declaration order.
+    #[must_use]
+    pub fn all() -> [Self; 3] {
+        [Self::Low, Self::Normal, Self::High]
+    }
+
+    /// The wire form of the priority.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::High => "high",
+        }
+    }
+}
+
+impl fmt::Display for BackupPriority {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for BackupPriority {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::all()
+            .into_iter()
+            .find(|priority| priority.as_str() == text)
+            .ok_or_else(|| {
+                DomainError::validation("priority", format!("unknown priority `{text}`"))
+            })
+    }
+}
+
 /// A reusable schedule and retention policy for backups.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupPlan {
     id: BackupPlanId,
     name: String,
     backup_type: BackupType,
+    #[serde(default)]
+    scheme: BackupScheme,
     frequency_cron: String,
     run_time: String,
     rotation: u32,
+    #[serde(default)]
+    chain_rotation: Option<u32>,
+    #[serde(default)]
+    incremental_rotation: Option<u32>,
     compression: bool,
-    target: BackupServerId,
+    #[serde(default)]
+    process_priority: BackupPriority,
+    #[serde(default)]
+    io_priority: BackupPriority,
+    #[serde(default)]
+    io_speed_limit: u32,
+    #[serde(default)]
+    target: Option<BackupServerId>,
+    #[serde(default)]
+    host_id: Option<BackupHostId>,
     backup_limit: Option<u32>,
     restore_limit: Option<u32>,
 }
@@ -383,8 +569,9 @@ impl BackupPlan {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the name or cron is blank, the
-    /// rotation is zero, or a limit is zero.
+    /// Returns [`DomainError::Validation`] when the name is blank, the cron is
+    /// malformed, the rotation is zero, no destination or host is selected, or
+    /// a limit is zero.
     #[expect(
         clippy::too_many_arguments,
         reason = "a plan carries its schedule and retention fields as one record"
@@ -393,31 +580,44 @@ impl BackupPlan {
         id: BackupPlanId,
         name: String,
         backup_type: BackupType,
+        scheme: BackupScheme,
         frequency_cron: String,
         run_time: String,
         rotation: u32,
         compression: bool,
-        target: BackupServerId,
+        target: Option<BackupServerId>,
+        host_id: Option<BackupHostId>,
     ) -> Result<Self, DomainError> {
         if name.trim().is_empty() {
             return Err(DomainError::validation("name", "blank"));
         }
-        if frequency_cron.trim().is_empty() {
-            return Err(DomainError::validation("frequency_cron", "blank"));
-        }
+        CronExpression::parse(&frequency_cron)?;
         if rotation == 0 {
             return Err(DomainError::validation("rotation", "must be at least 1"));
+        }
+        if target.is_none() && host_id.is_none() {
+            return Err(DomainError::validation(
+                "target",
+                "a backup destination or host is required",
+            ));
         }
 
         Ok(Self {
             id,
             name,
             backup_type,
+            scheme,
             frequency_cron,
             run_time,
             rotation,
+            chain_rotation: None,
+            incremental_rotation: None,
             compression,
+            process_priority: BackupPriority::Normal,
+            io_priority: BackupPriority::Normal,
+            io_speed_limit: 0,
             target,
+            host_id,
             backup_limit: None,
             restore_limit: None,
         })
@@ -441,6 +641,12 @@ impl BackupPlan {
         self.backup_type
     }
 
+    /// The backup scheme.
+    #[must_use]
+    pub fn scheme(&self) -> BackupScheme {
+        self.scheme
+    }
+
     /// The cron expression.
     #[must_use]
     pub fn frequency_cron(&self) -> &str {
@@ -459,16 +665,52 @@ impl BackupPlan {
         self.rotation
     }
 
+    /// How many chains the chain rotation keeps, when set.
+    #[must_use]
+    pub fn chain_rotation(&self) -> Option<u32> {
+        self.chain_rotation
+    }
+
+    /// How many incremental members each chain keeps, when set.
+    #[must_use]
+    pub fn incremental_rotation(&self) -> Option<u32> {
+        self.incremental_rotation
+    }
+
     /// Whether archives are compressed.
     #[must_use]
     pub fn compression(&self) -> bool {
         self.compression
     }
 
-    /// The destination backups go to.
+    /// The process priority for backup work.
     #[must_use]
-    pub fn target(&self) -> BackupServerId {
+    pub fn process_priority(&self) -> BackupPriority {
+        self.process_priority
+    }
+
+    /// The I/O priority for backup work.
+    #[must_use]
+    pub fn io_priority(&self) -> BackupPriority {
+        self.io_priority
+    }
+
+    /// The I/O speed limit in KiB per second; zero is unlimited.
+    #[must_use]
+    pub fn io_speed_limit(&self) -> u32 {
+        self.io_speed_limit
+    }
+
+    /// The destination backups go to, when set.
+    #[must_use]
+    pub fn target(&self) -> Option<BackupServerId> {
         self.target
+    }
+
+    /// The backup host backups go to, when set.
+    #[must_use]
+    pub fn host_id(&self) -> Option<BackupHostId> {
+        self.host_id
     }
 
     /// The maximum number of backups, when limited.
@@ -481,6 +723,39 @@ impl BackupPlan {
     #[must_use]
     pub fn restore_limit(&self) -> Option<u32> {
         self.restore_limit
+    }
+
+    /// Whether the plan's cron expression matches `now`.
+    #[must_use]
+    pub fn matches_cron(&self, now: jiff::Timestamp) -> bool {
+        CronExpression::parse(&self.frequency_cron).is_ok_and(|cron| cron.matches(now))
+    }
+
+    /// The backup type a run at `now` produces under the plan's scheme.
+    #[must_use]
+    pub fn backup_type_at(&self, now: jiff::Timestamp) -> BackupType {
+        let local = now.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let date = local.datetime().date();
+        match self.scheme {
+            BackupScheme::AlwaysFull => BackupType::Full,
+            BackupScheme::WeeklyFullDailyIncremental => {
+                if date.weekday().to_sunday_zero_offset() == 0 {
+                    BackupType::Full
+                } else {
+                    BackupType::Incremental
+                }
+            }
+            BackupScheme::MonthlyFullWeeklyDifferentialDailyIncremental => {
+                if date.day() == 1 {
+                    BackupType::Full
+                } else if date.weekday().to_sunday_zero_offset() == 0 {
+                    BackupType::Differential
+                } else {
+                    BackupType::Incremental
+                }
+            }
+            BackupScheme::CustomCron => self.backup_type,
+        }
     }
 
     /// Set the backup and restore limits, rejecting zero.
@@ -516,6 +791,53 @@ impl BackupPlan {
         }
         self.rotation = rotation;
         Ok(())
+    }
+
+    /// Set the separate chain and incremental rotation counts, rejecting zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a count is zero.
+    pub fn set_rotation_counts(
+        &mut self,
+        chain_rotation: Option<u32>,
+        incremental_rotation: Option<u32>,
+    ) -> Result<(), DomainError> {
+        if chain_rotation == Some(0) {
+            return Err(DomainError::validation(
+                "chain_rotation",
+                "must be at least 1",
+            ));
+        }
+        if incremental_rotation == Some(0) {
+            return Err(DomainError::validation(
+                "incremental_rotation",
+                "must be at least 1",
+            ));
+        }
+        self.chain_rotation = chain_rotation;
+        self.incremental_rotation = incremental_rotation;
+        Ok(())
+    }
+
+    /// Set the process and I/O priorities.
+    pub fn set_priorities(
+        &mut self,
+        process_priority: BackupPriority,
+        io_priority: BackupPriority,
+    ) {
+        self.process_priority = process_priority;
+        self.io_priority = io_priority;
+    }
+
+    /// Set the I/O speed limit in KiB per second; zero is unlimited.
+    pub fn set_io_speed_limit(&mut self, limit: u32) {
+        self.io_speed_limit = limit;
+    }
+
+    /// Set the backup host target.
+    pub fn set_host_id(&mut self, host_id: Option<BackupHostId>) {
+        self.host_id = host_id;
     }
 }
 
@@ -590,11 +912,13 @@ mod tests {
             BackupPlanId::new(),
             "daily".to_owned(),
             BackupType::Full,
+            BackupScheme::AlwaysFull,
             "0 2 * * *".to_owned(),
             "02:00".to_owned(),
             0,
             true,
-            BackupServerId::new(),
+            Some(BackupServerId::new()),
+            None,
         )
         .expect_err("zero rotation");
         assert!(matches!(error, DomainError::Validation { field, .. } if field == "rotation"));
@@ -603,20 +927,111 @@ mod tests {
             BackupPlanId::new(),
             "daily".to_owned(),
             BackupType::Full,
+            BackupScheme::AlwaysFull,
             "0 2 * * *".to_owned(),
             "02:00".to_owned(),
             7,
             true,
-            BackupServerId::new(),
+            Some(BackupServerId::new()),
+            None,
         )
         .expect("valid plan");
         assert_eq!(plan.rotation(), 7);
         assert!(plan.set_limits(Some(0), None).is_err());
         assert!(plan.set_limits(None, Some(0)).is_err());
         assert!(plan.set_rotation(0).is_err());
+        assert!(plan.set_rotation_counts(Some(0), None).is_err());
+        assert!(plan.set_rotation_counts(None, Some(0)).is_err());
         plan.set_limits(Some(5), Some(2)).expect("valid limits");
+        plan.set_rotation_counts(Some(2), Some(5))
+            .expect("valid rotation counts");
         assert_eq!(plan.backup_limit(), Some(5));
         assert_eq!(plan.restore_limit(), Some(2));
+        assert_eq!(plan.chain_rotation(), Some(2));
+        assert_eq!(plan.incremental_rotation(), Some(5));
+        plan.set_priorities(BackupPriority::High, BackupPriority::Low);
+        plan.set_io_speed_limit(1024);
+        assert_eq!(plan.process_priority(), BackupPriority::High);
+        assert_eq!(plan.io_priority(), BackupPriority::Low);
+        assert_eq!(plan.io_speed_limit(), 1024);
+    }
+
+    #[test]
+    fn plan_rejects_invalid_cron_and_missing_target() {
+        let error = BackupPlan::new(
+            BackupPlanId::new(),
+            "daily".to_owned(),
+            BackupType::Full,
+            BackupScheme::AlwaysFull,
+            "0 25 * * *".to_owned(),
+            "02:00".to_owned(),
+            7,
+            true,
+            Some(BackupServerId::new()),
+            None,
+        )
+        .expect_err("invalid hour");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "hour"));
+
+        let error = BackupPlan::new(
+            BackupPlanId::new(),
+            "daily".to_owned(),
+            BackupType::Full,
+            BackupScheme::AlwaysFull,
+            "0 2 * * *".to_owned(),
+            "02:00".to_owned(),
+            7,
+            true,
+            None,
+            None,
+        )
+        .expect_err("missing target");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "target"));
+
+        assert!(BackupScheme::from_str("always_full").is_ok());
+        assert!(BackupScheme::from_str("custom_cron").is_ok());
+        assert!(BackupScheme::from_str("never").is_err());
+        assert!(BackupPriority::from_str("high").is_ok());
+        assert!(BackupPriority::from_str("urgent").is_err());
+    }
+
+    #[test]
+    fn scheme_picks_the_backup_type_for_the_run_day() {
+        let weekly = BackupPlan::new(
+            BackupPlanId::new(),
+            "weekly".to_owned(),
+            BackupType::Full,
+            BackupScheme::WeeklyFullDailyIncremental,
+            "0 2 * * *".to_owned(),
+            "02:00".to_owned(),
+            7,
+            false,
+            Some(BackupServerId::new()),
+            None,
+        )
+        .expect("valid plan");
+        let sunday: jiff::Timestamp = "2026-12-20T02:00:00Z".parse().expect("valid");
+        let monday: jiff::Timestamp = "2026-12-21T02:00:00Z".parse().expect("valid");
+        assert_eq!(weekly.backup_type_at(sunday), BackupType::Full);
+        assert_eq!(weekly.backup_type_at(monday), BackupType::Incremental);
+
+        let monthly = BackupPlan::new(
+            BackupPlanId::new(),
+            "monthly".to_owned(),
+            BackupType::Full,
+            BackupScheme::MonthlyFullWeeklyDifferentialDailyIncremental,
+            "0 2 * * *".to_owned(),
+            "02:00".to_owned(),
+            7,
+            false,
+            Some(BackupServerId::new()),
+            None,
+        )
+        .expect("valid plan");
+        let first: jiff::Timestamp = "2026-12-01T02:00:00Z".parse().expect("valid");
+        assert_eq!(monthly.backup_type_at(first), BackupType::Full);
+        assert_eq!(monthly.backup_type_at(sunday), BackupType::Differential);
+        assert_eq!(monthly.backup_type_at(monday), BackupType::Incremental);
     }
 
     #[test]
@@ -630,5 +1045,78 @@ mod tests {
         assert!(BackupServerKind::from_str("ftp").is_ok());
         assert!(BackupServerKind::from_str("backuply").is_ok());
         assert!(BackupServerKind::from_str("carrier-pigeon").is_err());
+    }
+
+    #[test]
+    fn destination_maps_to_a_node_backup_store() {
+        let local = BackupServer::new(
+            BackupServerId::new(),
+            "local".to_owned(),
+            BackupServerKind::Local,
+            String::new(),
+            "/var/backups".to_owned(),
+        )
+        .expect("valid");
+        assert_eq!(local.store_schema(), "node_local");
+        let configuration = local.store_configuration(None);
+        assert_eq!(
+            configuration.get("directory").map(String::as_str),
+            Some("/var/backups")
+        );
+        assert!(!configuration.contains_key("bucket"));
+        let server_id = ServerId::new();
+        let backup_id = BackupId::new();
+        assert_eq!(
+            local.archive_location(server_id, backup_id),
+            format!("{server_id}/{backup_id}.tar.gz")
+        );
+
+        let mut s3 = BackupServer::new(
+            BackupServerId::new(),
+            "s3".to_owned(),
+            BackupServerKind::S3,
+            "leaf-backups".to_owned(),
+            "prod".to_owned(),
+        )
+        .expect("valid");
+        s3.set_endpoint(Some("s3.example.com".to_owned()));
+        assert_eq!(s3.store_schema(), "s3");
+        let configuration =
+            s3.store_configuration(Some(r#"{"access_key":"key","secret_key":"secret"}"#));
+        assert_eq!(
+            configuration.get("bucket").map(String::as_str),
+            Some("leaf-backups")
+        );
+        assert_eq!(
+            configuration.get("endpoint").map(String::as_str),
+            Some("s3.example.com")
+        );
+        assert_eq!(
+            configuration.get("access_key").map(String::as_str),
+            Some("key")
+        );
+        assert_eq!(
+            configuration.get("secret_key").map(String::as_str),
+            Some("secret")
+        );
+        assert_eq!(
+            s3.archive_location(server_id, backup_id),
+            format!("prod/{server_id}/{backup_id}.tar.gz")
+        );
+        let opaque = s3.store_configuration(Some("s3-secret"));
+        assert_eq!(
+            opaque.get("secret_key").map(String::as_str),
+            Some("s3-secret")
+        );
+
+        let ssh = BackupServer::new(
+            BackupServerId::new(),
+            "ssh".to_owned(),
+            BackupServerKind::Ssh,
+            String::new(),
+            "/backups".to_owned(),
+        )
+        .expect("valid");
+        assert_eq!(ssh.store_schema(), "ssh");
     }
 }

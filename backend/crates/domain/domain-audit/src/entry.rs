@@ -524,6 +524,29 @@ impl FieldChange {
     }
 }
 
+/// Compute the changed fields between two JSON object snapshots.
+///
+/// Fields that are equal are omitted, secret fields are marked redacted with
+/// their values dropped, and the remaining values are bounded.
+#[must_use]
+pub fn field_changes(before: &Value, after: &Value) -> Vec<FieldChange> {
+    let empty = serde_json::Map::new();
+    let before = before.as_object().unwrap_or(&empty);
+    let after = after.as_object().unwrap_or(&empty);
+    let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|key| {
+            FieldChange::diff(
+                key.clone(),
+                before.get(key).cloned(),
+                after.get(key).cloned(),
+            )
+        })
+        .collect()
+}
+
 /// The input for appending an audit entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditDraft {

@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { installPanel, json, problem } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 /// The panel-native authentication screens, driven through the real router.
 ///
 /// The guard, the hooks and the generated client are the ones the browser runs;
@@ -24,6 +29,9 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -52,7 +60,7 @@ beforeEach(() => {
   // The auth shell may read public branding and sign-in providers; both are
   // optional on the screen and empty answers keep the test focused.
   panel.on("GET /api/v1/branding", () => json(branding))
-  panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+  panel.on("GET /api/v1/sso/sign-in-providers", () => json(page([])))
   panel.on("GET /api/v1/organizations", () =>
     json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
   )

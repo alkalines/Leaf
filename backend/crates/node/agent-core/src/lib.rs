@@ -4,8 +4,12 @@
 //! Transport-free on purpose: everything here is unit-tested without gRPC, and
 //! `agent-grpc` is the only crate that turns these calls into the protocol.
 
+pub mod activity;
+pub mod backup_store;
+pub mod backups;
 pub mod console;
 pub mod exec;
+pub mod files;
 pub mod kind;
 pub mod lifecycle;
 pub mod media;
@@ -17,6 +21,8 @@ pub mod spec;
 pub mod state;
 pub mod stats;
 pub mod storage;
+pub mod system;
+pub mod transfer;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -24,14 +30,32 @@ pub mod testing;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
+pub use backups::{
+    BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
+    CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
+    STORE_NODE_LOCAL, STORE_S3,
+};
+
+pub use activity::{ActivityClient, ActivityReport};
+pub use backup_store::{
+    BackupStoreAdapter, BackupStores, NODE_LOCAL_DIRECTORY, NodeLocalBackupStore,
+    ReqwestS3Transport, S3_ACCESS_KEY, S3_BUCKET, S3_DEFAULT_REGION, S3_ENDPOINT, S3_REGION,
+    S3_SECRET_KEY, S3_SESSION_TOKEN, S3BackupStore, S3Request, S3Response, S3Transport,
+    run_backup_store_contract,
+};
 pub use console::{ConsoleProvider, VncSession};
 pub use exec::{ExecOutput, ExecProvider};
+pub use files::{
+    DEFAULT_READ_LIMIT_BYTES, DEFAULT_UPLOAD_LIMIT_BYTES, FileContent, FileEntry, FileError,
+    FileKind, FileProvider, RootPath, TransferVerifier, check_upload_size,
+};
 pub use kind::InstanceKind;
 pub use lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceAllocation, InstanceConfiguration, InstanceMount, LifecycleProvider,
+    MigrateDiskRequest, MigrateRequest, RebuildRequest, ResizeRequest,
 };
 pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+pub use transfer::{ExportRequest, ImportRequest, TransferProvider};
 
 #[cfg(any(test, feature = "mock"))]
 pub use mock::MockProvider;
@@ -46,11 +70,12 @@ pub use provider::{
 pub use registry::ProviderRegistry;
 pub use spec::InstanceSpec;
 pub use state::InstanceState;
-pub use stats::{InstanceStats, NodeStats};
+pub use stats::{InstanceStats, NodeStats, StoragePoolUsage};
 pub use storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+pub use system::{NodeDiagnostics, NodeSystemInfo};
 
 #[cfg(test)]
 mod contract_tests;

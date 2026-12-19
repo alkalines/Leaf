@@ -33,7 +33,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
-import { fetchArrayPage, fetchPage } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { ErrorAlert } from "./common"
 
@@ -57,29 +57,26 @@ export function AdminClusteringSections() {
   const nodeGroupLookup = useQuery({
     queryKey: [...["clustering", "node-groups"], "lookup"],
     queryFn: () =>
-      fetchArrayPage<NodeGroupView>(
-        "/api/v1/node-groups",
-        { page: 1, perPage: 100 },
-        (group) => group.name,
-      ).then((page) => page.data),
+      fetchPage<NodeGroupView>("/api/v1/node-groups", {
+        page: 1,
+        perPage: 100,
+      }).then((page) => page.data),
   })
   const serverGroupLookup = useQuery({
     queryKey: [...["clustering", "server-groups"], "lookup"],
     queryFn: () =>
-      fetchArrayPage<ServerGroupView>(
-        "/api/v1/server-groups",
-        { page: 1, perPage: 100 },
-        (group) => group.name,
-      ).then((page) => page.data),
+      fetchPage<ServerGroupView>("/api/v1/server-groups", {
+        page: 1,
+        perPage: 100,
+      }).then((page) => page.data),
   })
   const importLookup = useQuery({
     queryKey: [...["clustering", "imports"], "lookup"],
     queryFn: () =>
-      fetchArrayPage<ImportSourceView>(
-        "/api/v1/imports",
-        { page: 1, perPage: 100 },
-        (source) => `${source.platform} ${source.address}`,
-      ).then((page) => page.data),
+      fetchPage<ImportSourceView>("/api/v1/imports", {
+        page: 1,
+        perPage: 100,
+      }).then((page) => page.data),
   })
 
   const [creatingNodeGroup, setCreatingNodeGroup] = useState(false)
@@ -552,11 +549,7 @@ export function AdminClusteringSections() {
         getRowLabel={(group) => group.name}
         queryKey={["clustering", "node-groups"]}
         query={(request) =>
-          fetchArrayPage<NodeGroupView>(
-            "/api/v1/node-groups",
-            request,
-            (group) => group.name,
-          )
+          fetchPage<NodeGroupView>("/api/v1/node-groups", request)
         }
         searchPlaceholder="Search node groups…"
         rowActions={(group) => {
@@ -601,11 +594,7 @@ export function AdminClusteringSections() {
         getRowLabel={(group) => group.name}
         queryKey={["clustering", "server-groups"]}
         query={(request) =>
-          fetchArrayPage<ServerGroupView>(
-            "/api/v1/server-groups",
-            request,
-            (group) => group.name,
-          )
+          fetchPage<ServerGroupView>("/api/v1/server-groups", request)
         }
         searchPlaceholder="Search server groups…"
         rowActions={(group) => {
@@ -649,11 +638,7 @@ export function AdminClusteringSections() {
         getRowId={(source) => source.id}
         queryKey={["clustering", "imports"]}
         query={(request) =>
-          fetchArrayPage<ImportSourceView>(
-            "/api/v1/imports",
-            request,
-            (source) => `${source.platform} ${source.address}`,
-          )
+          fetchPage<ImportSourceView>("/api/v1/imports", request)
         }
         searchPlaceholder="Search import sources…"
         filters={[
@@ -724,12 +709,7 @@ export function AdminClusteringSections() {
         getRowId={(device) => device.id}
         queryKey={["clustering", "passthrough"]}
         query={(request) =>
-          fetchArrayPage<PassthroughView>(
-            "/api/v1/passthrough",
-            request,
-            (device) =>
-              `${device.kind} ${device.vendor_id} ${device.product_id}`,
-          )
+          fetchPage<PassthroughView>("/api/v1/passthrough", request)
         }
         searchPlaceholder="Search passthrough devices…"
         filters={[

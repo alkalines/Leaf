@@ -61,6 +61,16 @@ async fn login(app: &Router, email: &str, password: &str) -> String {
         .to_owned()
 }
 
+async fn register(harness: &Harness, email: &str) -> UserId {
+    harness
+        .state
+        .auth
+        .register(email, "pw")
+        .await
+        .expect("registers")
+        .id()
+}
+
 async fn call(app: &Router, method: &str, cookie: &str, path: &str) -> Response {
     send(
         app,
@@ -651,35 +661,15 @@ async fn seed_server_entry(
 async fn server_feed_scopes_to_the_server_and_hides_other_actors_client_details() {
     let harness = Harness::new(NodeId::new());
     let app = app(&harness);
-    let owner = harness
-        .state
-        .auth
-        .register("owner@example.com", "pw")
-        .await
-        .expect("registers");
-    let other = harness
-        .state
-        .auth
-        .register("other@example.com", "pw")
-        .await
-        .expect("registers");
-    let admin = harness
-        .state
-        .auth
-        .register("admin@example.com", "pw")
-        .await
-        .expect("registers");
-    harness.grant_root_admin(admin.id()).await;
-    harness
-        .state
-        .auth
-        .register("stranger@example.com", "pw")
-        .await
-        .expect("registers");
-    let server = seed_server(&harness, owner.id(), "web").await;
-    let other_server = seed_server(&harness, other.id(), "other").await;
-    let owner_context = actor(owner.id(), "owner@example.com", "203.0.113.1");
-    let other_context = actor(other.id(), "other@example.com", "203.0.113.2");
+    let owner = register(&harness, "owner@example.com").await;
+    let other = register(&harness, "other@example.com").await;
+    let admin = register(&harness, "admin@example.com").await;
+    harness.grant_root_admin(admin).await;
+    register(&harness, "stranger@example.com").await;
+    let server = seed_server(&harness, owner, "web").await;
+    let other_server = seed_server(&harness, other, "other").await;
+    let owner_context = actor(owner, "owner@example.com", "203.0.113.1");
+    let other_context = actor(other, "other@example.com", "203.0.113.2");
     let own = seed_server_entry(
         &harness,
         AuditEvent::ServerPowerRequested,
@@ -704,7 +694,6 @@ async fn server_feed_scopes_to_the_server_and_hides_other_actors_client_details(
         30,
     )
     .await;
-
     let owner_cookie = login(&app, "owner@example.com", "pw").await;
     let path = format!(
         "/api/v1/servers/{}/audit-logs?server_id={}",
@@ -732,7 +721,6 @@ async fn server_feed_scopes_to_the_server_and_hides_other_actors_client_details(
     );
     assert_eq!(entries[1]["ip"], "203.0.113.1");
     assert!(entries[0]["ip"].is_null());
-
     let stranger_cookie = login(&app, "stranger@example.com", "pw").await;
     let response = call(
         &app,
@@ -742,7 +730,6 @@ async fn server_feed_scopes_to_the_server_and_hides_other_actors_client_details(
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
     let admin_cookie = login(&app, "admin@example.com", "pw").await;
     let response = call(
         &app,

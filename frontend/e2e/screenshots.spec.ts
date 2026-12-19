@@ -29,11 +29,13 @@ test("capture the panel", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
-  await page.locator("#node-name").fill("agent")
-  await page.locator("#node-hostname").fill("127.0.0.1")
-  await page.locator("#node-port").fill("7171")
-  await page.locator("#node-location").fill("rack-a")
-  await page.getByRole("button", { name: "Register node" }).click()
+  await page.getByRole("button", { name: "Add node" }).click()
+  const nodeSheet = page.getByRole("dialog")
+  await nodeSheet.locator("#create-node-name").fill("agent")
+  await nodeSheet.locator("#create-node-hostname").fill("127.0.0.1")
+  await nodeSheet.locator("#create-node-port").fill("7171")
+  await nodeSheet.locator("#create-node-location").fill("rack-a")
+  await nodeSheet.getByRole("button", { name: "Register" }).click()
   await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
     timeout: 60_000,
   })
@@ -70,10 +72,8 @@ test("capture the panel", async ({ page }) => {
   await page.screenshot({ path: `${shots}/03-servers.png` })
 
   // The detail screen of the running container opens on the console.
-  await page
-    .getByRole("row", { name: /web-01/ })
-    .getByRole("link", { name: "Open", exact: true })
-    .click()
+  await page.getByRole("button", { name: "Actions for web-01" }).click()
+  await page.getByRole("menuitem", { name: "Open" }).click()
   await expect(page.getByRole("heading", { name: "Console" })).toBeVisible()
   await page.screenshot({ path: `${shots}/06-server-detail.png` })
 

@@ -19,6 +19,7 @@ import {
   useBeginTwoFactor,
   useConfirmTwoFactor,
 } from "@/features/sessions/hooks"
+import { RenderHook } from "@/lib/render-hooks"
 import { BackupCodes } from "./backup-codes"
 
 type Step = "start" | "verify" | "backupCodes"
@@ -98,6 +99,7 @@ export function EnableTwoFactorDialog({
                 : "Store these recovery codes somewhere safe. They are shown once."}
           </DialogDescription>
         </DialogHeader>
+        <RenderHook position="form-steps" formStep={step} />
 
         {step === "start" && (
           <div className="flex justify-end gap-2">

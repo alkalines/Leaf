@@ -1,14 +1,20 @@
 //! The settings service: branding reads and writes, the public subset,
-//! the avatar provider gate, and theme resolution over stored settings.
+//! the avatar provider gate, theme resolution, and runtime panel settings
+//! over stored settings.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use domain_settings::{AvatarProviderSetting, Branding, SettingsRepository, ThemeMode};
+use domain_extensions::ExtensionPointRegistry;
+use domain_settings::{
+    AvatarProviderSetting, Branding, DisplayWidth, NavigationLayout, PanelSettings,
+    SettingsRepository, ThemeMode,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::resolve_appearance;
 use crate::assets::{AssetValidator, ImageAssetValidator};
+use crate::environment::SettingsEnvironment;
 
 /// A partial branding update; outer None leaves a field unchanged,
 /// inner None clears a nullable field (logo, favicon, forced theme).
@@ -91,6 +97,8 @@ pub struct PublicBranding {
     pub accent_color: String,
     /// Installation default theme.
     pub default_theme: ThemeMode,
+    /// The installation default language.
+    pub default_language: String,
     /// Whether light mode is offered.
     pub light_enabled: bool,
     /// Whether dark mode is offered.
@@ -99,6 +107,10 @@ pub struct PublicBranding {
     pub forced_theme: Option<ThemeMode>,
     /// Attribution metadata; text and URL are present even when hidden.
     pub attribution: AttributionView,
+    /// How wide the panel layout is rendered.
+    pub display_width: DisplayWidth,
+    /// Where the primary navigation is placed.
+    pub navigation_layout: NavigationLayout,
 }
 
 /// Branding settings service over the settings repository.
@@ -107,15 +119,31 @@ pub struct PublicBranding {
 /// administrator extractor. This service validates and persists, and it
 /// validates before saving, so a rejected change keeps the previous value.
 pub struct SettingsService {
-    repository: Arc<dyn SettingsRepository>,
-    validator: Arc<dyn AssetValidator>,
+    pub(crate) repository: Arc<dyn SettingsRepository>,
+    pub(crate) validator: Arc<dyn AssetValidator>,
+    pub(crate) environment: RwLock<SettingsEnvironment>,
+    pub(crate) runtime: RwLock<PanelSettings>,
+    pub(crate) extension_points: Option<Arc<ExtensionPointRegistry>>,
 }
 
 impl SettingsService {
     /// Build the service with the default image asset validator.
     #[must_use]
     pub fn new(repository: Arc<dyn SettingsRepository>) -> Self {
-        Self::with_asset_validator(repository, Arc::new(ImageAssetValidator))
+        Self::with_environment(repository, SettingsEnvironment::default())
+    }
+
+    /// Build the service with an explicit configuration environment.
+    #[must_use]
+    pub fn with_environment(
+        repository: Arc<dyn SettingsRepository>,
+        environment: SettingsEnvironment,
+    ) -> Self {
+        Self::with_asset_validator_and_environment(
+            repository,
+            Arc::new(ImageAssetValidator),
+            environment,
+        )
     }
 
     /// Build the service with a custom asset validator.
@@ -124,10 +152,114 @@ impl SettingsService {
         repository: Arc<dyn SettingsRepository>,
         validator: Arc<dyn AssetValidator>,
     ) -> Self {
+        Self::with_asset_validator_and_environment(
+            repository,
+            validator,
+            SettingsEnvironment::default(),
+        )
+    }
+
+    /// Build the service with a custom asset validator and environment.
+    #[must_use]
+    pub fn with_asset_validator_and_environment(
+        repository: Arc<dyn SettingsRepository>,
+        validator: Arc<dyn AssetValidator>,
+        environment: SettingsEnvironment,
+    ) -> Self {
         Self {
             repository,
             validator,
+            environment: RwLock::new(environment),
+            runtime: RwLock::new(PanelSettings::default()),
+            extension_points: None,
         }
+    }
+
+    /// Include providers registered by enabled extensions in the settings
+    /// catalogs.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// Avatar provider names available for selection.
+    pub(super) fn avatar_provider_names(&self) -> Vec<String> {
+        let mut names = ["initials", "gravatar", "uploads"]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>();
+        if let Some(registry) = &self.extension_points {
+            for provider in registry.avatar_providers() {
+                if !names.contains(&provider.name) {
+                    names.push(provider.name);
+                }
+            }
+        }
+        names
+    }
+
+    /// Captcha provider names available for selection.
+    pub(super) fn captcha_provider_names(&self) -> Vec<String> {
+        let mut names = vec!["none".to_owned()];
+        if let Some(registry) = &self.extension_points {
+            for provider in registry.captcha_providers() {
+                if !names.contains(&provider.name) {
+                    names.push(provider.name);
+                }
+            }
+        }
+        names
+    }
+
+    /// The current configuration environment.
+    #[must_use]
+    pub fn environment(&self) -> SettingsEnvironment {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replace the configuration environment.
+    pub fn set_environment(&self, environment: SettingsEnvironment) {
+        *self
+            .environment
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = environment;
+    }
+
+    /// Whether the panel runs in demo mode.
+    #[must_use]
+    pub fn demo_mode(&self) -> bool {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .demo_mode()
+    }
+
+    /// Whether the configuration source is marked read-only.
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read_only()
+    }
+
+    /// The runtime panel settings snapshot for request and background work.
+    #[must_use]
+    pub fn current_panel_settings(&self) -> PanelSettings {
+        self.runtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The current mail notification toggles.
+    #[must_use]
+    pub fn mail_notifications(&self) -> domain_settings::MailNotifications {
+        self.current_panel_settings().mail_notifications().clone()
     }
 
     /// Load the current branding settings.
@@ -147,7 +279,11 @@ impl SettingsService {
     /// Propagates a repository failure.
     pub async fn public_branding(&self) -> Result<PublicBranding, DomainError> {
         let branding = self.repository.load_branding().await?;
-        Ok(PublicBranding::from(&branding))
+        let settings = self.refresh_panel_settings().await?;
+        Ok(PublicBranding::from(&branding)
+            .with_default_language(settings.default_language())
+            .with_display_width(settings.display_width())
+            .with_navigation_layout(settings.navigation_layout()))
     }
 
     /// Apply branding changes atomically: every field is validated and the
@@ -304,10 +440,36 @@ impl From<&Branding> for PublicBranding {
             primary_color: branding.primary_color().to_owned(),
             accent_color: branding.accent_color().to_owned(),
             default_theme: branding.default_theme(),
+            default_language: leaf_kernel::language::DEFAULT_LANGUAGE.to_owned(),
             light_enabled: branding.light_enabled(),
             dark_enabled: branding.dark_enabled(),
             forced_theme: branding.forced_theme(),
+            display_width: DisplayWidth::Normal,
+            navigation_layout: NavigationLayout::Side,
             attribution: attribution_view(branding),
         }
+    }
+}
+
+impl PublicBranding {
+    /// Set the installation default language.
+    #[must_use]
+    pub fn with_default_language(mut self, language: &str) -> Self {
+        language.clone_into(&mut self.default_language);
+        self
+    }
+
+    /// Set the panel display width.
+    #[must_use]
+    pub fn with_display_width(mut self, width: DisplayWidth) -> Self {
+        self.display_width = width;
+        self
+    }
+
+    /// Set the primary navigation layout.
+    #[must_use]
+    pub fn with_navigation_layout(mut self, layout: NavigationLayout) -> Self {
+        self.navigation_layout = layout;
+        self
     }
 }

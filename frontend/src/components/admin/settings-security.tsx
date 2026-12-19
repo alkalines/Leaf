@@ -230,7 +230,8 @@ export function SupportAccessSettingsTab() {
           <Badge variant={record.active ? "default" : "outline"}>
             {record.active ? "Active" : "Inactive"}
           </Badge>
-          {record.revoked ? "revoked · " : ""}expires {record.expires_at}
+          {record.revoked ? "revoked · " : ""}
+          expires {record.expires_at}
         </p>
       ) : null}
       {record?.token ? (

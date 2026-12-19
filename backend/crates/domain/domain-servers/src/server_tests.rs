@@ -45,6 +45,10 @@ fn drive_to(server: &mut Server, target: ServerStatus) {
             server.mark_running().expect("to running");
             server.mark_stopped().expect("to stopped");
         }
+        ServerStatus::Suspended => {
+            server.mark_running().expect("to running");
+            server.suspend().expect("to suspended");
+        }
         ServerStatus::Error => server.mark_failed("seeded"),
         ServerStatus::Deleting => server.mark_deleting().expect("to deleting"),
         ServerStatus::Rebuilding => {
@@ -68,6 +72,16 @@ fn drive_to(server: &mut Server, target: ServerStatus) {
             server
                 .enable_rescue("secret".to_owned())
                 .expect("to rescuing");
+        }
+        ServerStatus::Installing => server.start_install().expect("to installing"),
+        ServerStatus::InstallFailed => {
+            server.start_install().expect("to installing");
+            server.fail_install("seeded").expect("to install failed");
+        }
+        ServerStatus::ReinstallFailed => {
+            server.mark_running().expect("to running");
+            server.start_install().expect("to installing");
+            server.fail_install("seeded").expect("to reinstall failed");
         }
         ServerStatus::RestoringBackup => {
             server.mark_running().expect("to running");
@@ -248,8 +262,12 @@ fn every_status_pair_matches_the_transition_table() {
 /// Applies `to` and reports whether the domain accepted it.
 fn transition(server: &mut Server, to: ServerStatus) -> bool {
     match to {
+        ServerStatus::Running if server.status() == ServerStatus::Installing => {
+            server.finish_install().is_ok()
+        }
         ServerStatus::Running => server.mark_running().is_ok(),
         ServerStatus::Stopped => server.mark_stopped().is_ok(),
+        ServerStatus::Suspended => server.suspend().is_ok(),
         ServerStatus::Deleting => server.mark_deleting().is_ok(),
         // Failure is infallible, so it counts as accepted unless the
         // server already failed.
@@ -265,18 +283,44 @@ fn transition(server: &mut Server, to: ServerStatus) -> bool {
         ServerStatus::Migrating => server.begin_migrate(NodeId::new()).is_ok(),
         ServerStatus::Resizing => server.begin_resize().is_ok(),
         ServerStatus::Rescuing => server.enable_rescue("secret".to_owned()).is_ok(),
+        ServerStatus::Installing => server.start_install().is_ok(),
+        ServerStatus::InstallFailed => {
+            server.status() == ServerStatus::Installing
+                && server.previous_status().is_none()
+                && server.fail_install("test").is_ok()
+        }
+        ServerStatus::ReinstallFailed => {
+            server.status() == ServerStatus::Installing
+                && server.previous_status().is_some()
+                && server.fail_install("test").is_ok()
+        }
         ServerStatus::RestoringBackup => server.begin_restore().is_ok(),
     }
 }
-
 /// The transition table, stated once for the exhaustive test.
+#[expect(
+    clippy::match_same_arms,
+    reason = "the table states each permitted transition group separately"
+)]
 fn permitted(from: ServerStatus, to: ServerStatus) -> bool {
     match (from, to) {
         (_, ServerStatus::Error | ServerStatus::Deleting) => from != to,
+        (_, ServerStatus::Suspended) => from != ServerStatus::Deleting,
+        (
+            ServerStatus::Provisioning
+            | ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended,
+            ServerStatus::Installing,
+        )
+        | (ServerStatus::Installing, ServerStatus::Running | ServerStatus::InstallFailed) => true,
         (ServerStatus::Provisioning | ServerStatus::Stopped, ServerStatus::Running)
         | (ServerStatus::Running, ServerStatus::Stopped)
         | (
-            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error,
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error,
             ServerStatus::Rebuilding,
         )
         | (
@@ -901,6 +945,32 @@ fn suspend_marks_the_server_and_deleting_cannot_be_suspended() {
 }
 
 #[test]
+fn suspension_transitions_the_status_to_suspended_and_back_to_stopped() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    assert_eq!(server.status().as_str(), "suspended");
+    assert!(server.is_suspended());
+
+    server.unsuspend();
+    assert_eq!(server.status(), ServerStatus::Stopped);
+    assert!(!server.is_suspended());
+}
+
+#[test]
+fn a_suspended_server_finishes_reinstalling_still_suspended() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    server.start_install().expect("reinstalling");
+
+    server.finish_install().expect("finished");
+
+    assert_eq!(server.status().as_str(), "suspended");
+    assert!(server.is_suspended());
+}
+
+#[test]
 fn restore_state_validates_operation_invariants() {
     let mut server = server();
     let node = server.node_id();
@@ -971,4 +1041,52 @@ fn organization_owned_server_carries_the_organization_and_transfers() {
     server.transfer_owner(new_owner);
 
     assert_eq!(server.owner(), new_owner);
+}
+
+#[test]
+fn reinstall_preserves_suspension_and_records_failure_reason() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    server.start_install().expect("installing");
+
+    assert_eq!(server.status(), ServerStatus::Installing);
+    assert!(server.is_conflict());
+
+    server.finish_install().expect("finish");
+    assert_eq!(server.status(), ServerStatus::Suspended);
+    assert!(server.is_suspended());
+
+    server.start_install().expect("reinstalling");
+    server.fail_install("script exited 1").expect("failed");
+    assert_eq!(server.status(), ServerStatus::ReinstallFailed);
+    assert_eq!(server.error_reason(), Some("script exited 1"));
+}
+
+#[test]
+fn initial_install_failure_lands_in_install_failed() {
+    let mut server = server();
+    server.start_install().expect("installing");
+    server.fail_install("missing runtime").expect("failed");
+
+    assert_eq!(server.status(), ServerStatus::InstallFailed);
+    assert_eq!(server.error_reason(), Some("missing runtime"));
+}
+
+#[test]
+fn short_ids_do_not_repeat_the_uuid_timestamp() {
+    // Two UUIDv7 values minted in the same millisecond share their leading
+    // timestamp bits, so the short id must come from the random part.
+    let first = ServerId::from_uuid(
+        Uuid::parse_str("01900000-0000-7000-8000-000000000001").expect("a uuid"),
+    );
+    let second = ServerId::from_uuid(
+        Uuid::parse_str("01900000-0000-7000-8000-000000000002").expect("a uuid"),
+    );
+    let first_short = short_id_for(first);
+    let second_short = short_id_for(second);
+
+    assert_eq!(first_short.len(), 8);
+    assert_eq!(second_short.len(), 8);
+    assert_ne!(first_short, second_short);
 }

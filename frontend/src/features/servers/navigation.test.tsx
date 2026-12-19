@@ -77,36 +77,15 @@ const page = <T,>(items: T[]) => ({
   meta: { page: 1, per_page: 20, total: items.length },
 })
 
-const auditEntry = (serverId: string) => ({
-  id: "audit-1",
-  event_id: "event-1",
-  sequence: 1,
-  occurred_at: "2026-12-18T10:00:00Z",
-  recorded_at: "2026-12-18T10:00:00Z",
-  category: "server",
-  event: "server.power_requested",
-  outcome: "success",
-  actor: {
-    kind: "user",
-    id: admin.id,
-    label: admin.email,
-    role: null,
-    auth_method: "session",
-    token_id: null,
-  },
-  organization_id: null,
-  server_id: serverId,
-  node_id: node.id,
-  subjects: [{ kind: "server", id: serverId, label: "web-1" }],
-  source: "panel",
+const activityEntry = (serverId: string) => ({
+  id: "activity-1",
+  at: "2026-12-18T10:00:00Z",
+  event: "server:power.start",
+  actor_id: admin.id,
+  description: "Started the server",
   ip: "203.0.113.1",
-  user_agent: "browser/1",
-  correlation_id: "corr-1",
-  intent_id: null,
-  changes: [],
   properties: {},
-  prev_hash: null,
-  hash: "abc",
+  subjects: [{ kind: "server", id: serverId, label: "web-1" }],
 })
 
 beforeEach(() => {
@@ -116,9 +95,14 @@ beforeEach(() => {
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
   )
-  panel.on(`GET /api/v1/servers/${server("vm").id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server("vm").id}/addresses`, () =>
+    json(page([])),
+  )
   panel.on(`GET /api/v1/servers/${server("vm").id}/power-actions`, () =>
-    json([]),
+    json(page([])),
+  )
+  panel.on(`GET /api/v1/servers/${server("vm").id}/access`, () =>
+    json({ full_access: true, permissions: [] }),
   )
   panel.on(`GET /api/v1/servers/${server("vm").id}/sftp/credentials`, () =>
     json(null),
@@ -139,10 +123,19 @@ describe("the server sidebar", () => {
       "Activity Log",
       "Firewall",
       "Access Control",
+      "Files",
+      "Schedules",
+      "Databases",
+      "Mounts",
+      "Allocations",
+      "Startup",
+      "Notifications",
       "Volumes & Disks",
       "Backups",
       "Server settings",
       "Rescue",
+      "Transfers",
+      "Webhooks",
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
     }
@@ -180,6 +173,10 @@ describe("the server sidebar", () => {
     expect(
       within(nav).getByRole("link", { name: "Monitoring" }),
     ).toHaveAttribute("href", `/servers/${container.id}/monitoring`)
+    expect(within(nav).getByRole("link", { name: "Files" })).toHaveAttribute(
+      "href",
+      `/servers/${container.id}/files`,
+    )
     expect(
       within(nav).getByRole("link", { name: "Volumes & Disks" }),
     ).toHaveAttribute("href", `/servers/${container.id}/storage`)
@@ -196,6 +193,46 @@ describe("the server sidebar", () => {
     expect(
       screen.getByRole("link", { name: "Back to servers" }),
     ).toHaveAttribute("href", "/servers/containers")
+  })
+
+  it("hides pages the caller's access does not grant", async () => {
+    const vm = server("vm")
+    const owner = {
+      id: "6a1c1f1e-0000-4000-8000-000000000002",
+      email: "owner@example.com",
+      is_admin: false,
+      two_factor_active: false,
+    }
+    panel.on("GET /api/v1/users/me", () => json(owner))
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/access`, () =>
+      json({
+        full_access: false,
+        permissions: ["websocket.connect", "file.read", "activity.read"],
+      }),
+    )
+
+    renderApp(`/servers/${vm.id}`)
+
+    const nav = await screen.findByRole("navigation", { name: "Server" })
+    for (const label of ["Console", "Monitoring", "Activity Log", "Files"]) {
+      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
+    }
+    for (const label of [
+      "Firewall",
+      "Access Control",
+      "Schedules",
+      "Volumes & Disks",
+      "Backups",
+      "Server settings",
+      "Rescue",
+      "Transfers",
+      "Webhooks",
+    ]) {
+      expect(
+        within(nav).queryByRole("link", { name: label }),
+      ).not.toBeInTheDocument()
+    }
   })
 
   it("shares the live usage values with the Monitoring page", async () => {
@@ -231,21 +268,25 @@ describe("the server sidebar", () => {
   it("reads the server activity feed on the Activity Log page", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/audit-logs`, () =>
-      json({ data: [auditEntry(vm.id)], meta: { next_cursor: null } }),
+    panel.on(`GET /api/v1/servers/${vm.id}/activity`, () =>
+      json(page([activityEntry(vm.id)])),
     )
 
     renderApp(`/servers/${vm.id}/activity`)
 
+    expect(await screen.findByText("server:power.start")).toBeInTheDocument()
     expect(
-      await screen.findByText("server.power_requested"),
-    ).toBeInTheDocument()
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/activity`,
+      ),
+    ).toBe(true)
     expect(
       panel.calls.some(
         (call) =>
           new URL(call.url).pathname === `/api/v1/servers/${vm.id}/audit-logs`,
       ),
-    ).toBe(true)
+    ).toBe(false)
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
 
@@ -584,9 +625,16 @@ describe("the server settings page", () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
-      json([
-        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
-      ]),
+      json(
+        page([
+          {
+            address: "203.0.113.10",
+            primary: true,
+            ipv6: false,
+            pool_id: null,
+          },
+        ]),
+      ),
     )
 
     renderApp(`/servers/${vm.id}/settings`)
@@ -720,9 +768,16 @@ describe("the server settings page", () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
-      json([
-        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
-      ]),
+      json(
+        page([
+          {
+            address: "203.0.113.10",
+            primary: true,
+            ipv6: false,
+            pool_id: null,
+          },
+        ]),
+      ),
     )
     panel.on(`GET /api/v1/servers/${vm.id}/sftp/credentials`, () =>
       json({
@@ -794,9 +849,16 @@ describe("the server settings page", () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
-      json([
-        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
-      ]),
+      json(
+        page([
+          {
+            address: "203.0.113.10",
+            primary: true,
+            ipv6: false,
+            pool_id: null,
+          },
+        ]),
+      ),
     )
     let generated = 0
     panel.on(`POST /api/v1/servers/${vm.id}/sftp/credentials`, () => {
@@ -941,7 +1003,7 @@ describe("the server settings page", () => {
       json({ ...container, status: "deleting" }, 202),
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
-    panel.on("GET /api/v1/nodes/placement", () => json([]))
+    panel.on("GET /api/v1/nodes/placement", () => json(page([])))
     panel.on("GET /api/v1/templates", () => json(page([])))
     panel.on("GET /api/v1/isos", () => json(page([])))
     panel.on("GET /api/v1/vps-plans", () => json(page([])))
@@ -973,9 +1035,11 @@ describe("the server Volumes & Disks page", () => {
     const attachedVolume = volume(vm.id)
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/volumes`, () =>
-      json([attachedVolume]),
+      json(page([attachedVolume])),
     )
-    panel.on(`GET /api/v1/servers/${vm.id}/disks`, () => json([disk(vm.id)]))
+    panel.on(`GET /api/v1/servers/${vm.id}/disks`, () =>
+      json(page([disk(vm.id)])),
+    )
     panel.on(`POST /api/v1/volumes/${attachedVolume.id}/detach`, () =>
       json({ ...attachedVolume, server_id: null }),
     )
@@ -1017,7 +1081,7 @@ describe("the server Volumes & Disks page", () => {
     panel.on("GET /api/v1/users/me", () => json(owner))
     panel.on(`GET /api/v1/servers/${container.id}`, () => json(container))
     panel.on(`GET /api/v1/servers/${container.id}/volumes`, () =>
-      json([volume(container.id)]),
+      json(page([volume(container.id)])),
     )
 
     renderApp(`/servers/${container.id}/storage`)
@@ -1038,7 +1102,7 @@ describe("the server Backups page", () => {
     const vm = server("vm")
     const record = backup(vm.id)
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json([record]))
+    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json(page([record])))
     panel.on(`POST /api/v1/backups/${record.id}/restore`, () =>
       json({ ...record, status: "restoring" }),
     )
@@ -1068,7 +1132,7 @@ describe("the server Backups page", () => {
   it("creates a backup from the sheet", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json([]))
+    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json(page([])))
     panel.on("GET /api/v1/backups/servers", () => json(page([destination])))
     panel.on("POST /api/v1/backups", () => json(backup(vm.id), 201))
 

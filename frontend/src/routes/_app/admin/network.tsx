@@ -396,7 +396,7 @@ function NetworkScreen() {
       path: { id: selectedPool },
       throwOnError: true,
     })
-    const rows = filterItems(data ?? [], request.filter)
+    const rows = filterItems(data?.data ?? [], request.filter)
     const term = (request.search ?? "").trim().toLowerCase()
     const matches =
       term === ""

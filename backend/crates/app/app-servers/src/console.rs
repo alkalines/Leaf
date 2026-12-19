@@ -1,6 +1,7 @@
 //! Console operations on an existing server: VNC keymap, VNC password, opening
 //! a VNC session, and the session history.
 
+use domain_access::ServerPermission;
 use domain_audit::{AuditEvent, AuditOutcome, FieldChange};
 use domain_nodes::VncSessionInfo;
 use domain_servers::{ConsoleSession, Server, ServerKind, ServerStatus};
@@ -25,6 +26,7 @@ impl ServerService {
         keymap: String,
     ) -> Result<Server, DomainError> {
         let context = actor.audit.clone();
+        actor.require_full_access()?;
         let mut server = self.get(actor, id).await?;
         let previous = server.vnc_keymap().to_owned();
         let supported = self.gateway().vnc_keymaps(server.node_id()).await?;
@@ -74,6 +76,7 @@ impl ServerService {
             return Err(DomainError::validation("password", "blank"));
         }
         let context = actor.audit.clone();
+        actor.require_full_access()?;
         let mut server = self.get(actor, id).await?;
         if let Some(provider_id) = server.provider_id().map(str::to_owned) {
             self.gateway()
@@ -110,7 +113,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<VncSessionInfo, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::ControlConsole)?;
         let session = self.attach_vnc_for(&server).await?;
         let record = ConsoleSession::new(
             uuid::Uuid::now_v7(),
@@ -137,7 +141,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<VncSessionInfo, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::ControlConsole)?;
         self.attach_vnc_for(&server).await
     }
 

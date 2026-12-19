@@ -5,12 +5,15 @@
 //! agent goes away, so a node restart is invisible to the service layer.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
-    ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
+    ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
+    NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -174,7 +177,22 @@ impl AgentPool {
     pub(crate) async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
     where
         F: Fn(NodeAgentClient<Channel>) -> Fut,
-        Fut: std::future::Future<Output = Result<T, tonic::Status>>,
+        Fut: Future<Output = Result<T, tonic::Status>>,
+    {
+        self.call_mapped(node, call, unavailable).await
+    }
+
+    /// Run a call like [`call`](Self::call), mapping a non-retryable status
+    /// through `map` so a caller keeps the agent's error kind.
+    pub(crate) async fn call_mapped<T, F, Fut>(
+        &self,
+        node: NodeId,
+        call: F,
+        map: impl Fn(NodeId, &tonic::Status) -> DomainError,
+    ) -> Result<T, DomainError>
+    where
+        F: Fn(NodeAgentClient<Channel>) -> Fut,
+        Fut: Future<Output = Result<T, tonic::Status>>,
     {
         let client = self.client(node).await?;
 
@@ -183,11 +201,9 @@ impl AgentPool {
             Err(status) if retryable(&status) => {
                 self.forget(node).await;
                 let client = self.client(node).await?;
-                call(client)
-                    .await
-                    .map_err(|error| unavailable(node, &error))
+                call(client).await.map_err(|error| map(node, &error))
             }
-            Err(status) => Err(unavailable(node, &status)),
+            Err(status) => Err(map(node, &status)),
         }
     }
 }
@@ -214,18 +230,19 @@ impl NodeGateway for AgentPool {
                 .map(tonic::Response::into_inner)
         })
         .await
-        .map(|info| NodeInfo {
-            version: info
-                .software_versions
-                .get("agent")
-                .cloned()
-                .unwrap_or_default(),
-            supported_kinds: info
-                .kinds
-                .iter()
-                .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
-                .map(kind_name)
-                .collect(),
+        .map(|info| {
+            let software_versions: std::collections::BTreeMap<String, String> =
+                info.software_versions.into_iter().collect();
+            NodeInfo {
+                version: software_versions.get("agent").cloned().unwrap_or_default(),
+                supported_kinds: info
+                    .kinds
+                    .iter()
+                    .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
+                    .map(kind_name)
+                    .collect(),
+                software_versions,
+            }
         })
     }
 
@@ -249,7 +266,101 @@ impl NodeGateway for AgentPool {
             load_centi: percent_to_centi(reading.cpu_percent),
             memory_used_mb: reading.memory_used_mb,
             memory_total_mb: reading.memory_total_mb,
+            disk_used_gb: reading.disk_used_gb,
+            disk_total_gb: reading.disk_total_gb,
+            rx_bytes: reading.rx_bytes,
+            tx_bytes: reading.tx_bytes,
+            storage_pools: reading
+                .storage_pools
+                .into_iter()
+                .map(|pool| StoragePoolReading {
+                    name: pool.name,
+                    total_bytes: pool.total_bytes,
+                    used_bytes: pool.used_bytes,
+                })
+                .collect(),
         })
+    }
+
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
+        let info = self
+            .call(node, |mut client| async move {
+                client
+                    .get_node_system_info(v1::NodeSystemInfoRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+
+        Ok(NodeSystemInfo {
+            hostname: info.hostname,
+            os: info.os,
+            kernel: info.kernel,
+            architecture: info.architecture,
+            cpu_model: info.cpu_model,
+            cpu_cores: info.cpu_cores,
+            memory_total_mb: info.memory_total_mb,
+            disk_total_gb: info.disk_total_gb,
+        })
+    }
+
+    async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError> {
+        self.call(node, |mut client| async move {
+            client
+                .list_addresses(v1::ListAddressesRequest {})
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
+        .map(|response| response.ip_addresses)
+    }
+
+    async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError> {
+        let response = self
+            .call(node, |mut client| async move {
+                client
+                    .collect_diagnostics(v1::CollectDiagnosticsRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+
+        Ok(NodeDiagnostics {
+            log_lines: response.log_lines,
+            endpoints: response.endpoints.into_iter().collect(),
+        })
+    }
+
+    async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
+        let request = v1::UpdateNodeConfigRequest {
+            node_id: config.node_id.to_string(),
+            name: config.name.clone(),
+            hostname: config.hostname.clone(),
+            port: i32::from(config.port),
+            scheme: config.scheme.as_str().to_owned(),
+            behind_proxy: config.behind_proxy,
+            daemon_listen_port: i32::from(config.daemon_listen_port),
+            daemon_connect_port: i32::from(config.daemon_connect_port),
+            daemon_sftp_port: i32::from(config.daemon_sftp_port),
+            sftp_alias: config.sftp_alias.clone().unwrap_or_default(),
+            base_directory: config.base_directory.clone(),
+            upload_size_bytes: i64::try_from(config.upload_size_bytes).unwrap_or(i64::MAX),
+            public: config.public,
+            description: config.description.clone().unwrap_or_default(),
+            tags: config.tags.clone(),
+        };
+
+        self.call(node, |mut client| {
+            let request = request.clone();
+            async move {
+                client
+                    .update_node_config(request)
+                    .await
+                    .map(tonic::Response::into_inner)
+            }
+        })
+        .await
+        .map(|_response| ())
     }
 
     async fn create_instance(
@@ -258,13 +369,20 @@ impl NodeGateway for AgentPool {
         request: &InstanceRequest,
     ) -> Result<String, DomainError> {
         let kind = kind_from_name(&request.kind)?;
+        let mut extras = std::collections::HashMap::new();
+        if request.skip_install_scripts {
+            extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
+        }
+        extras.extend(request.extras.clone());
         let spec = v1::InstanceSpec {
             kind: kind as i32,
             cores: request.cores,
             memory_mb: request.memory_mb,
             disk_gb: request.disk_gb,
             image: request.image.clone(),
-            extras: std::collections::HashMap::new(),
+            extras,
+            template_id: request.template_id.clone().unwrap_or_default(),
+            iso_id: request.iso_id.clone().unwrap_or_default(),
         };
 
         let mut stream = self
@@ -501,6 +619,8 @@ impl AgentPool {
             memory_used_mb: reading.memory_used_mb,
             memory_limit_mb: reading.memory_limit_mb,
             disk_used_gb: reading.disk_used_gb,
+            rx_bytes: reading.rx_bytes,
+            tx_bytes: reading.tx_bytes,
         })
     }
 }

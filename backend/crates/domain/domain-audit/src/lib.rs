@@ -16,7 +16,9 @@ pub use activity::{
     DEFAULT_ACTIVITY_LIMIT, DaemonActivityRecord,
 };
 pub use context::AuditContext;
-pub use entry::{Actor, AuditDraft, AuditEntry, AuditSubject, FieldChange, SubjectType};
+pub use entry::{
+    Actor, AuditDraft, AuditEntry, AuditSubject, FieldChange, SubjectType, field_changes,
+};
 pub use event::{
     AuditCategory, AuditEvent, AuditOutcome, AuditSource, AuthMethod, EventScope,
     parse_webhook_events,

@@ -600,13 +600,7 @@ pub async fn me(
         .map_err(ApiError::from)?;
 
     let mut view = view_with_roles(&state, &account).await?;
-    view.permissions = Some(
-        user.permissions
-            .to_vec()
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
-    );
+    view.permissions = Some(user.permissions.names());
 
     Ok(Json(view))
 }
@@ -665,6 +659,20 @@ pub async fn update_me(
         Some(None) => None,
         None => profile.avatar().map(ToOwned::to_owned),
     };
+    if let Some(language) = changes.language.as_deref() {
+        let plugin_pack = state
+            .extensions
+            .language_packs()
+            .iter()
+            .any(|pack| pack.locale == language);
+        if !leaf_kernel::language::is_supported_language(language) && !plugin_pack {
+            return Err(DomainError::validation(
+                "language",
+                format!("no catalog for `{language}`"),
+            )
+            .into());
+        }
+    }
     let preferences = ProfilePreferences::with_extras(
         changes
             .display_name
