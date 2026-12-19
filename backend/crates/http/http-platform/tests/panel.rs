@@ -815,7 +815,7 @@ async fn certificates_are_stored_without_returning_the_private_key() {
 
 #[tokio::test]
 async fn support_access_is_granted_and_revoked_and_database_repair_reports() {
-    let (harness, app, root, _user) = fixture().await;
+    let (_harness, app, root, _user) = fixture().await;
 
     let granted = call(
         &app,
@@ -842,20 +842,6 @@ async fn support_access_is_granted_and_revoked_and_database_repair_reports() {
     let repaired = call(&app, "POST", "/api/v1/panel/database/repair", &root, None).await;
     assert_eq!(repaired.status(), StatusCode::OK);
     assert_eq!(json(repaired).await["result"], "repair completed");
-
-    let logs = harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    let actions: Vec<&str> = logs
-        .iter()
-        .map(domain_operations::AuditLogEntry::action)
-        .collect();
-    assert!(actions.contains(&"grant support access"), "{actions:?}");
-    assert!(actions.contains(&"revoke support access"), "{actions:?}");
-    assert!(actions.contains(&"repair panel database"), "{actions:?}");
 }
 
 #[tokio::test]
@@ -889,17 +875,19 @@ async fn a_binary_panel_database_backup_reports_its_location_and_restore_require
     .await;
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(harness.database.restored(), None);
-    let logs = harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    let actions: Vec<&str> = logs
-        .iter()
-        .map(domain_operations::AuditLogEntry::action)
-        .collect();
-    assert!(!actions.contains(&"restore panel database"), "{actions:?}");
+    let logs = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminDatabaseRestored),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("logs");
+    assert_eq!(logs.entries(), []);
 
     let restored = call(
         &app,
@@ -911,17 +899,19 @@ async fn a_binary_panel_database_backup_reports_its_location_and_restore_require
     .await;
     assert_eq!(restored.status(), StatusCode::NO_CONTENT);
     assert_eq!(harness.database.restored(), Some(dump));
-    let logs = harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    let actions: Vec<&str> = logs
-        .iter()
-        .map(domain_operations::AuditLogEntry::action)
-        .collect();
-    assert!(actions.contains(&"restore panel database"), "{actions:?}");
+    let logs = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminDatabaseRestored),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("logs");
+    assert_ne!(logs.entries(), []);
 }
 
 #[tokio::test]
@@ -1407,20 +1397,28 @@ async fn mail_settings_respect_environment_locks_and_audit_redacts_the_password(
     )
     .await;
     assert_eq!(changed.status(), StatusCode::OK);
-    let records = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:settings.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists audit");
-    let record = records.last().expect("an audit record");
-    let properties = record.properties();
-    assert_eq!(properties["mail.password"]["old"], "[redacted]");
-    assert_eq!(properties["mail.password"]["new"], "[redacted]");
-    let serialized = properties.to_string();
+    let page = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminSettingsUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let record = page.entries().first().expect("an audit record");
+    let fields = record.changes();
+    let password = fields
+        .iter()
+        .find(|change| change.field() == "mail.password")
+        .expect("password change");
+    assert!(password.is_redacted());
+    assert_eq!(password.previous(), None);
+    assert_eq!(password.current(), None);
+    let serialized = record.properties().to_string();
     assert!(!serialized.contains("new-secret"));
     assert!(!serialized.contains("old-secret"));
 

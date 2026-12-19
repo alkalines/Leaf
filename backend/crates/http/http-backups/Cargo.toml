@@ -10,6 +10,7 @@ domain-servers.workspace = true
 domain-access.workspace = true
 domain-nodes.workspace = true
 http-core.workspace = true
+domain-audit.workspace = true
 app-backups.workspace = true
 domain-backups.workspace = true
 domain-platform.workspace = true

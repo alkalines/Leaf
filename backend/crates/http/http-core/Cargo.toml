@@ -33,11 +33,13 @@ testing = [
     "domain-mounts/fakes",
     "domain-notifications/fakes",
     "domain-installer/fakes",
+    "domain-audit/fakes",
 ]
 
 [dependencies]
 app-auth.workspace = true
 app-notifications.workspace = true
+app-audit.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
 app-eggs.workspace = true
@@ -62,6 +64,7 @@ app-installer.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
 domain-extensions.workspace = true
+domain-audit.workspace = true
 domain-api-keys.workspace = true
 domain-servers.workspace = true
 domain-eggs.workspace = true

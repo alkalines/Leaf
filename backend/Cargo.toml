@@ -78,6 +78,9 @@ members = [
     "crates/http/http-networking",
     "crates/http/http-firewall",
     "crates/http/http-backups",
+    "crates/domain/domain-audit",
+    "crates/app/app-audit",
+    "crates/http/http-audit",
     "crates/http/http-operations",
     "crates/http/http-platform",
     "crates/domain/domain-eggs",
@@ -175,6 +178,9 @@ http-notifications = { path = "crates/http/http-notifications" }
 domain-installer = { path = "crates/domain/domain-installer" }
 app-installer = { path = "crates/app/app-installer" }
 http-installer = { path = "crates/http/http-installer" }
+domain-audit = { path = "crates/domain/domain-audit" }
+app-audit = { path = "crates/app/app-audit" }
+http-audit = { path = "crates/http/http-audit" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }

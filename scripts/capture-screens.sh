@@ -16,8 +16,9 @@ cd "$(dirname "$0")/.."
 read -r -a docker_cmd <<< "${LEAF_DOCKER:-docker}"
 
 shots="frontend/screenshots"
-"${docker_cmd[@]}" compose --profile dev stop panel >/dev/null 2>&1 || true
+"${docker_cmd[@]}" compose --profile dev stop panel agent worker >/dev/null 2>&1 || true
 
+"${docker_cmd[@]}" compose --profile dev build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) panel
 "${docker_cmd[@]}" compose up -d --wait postgres
 
 "${docker_cmd[@]}" compose exec -T postgres psql -U leaf -d postgres \
@@ -25,11 +26,15 @@ shots="frontend/screenshots"
     -c "drop database if exists leaf with (force);" \
     -c "create database leaf;"
 
-# The stack applies the migrations and issues the certificates on boot
-# (docker/stack-init.sh); only the mock node record is seeded here, the way
-# `just dev-up` does.
-"${docker_cmd[@]}" compose --profile dev up -d panel
-for _ in $(seq 1 180); do
+# The stack runs prebuilt binaries: issue the certificates when missing, apply
+# the migrations, then start the panel, agent and worker services. The mock
+# node record is seeded below, the way `just dev-up` does.
+mkdir -p data/pki
+[ -f data/pki/ca.pem ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+[ -f data/pki/agent.pem ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node agent
+"${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
+"${docker_cmd[@]}" compose --profile dev up -d panel agent worker
+for _ in $(seq 1 120); do
     if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then
         break
     fi
@@ -37,15 +42,12 @@ for _ in $(seq 1 180); do
 done
 curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health
 
-"${docker_cmd[@]}" compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
-    -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do nothing"
-
 vite=
 stop() {
     if [ -n "$vite" ]; then
         kill "$vite" 2>/dev/null || true
     fi
-    "${docker_cmd[@]}" compose --profile dev stop panel >/dev/null 2>&1 || true
+    "${docker_cmd[@]}" compose --profile dev stop panel agent worker >/dev/null 2>&1 || true
 }
 trap stop EXIT
 

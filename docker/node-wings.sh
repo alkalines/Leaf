@@ -4,15 +4,15 @@
 # server list from `remote:` in /etc/pelican/config.yml, which node-init.sh
 # points at the shim's loopback address.
 #
-# The binary comes from the shared wings-out volume, copied into
-# /usr/local/bin/wings by node-init.sh; this image has no Go at runtime.
+# The binary is built into the node image by docker/images.Dockerfile
+# (`wings-build`); this image has no Go at runtime.
 set -euo pipefail
 
 wings=/usr/local/bin/wings
 config=/etc/pelican/config.yml
 
 if [ ! -x "$wings" ]; then
-    echo "node-wings: $wings is missing; run \`just wings-build\` then \`just node-init\`" >&2
+    echo "node-wings: $wings is missing from the node image; rebuild it with \`just node-up\`" >&2
     exit 1
 fi
 if [ ! -f "$config" ]; then

@@ -1310,7 +1310,10 @@ async fn a_hosted_backup_with_an_api_key_records_the_access_token() {
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
 
-    let recorded = fixture.harness.activity_access_token("backup:create").await;
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:backup.create")
+        .await;
     assert_eq!(recorded, Some(key_id));
 }
 

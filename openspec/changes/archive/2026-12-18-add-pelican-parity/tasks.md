@@ -16,12 +16,11 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 ## 3. Activity log and webhooks
 
-- [x] 3.1 Add the append-only `activity_logs` and subject tables, the `ActivitySink` port, and the service helper that records event, actor, IP, properties, access token, and subjects, and verify tests reject updates and deletes and prune only old records
-- [x] 3.2 Record activity from every mutating service path (servers, files, backups, schedules, subusers, databases, allocations, startup, settings, transfers, users, roles, tokens) and verify representative events are written with the expected actor and subjects
+- [x] 3.1 Add the append-only `activity_logs` and subject tables, routed through the shared `domain-audit::AuditSink` facade and closed `AuditEvent` vocabulary; the service helper records event, actor, IP, properties, access token, and subjects, and verify tests reject updates and deletes and prune only old activity records without touching audit entries
+- [x] 3.2 Record activity from every mutating service path (servers, files, backups, schedules, subusers, databases, allocations, startup, settings, transfers, users, roles, tokens) through the shared sink and verify representative events are written with the expected actor and subjects
 - [x] 3.3 Add account and server activity feed endpoints with IP visibility and audit-record hiding, plus daemon activity ingestion that keeps only the reporting node's server events, defaults the IP, and keeps unparseable timestamps, and verify feed and ingestion scenarios
-- [x] 3.4 Add administrative audit records on managed-record changes with changed-fields-only and secret redaction, and verify changed-field, redacted-secret, and unchanged-save scenarios
-- [x] 3.5 Add webhook configuration and delivery tables, the closed event enum shared with activity events, webhook type registration with payload templates, CRUD endpoints, validation, test delivery, HMAC signing, timeout and retry with delivery log, pruning, and soft-delete history, and verify delivery, retry, validation, and redaction scenarios
-- [x] 3.6 Add the administrative global activity feed with event, actor, and server filters and verify the admin feed scenario
+- [x] 3.4 Keep administrative audit records in the immutable audit ledger through the shared sink with changed-fields-only and secret redaction, and verify changed-field, redacted-secret, and unchanged-save scenarios
+- [x] 3.5 Add webhook configuration and delivery tables, subscriptions validated against the shared closed `AuditEvent`/`EventScope` catalog, webhook type registration with payload templates, CRUD endpoints, validation, test delivery, HMAC signing, timeout and retry with delivery log, pruning, and soft-delete history, and verify delivery, retry, validation, and redaction scenarios
 
 ## 4. Server lifecycle, limits, and settings
 

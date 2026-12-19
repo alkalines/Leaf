@@ -7,11 +7,11 @@ An append-only record of actions taken in the panel, readable per account, per s
 ## Requirements
 
 ### Requirement: Recorded events
-Each activity record SHALL carry an event name, a timestamp, the actor when known, the IP address, optional description, properties, the access token used when the action came through one, and one or more subjects such as a server or user.
+Each activity record SHALL carry an event name drawn from the shared closed event catalog, a timestamp, the actor when known, the IP address, optional description, properties, the access token used when the action came through one, and one or more subjects such as a server or user.
 
 #### Scenario: Action recorded with actor
 - **WHEN** a user renames a server
-- **THEN** a record exists with the rename event, that user as actor, the server as subject, and the old and new names in properties
+- **THEN** a record exists with the `server:rename` event, that user as actor, the server as subject, and the old and new names in properties
 
 #### Scenario: Access token recorded
 - **WHEN** an action is performed with an access token

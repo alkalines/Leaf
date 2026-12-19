@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
   ActivityView,
+  AuditEntryView,
   DatabaseHostView,
   EggView,
   HealthReportView,
@@ -117,6 +118,38 @@ const activity = {
   access_token: null,
   subjects: [{ kind: "server", id: "server-1" }],
 } satisfies ActivityView
+
+const auditEntry = {
+  id: "6a1c1f1e-0000-4000-8000-0000000000b1",
+  event_id: "6a1c1f1e-0000-4000-8000-0000000000b2",
+  sequence: 1,
+  occurred_at: "2026-12-18T10:00:00Z",
+  recorded_at: "2026-12-18T10:00:01Z",
+  category: "server",
+  event: "server.created",
+  outcome: "success",
+  actor: {
+    kind: "user",
+    id: admin.id,
+    label: admin.email,
+    role: "admin",
+    auth_method: "session",
+    token_id: null,
+  },
+  organization_id: null,
+  server_id: null,
+  node_id: null,
+  subjects: [{ kind: "server", id: "server-1", label: "server-1" }],
+  changes: [],
+  properties: {},
+  ip: "127.0.0.1",
+  user_agent: "Test Browser",
+  correlation_id: "6a1c1f1e-0000-4000-8000-0000000000c1",
+  intent_id: null,
+  source: "panel",
+  prev_hash: null,
+  hash: "abc123",
+} satisfies AuditEntryView
 
 const healthReport = {
   status: "failed",
@@ -422,13 +455,15 @@ describe("the admin extensions screen", () => {
 
 describe("the account activity screen", () => {
   it("lists the signed-in account's activity", async () => {
-    panel.on("GET /api/v1/activity", () => json(page([activity])))
+    panel.on("GET /api/v1/me/audit-logs", () =>
+      json({ data: [auditEntry], meta: { next_cursor: null } }),
+    )
 
     renderApp("/settings/activity")
 
     expect(
       await screen.findByRole("heading", { name: "Activity" }),
     ).toBeInTheDocument()
-    expect(await screen.findByText("started the server")).toBeInTheDocument()
+    expect(await screen.findByText("server.created")).toBeInTheDocument()
   })
 })

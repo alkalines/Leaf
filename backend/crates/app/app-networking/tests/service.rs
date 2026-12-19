@@ -15,7 +15,6 @@ use domain_nodes::fakes::FakeNodeGateway;
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
-use domain_operations::fakes::InMemoryAuditLogRepository;
 use domain_platform::ports::{InMemoryEmailTemplateRepository, InMemoryVpsPlanRepository};
 use domain_platform::{
     EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _, PlanFeatures,
@@ -44,8 +43,8 @@ async fn a_plan_without_the_vpc_feature_refuses_the_attach() {
         Arc::new(InMemoryNetworkOperationsRepository::default()),
         servers.clone(),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
-        Arc::new(InMemoryAuditLogRepository::default()),
         plans.clone(),
+        domain_audit::fakes::in_memory_contract().sink,
     );
     let owner = UserId::new();
     let vpc = service
@@ -171,8 +170,8 @@ async fn bandwidth_overuse_renders_the_edited_template_with_variables() {
         Arc::new(InMemoryNetworkOperationsRepository::default()),
         servers,
         Arc::new(FakeNodeGateway::answering_for(node)),
-        Arc::new(InMemoryAuditLogRepository::default()),
         Arc::new(InMemoryVpsPlanRepository::default()),
+        domain_audit::fakes::in_memory_contract().sink,
     )
     .with_template_mailer(notifications);
 

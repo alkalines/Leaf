@@ -329,7 +329,7 @@ pub async fn import_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.import",
+        domain_audit::AuditEvent::AdminExtensionImported,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
@@ -373,7 +373,7 @@ pub async fn install_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.install",
+        domain_audit::AuditEvent::AdminExtensionInstalled,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
@@ -417,7 +417,7 @@ pub async fn enable_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.enable",
+        domain_audit::AuditEvent::AdminExtensionEnabled,
         &extension.id,
         serde_json::json!({}),
     )
@@ -456,7 +456,7 @@ pub async fn disable_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.disable",
+        domain_audit::AuditEvent::AdminExtensionDisabled,
         &extension.id,
         serde_json::json!({}),
     )
@@ -500,7 +500,7 @@ pub async fn update_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.update",
+        domain_audit::AuditEvent::AdminExtensionUpdated,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
@@ -547,7 +547,7 @@ pub async fn update_extension_from_source(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.update",
+        domain_audit::AuditEvent::AdminExtensionUpdated,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
@@ -588,7 +588,7 @@ pub async fn uninstall_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.uninstall",
+        domain_audit::AuditEvent::AdminExtensionUninstalled,
         &id,
         serde_json::json!({}),
     )
@@ -628,7 +628,7 @@ pub async fn reorder_extensions(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.reorder",
+        domain_audit::AuditEvent::AdminExtensionReordered,
         "order",
         serde_json::json!({ "ids": request.ids }),
     )
@@ -707,17 +707,14 @@ pub async fn save_extension_settings(
         .map_err(ApiError::from)?;
     let before_values = serde_json::to_value(before.values()).unwrap_or_default();
     let after_values = serde_json::to_value(after.values()).unwrap_or_default();
-    let _ = state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:extension.settings.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &before_values,
-            &after_values,
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminExtensionSettingsUpdated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        domain_audit::field_changes(&before_values, &after_values),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(settings_form_view(&after)))
 }

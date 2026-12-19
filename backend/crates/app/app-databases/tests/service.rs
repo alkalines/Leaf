@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use app_databases::{DatabaseService, NewDatabaseHost, NewServerDatabase, UpdateDatabaseHost};
-use app_operations::{ActivityDraft, ActivitySink};
+use domain_audit::{
+    ActivityDraft, ActivityEntry, AuditDraft, AuditEntry, AuditSink, AuditSubject,
+    AuditTransaction, FieldChange,
+};
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
 };
@@ -18,12 +21,28 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::ReverseCipher;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
+#[derive(Debug, Clone)]
+struct Recorded {
+    event: String,
+    actor: Option<UserId>,
+    subjects: Vec<AuditSubject>,
+    changes: Vec<FieldChange>,
+}
+
 #[derive(Default)]
 struct RecordingActivity {
-    drafts: Mutex<Vec<ActivityDraft>>,
+    contract: Option<domain_audit::AuditContract>,
+    drafts: Mutex<Vec<Recorded>>,
 }
 
 impl RecordingActivity {
+    fn new() -> Self {
+        Self {
+            contract: Some(domain_audit::fakes::in_memory_contract()),
+            drafts: Mutex::new(Vec::new()),
+        }
+    }
+
     fn events(&self) -> Vec<String> {
         self.drafts
             .lock()
@@ -32,13 +51,98 @@ impl RecordingActivity {
             .map(|draft| draft.event.clone())
             .collect()
     }
+
+    fn record_audit(&self, draft: &AuditDraft) {
+        self.drafts.lock().expect("lock").push(Recorded {
+            event: draft.event().as_str().to_owned(),
+            actor: draft.actor().user_id(),
+            subjects: draft.subjects().to_vec(),
+            changes: draft.changes().to_vec(),
+        });
+    }
+
+    fn record_activity(&self, draft: &ActivityDraft) {
+        self.drafts.lock().expect("lock").push(Recorded {
+            event: draft.event().as_str().to_owned(),
+            actor: draft.actor().and_then(domain_audit::Actor::user_id),
+            subjects: draft.subjects().to_vec(),
+            changes: Vec::new(),
+        });
+    }
 }
 
 #[async_trait::async_trait]
-impl ActivitySink for RecordingActivity {
-    async fn record(&self, activity: ActivityDraft) -> Result<(), DomainError> {
-        self.drafts.lock().expect("lock").push(activity);
-        Ok(())
+impl AuditSink for RecordingActivity {
+    async fn append(&self, draft: &AuditDraft) -> Result<AuditEntry, DomainError> {
+        self.record_audit(draft);
+        self.contract
+            .as_ref()
+            .expect("contract")
+            .sink
+            .append(draft)
+            .await
+    }
+
+    async fn append_in(
+        &self,
+        transaction: &mut dyn AuditTransaction,
+        draft: &AuditDraft,
+    ) -> Result<AuditEntry, DomainError> {
+        self.record_audit(draft);
+        self.contract
+            .as_ref()
+            .expect("contract")
+            .sink
+            .append_in(transaction, draft)
+            .await
+    }
+
+    async fn append_with_activity(
+        &self,
+        draft: &AuditDraft,
+        activity: Option<&ActivityDraft>,
+    ) -> Result<AuditEntry, DomainError> {
+        self.record_audit(draft);
+        if let Some(activity) = activity {
+            self.record_activity(activity);
+        }
+        self.contract
+            .as_ref()
+            .expect("contract")
+            .sink
+            .append_with_activity(draft, activity)
+            .await
+    }
+
+    async fn append_with_activity_in(
+        &self,
+        transaction: &mut dyn AuditTransaction,
+        draft: &AuditDraft,
+        activity: Option<&ActivityDraft>,
+    ) -> Result<AuditEntry, DomainError> {
+        self.record_audit(draft);
+        if let Some(activity) = activity {
+            self.record_activity(activity);
+        }
+        self.contract
+            .as_ref()
+            .expect("contract")
+            .sink
+            .append_with_activity_in(transaction, draft, activity)
+            .await
+    }
+
+    async fn append_activity(
+        &self,
+        activity: &ActivityDraft,
+    ) -> Result<ActivityEntry, DomainError> {
+        self.record_activity(activity);
+        self.contract
+            .as_ref()
+            .expect("contract")
+            .sink
+            .append_activity(activity)
+            .await
     }
 }
 
@@ -56,7 +160,7 @@ fn fixture() -> Fixture {
     let databases = Arc::new(InMemoryServerDatabaseRepository::default());
     let port = Arc::new(FakeDatabaseHost::default());
     let servers = Arc::new(InMemoryServerRepository::default());
-    let activity = Arc::new(RecordingActivity::default());
+    let activity = Arc::new(RecordingActivity::new());
     let service = DatabaseService::new(
         hosts.clone(),
         databases.clone(),
@@ -421,7 +525,7 @@ async fn creating_a_database_provisions_the_prefixed_objects_and_returns_the_pas
     assert_ne!(created.database.password_ciphertext(), password);
     assert_eq!(
         fixture.activity.events(),
-        vec!["admin:database_host.create", "server:database.create"]
+        vec!["admin.database_host_created", "server:database.create"]
     );
 }
 
@@ -913,7 +1017,7 @@ async fn rotating_a_password_changes_the_remote_and_stored_credentials() {
     assert_eq!(
         fixture.activity.events(),
         vec![
-            "admin:database_host.create",
+            "admin.database_host_created",
             "server:database.create",
             "server:database.rotate",
         ]
@@ -981,7 +1085,7 @@ async fn a_failed_rotation_leaves_the_existing_account_usable() {
     assert_eq!(revealed[0].password, Some(old_password));
     assert_eq!(
         fixture.activity.events(),
-        vec!["admin:database_host.create", "server:database.create"]
+        vec!["admin.database_host_created", "server:database.create"]
     );
 }
 
@@ -1042,7 +1146,7 @@ async fn deleting_a_database_removes_the_remote_objects_and_record() {
     assert_eq!(
         fixture.activity.events(),
         vec![
-            "admin:database_host.create",
+            "admin.database_host_created",
             "server:database.create",
             "server:database.delete",
         ]
@@ -1174,7 +1278,7 @@ async fn random_selection_uses_a_global_host_and_generates_unique_names() {
     assert_eq!(
         fixture.activity.events(),
         vec![
-            "admin:database_host.create",
+            "admin.database_host_created",
             "server:database.create",
             "server:database.create",
         ]
@@ -1405,17 +1509,14 @@ async fn database_activity_carries_actor_and_subjects() {
         .expect("created");
 
     let drafts = fixture.activity.drafts.lock().expect("lock");
-    assert_eq!(drafts[0].event, "admin:database_host.create");
+    assert_eq!(drafts[0].event, "admin.database_host_created");
     assert_eq!(drafts[0].actor, Some(admin));
-    assert_eq!(
-        drafts[0].subjects,
-        vec![app_operations::ActivitySubject::user(admin)]
-    );
+    assert_eq!(drafts[0].subjects, vec![AuditSubject::user(admin, None)]);
     assert_eq!(drafts[1].event, "server:database.create");
     assert_eq!(drafts[1].actor, Some(owner));
     assert_eq!(
         drafts[1].subjects,
-        vec![app_operations::ActivitySubject::server(record.id())]
+        vec![AuditSubject::server(record.id(), None)]
     );
 }
 
@@ -1464,13 +1565,24 @@ async fn updating_a_host_audits_changed_fields_and_redacts_the_password() {
     let drafts = fixture.activity.drafts.lock().expect("lock");
     let audits: Vec<_> = drafts
         .iter()
-        .filter(|draft| draft.event == "admin:database_host.update")
+        .filter(|draft| draft.event == "admin.database_host_updated")
         .collect();
     assert_eq!(audits.len(), 1);
-    let properties = audits[0].properties.as_object().expect("object");
-    assert_eq!(properties["max_databases"]["old"], 10);
-    assert_eq!(properties["max_databases"]["new"], 5);
-    assert_eq!(properties["password"]["old"], "[redacted]");
-    assert_eq!(properties["password"]["new"], "[redacted]");
-    assert!(properties.get("name").is_none());
+    let changes = &audits[0].changes;
+    let find = |field: &str| {
+        changes
+            .iter()
+            .find(|change| change.field() == field)
+            .expect("change")
+    };
+    assert_eq!(
+        find("max_databases").previous(),
+        Some(&serde_json::json!(10))
+    );
+    assert_eq!(find("max_databases").current(), Some(&serde_json::json!(5)));
+    let password = find("password");
+    assert!(password.is_redacted());
+    assert_eq!(password.previous(), None);
+    assert_eq!(password.current(), None);
+    assert!(changes.iter().all(|change| change.field() != "name"));
 }

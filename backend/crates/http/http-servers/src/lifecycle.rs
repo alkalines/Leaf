@@ -227,7 +227,7 @@ pub async fn rebuild(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[domain_access::ServerPermission::SettingsReinstall],
     )
@@ -271,7 +271,7 @@ pub async fn reinstall(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[domain_access::ServerPermission::SettingsReinstall],
     )
@@ -318,7 +318,7 @@ pub async fn clone(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -364,7 +364,7 @@ pub async fn rescue(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -402,7 +402,7 @@ pub async fn disable_rescue(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -444,7 +444,7 @@ pub async fn set_lock(
         request_actor.user_id,
         request_actor.permissions,
         is_admin,
-        request_actor.access_token,
+        request_actor.token_id,
         id,
         &[],
     )
@@ -484,7 +484,7 @@ pub async fn set_hostname(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -525,7 +525,7 @@ pub async fn set_root_password(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -565,7 +565,7 @@ pub async fn set_notes(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -608,7 +608,7 @@ pub async fn set_configuration(
         request_actor.user_id,
         request_actor.permissions,
         is_admin,
-        request_actor.access_token,
+        request_actor.token_id,
         id,
         &[],
     )
@@ -649,7 +649,7 @@ pub async fn resize(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -697,7 +697,7 @@ pub async fn upgrade_plan(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -753,7 +753,7 @@ pub async fn migrate(
         request_actor.user_id,
         request_actor.permissions,
         is_admin,
-        request_actor.access_token,
+        request_actor.token_id,
         id,
         &[],
     )
@@ -795,7 +795,7 @@ pub async fn migrate_disk(
         request_actor.user_id,
         request_actor.permissions,
         is_admin,
-        request_actor.access_token,
+        request_actor.token_id,
         id,
         &[],
     )
@@ -851,7 +851,7 @@ pub async fn set_self_shutdown(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -891,7 +891,7 @@ pub async fn suspend(
         request_actor.user_id,
         request_actor.permissions,
         is_admin,
-        request_actor.access_token,
+        request_actor.token_id,
         id,
         &[],
     )
@@ -928,7 +928,7 @@ pub async fn unsuspend(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -969,7 +969,7 @@ pub async fn attach_iso(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1016,7 +1016,7 @@ pub async fn detach_iso(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )

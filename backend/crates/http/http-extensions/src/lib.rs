@@ -42,11 +42,11 @@ fn hub_config(state: &AppState) -> Result<ExtensionHubConfig, ApiError> {
     })
 }
 
-/// Record an administrative extension action in the activity log.
+/// Record an administrative extension action in the audit ledger.
 async fn record_activity(
     state: &AppState,
     actor: &Actor,
-    event: &str,
+    event: domain_audit::AuditEvent,
     extension: &str,
     properties: serde_json::Value,
 ) -> Result<(), ApiError> {
@@ -62,19 +62,15 @@ async fn record_activity(
             properties = serde_json::json!({ "extension": extension });
         }
     }
-    state
-        .activity
-        .record(
-            app_operations::ActivityDraft::new(
-                event,
-                vec![app_operations::ActivitySubject::user(actor.user_id)],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(properties),
-        )
-        .await
-        .map_err(ApiError::from)?;
-    Ok(())
+    http_core::record_admin_audit(
+        state,
+        actor,
+        event,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        Vec::new(),
+        properties,
+    )
+    .await
 }
 
 /// Build the extensions router.

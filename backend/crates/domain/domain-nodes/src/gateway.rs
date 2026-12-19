@@ -297,6 +297,32 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
         input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
         output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError>;
+
+    /// Drain daemon activity records buffered on the node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the agent cannot be reached.
+    async fn drain_activity(&self, _node: NodeId) -> Result<Vec<NodeActivityRecord>, DomainError> {
+        Ok(Vec::new())
+    }
+}
+
+/// One daemon activity record reported by a node agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeActivityRecord {
+    /// The user id that performed the action, when known.
+    pub user: Option<String>,
+    /// The server id the event concerns.
+    pub server: Option<String>,
+    /// The event name.
+    pub event: String,
+    /// Event-specific metadata encoded as JSON.
+    pub metadata_json: String,
+    /// The client address, when reported.
+    pub ip: Option<String>,
+    /// The reported timestamp.
+    pub timestamp: Option<String>,
 }
 
 /// A media entry a node reports.

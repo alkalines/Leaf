@@ -592,16 +592,19 @@ async fn enabled_extension_contributes_points_and_lifecycle_routes_work() {
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-    let activity = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:extension.import".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
-    assert!(!activity.is_empty(), "import activity recorded");
+    let entries = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminExtensionImported),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    assert!(!entries.entries().is_empty(), "import audit recorded");
 }
 
 fn assert_eq_array(value: &serde_json::Value, len: usize) {
@@ -1044,20 +1047,23 @@ async fn url_install_and_hub_routes_use_configured_hub_and_credentials() {
     }
 
     for event in [
-        "admin:extension.hub.install",
-        "admin:extension.hub.update",
-        "admin:extension.install",
+        domain_audit::AuditEvent::AdminExtensionHubInstalled,
+        domain_audit::AuditEvent::AdminExtensionHubUpdated,
+        domain_audit::AuditEvent::AdminExtensionInstalled,
     ] {
-        let records = harness
-            .state
-            .activity
-            .list(&domain_operations::ActivityFilter {
-                event: Some(event.to_owned()),
-                ..domain_operations::ActivityFilter::default()
-            })
-            .await
-            .expect("lists activity");
-        assert!(!records.is_empty(), "missing {event}");
+        let records = domain_audit::AuditRepository::query(
+            harness.audit.repository.as_ref(),
+            &domain_audit::AuditQuery {
+                event: Some(event),
+                ..domain_audit::AuditQuery::default()
+            },
+            &domain_audit::AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("lists audit");
+        assert!(!records.entries().is_empty(), "missing {event:?}");
     }
 }
 
@@ -1138,16 +1144,19 @@ async fn update_source_reports_available_updates_and_updates_without_upload() {
     assert_eq!(applied["version"], "1.1.0");
     assert!(applied["update_available"].is_null());
 
-    let activity = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:extension.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
-    assert!(!activity.is_empty(), "update activity recorded");
+    let entries = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminExtensionUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    assert!(!entries.entries().is_empty(), "update audit recorded");
 }
 
 #[tokio::test]

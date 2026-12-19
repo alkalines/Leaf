@@ -7,9 +7,7 @@ use app_operations::OperationsService;
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
-use domain_operations::fakes::{
-    InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
-};
+use domain_operations::fakes::{InMemoryMonitoringRepository, InMemoryTaskRepository};
 use domain_operations::{CpuAutoSuspendPolicy, TaskSubject, TaskType};
 use domain_platform::ports::InMemoryEmailTemplateRepository;
 use domain_platform::{
@@ -106,9 +104,9 @@ async fn auto_suspend_warning_and_suspension_render_edited_templates() {
     servers.create(&record).await.expect("server stored");
     let service = OperationsService::new(
         Arc::new(InMemoryTaskRepository::default()),
-        Arc::new(InMemoryAuditLogRepository::default()),
         Arc::new(InMemoryMonitoringRepository::default()),
         servers,
+        domain_audit::fakes::in_memory_contract().sink,
     )
     .with_template_mailer(notifications);
     let policy = CpuAutoSuspendPolicy::new(true, 90, 5).expect("valid policy");
@@ -154,9 +152,9 @@ async fn task_failure_renders_the_edited_template_with_variables() {
     ));
     let service = OperationsService::new(
         Arc::new(InMemoryTaskRepository::default()),
-        Arc::new(InMemoryAuditLogRepository::default()),
         Arc::new(InMemoryMonitoringRepository::default()),
         Arc::new(InMemoryServerRepository::default()),
+        domain_audit::fakes::in_memory_contract().sink,
     )
     .with_template_mailer(notifications);
     let now = "2026-12-15T10:00:00Z".parse().expect("a valid instant");

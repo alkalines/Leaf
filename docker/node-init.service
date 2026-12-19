@@ -1,6 +1,6 @@
 [Unit]
 # The node runtime's bring-up: Incus (pool, network, profile), the nested
-# Docker daemon, the Wings binary from the shared volume, and Wings' config.
+# Docker daemon, the Wings binary built into the image, and Wings' config.
 # Runs once per boot, after the base system is up; failures name the failing
 # capability in the journal and on the container console.
 Description=Leaf node runtime bring-up (Incus, nested Docker, Wings)

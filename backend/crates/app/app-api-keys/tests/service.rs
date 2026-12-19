@@ -10,6 +10,9 @@ use domain_access::fakes::InMemoryRoleRepository;
 use domain_access::{Permission, Role, RoleRepository};
 use domain_api_keys::fakes::InMemoryApiKeyRepository;
 use domain_api_keys::{ApiKeyRepository, KeyOwner};
+use domain_audit::{
+    AuditContract, AuditEntry, AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType,
+};
 use domain_organizations::fakes::InMemoryOrganizationRepository;
 use domain_organizations::{MemberRole, Membership, Organization, OrganizationRepository};
 use domain_users::fakes::InMemoryUserRepository;
@@ -18,6 +21,7 @@ use jiff::{SignedDuration, Timestamp};
 use leaf_kernel::clock::{Clock, FixedClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, OrganizationId, RoleId, UserId};
+use serde_json::json;
 
 fn at(text: &str) -> Timestamp {
     text.parse().expect("a valid timestamp")
@@ -39,7 +43,7 @@ struct Harness {
     roles: Arc<InMemoryRoleRepository>,
     orgs: Arc<InMemoryOrganizationRepository>,
     clock: Arc<FixedClock>,
-    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
+    audit: AuditContract,
 }
 
 impl Harness {
@@ -49,7 +53,7 @@ impl Harness {
         let roles = Arc::new(InMemoryRoleRepository::default());
         let orgs = Arc::new(InMemoryOrganizationRepository::default());
         let clock = Arc::new(FixedClock::new(at("2026-12-16T10:00:00Z")));
-        let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
+        let audit = domain_audit::fakes::in_memory_contract();
         let service = ApiKeyService::new(
             keys.clone(),
             users.clone(),
@@ -57,10 +61,7 @@ impl Harness {
             orgs.clone(),
             clock.clone() as Arc<dyn Clock>,
             Arc::new(Sha256SecretHasher),
-            Arc::new(app_operations::ActivityService::new(
-                activity.clone(),
-                clock.clone() as Arc<dyn Clock>,
-            )),
+            audit.sink.clone(),
         );
         Self {
             service,
@@ -69,7 +70,7 @@ impl Harness {
             roles,
             orgs,
             clock,
-            activity,
+            audit,
         }
     }
 
@@ -733,43 +734,194 @@ async fn secrets_are_distinct_per_key() {
     assert!(Sha256SecretHasher.verify(&first, &Sha256SecretHasher.hash(&first)));
 }
 
-#[tokio::test]
-async fn creating_and_revoking_a_key_records_activity_with_actor_and_subject() {
-    use domain_operations::{ActivityFilter, ActivityRepository as _};
+async fn audit_entries(h: &Harness) -> Vec<AuditEntry> {
+    h.audit
+        .repository
+        .query(
+            &AuditQuery::new(),
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("audit query succeeds")
+        .into_entries()
+}
 
+fn has_subject(entry: &AuditEntry, kind: SubjectType, id: &str) -> bool {
+    entry
+        .subjects()
+        .iter()
+        .any(|subject| subject.kind() == kind && subject.id() == id)
+}
+
+#[tokio::test]
+async fn personal_key_create_and_revoke_record_entries() {
     let h = Harness::new();
-    let user = h.user("activity@example.com").await;
-    let (key, _) = h
+    let user = h.user("key-owner@example.com").await;
+    h.grant(user, &[Permission::ServerList]).await;
+    let (key, _secret) = h
         .service
         .create(
             user,
             KeyOwner::User(user),
-            "ci",
-            BTreeSet::new(),
+            "personal",
+            scope(&[Permission::ServerList]),
             None,
             Vec::new(),
         )
         .await
-        .expect("created");
-    h.service.revoke(user, key.id()).await.expect("revoked");
+        .expect("create succeeds");
 
-    let records = h
-        .activity
-        .list(&ActivityFilter::default())
+    let entries = audit_entries(&h).await;
+    assert_eq!(entries.len(), 1);
+    let created = &entries[0];
+    assert_eq!(created.event(), AuditEvent::UserApiKeyCreated);
+    assert_eq!(created.outcome(), AuditOutcome::Success);
+    assert_eq!(created.actor_user_id(), Some(user));
+    assert_eq!(created.organization_id(), None);
+    assert!(has_subject(created, SubjectType::User, &user.to_string()));
+    assert!(has_subject(
+        created,
+        SubjectType::ApiKey,
+        &key.id().to_string()
+    ));
+    assert_eq!(created.properties()["name"], json!("personal"));
+    assert_eq!(created.properties()["prefix"], json!(key.prefix()));
+    assert_eq!(created.properties()["owner_kind"], json!("user"));
+    assert_eq!(created.properties()["owner_id"], json!(user.to_string()));
+    assert_eq!(created.properties()["scope"], json!(["server list"]));
+    assert!(created.properties().get("secret").is_none());
+
+    h.service
+        .revoke(user, key.id())
         .await
-        .expect("listed");
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].event(), "token:create");
-    assert_eq!(records[0].actor(), Some(user));
-    assert_eq!(
-        records[0].subjects(),
-        &[domain_operations::ActivitySubject::user(user)]
-    );
-    assert_eq!(records[0].properties()["prefix"], key.prefix());
-    assert_eq!(records[1].event(), "token:revoke");
-    assert_eq!(records[1].actor(), Some(user));
-    assert_eq!(
-        records[1].subjects(),
-        &[domain_operations::ActivitySubject::user(user)]
-    );
+        .expect("revoke succeeds");
+    let entries = audit_entries(&h).await;
+    assert_eq!(entries.len(), 2);
+    let revoked = &entries[0];
+    assert_eq!(revoked.event(), AuditEvent::UserApiKeyRevoked);
+    assert_eq!(revoked.outcome(), AuditOutcome::Success);
+    assert_eq!(revoked.actor_user_id(), Some(user));
+    assert_eq!(revoked.organization_id(), None);
+    assert!(has_subject(revoked, SubjectType::User, &user.to_string()));
+    assert!(has_subject(
+        revoked,
+        SubjectType::ApiKey,
+        &key.id().to_string()
+    ));
+    assert_eq!(revoked.properties()["name"], json!("personal"));
+    assert_eq!(revoked.properties()["owner_kind"], json!("user"));
+}
+
+#[tokio::test]
+async fn organization_key_create_and_revoke_record_entries() {
+    let h = Harness::new();
+    let owner = h.user("org-key-owner@example.com").await;
+    h.grant(owner, &[Permission::ServerList]).await;
+    let org = h.org_with("keyed", owner, MemberRole::Owner).await;
+    let (key, _secret) = h
+        .service
+        .create(
+            owner,
+            KeyOwner::Organization(org),
+            "org-key",
+            scope(&[Permission::ServerList]),
+            None,
+            Vec::new(),
+        )
+        .await
+        .expect("create succeeds");
+
+    let entries = audit_entries(&h).await;
+    assert_eq!(entries.len(), 1);
+    let created = &entries[0];
+    assert_eq!(created.event(), AuditEvent::OrganizationApiKeyCreated);
+    assert_eq!(created.outcome(), AuditOutcome::Success);
+    assert_eq!(created.actor_user_id(), Some(owner));
+    assert_eq!(created.organization_id(), Some(org));
+    assert!(has_subject(
+        created,
+        SubjectType::Organization,
+        &org.to_string()
+    ));
+    assert!(has_subject(
+        created,
+        SubjectType::ApiKey,
+        &key.id().to_string()
+    ));
+    assert_eq!(created.properties()["owner_kind"], json!("organization"));
+    assert_eq!(created.properties()["owner_id"], json!(org.to_string()));
+
+    h.service
+        .revoke(owner, key.id())
+        .await
+        .expect("revoke succeeds");
+    let entries = audit_entries(&h).await;
+    assert_eq!(entries.len(), 2);
+    let revoked = &entries[0];
+    assert_eq!(revoked.event(), AuditEvent::OrganizationApiKeyRevoked);
+    assert_eq!(revoked.outcome(), AuditOutcome::Success);
+    assert_eq!(revoked.actor_user_id(), Some(owner));
+    assert_eq!(revoked.organization_id(), Some(org));
+    assert!(has_subject(
+        revoked,
+        SubjectType::Organization,
+        &org.to_string()
+    ));
+    assert!(has_subject(
+        revoked,
+        SubjectType::ApiKey,
+        &key.id().to_string()
+    ));
+}
+
+#[tokio::test]
+async fn allowlist_refusal_is_recorded() {
+    let h = Harness::new();
+    let owner = h.user("allowed@example.com").await;
+    h.grant(owner, &[Permission::ServerList]).await;
+    let org = h.org_with("allowlisted", owner, MemberRole::Owner).await;
+    let (key, secret) = h
+        .service
+        .create(
+            owner,
+            KeyOwner::Organization(org),
+            "limited",
+            scope(&[Permission::ServerList]),
+            None,
+            vec!["203.0.113.1".to_owned()],
+        )
+        .await
+        .expect("create succeeds");
+
+    let err = h
+        .service
+        .authenticate(&secret, ip("198.51.100.7"))
+        .await
+        .expect_err("an address outside the allowlist is refused");
+    assert_eq!(err, AuthError::Forbidden);
+
+    let entries = audit_entries(&h).await;
+    assert_eq!(entries.len(), 2);
+    let denied = &entries[0];
+    assert_eq!(denied.event(), AuditEvent::ApiAllowlistDenied);
+    assert_eq!(denied.outcome(), AuditOutcome::Denied);
+    assert_eq!(denied.actor().kind(), "user");
+    assert_eq!(denied.actor().token_id(), Some(key.id()));
+    assert_eq!(denied.actor_user_id(), Some(owner));
+    assert_eq!(denied.organization_id(), Some(org));
+    assert_eq!(denied.ip(), Some("198.51.100.7"));
+    assert!(has_subject(
+        denied,
+        SubjectType::Organization,
+        &org.to_string()
+    ));
+    assert!(has_subject(
+        denied,
+        SubjectType::ApiKey,
+        &key.id().to_string()
+    ));
+    assert_eq!(denied.properties()["ip"], json!("198.51.100.7"));
+    assert_eq!(denied.properties()["owner_kind"], json!("organization"));
 }

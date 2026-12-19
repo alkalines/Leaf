@@ -2,13 +2,16 @@
 //! database tools, universal search, multi-virtualization, license, cloud
 //! setup, and mail and template administration.
 
+use domain_audit::{
+    AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::require_user_context;
 use domain_media::{IsoRepository, TemplateRepository};
 use domain_networking::IpPoolRepository;
 use domain_nodes::NodeRepository;
-use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogRepository};
 use domain_platform::PanelCertificate;
 use domain_platform::{
     CertificateIssuer, CloudSetup, DatabaseMaintenance, EmailTemplate, EmailTemplateId,
@@ -27,6 +30,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use leaf_kernel::mail::{Mailer, OutgoingMail};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 const PANEL_VERSION_KEY: &str = "panel.version";
 const UPDATE_RUNNING_KEY: &str = "panel.update_running";
@@ -62,8 +66,6 @@ pub struct PanelPorts {
     pub isos: Arc<dyn IsoRepository>,
     /// IP pools, for search.
     pub ip_pools: Arc<dyn IpPoolRepository>,
-    /// Audit log, for admin actions.
-    pub logs: Arc<dyn AuditLogRepository>,
     /// Panel settings.
     pub settings: Arc<dyn PanelSettingsRepository>,
     /// Email templates.
@@ -74,6 +76,8 @@ pub struct PanelPorts {
     pub update_key: String,
     /// Process-environment overrides for `mail.*` settings.
     pub mail_overrides: BTreeMap<String, String>,
+    /// Audit sink for administrator actions.
+    pub audit: Arc<dyn AuditSink>,
 }
 
 /// A panel database dump written to an archive.
@@ -102,12 +106,12 @@ pub struct PanelService {
     templates: Arc<dyn TemplateRepository>,
     isos: Arc<dyn IsoRepository>,
     ip_pools: Arc<dyn IpPoolRepository>,
-    logs: Arc<dyn AuditLogRepository>,
     settings: Arc<dyn PanelSettingsRepository>,
     email_templates: Arc<dyn EmailTemplateRepository>,
     servers: Arc<dyn ServerRepository>,
     update_key: String,
     mail_overrides: BTreeMap<String, String>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl PanelService {
@@ -128,12 +132,12 @@ impl PanelService {
             templates: ports.templates,
             isos: ports.isos,
             ip_pools: ports.ip_pools,
-            logs: ports.logs,
             settings: ports.settings,
             email_templates: ports.email_templates,
             servers: ports.servers,
             update_key: ports.update_key,
             mail_overrides: ports.mail_overrides,
+            audit: ports.audit,
         }
     }
 
@@ -161,15 +165,19 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a blank hostname.
+    /// Returns [`DomainError::Validation`] for a blank hostname,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
     pub async fn set_panel_hostname(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         hostname: String,
     ) -> Result<String, DomainError> {
         if hostname.trim().is_empty() {
             return Err(DomainError::validation("hostname", "blank"));
         }
+        let context = require_user_context(actor)?;
+        let previous = self.panel_hostname().await?;
         self.settings
             .save(&PanelSetting::new(
                 "panel.hostname".to_owned(),
@@ -177,8 +185,19 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(actor, "change panel hostname", Some(hostname.clone()), true)
-            .await?;
+        if let Some(change) = FieldChange::diff(
+            "hostname",
+            Some(json!(previous)),
+            Some(json!(hostname.clone())),
+        ) {
+            let draft = context
+                .draft(AuditEvent::AdminHostnameChanged, self.clock.now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(panel_setting_subject("panel.hostname", "Panel hostname")?)
+                .with_changes(vec![change])
+                .with_properties(json!({ "hostname": hostname.clone() }));
+            self.audit.append(&draft).await?;
+        }
         Ok(hostname)
     }
 
@@ -195,11 +214,23 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Propagates the host adapter failure.
-    pub async fn restart_services(&self, actor: UserId) -> Result<Vec<ServiceState>, DomainError> {
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// the host adapter or audit failure.
+    pub async fn restart_services(
+        &self,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Vec<ServiceState>, DomainError> {
+        let context = require_user_context(actor)?;
         let services = self.host.restart_services()?;
-        self.audit(actor, "restart panel services", None, true)
-            .await?;
+        let names: Vec<&str> = services
+            .iter()
+            .map(|service| service.name.as_str())
+            .collect();
+        let draft = context
+            .draft(AuditEvent::AdminServicesRestarted, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_properties(json!({ "services": names }));
+        self.audit.append(&draft).await?;
         Ok(services)
     }
 
@@ -292,9 +323,10 @@ impl PanelService {
     )]
     pub async fn apply_update(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         request: UpdateRequest,
     ) -> Result<String, DomainError> {
+        let context = require_user_context(actor)?;
         let current = self.panel_version().await?;
         if self.update_running().await? {
             return Err(DomainError::conflict("a panel update is already running"));
@@ -342,9 +374,45 @@ impl PanelService {
                 ),
             ));
         }
-        manifest.verify(&self.update_key)?;
-        manifest.verify_checksum()?;
-        validate_update_archive(&manifest.payload)?;
+        if let Err(error) = manifest.verify(&self.update_key) {
+            self.audit_update(
+                &context,
+                AuditOutcome::Failure,
+                Vec::new(),
+                json!({
+                    "version": manifest.version.clone(),
+                    "reason": error.to_string(),
+                }),
+            )
+            .await?;
+            return Err(error);
+        }
+        if let Err(error) = manifest.verify_checksum() {
+            self.audit_update(
+                &context,
+                AuditOutcome::Failure,
+                Vec::new(),
+                json!({
+                    "version": manifest.version.clone(),
+                    "reason": error.to_string(),
+                }),
+            )
+            .await?;
+            return Err(error);
+        }
+        if let Err(error) = validate_update_archive(&manifest.payload) {
+            self.audit_update(
+                &context,
+                AuditOutcome::Failure,
+                Vec::new(),
+                json!({
+                    "version": manifest.version.clone(),
+                    "reason": error.to_string(),
+                }),
+            )
+            .await?;
+            return Err(error);
+        }
 
         if !request.force {
             let incompatible = self
@@ -561,8 +629,20 @@ impl PanelService {
                 self.set_update_running(false).await?;
                 self.set_maintenance_flag(false).await?;
                 self.set_maintenance_bypass(None).await?;
-                self.audit(actor, "apply update", Some(manifest.version.clone()), true)
-                    .await?;
+                let changes: Vec<FieldChange> = FieldChange::diff(
+                    "version",
+                    Some(json!(current)),
+                    Some(json!(manifest.version.clone())),
+                )
+                .into_iter()
+                .collect();
+                self.audit_update(
+                    &context,
+                    AuditOutcome::Success,
+                    changes,
+                    json!({ "version": manifest.version.clone() }),
+                )
+                .await?;
                 self.host.schedule_restart()?;
                 Ok(manifest.version)
             }
@@ -577,8 +657,16 @@ impl PanelService {
                     self.set_update_running(false).await?;
                     self.set_maintenance_flag(false).await?;
                     self.set_maintenance_bypass(None).await?;
-                    self.audit(actor, "apply update", Some(manifest.version.clone()), false)
-                        .await?;
+                    self.audit_update(
+                        &context,
+                        AuditOutcome::Failure,
+                        Vec::new(),
+                        json!({
+                            "version": manifest.version.clone(),
+                            "reason": error.to_string(),
+                        }),
+                    )
+                    .await?;
                     return Err(DomainError::unavailable(format!(
                         "rollback failed after {}: {rollback_error}",
                         step.as_str()
@@ -587,11 +675,36 @@ impl PanelService {
                 self.set_update_running(false).await?;
                 self.set_maintenance_flag(false).await?;
                 self.set_maintenance_bypass(None).await?;
-                self.audit(actor, "apply update", Some(manifest.version.clone()), false)
-                    .await?;
+                self.audit_update(
+                    &context,
+                    AuditOutcome::Failure,
+                    Vec::new(),
+                    json!({
+                        "version": manifest.version.clone(),
+                        "reason": error.to_string(),
+                    }),
+                )
+                .await?;
                 Err(error)
             }
         }
+    }
+
+    async fn audit_update(
+        &self,
+        context: &AuditContext,
+        outcome: AuditOutcome,
+        changes: Vec<FieldChange>,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let draft = context
+            .draft(AuditEvent::AdminUpdateApplied, self.clock.now())
+            .with_outcome(outcome)
+            .with_subject(panel_setting_subject("panel.version", "Panel version")?)
+            .with_changes(changes)
+            .with_properties(properties);
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     async fn update_running(&self) -> Result<bool, DomainError> {
@@ -682,17 +795,19 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for blank fields and the cipher's
-    /// failure.
+    /// Returns [`DomainError::Validation`] for blank fields,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates the
+    /// cipher, storage, or audit failure.
     pub async fn install_certificate(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         domain: String,
         certificate_pem: String,
         private_key: String,
         issuer: String,
         expires_at: jiff::Timestamp,
     ) -> Result<PanelCertificate, DomainError> {
+        let context = require_user_context(actor)?;
         let ciphertext = self.cipher.encrypt(&private_key)?;
         let certificate = PanelCertificate::new(
             domain,
@@ -702,7 +817,7 @@ impl PanelService {
             expires_at,
             false,
         )?;
-        self.save_certificate(actor, &certificate).await?;
+        self.save_certificate(&context, &certificate).await?;
         Ok(certificate)
     }
 
@@ -710,13 +825,15 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Propagates the issuer and cipher failures.
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// the issuer, cipher, storage, or audit failure.
     pub async fn issue_certificate(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         domain: String,
         lets_encrypt: bool,
     ) -> Result<PanelCertificate, DomainError> {
+        let context = require_user_context(actor)?;
         let issued = if lets_encrypt {
             self.certificates.issue_lets_encrypt(&domain).await?
         } else {
@@ -731,15 +848,16 @@ impl PanelService {
             issued.expires_at,
             issued.self_signed,
         )?;
-        self.save_certificate(actor, &certificate).await?;
+        self.save_certificate(&context, &certificate).await?;
         Ok(certificate)
     }
 
     async fn save_certificate(
         &self,
-        actor: UserId,
+        context: &AuditContext,
         certificate: &PanelCertificate,
     ) -> Result<(), DomainError> {
+        let previous = self.panel_certificate().await?;
         let value = serde_json::to_string(certificate)
             .map_err(|error| DomainError::validation("certificate", error.to_string()))?;
         self.settings
@@ -749,13 +867,52 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(
-            actor,
-            "install ssl certificate",
-            Some(certificate.domain().to_owned()),
-            true,
-        )
-        .await
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "domain",
+                previous.as_ref().map(|stored| json!(stored.domain())),
+                Some(json!(certificate.domain())),
+            ),
+            FieldChange::diff(
+                "issuer",
+                previous.as_ref().map(|stored| json!(stored.issuer())),
+                Some(json!(certificate.issuer())),
+            ),
+            FieldChange::diff(
+                "expires_at",
+                previous
+                    .as_ref()
+                    .map(|stored| json!(stored.expires_at().to_string())),
+                Some(json!(certificate.expires_at().to_string())),
+            ),
+            FieldChange::diff(
+                "self_signed",
+                previous
+                    .as_ref()
+                    .map(|stored| json!(stored.is_self_signed())),
+                Some(json!(certificate.is_self_signed())),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !changes.is_empty() {
+            let draft = context
+                .draft(AuditEvent::AdminCertificateInstalled, self.clock.now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(panel_setting_subject(
+                    "panel.ssl_certificate",
+                    "Panel TLS certificate",
+                )?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "domain": certificate.domain(),
+                    "issuer": certificate.issuer(),
+                    "self_signed": certificate.is_self_signed(),
+                }));
+            self.audit.append(&draft).await?;
+        }
+        Ok(())
     }
 
     // --- Support access ------------------------------------------------------
@@ -778,15 +935,19 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a non-positive duration.
+    /// Returns [`DomainError::Validation`] for a non-positive duration,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
     pub async fn grant_support_access(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         hours: u32,
     ) -> Result<(SupportGrant, String), DomainError> {
         if hours == 0 {
             return Err(DomainError::validation("hours", "must be positive"));
         }
+        let context = require_user_context(actor)?;
+        let previous = self.support_access().await?;
         let expires_at = self.clock.now() + jiff::SignedDuration::from_hours(i64::from(hours));
         let token = uuid::Uuid::new_v4().simple().to_string();
         let grant = SupportGrant::new(expires_at).with_token_hash(token_hash(&token));
@@ -799,8 +960,28 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(actor, "grant support access", None, true)
-            .await?;
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "expires_at",
+            previous
+                .as_ref()
+                .map(|stored| json!(stored.expires_at().to_string())),
+            Some(json!(expires_at.to_string())),
+        )
+        .into_iter()
+        .collect();
+        let draft = context
+            .draft(AuditEvent::AdminSupportAccessGranted, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(panel_setting_subject(
+                "panel.support_access",
+                "Support access",
+            )?)
+            .with_changes(changes)
+            .with_properties(json!({
+                "hours": hours,
+                "expires_at": expires_at.to_string(),
+            }));
+        self.audit.append(&draft).await?;
         Ok((grant, token))
     }
 
@@ -824,12 +1005,19 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] when no grant exists.
-    pub async fn revoke_support_access(&self, actor: UserId) -> Result<SupportGrant, DomainError> {
+    /// Returns [`DomainError::NotFound`] when no grant exists,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
+    pub async fn revoke_support_access(
+        &self,
+        actor: impl Into<AuditContext>,
+    ) -> Result<SupportGrant, DomainError> {
+        let context = require_user_context(actor)?;
         let mut grant = self
             .support_access()
             .await?
             .ok_or_else(|| DomainError::not_found("support access"))?;
+        let was_revoked = grant.is_revoked();
         grant.revoke();
         let value = serde_json::to_string(&grant)
             .map_err(|error| DomainError::validation("support_access", error.to_string()))?;
@@ -840,8 +1028,20 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(actor, "revoke support access", None, true)
-            .await?;
+        let changes: Vec<FieldChange> =
+            FieldChange::diff("revoked", Some(json!(was_revoked)), Some(json!(true)))
+                .into_iter()
+                .collect();
+        let draft = context
+            .draft(AuditEvent::AdminSupportAccessRevoked, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(panel_setting_subject(
+                "panel.support_access",
+                "Support access",
+            )?)
+            .with_changes(changes)
+            .with_properties(json!({ "expires_at": grant.expires_at().to_string() }));
+        self.audit.append(&draft).await?;
         Ok(grant)
     }
 
@@ -851,17 +1051,23 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Propagates the adapter failure.
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// the adapter or audit failure.
     pub async fn backup_database(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
     ) -> Result<PanelDatabaseArchive, DomainError> {
+        let context = require_user_context(actor)?;
         let bytes = self.database.backup().await?;
         let size_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let name = format!("panel-{}.dump", uuid::Uuid::now_v7().simple());
         let location = self.archives.store(&name, &bytes).await?;
-        self.audit(actor, "backup panel database", None, true)
-            .await?;
+        let draft = context
+            .draft(AuditEvent::AdminDatabaseBackedUp, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(panel_database_subject()?)
+            .with_properties(json!({ "bytes": bytes.len(), "location": location }));
+        self.audit.append(&draft).await?;
         Ok(PanelDatabaseArchive {
             location,
             size_bytes,
@@ -873,14 +1079,16 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] without confirmation and
-    /// propagates the adapter failure.
+    /// Returns [`DomainError::Validation`] without confirmation,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates the
+    /// adapter or audit failure.
     pub async fn restore_database(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         backup: Vec<u8>,
         confirmed: bool,
     ) -> Result<(), DomainError> {
+        let context = require_user_context(actor)?;
         if !confirmed {
             return Err(DomainError::validation(
                 "confirmation",
@@ -888,8 +1096,12 @@ impl PanelService {
             ));
         }
         self.database.restore(&backup).await?;
-        self.audit(actor, "restore panel database", None, true)
-            .await?;
+        let draft = context
+            .draft(AuditEvent::AdminDatabaseRestored, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(panel_database_subject()?)
+            .with_properties(json!({ "bytes": backup.len() }));
+        self.audit.append(&draft).await?;
         Ok(())
     }
 
@@ -897,11 +1109,20 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Propagates the adapter failure.
-    pub async fn repair_database(&self, actor: UserId) -> Result<String, DomainError> {
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// the adapter or audit failure.
+    pub async fn repair_database(
+        &self,
+        actor: impl Into<AuditContext>,
+    ) -> Result<String, DomainError> {
+        let context = require_user_context(actor)?;
         let result = self.database.repair().await?;
-        self.audit(actor, "repair panel database", Some(result.clone()), true)
-            .await?;
+        let draft = context
+            .draft(AuditEvent::AdminDatabaseRepaired, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(panel_database_subject()?)
+            .with_properties(json!({ "result": result.clone() }));
+        self.audit.append(&draft).await?;
         Ok(result)
     }
 
@@ -1027,10 +1248,12 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when no kind is configured.
+    /// Returns [`DomainError::Validation`] when no kind is configured,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
     pub async fn set_node_virtualization(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         node: NodeId,
         kinds: Vec<VirtualizationKind>,
     ) -> Result<NodeVirtualization, DomainError> {
@@ -1040,6 +1263,8 @@ impl PanelService {
                 "at least one kind is required",
             ));
         }
+        let context = require_user_context(actor)?;
+        let previous = self.node_virtualization(node).await?;
         let mut config = NodeVirtualization::default();
         config.set_kinds(kinds);
         let list: Vec<VirtualizationKind> = config.kinds().iter().copied().collect();
@@ -1052,13 +1277,29 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(
-            actor,
-            "configure node virtualization",
-            Some(node.to_string()),
-            true,
-        )
-        .await?;
+        let previous_kinds: Vec<&str> = previous
+            .kinds()
+            .iter()
+            .map(VirtualizationKind::as_str)
+            .collect();
+        let new_kinds: Vec<&str> = list.iter().map(VirtualizationKind::as_str).collect();
+        let previous_value = json!(previous_kinds);
+        let new_value = json!(new_kinds);
+        if let Some(change) =
+            FieldChange::diff("kinds", Some(previous_value), Some(new_value.clone()))
+        {
+            let draft = context
+                .draft(
+                    AuditEvent::AdminNodeVirtualizationConfigured,
+                    self.clock.now(),
+                )
+                .with_outcome(AuditOutcome::Success)
+                .with_node(node)
+                .with_subject(AuditSubject::node(node, None))
+                .with_changes(vec![change])
+                .with_properties(json!({ "kinds": new_value }));
+            self.audit.append(&draft).await?;
+        }
         Ok(config)
     }
 
@@ -1086,14 +1327,17 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// storage or audit failures.
     pub async fn save_license(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         valid: bool,
         expires_at: Option<jiff::Timestamp>,
         limits: BTreeMap<String, String>,
     ) -> Result<LicenseInfo, DomainError> {
+        let context = require_user_context(actor)?;
+        let previous = self.license().await?;
         let stored = StoredLicense {
             valid,
             expires_at,
@@ -1108,7 +1352,40 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(actor, "save license", None, true).await?;
+        let previous_expiry = previous.expires_at().map(|at| at.to_string());
+        let new_expiry = expires_at.map(|at| at.to_string());
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "valid",
+                Some(json!(previous.is_valid())),
+                Some(json!(valid)),
+            ),
+            FieldChange::diff(
+                "expires_at",
+                Some(json!(previous_expiry)),
+                Some(json!(new_expiry.clone())),
+            ),
+            FieldChange::diff(
+                "limits",
+                Some(json!(previous.limits())),
+                Some(json!(limits.clone())),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !changes.is_empty() {
+            let draft = context
+                .draft(AuditEvent::AdminLicenseSaved, self.clock.now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(panel_setting_subject("panel.license", "Panel license")?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "valid": valid,
+                    "expires_at": new_expiry,
+                }));
+            self.audit.append(&draft).await?;
+        }
         Ok(LicenseInfo::new(valid, expires_at, limits))
     }
 
@@ -1132,14 +1409,18 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a blank region.
+    /// Returns [`DomainError::Validation`] for a blank region,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
     pub async fn save_cloud_setup(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         region: String,
         node_group: NodeGroupId,
         default_template_ids: Vec<uuid::Uuid>,
     ) -> Result<CloudSetup, DomainError> {
+        let context = require_user_context(actor)?;
+        let previous = self.cloud_setup().await?;
         let setup = CloudSetup::new(region, node_group, default_template_ids)?;
         let value = serde_json::to_string(&setup)
             .map_err(|error| DomainError::validation("cloud_setup", error.to_string()))?;
@@ -1150,13 +1431,53 @@ impl PanelService {
                 false,
             )?)
             .await?;
-        self.audit(
-            actor,
-            "save cloud setup",
-            Some(setup.region().to_owned()),
-            true,
-        )
-        .await?;
+        let template_ids: Vec<String> = setup
+            .default_template_ids()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let previous_template_ids: Option<Vec<String>> = previous.as_ref().map(|stored| {
+            stored
+                .default_template_ids()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        });
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "region",
+                previous.as_ref().map(|stored| json!(stored.region())),
+                Some(json!(setup.region())),
+            ),
+            FieldChange::diff(
+                "node_group",
+                previous
+                    .as_ref()
+                    .map(|stored| json!(stored.node_group().to_string())),
+                Some(json!(setup.node_group().to_string())),
+            ),
+            FieldChange::diff(
+                "default_template_ids",
+                previous_template_ids.map(|ids| json!(ids)),
+                Some(json!(template_ids.clone())),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !changes.is_empty() {
+            let draft = context
+                .draft(AuditEvent::AdminCloudSetupSaved, self.clock.now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(panel_setting_subject("panel.cloud_setup", "Cloud setup")?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "region": setup.region(),
+                    "node_group": setup.node_group().to_string(),
+                    "default_template_ids": template_ids,
+                }));
+            self.audit.append(&draft).await?;
+        }
         Ok(setup)
     }
 
@@ -1228,16 +1549,19 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown user and propagates
-    /// mail failures.
+    /// Returns [`DomainError::NotFound`] for an unknown user,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates mail or
+    /// audit failures.
     pub async fn send_mail(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         user_id: Option<UserId>,
         subject: String,
         body: String,
     ) -> Result<usize, DomainError> {
-        let recipients = match user_id {
+        let context = require_user_context(actor)?;
+        let target_id = user_id;
+        let recipients = match target_id {
             Some(id) => vec![
                 self.users
                     .find_by_id(id)
@@ -1256,8 +1580,19 @@ impl PanelService {
             self.mailer.send(&mail).await?;
             sent += 1;
         }
-        self.audit(actor, "send mail", user_id.map(|id| id.to_string()), true)
-            .await?;
+        let mut draft = context
+            .draft(AuditEvent::AdminMailSent, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_properties(json!({
+                "subject": subject,
+                "recipients": sent,
+                "user_id": target_id.map(|id| id.to_string()),
+                "broadcast": target_id.is_none(),
+            }));
+        if let Some(id) = target_id {
+            draft = draft.with_subject(AuditSubject::user(id, None));
+        }
+        self.audit.append(&draft).await?;
         Ok(sent)
     }
 
@@ -1265,9 +1600,14 @@ impl PanelService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] when no mail settings exist and
-    /// propagates the transport failure.
-    pub async fn test_email_transport(&self) -> Result<(), DomainError> {
+    /// Returns [`DomainError::NotFound`] when no mail settings exist,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates the
+    /// transport or audit failure.
+    pub async fn test_email_transport(
+        &self,
+        actor: impl Into<AuditContext>,
+    ) -> Result<(), DomainError> {
+        let context = require_user_context(actor)?;
         let stored = self
             .settings
             .load_email_settings()
@@ -1279,28 +1619,33 @@ impl PanelService {
             "Leaf test message".to_owned(),
             "This is a test message from your Leaf panel.".to_owned(),
         )?;
-        self.mailer.send(&mail).await
+        self.mailer.send(&mail).await?;
+        let draft = context
+            .draft(AuditEvent::AdminMailSent, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_properties(json!({
+                "test": true,
+                "to": settings.from_address(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
+}
 
-    async fn audit(
-        &self,
-        actor: UserId,
-        action: &str,
-        subject: Option<String>,
-        success: bool,
-    ) -> Result<(), DomainError> {
-        let entry = AuditLogEntry::new(
-            AuditLogId::new(),
-            AuditLogKind::Admin,
-            Some(actor),
-            action.to_owned(),
-            subject,
-            serde_json::json!({}),
-            success,
-            self.clock.now(),
-        )?;
-        self.logs.append(&entry).await
-    }
+fn panel_setting_subject(key: &str, label: &str) -> Result<AuditSubject, DomainError> {
+    AuditSubject::new(
+        SubjectType::PanelSetting,
+        key.to_owned(),
+        Some(label.to_owned()),
+    )
+}
+
+fn panel_database_subject() -> Result<AuditSubject, DomainError> {
+    AuditSubject::new(
+        SubjectType::Database,
+        "panel",
+        Some("Panel database".to_owned()),
+    )
 }
 
 #[derive(Debug, Serialize, Deserialize)]

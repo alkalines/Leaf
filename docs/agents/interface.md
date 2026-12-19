@@ -38,3 +38,7 @@ Branding is fetched before authentication by `BrandingProvider` and applied to b
 2. Start with `PageHeader` and compose the body from `Surface`, `SettingsGroup`/`SettingsRow`, `EmptyState`, and `StatCard` as appropriate.
 3. Gate admin sections and controls by the caller's permissions and do not render controls whose backend endpoint does not exist.
 4. Add a browser-level or component test covering the observable behavior, update the owning OpenSpec capability when behavior changes, and run `just verify`.
+
+## Audit views
+
+Administrators with `log list` reach the Audit Logs screen under the Operations admin category (`/admin/audit-logs`); the Operations screen itself has no audit table or prune form. The screen uses server-side filters, the shared data grid, cursor navigation, and an entry detail view showing actor, organization, subjects, changes, properties, address, token, correlation id, and outcome. Organization settings provide an Audit Log link for members (owners and admins see the full log; regular members see their own entries as filtered by the API), and account settings provide an Activity view backed by `/me/audit-logs`. No audit view renders delete, prune, or edit controls.

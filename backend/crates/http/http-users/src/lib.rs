@@ -240,12 +240,10 @@ pub async fn register(
     session: Session,
     Json(request): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<UserView>), ApiError> {
+    let actor = current_actor(&state, session).await?;
     let wants_admin = request.is_admin.unwrap_or(false);
-    if wants_admin {
-        let actor = current_actor(&state, session).await?;
-        if !actor.is_some_and(|actor| actor.is_admin()) {
-            return Err(ApiError::forbidden());
-        }
+    if wants_admin && !actor.as_ref().is_some_and(Actor::is_admin) {
+        return Err(ApiError::forbidden());
     }
 
     let user = state
@@ -261,9 +259,12 @@ pub async fn register(
         .map_err(ApiError::from)?;
 
     if wants_admin && !user.is_admin() {
+        let context = actor
+            .as_ref()
+            .map_or_else(|| domain_audit::AuditContext::user(user.id()), Actor::audit);
         state
             .auth
-            .set_admin(user.id(), user.id(), true)
+            .set_admin(context, user.id(), true)
             .await
             .map_err(ApiError::from)?;
     }
@@ -283,7 +284,7 @@ pub async fn register(
             .map_err(ApiError::from)?;
         state
             .access
-            .assign_root_admin(stored.id(), root.id())
+            .assign_root_admin(stored.id(), stored.id(), root.id())
             .await
             .map_err(ApiError::from)?;
     }
@@ -402,7 +403,7 @@ pub async fn update(
         if is_admin {
             state
                 .auth
-                .change_email_as_admin(actor.user_id, target, &email)
+                .change_email_as_admin(actor.audit(), target, &email)
                 .await
                 .map_err(ApiError::from)?;
         } else {
@@ -412,7 +413,7 @@ pub async fn update(
     if let Some(username) = changes.username {
         state
             .auth
-            .change_username_as_admin(actor.user_id, target, &username)
+            .change_username_as_admin(actor.audit(), target, &username)
             .await
             .map_err(ApiError::from)?;
     }
@@ -429,7 +430,7 @@ pub async fn update(
             }
             state
                 .auth
-                .set_admin(actor.user_id, target, is_admin_flag)
+                .set_admin(actor.audit(), target, is_admin_flag)
                 .await
                 .map_err(ApiError::from)?;
         }
@@ -438,7 +439,7 @@ pub async fn update(
             state
                 .auth
                 .set_external_identity(
-                    actor.user_id,
+                    actor.audit(),
                     target,
                     changes
                         .external_id
@@ -459,7 +460,7 @@ pub async fn update(
                 .map_err(|_| ApiError::bad_request("malformed role id"))?;
             state
                 .access
-                .assign_role(actor.user_id, actor.access_token, target, role_id)
+                .assign_role(actor.audit(), target, role_id)
                 .await
                 .map_err(ApiError::from)?;
         }
@@ -531,7 +532,7 @@ pub async fn remove(
 
     state
         .auth
-        .delete_user(actor.user_id, target)
+        .delete_user(actor.audit(), target)
         .await
         .map_err(ApiError::from)?;
 
@@ -1112,7 +1113,10 @@ async fn current_actor(state: &AppState, session: Session) -> Result<Option<Acto
     Ok(Some(Actor {
         user_id: id,
         permissions,
-        access_token: None,
+        from_api_key: false,
+        token_id: None,
+        token_organization_id: None,
+        audit: domain_audit::AuditContext::user(id),
     }))
 }
 

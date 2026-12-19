@@ -1,9 +1,7 @@
 //! Server, install, transfer, status, reset, and activity remote routes.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 
-use app_operations::NodeActivityEvent;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -484,7 +482,6 @@ pub(crate) async fn post_activity(
         .list_by_node(node)
         .await
         .map_err(ApiError::from)?;
-    let mut events = Vec::new();
     for item in envelope.data {
         let Some(server_text) = item.server.or(item.server_id) else {
             continue;
@@ -492,32 +489,50 @@ pub(crate) async fn post_activity(
         let Ok(server_id) = server_text.parse::<ServerId>() else {
             continue;
         };
+        if !servers.iter().any(|server| server.id() == server_id) {
+            continue;
+        }
+        let Ok(event) = item.event.parse::<domain_audit::AuditEvent>() else {
+            continue;
+        };
+        let occurred_at = item
+            .timestamp
+            .as_deref()
+            .and_then(|text| text.parse::<jiff::Timestamp>().ok())
+            .unwrap_or_else(|| state.clock.now());
+        let actor = item
+            .actor
+            .or(item.actor_id)
+            .and_then(|id| id.parse::<UserId>().ok())
+            .map(|id| {
+                domain_audit::Actor::user(
+                    id,
+                    id.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )
+            });
         let properties = if item.properties.is_null() {
             item.metadata
         } else {
             item.properties
         };
-        events.push(NodeActivityEvent {
-            event: item.event,
-            server_id,
-            timestamp: item.timestamp,
-            actor: item
-                .actor
-                .or(item.actor_id)
-                .and_then(|id| id.parse::<UserId>().ok()),
-            ip: item.ip.and_then(|ip| ip.parse::<IpAddr>().ok()),
-            description: item.description,
-            properties: if properties.is_null() {
+        let draft = domain_audit::ActivityDraft::new(event, actor, occurred_at)
+            .with_server(server_id)
+            .with_source(domain_audit::AuditSource::Agent)
+            .with_ip(item.ip)
+            .with_description(item.description)
+            .with_subject(domain_audit::AuditSubject::server(server_id, None))
+            .with_properties(if properties.is_null() {
                 json!({})
             } else {
                 properties
-            },
-        });
+            });
+        state
+            .audit
+            .record_activity(&draft)
+            .await
+            .map_err(ApiError::from)?;
     }
-    state
-        .activity
-        .ingest_node_events(node, &servers, events)
-        .await
-        .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }

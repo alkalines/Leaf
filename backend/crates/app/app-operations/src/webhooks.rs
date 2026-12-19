@@ -5,10 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use domain_audit::{
+    ActivityDraft, ActivityEntry, AuditDraft, AuditEntry, AuditSink, AuditTransaction, EventScope,
+};
 use domain_extensions::{ExtensionPointRegistry, WebhookTypeDefinition};
 use domain_operations::{
     NewWebhook, Webhook, WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
-    WebhookScope, endpoint_host,
+    endpoint_host, event_catalog,
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -265,8 +268,8 @@ impl WebhookService {
 
     /// The events a scope may watch.
     #[must_use]
-    pub fn events(&self, scope: WebhookScope) -> &'static [(&'static str, &'static str)] {
-        scope.catalog()
+    pub fn events(&self, scope: EventScope) -> Vec<(String, String)> {
+        event_catalog(scope)
     }
 
     fn type_of(&self, name: &str) -> Option<WebhookType> {
@@ -525,6 +528,115 @@ impl WebhookService {
     }
 }
 
+/// An [`AuditSink`] that dispatches matching webhooks after the inner sink
+/// stores an audit or activity entry.
+pub struct WebhookAuditSink {
+    inner: Arc<dyn AuditSink>,
+    webhooks: Arc<WebhookService>,
+}
+
+impl WebhookAuditSink {
+    /// Wrap `inner`, notifying `webhooks` of each stored entry.
+    #[must_use]
+    pub fn new(inner: Arc<dyn AuditSink>, webhooks: Arc<WebhookService>) -> Self {
+        Self { inner, webhooks }
+    }
+
+    fn notify_event(&self, event: &str, server: Option<ServerId>, properties: serde_json::Value) {
+        let webhooks = Arc::clone(&self.webhooks);
+        let event = event.to_owned();
+        tokio::spawn(async move {
+            let _ = webhooks.dispatch(&event, server, properties).await;
+        });
+    }
+
+    fn notify_activity(
+        &self,
+        event: &str,
+        server: Option<ServerId>,
+        properties: serde_json::Value,
+    ) {
+        let webhooks = Arc::clone(&self.webhooks);
+        let event = event.to_owned();
+        tokio::spawn(async move {
+            let _ = webhooks.dispatch(&event, server, properties.clone()).await;
+            let _ = webhooks
+                .dispatch(
+                    "system.activity_logged",
+                    server,
+                    serde_json::json!({ "event": event, "properties": properties }),
+                )
+                .await;
+        });
+    }
+}
+
+#[async_trait]
+impl AuditSink for WebhookAuditSink {
+    async fn append(&self, draft: &AuditDraft) -> Result<AuditEntry, DomainError> {
+        let entry = self.inner.append(draft).await?;
+        self.notify_event(
+            draft.event().as_str(),
+            draft.server_id(),
+            draft.properties().clone(),
+        );
+        Ok(entry)
+    }
+
+    async fn append_in(
+        &self,
+        transaction: &mut dyn AuditTransaction,
+        draft: &AuditDraft,
+    ) -> Result<AuditEntry, DomainError> {
+        self.inner.append_in(transaction, draft).await
+    }
+
+    async fn append_with_activity(
+        &self,
+        draft: &AuditDraft,
+        activity: Option<&ActivityDraft>,
+    ) -> Result<AuditEntry, DomainError> {
+        let entry = self.inner.append_with_activity(draft, activity).await?;
+        self.notify_event(
+            draft.event().as_str(),
+            draft.server_id(),
+            draft.properties().clone(),
+        );
+        if let Some(activity) = activity {
+            self.notify_activity(
+                activity.event().as_str(),
+                activity.server_id(),
+                activity.properties().clone(),
+            );
+        }
+        Ok(entry)
+    }
+
+    async fn append_with_activity_in(
+        &self,
+        transaction: &mut dyn AuditTransaction,
+        draft: &AuditDraft,
+        activity: Option<&ActivityDraft>,
+    ) -> Result<AuditEntry, DomainError> {
+        self.inner
+            .append_with_activity_in(transaction, draft, activity)
+            .await
+    }
+
+    async fn append_activity(
+        &self,
+        activity: &ActivityDraft,
+    ) -> Result<ActivityEntry, DomainError> {
+        let entry = self.inner.append_activity(activity).await?;
+        self.notify_activity(
+            activity.event().as_str(),
+            activity.server_id(),
+            activity.properties().clone(),
+        );
+        Ok(entry)
+    }
+}
+
 fn build_body(template: Option<&str>, event: &str, payload: &serde_json::Value) -> String {
     match template {
         Some(template) => template
@@ -606,13 +718,13 @@ mod tests {
         }
     }
 
-    fn new_webhook(scope: WebhookScope, server: Option<ServerId>) -> NewWebhook {
+    fn new_webhook(scope: EventScope, server: Option<ServerId>) -> NewWebhook {
         NewWebhook {
             name: "hook".to_owned(),
             description: None,
             endpoint: "https://example.com/hook?token=secret".to_owned(),
-            events: vec![if scope == WebhookScope::Global {
-                "activity.logged".to_owned()
+            events: vec![if scope == EventScope::Global {
+                "system.activity_logged".to_owned()
             } else {
                 "server:power.start".to_owned()
             }],
@@ -650,12 +762,12 @@ mod tests {
     async fn a_delivery_is_signed_and_recorded() {
         let (service, dispatcher, _) = service();
         let webhook = service
-            .create(new_webhook(WebhookScope::Global, None))
+            .create(new_webhook(EventScope::Global, None))
             .await
             .expect("created");
 
         let count = service
-            .dispatch("activity.logged", None, serde_json::json!({"x": 1}))
+            .dispatch("system.activity_logged", None, serde_json::json!({"x": 1}))
             .await
             .expect("dispatched");
 
@@ -681,7 +793,7 @@ mod tests {
         let (service, dispatcher, _) = service();
         *dispatcher.fail_first.lock().expect("lock") = 2;
         let webhook = service
-            .create(new_webhook(WebhookScope::Server, Some(ServerId::new())))
+            .create(new_webhook(EventScope::Server, Some(ServerId::new())))
             .await
             .expect("created");
 
@@ -697,7 +809,7 @@ mod tests {
     #[tokio::test]
     async fn type_template_and_headers_apply() {
         let (service, dispatcher, _) = service();
-        let mut new = new_webhook(WebhookScope::Global, None);
+        let mut new = new_webhook(EventScope::Global, None);
         new.webhook_type = "discord".to_owned();
         new.headers.insert("X-Custom".to_owned(), "yes".to_owned());
         let webhook = service.create(new).await.expect("created");
@@ -710,14 +822,18 @@ mod tests {
             attempts[0].1.get("X-Custom").map(String::as_str),
             Some("yes")
         );
-        assert!(attempts[0].2.contains("\"content\":\"activity.logged\""));
+        assert!(
+            attempts[0]
+                .2
+                .contains("\"content\":\"system.activity_logged\"")
+        );
     }
 
     #[tokio::test]
     async fn deleted_configurations_keep_history_and_restore() {
         let (service, _, _) = service();
         let webhook = service
-            .create(new_webhook(WebhookScope::Global, None))
+            .create(new_webhook(EventScope::Global, None))
             .await
             .expect("created");
         service.test_delivery(webhook.id()).await.expect("tested");
@@ -743,11 +859,11 @@ mod tests {
     #[tokio::test]
     async fn invalid_configurations_are_rejected() {
         let (service, _, _) = service();
-        let mut empty = new_webhook(WebhookScope::Global, None);
+        let mut empty = new_webhook(EventScope::Global, None);
         empty.events.clear();
         assert!(service.create(empty).await.is_err());
 
-        let mut bad_header = new_webhook(WebhookScope::Global, None);
+        let mut bad_header = new_webhook(EventScope::Global, None);
         bad_header
             .headers
             .insert("X-Bad".to_owned(), "line\nbreak".to_owned());
@@ -755,12 +871,12 @@ mod tests {
 
         assert!(
             service
-                .create(new_webhook(WebhookScope::Server, None))
+                .create(new_webhook(EventScope::Server, None))
                 .await
                 .is_err()
         );
 
-        let mut unknown = new_webhook(WebhookScope::Global, None);
+        let mut unknown = new_webhook(EventScope::Global, None);
         unknown.events = vec!["nope".to_owned()];
         assert!(service.create(unknown).await.is_err());
     }
@@ -792,7 +908,7 @@ mod tests {
         );
 
         assert!(service.types().iter().any(|kind| kind.name == "slack"));
-        let mut new = new_webhook(WebhookScope::Global, None);
+        let mut new = new_webhook(EventScope::Global, None);
         new.webhook_type = "slack".into();
         let webhook = service
             .create(new)
@@ -802,7 +918,7 @@ mod tests {
         wait_for_deliveries(&service, webhook.id(), 1).await;
 
         let attempts = dispatcher.attempts.lock().expect("lock");
-        assert!(attempts[0].2.contains(r#""text":"activity.logged""#));
+        assert!(attempts[0].2.contains(r#""text":"system.activity_logged""#));
     }
 
     async fn wait_for_deliveries(service: &Arc<WebhookService>, id: WebhookId, count: usize) {
@@ -828,7 +944,7 @@ mod tests {
         ));
         let service = Arc::new(WebhookService::new(repository, clock, dispatcher.clone()));
         let webhook = service
-            .create(new_webhook(WebhookScope::Global, None))
+            .create(new_webhook(EventScope::Global, None))
             .await
             .expect("created");
 
@@ -891,12 +1007,12 @@ mod tests {
                 name: "slow".to_owned(),
                 description: None,
                 endpoint: format!("http://{address}/hook"),
-                events: vec!["activity.logged".to_owned()],
+                events: vec!["system.activity_logged".to_owned()],
                 webhook_type: "generic".to_owned(),
                 payload_template: None,
                 headers: BTreeMap::new(),
                 secret: "s3cret".to_owned(),
-                scope: WebhookScope::Global,
+                scope: EventScope::Global,
                 server_id: None,
             })
             .await
@@ -904,7 +1020,7 @@ mod tests {
 
         tokio::time::timeout(
             Duration::from_secs(2),
-            service.dispatch("activity.logged", None, serde_json::json!({})),
+            service.dispatch("system.activity_logged", None, serde_json::json!({})),
         )
         .await
         .expect("the configured timeout ends the request")

@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+domain-audit.workspace = true
 app-mounts.workspace = true
 app-operations.workspace = true
 domain-access.workspace = true

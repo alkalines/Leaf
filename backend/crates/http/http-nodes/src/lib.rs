@@ -519,23 +519,26 @@ pub async fn register(
     };
     let node = state
         .nodes
-        .register(app_nodes::NewNode {
-            name: request.name,
-            hostname: request.hostname,
-            port: request.port,
-            location: request.location,
-            scheme,
-            behind_proxy: request.behind_proxy,
-            daemon_listen_port: request.daemon_listen_port,
-            daemon_connect_port: request.daemon_connect_port,
-            daemon_sftp_port: request.daemon_sftp_port,
-            sftp_alias: request.sftp_alias,
-            base_directory: request.base_directory,
-            upload_size_bytes: request.upload_size_bytes,
-            public: request.public,
-            description: request.description,
-            tags: request.tags,
-        })
+        .register(
+            actor.audit(),
+            app_nodes::NewNode {
+                name: request.name,
+                hostname: request.hostname,
+                port: request.port,
+                location: request.location,
+                scheme,
+                behind_proxy: request.behind_proxy,
+                daemon_listen_port: request.daemon_listen_port,
+                daemon_connect_port: request.daemon_connect_port,
+                daemon_sftp_port: request.daemon_sftp_port,
+                sftp_alias: request.sftp_alias,
+                base_directory: request.base_directory,
+                upload_size_bytes: request.upload_size_bytes,
+                public: request.public,
+                description: request.description,
+                tags: request.tags,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -605,11 +608,10 @@ pub async fn update(
         None => None,
     };
 
-    let before = state.nodes.get(target).await.map_err(ApiError::from)?;
-    let before_json = node_audit_json(&before);
     let outcome = state
         .nodes
         .update(
+            actor.audit(),
             target,
             app_nodes::NodeChanges {
                 name: changes.name,
@@ -640,19 +642,6 @@ pub async fn update(
         .await
         .map_err(ApiError::from)?;
     let node = outcome.node;
-    let after_json = node_audit_json(&node);
-    state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:node.update",
-            app_operations::ActivitySubject::node(node.id()),
-            &before_json,
-            &after_json,
-        )
-        .await
-        .map_err(ApiError::from)?;
 
     let mut rendered = view_with_details(&state, &node).await?;
     rendered.push = Some(NodePushView {
@@ -939,33 +928,13 @@ pub async fn remove(
         )
         .into());
     }
-    state.nodes.remove(id).await.map_err(ApiError::from)?;
+    state
+        .nodes
+        .remove(actor.audit(), id)
+        .await
+        .map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn node_audit_json(node: &domain_nodes::Node) -> serde_json::Value {
-    serde_json::json!({
-        "name": node.name(),
-        "hostname": node.hostname(),
-        "port": node.port(),
-        "location": node.location(),
-        "status": node.status().as_str(),
-        "kinds": node.kinds().iter().map(String::as_str).collect::<Vec<_>>(),
-        "memory_total_mb": node.memory_total_mb(),
-        "disk_total_gb": node.disk_total_gb(),
-        "scheme": node.scheme().as_str(),
-        "behind_proxy": node.is_behind_proxy(),
-        "daemon_listen_port": node.daemon_listen_port(),
-        "daemon_connect_port": node.daemon_connect_port(),
-        "daemon_sftp_port": node.daemon_sftp_port(),
-        "sftp_alias": node.sftp_alias(),
-        "base_directory": node.base_directory(),
-        "upload_size_bytes": node.upload_size_bytes(),
-        "public": node.is_public(),
-        "description": node.description(),
-        "tags": node.tags().iter().map(String::as_str).collect::<Vec<_>>(),
-    })
 }
 
 /// What a caller needs to choose where a server goes: no addresses, no
@@ -1151,24 +1120,19 @@ pub async fn create_allocation(
         .create_allocation(&allocation)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:allocation.create",
-                    vec![app_operations::ActivitySubject::node(node)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "allocation": allocation.id().to_string(),
-                    "ip": allocation.ip().to_string(),
-                    "port": allocation.port(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminAllocationCreated,
+        domain_audit::AuditSubject::node(node, None),
+        Vec::new(),
+        serde_json::json!({
+            "allocation": allocation.id().to_string(),
+            "ip": allocation.ip().to_string(),
+            "port": allocation.port(),
+        }),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(allocation_view(&allocation))))
 }
 
@@ -1247,20 +1211,15 @@ pub async fn create_bulk_allocations(
             .map_err(ApiError::from)?;
         created.push(allocation_view(&allocation));
     }
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:allocation.bulk_create",
-                    vec![app_operations::ActivitySubject::node(node)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({ "created": created.len() })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminAllocationBulkCreated,
+        domain_audit::AuditSubject::node(node, None),
+        Vec::new(),
+        serde_json::json!({ "created": created.len() }),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -1416,22 +1375,17 @@ pub async fn remove_allocation(
         .release_allocation(allocation.id())
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:allocation.delete",
-                    vec![app_operations::ActivitySubject::node(allocation.node_id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "allocation": allocation.id().to_string(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminAllocationDeleted,
+        domain_audit::AuditSubject::node(allocation.node_id(), None),
+        Vec::new(),
+        serde_json::json!({
+            "allocation": allocation.id().to_string(),
+        }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2005,7 +1959,8 @@ pub async fn bulk_power(
             organizations: Vec::new(),
             allowed_nodes: None,
             server_access: None,
-            access_token: actor.access_token,
+            access_token: actor.token_id,
+            audit: actor.audit(),
         };
         match state.servers.power(app_actor, server_id, action).await {
             Ok(_) => outcomes.push(BulkPowerOutcome {
@@ -2099,23 +2054,18 @@ pub async fn open_terminal(
     }
     let opened_at = state.clock.now();
     let session = uuid::Uuid::now_v7();
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:node.terminal.open",
-                    vec![app_operations::ActivitySubject::node(node)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "session": session.to_string(),
-                    "server_id": server.id().to_string(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminNodeTerminalOpened,
+        domain_audit::AuditSubject::node(node, None),
+        Vec::new(),
+        serde_json::json!({
+            "session": session.to_string(),
+            "server_id": server.id().to_string(),
+        }),
+    )
+    .await?;
 
     Ok((
         StatusCode::CREATED,
@@ -2281,23 +2231,19 @@ async fn bridge_node_terminal(
     }
     let _ = socket.send(Message::Close(None)).await;
     let duration_ms = (state.clock.now().as_millisecond() - started_ms).max(0);
-    let _ = state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:node.terminal",
-                    vec![app_operations::ActivitySubject::node(node)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "session": session,
-                    "server_id": server_id.to_string(),
-                    "duration_ms": duration_ms,
-                })),
-            ),
-        )
-        .await;
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminNodeTerminal,
+        domain_audit::AuditSubject::node(node, None),
+        Vec::new(),
+        serde_json::json!({
+            "session": session,
+            "server_id": server_id.to_string(),
+            "duration_ms": duration_ms,
+        }),
+    )
+    .await;
 }
 
 const NODE_TERMINAL_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -2360,20 +2306,15 @@ pub async fn rebuild_dhcp(
         .rebuild_dhcp(node, &network)
         .await
         .map_err(|error| node_gateway_error(node, error))?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:node.dhcp_rebuild",
-                    vec![app_operations::ActivitySubject::node(node)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({ "network": network })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminNodeDhcpRebuilt,
+        domain_audit::AuditSubject::node(node, None),
+        Vec::new(),
+        serde_json::json!({ "network": network }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {

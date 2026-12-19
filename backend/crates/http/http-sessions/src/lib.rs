@@ -297,8 +297,15 @@ pub async fn current(
     responses((status = 204, description = "logged out"))
 )]
 pub async fn logout(State(state): State<AppState>, session: Session) -> StatusCode {
-    if let Ok(Some(device)) = session.get::<SessionId>(SESSION_DEVICE_KEY).await {
-        let _ = state.session_service.revoke_any(device).await;
+    let user_id = session
+        .get::<leaf_kernel::id::UserId>(http_core::SESSION_USER_KEY)
+        .await
+        .ok()
+        .flatten();
+    if let Some(user_id) = user_id
+        && let Ok(Some(device)) = session.get::<SessionId>(SESSION_DEVICE_KEY).await
+    {
+        let _ = state.session_service.revoke_any(user_id, device).await;
     }
     session.clear().await;
 

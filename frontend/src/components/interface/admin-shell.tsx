@@ -64,6 +64,7 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   webhooks: Webhook,
   logs: ScrollText,
   health: HeartPulse,
+  "audit-logs": ScrollText,
   clustering: Boxes,
   platform: LayoutGrid,
   panel: Settings,

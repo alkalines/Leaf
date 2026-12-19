@@ -18,6 +18,7 @@ app-databases.workspace = true
 domain-backups.workspace = true
 domain-eggs.workspace = true
 app-mounts.workspace = true
+domain-audit.workspace = true
 leaf-kernel.workspace = true
 domain-mounts.workspace = true
 domain-notifications.workspace = true
@@ -47,6 +48,7 @@ domain-notifications = { workspace = true, features = ["fakes"] }
 domain-databases = { path = "../../domain/domain-databases", features = ["fakes"] }
 domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
 domain-mounts = { path = "../../domain/domain-mounts", features = ["fakes"] }
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 app-notifications.workspace = true
 domain-users = { workspace = true, features = ["fakes"] }

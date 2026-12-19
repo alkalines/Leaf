@@ -411,88 +411,6 @@ async fn bulk_actions_require_an_administrator_and_report_each_server() {
 }
 
 #[tokio::test]
-async fn audit_logs_are_appended_filtered_and_pruned_by_administrators() {
-    let fixture = fixture().await;
-    let app = app(&fixture.harness);
-
-    fixture
-        .harness
-        .state
-        .operations
-        .log(
-            domain_operations::AuditLogKind::Admin,
-            Some(fixture.owner_id),
-            "settings.update".to_owned(),
-            Some("panel".to_owned()),
-            serde_json::json!({ "site_name": "Leaf" }),
-            true,
-            "2026-12-15T10:00:00Z".parse().expect("a timestamp"),
-        )
-        .await
-        .expect("logged");
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
-    let entries = listed["data"].as_array().expect("a page");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["action"], "settings.update");
-    assert_eq!(entries[0]["kind"], "admin");
-    assert_eq!(entries[0]["success"], true);
-
-    let filtered = json(
-        call(
-            &app,
-            "GET",
-            &fixture.admin,
-            "/api/v1/logs?kind=admin&action=settings.update",
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
-
-    let bad_kind = call(&app, "GET", &fixture.admin, "/api/v1/logs?kind=audit", None).await;
-    assert_eq!(bad_kind.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let bad_time = call(
-        &app,
-        "GET",
-        &fixture.admin,
-        "/api/v1/logs?from=not-a-time",
-        None,
-    )
-    .await;
-    assert_eq!(bad_time.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let refused = call(&app, "GET", &fixture.owner, "/api/v1/logs", None).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-
-    let bad_prune = call(
-        &app,
-        "DELETE",
-        &fixture.admin,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "yesterday" })),
-    )
-    .await;
-    assert_eq!(bad_prune.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let pruned = call(
-        &app,
-        "DELETE",
-        &fixture.admin,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "2026-12-16T00:00:00Z" })),
-    )
-    .await;
-    assert_eq!(pruned.status(), StatusCode::OK);
-    assert_eq!(json(pruned).await["removed"], 1);
-
-    let after = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
-    assert_eq!(after["data"].as_array().expect("a page").len(), 0);
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the monitoring scenario covers samples, CPU policy suspension, alerts, and acknowledgement"
@@ -737,39 +655,14 @@ async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
 }
 
 #[tokio::test]
-async fn log_and_monitoring_permissions_gate_their_own_routes() {
+async fn monitoring_permissions_gate_their_own_routes() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
-    let log_reader = fixture
-        .harness
-        .state
-        .auth
-        .register("logs@example.com", "pw")
-        .await
-        .expect("registers");
-    fixture
-        .harness
-        .grant(log_reader.id(), domain_access::Permission::LogList)
-        .await;
-    let log_cookie = login(&app, "logs@example.com", "pw").await;
-
-    let listed = call(&app, "GET", &log_cookie, "/api/v1/logs", None).await;
-    assert_eq!(listed.status(), StatusCode::OK);
-
-    let prune = call(
-        &app,
-        "DELETE",
-        &log_cookie,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "2026-12-15T10:00:00Z" })),
-    )
-    .await;
-    assert_eq!(prune.status(), StatusCode::FORBIDDEN);
 
     let refused_sample = call(
         &app,
         "POST",
-        &log_cookie,
+        &fixture.owner,
         &format!("/api/v1/nodes/{}/samples", NodeId::new()),
         Some(serde_json::json!({ "metric": "cpu", "value": 0.5 })),
     )
@@ -792,8 +685,8 @@ async fn log_and_monitoring_permissions_gate_their_own_routes() {
     let alerts = call(&app, "GET", &monitoring_cookie, "/api/v1/alerts", None).await;
     assert_eq!(alerts.status(), StatusCode::OK);
 
-    let refused_logs = call(&app, "GET", &monitoring_cookie, "/api/v1/logs", None).await;
-    assert_eq!(refused_logs.status(), StatusCode::FORBIDDEN);
+    let refused_alerts = call(&app, "GET", &fixture.owner, "/api/v1/alerts", None).await;
+    assert_eq!(refused_alerts.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -802,7 +695,6 @@ async fn log_and_monitoring_permissions_gate_their_own_routes() {
     reason = "the scenario covers owner feed, admin hiding, stranger refusal, and global feed"
 )]
 async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
-    use app_operations::{ActivityDraft, ActivitySubject};
     use leaf_kernel::id::UserId;
 
     let fixture = fixture().await;
@@ -819,28 +711,45 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     fixture
         .harness
         .state
-        .activity
-        .record(
-            ActivityDraft::new("server:rename", vec![ActivitySubject::server(server.id())])
-                .with_actor(fixture.owner_id)
-                .with_ip("10.0.0.7".parse().expect("valid ip")),
+        .audit
+        .record_activity(
+            &domain_audit::ActivityDraft::new(
+                domain_audit::AuditEvent::ServerRename,
+                Some(domain_audit::Actor::user(
+                    fixture.owner_id,
+                    fixture.owner_id.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )),
+                fixture.harness.state.clock.now(),
+            )
+            .with_server(server.id())
+            .with_subject(domain_audit::AuditSubject::server(server.id(), None))
+            .with_ip(Some("10.0.0.7".to_owned())),
         )
         .await
-        .expect("records owner activity");
+        .expect("records activity");
     fixture
         .harness
         .state
-        .activity
-        .record(
-            ActivityDraft::new(
-                "server:power.start",
-                vec![ActivitySubject::server(server.id())],
+        .audit
+        .record_activity(
+            &domain_audit::ActivityDraft::new(
+                domain_audit::AuditEvent::ServerPowerStart,
+                Some(domain_audit::Actor::user(
+                    fixture.admin_id,
+                    fixture.admin_id.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )),
+                fixture.harness.state.clock.now(),
             )
-            .with_actor(fixture.admin_id)
-            .with_ip("10.0.0.8".parse().expect("valid ip")),
+            .with_server(server.id())
+            .with_subject(domain_audit::AuditSubject::server(server.id(), None))
+            .with_ip(Some("10.0.0.8".to_owned())),
         )
         .await
-        .expect("records admin activity");
+        .expect("records activity");
 
     let owner_feed = call(
         &app,
@@ -852,8 +761,13 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     .await;
     assert_eq!(owner_feed.status(), StatusCode::OK);
     let owner_feed = json(owner_feed).await;
-    assert_eq!(owner_feed["data"].as_array().expect("an array").len(), 2);
-    assert_eq!(owner_feed["data"][0]["ip"], "10.0.0.7");
+    let owner_records = owner_feed["data"].as_array().expect("an array");
+    assert_eq!(owner_records.len(), 2);
+    let renamed = owner_records
+        .iter()
+        .find(|record| record["event"] == "server:rename")
+        .expect("a rename record");
+    assert_eq!(renamed["ip"], "10.0.0.7");
 
     let stranger = fixture
         .harness
@@ -874,7 +788,11 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     .await;
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 
-    fixture.harness.state.activity.set_hide_admin_activity(true);
+    fixture
+        .harness
+        .state
+        .activity_hide_admin
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     let hidden = json(
         call(
             &app,
@@ -891,8 +809,8 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     fixture
         .harness
         .state
-        .activity
-        .set_hide_admin_activity(false);
+        .activity_hide_admin
+        .store(false, std::sync::atomic::Ordering::Relaxed);
 
     let global = call(&app, "GET", &fixture.admin, "/api/v1/admin/activity", None).await;
     assert_eq!(global.status(), StatusCode::OK);
@@ -912,9 +830,12 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     let _ = UserId::new();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario seeds activity for four actors and checks both the visible and hidden feeds"
+)]
 #[tokio::test]
 async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
-    use app_operations::{ActivityDraft, ActivitySubject};
     use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository as _};
 
     let fixture = fixture().await;
@@ -948,18 +869,31 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
         .expect("subuser stored");
 
     for (event, actor) in [
-        ("admin:server.limits", fixture.admin_id),
-        ("server:power.start", fixture.admin_id),
-        ("server:file.write", member.id()),
-        ("server:rename", fixture.owner_id),
+        (
+            domain_audit::AuditEvent::AdminServerLimitsUpdated,
+            fixture.admin_id,
+        ),
+        (domain_audit::AuditEvent::ServerPowerStart, fixture.admin_id),
+        (domain_audit::AuditEvent::ServerFileWrite, member.id()),
+        (domain_audit::AuditEvent::ServerRename, fixture.owner_id),
     ] {
         fixture
             .harness
             .state
-            .activity
-            .record(
-                ActivityDraft::new(event, vec![ActivitySubject::server(server.id())])
-                    .with_actor(actor),
+            .audit
+            .record_activity(
+                &domain_audit::ActivityDraft::new(
+                    event,
+                    Some(domain_audit::Actor::user(
+                        actor,
+                        actor.to_string(),
+                        None,
+                        domain_audit::AuthMethod::Session,
+                    )),
+                    fixture.harness.state.clock.now(),
+                )
+                .with_server(server.id())
+                .with_subject(domain_audit::AuditSubject::server(server.id(), None)),
             )
             .await
             .expect("records activity");
@@ -987,7 +921,11 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
     assert!(events.contains(&"server:file.write"));
     assert!(events.contains(&"server:rename"));
 
-    fixture.harness.state.activity.set_hide_admin_activity(true);
+    fixture
+        .harness
+        .state
+        .activity_hide_admin
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     let hidden = json(
         call(
             &app,
@@ -1011,8 +949,8 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
     fixture
         .harness
         .state
-        .activity
-        .set_hide_admin_activity(false);
+        .activity_hide_admin
+        .store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[tokio::test]
@@ -1126,18 +1064,21 @@ async fn daemon_ingestion_requires_the_node_credential() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["stored"], 2);
 
-    let records: Vec<_> = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter::default())
-        .await
-        .expect("lists")
-        .into_iter()
-        .filter(|record| record.event().starts_with("server:file"))
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery::default(),
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists");
+    let records: Vec<_> = page
+        .entries()
+        .iter()
+        .filter(|record| record.event().as_str().starts_with("server:file"))
+        .cloned()
         .collect();
     assert_eq!(records.len(), 2);
-    assert_eq!(records[1].properties()["reported_timestamp"], "garbage");
+    assert_eq!(records[0].properties()["reported_timestamp"], "garbage");
 }
 
 #[tokio::test]
@@ -1184,7 +1125,7 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
         Some(serde_json::json!({
             "name": "hook",
             "endpoint": "https://example.com/hook?token=secret",
-            "events": ["activity.logged"],
+            "events": ["system.activity_logged"],
             "secret": "s3cret",
             "scope": "global"
         })),
@@ -1197,8 +1138,8 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
 
     for invalid in [
         serde_json::json!({"name":"bad","endpoint":"https://example.com","events":[],"secret":"s","scope":"global"}),
-        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["activity.logged"],"secret":"s","scope":"global","headers":{"X-Bad":"a\nb"}}),
-        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["activity.logged"],"secret":"s","scope":"server"}),
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["system.activity_logged"],"secret":"s","scope":"global","headers":{"X-Bad":"a\nb"}}),
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["system.activity_logged"],"secret":"s","scope":"server"}),
         serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["nope"],"secret":"s","scope":"global"}),
     ] {
         let response = call(
@@ -1354,7 +1295,7 @@ async fn extension_webhook_type_is_listed_and_selectable() {
         Some(serde_json::json!({
             "name": "slack hook",
             "endpoint": "https://hooks.example.test/slack",
-            "events": ["activity.logged"],
+            "events": ["system.activity_logged"],
             "secret": "s3cret",
             "scope": "global",
             "type": "slack"
@@ -1367,8 +1308,6 @@ async fn extension_webhook_type_is_listed_and_selectable() {
 
 #[tokio::test]
 async fn panel_activity_dispatches_matching_webhooks() {
-    use app_operations::{ActivityDraft, ActivitySubject};
-
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let server = server(fixture.owner_id, fixture.node, "dispatch-srv");
@@ -1404,7 +1343,7 @@ async fn panel_activity_dispatches_matching_webhooks() {
         Some(serde_json::json!({
             "name": "activity hook",
             "endpoint": "https://activity.example.test/hook",
-            "events": ["activity.logged"],
+            "events": ["system.activity_logged"],
             "secret": "s3cret",
             "scope": "global"
         })),
@@ -1415,13 +1354,20 @@ async fn panel_activity_dispatches_matching_webhooks() {
     fixture
         .harness
         .state
-        .activity
-        .record(
-            ActivityDraft::new(
-                "server:power.start",
-                vec![ActivitySubject::server(server.id())],
+        .audit
+        .record_activity(
+            &domain_audit::ActivityDraft::new(
+                domain_audit::AuditEvent::ServerPowerStart,
+                Some(domain_audit::Actor::user(
+                    fixture.owner_id,
+                    fixture.owner_id.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )),
+                fixture.harness.state.clock.now(),
             )
-            .with_actor(fixture.owner_id),
+            .with_server(server.id())
+            .with_subject(domain_audit::AuditSubject::server(server.id(), None)),
         )
         .await
         .expect("records activity");
@@ -1465,7 +1411,7 @@ async fn updating_a_webhook_audits_changed_fields_and_redacts_secrets() {
         Some(serde_json::json!({
             "name": "hook",
             "endpoint": "https://example.com/old",
-            "events": ["activity.logged"],
+            "events": ["system.activity_logged"],
             "secret": "old-secret",
             "scope": "global"
         })),
@@ -1483,7 +1429,7 @@ async fn updating_a_webhook_audits_changed_fields_and_redacts_secrets() {
             Some(serde_json::json!({
                 "name": "renamed",
                 "endpoint": "https://example.com/new",
-                "events": ["activity.logged"],
+                "events": ["system.activity_logged"],
                 "secret": "new-secret",
                 "scope": "global"
             })),
@@ -1492,25 +1438,32 @@ async fn updating_a_webhook_audits_changed_fields_and_redacts_secrets() {
         assert_eq!(updated.status(), StatusCode::OK);
     }
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:webhook.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
-    assert_eq!(records.len(), 1);
-    let properties = records[0].properties();
-    assert_eq!(properties["name"]["old"], "hook");
-    assert_eq!(properties["name"]["new"], "renamed");
-    assert_eq!(properties["secret"]["old"], "[redacted]");
-    assert_eq!(properties["secret"]["new"], "[redacted]");
-    assert_eq!(properties["endpoint"]["old"], "[redacted]");
-    assert_eq!(properties["endpoint"]["new"], "[redacted]");
-    assert!(!properties.to_string().contains("new-secret"));
+    let page = domain_audit::AuditRepository::query(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminWebhookUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("audit lists");
+    assert_eq!(page.entries().len(), 1);
+    let record = &page.entries()[0];
+    let changes = record.changes();
+    let find = |field: &str| {
+        changes
+            .iter()
+            .find(|change| change.field() == field)
+            .expect("change")
+    };
+    assert_eq!(find("name").previous(), Some(&serde_json::json!("hook")));
+    assert_eq!(find("name").current(), Some(&serde_json::json!("renamed")));
+    assert!(find("secret").is_redacted());
+    assert!(find("endpoint").is_redacted());
+    assert!(!record.properties().to_string().contains("new-secret"));
 }
 
 #[tokio::test]
@@ -1591,7 +1544,7 @@ async fn collections_page_filter_and_sort_with_meta() {
             Some(serde_json::json!({
                 "name": name,
                 "endpoint": "https://example.com/hook",
-                "events": ["activity.logged"],
+                "events": ["system.activity_logged"],
                 "secret": "s3cret",
                 "scope": "global"
             })),
@@ -1623,17 +1576,27 @@ async fn collections_page_filter_and_sort_with_meta() {
         .create(&server)
         .await
         .expect("creates the server");
-    for event in ["server:rename", "server:power.start"] {
+    for event in [
+        domain_audit::AuditEvent::ServerRename,
+        domain_audit::AuditEvent::ServerPowerStart,
+    ] {
         fixture
             .harness
             .state
-            .activity
-            .record(
-                app_operations::ActivityDraft::new(
+            .audit
+            .record_activity(
+                &domain_audit::ActivityDraft::new(
                     event,
-                    vec![app_operations::ActivitySubject::server(server.id())],
+                    Some(domain_audit::Actor::user(
+                        fixture.owner_id,
+                        fixture.owner_id.to_string(),
+                        None,
+                        domain_audit::AuthMethod::Session,
+                    )),
+                    fixture.harness.state.clock.now(),
                 )
-                .with_actor(fixture.owner_id),
+                .with_server(server.id())
+                .with_subject(domain_audit::AuditSubject::server(server.id(), None)),
             )
             .await
             .expect("records activity");

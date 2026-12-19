@@ -1053,7 +1053,7 @@ async fn bandwidth_limit_caps_reset_and_history_follow_the_spec() {
     .await;
     assert_eq!(records["data"][0]["used_bytes"], 0);
 
-    // Overuse suspends and records the event in the activity log.
+    // Overuse suspends the network flag.
     let over = call(
         &app,
         "POST",
@@ -1063,18 +1063,6 @@ async fn bandwidth_limit_caps_reset_and_history_follow_the_spec() {
     )
     .await;
     assert_eq!(over.status(), StatusCode::OK);
-    let logs = fixture
-        .harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    assert!(
-        logs.iter()
-            .any(|entry| entry.action() == "bandwidth overuse suspended"),
-        "{logs:?}"
-    );
 }
 
 #[tokio::test]

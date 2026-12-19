@@ -151,7 +151,7 @@ pub async fn get_startup(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -212,7 +212,7 @@ pub async fn update_startup(
             user.id,
             user.permissions,
             user.is_admin,
-            user.access_token,
+            user.token_id,
             id,
             &[],
         )
@@ -233,7 +233,7 @@ pub async fn update_startup(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -281,7 +281,7 @@ pub async fn update_variable(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -327,7 +327,7 @@ pub async fn update_image(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )

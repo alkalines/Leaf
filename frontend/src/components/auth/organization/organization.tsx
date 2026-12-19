@@ -1,15 +1,16 @@
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { ShieldCheck, User2 } from "lucide-react"
+import { ScrollText, ShieldCheck, User2 } from "lucide-react"
 import { useEffect, useMemo } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useOrganizations } from "@/features/settings/hooks"
 import { useTranslation } from "@/lib/i18n"
+import { OrganizationAudit } from "./organization-audit"
 import { OrganizationPeople } from "./organization-people"
 import { OrganizationRoles } from "./organization-roles"
 import { OrganizationSettings } from "./organization-settings"
 
-export type OrganizationView = "settings" | "people" | "roles"
+export type OrganizationView = "settings" | "people" | "roles" | "audit"
 
 export type OrganizationProps = {
   className?: string
@@ -23,18 +24,20 @@ const VALID: Record<string, OrganizationView> = {
   settings: "settings",
   people: "people",
   roles: "roles",
+  audit: "audit",
 }
 
 const navItems = [
   { view: "settings", labelKey: "auth.organization.settings" },
   { view: "people", labelKey: "auth.organization.people", icon: User2 },
   { view: "roles", labelKey: "auth.organization.roles", icon: ShieldCheck },
+  { view: "audit", labelKey: "auth.organization.audit", icon: ScrollText },
 ] as const
 
 const navClass =
   "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
-/// Organization management shell with settings, people, and roles links.
+/// Organization management shell with settings, people, roles, and audit log links.
 export function Organization({
   className,
   hideNav,
@@ -64,7 +67,7 @@ export function Organization({
 
   if (!currentView) {
     throw new Error(
-      `[Leaf] Unknown organization path "${path}". Valid paths are: settings, people, roles`,
+      `[Leaf] Unknown organization path "${path}". Valid paths are: settings, people, roles, audit`,
     )
   }
 
@@ -119,6 +122,9 @@ export function Organization({
           <OrganizationPeople organizationId={organization.id} />
         ) : null}
         {currentView === "roles" ? <OrganizationRoles /> : null}
+        {currentView === "audit" ? (
+          <OrganizationAudit organizationId={organization.id} />
+        ) : null}
       </div>
     </div>
   )

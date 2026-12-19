@@ -741,10 +741,7 @@ mod tests {
         let other_id = second.id();
         servers.create(&second).await.expect("stored");
         let sftp_credentials = Arc::new(InMemorySftpCredentialStore::default());
-        let activity = Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(SystemClock),
-        ));
+        let audit = domain_audit::fakes::in_memory_contract().sink;
         let tools = Arc::new(ToolsService::new(
             Arc::new(InMemoryContainerStore::default()),
             Arc::clone(&sftp_credentials) as Arc<dyn domain_platform::SftpCredentialStore>,
@@ -756,7 +753,7 @@ mod tests {
             Arc::clone(&gateway) as Arc<dyn domain_nodes::NodeGateway>,
             Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
             Arc::new(FakeJobQueue::default()),
-            activity,
+            audit,
         ));
         (tools, server_id, other_id, sftp_credentials, gateway)
     }
@@ -934,10 +931,7 @@ mod tests {
             Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
             Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
             Arc::new(FakeJobQueue::default()),
-            Arc::new(app_operations::ActivityService::new(
-                Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-                Arc::new(SystemClock),
-            )),
+            domain_audit::fakes::in_memory_contract().sink,
         ));
         assert!(
             orphaned

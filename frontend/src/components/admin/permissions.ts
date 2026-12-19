@@ -94,6 +94,7 @@ export type AdminSection = {
     | "webhooks"
     | "logs"
     | "health"
+    | "audit-logs"
     | "clustering"
     | "platform"
     | "panel"
@@ -122,6 +123,7 @@ export type AdminSection = {
     | "/admin/webhooks"
     | "/admin/logs"
     | "/admin/health"
+    | "/admin/audit-logs"
     | "/admin/clustering"
     | "/admin/platform"
     | "/admin/panel"
@@ -248,6 +250,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["monitoring view", "log list"],
   },
   {
+    key: "audit-logs",
+    labelKey: "admin.nav.section.auditLogs",
+    to: "/admin/audit-logs",
+    permissions: ["log list"],
+  },
+  {
     key: "activity",
     labelKey: "admin.nav.section.activity",
     to: "/admin/activity",
@@ -354,6 +362,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     labelKey: "admin.nav.category.operations",
     sections: [
       section("operations"),
+      section("audit-logs"),
       section("activity"),
       section("webhooks"),
       section("logs"),

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use app_operations::{ActivityDraft, ActivitySink};
+use domain_audit::{AuditContext, AuditEvent, AuditSink, AuditSubject};
 pub use domain_nodes::gateway::{FileContent, FileEntry};
 use domain_platform::{
     ApplicationStore, ComposeProject, Container, ContainerStatus, ContainerStore,
@@ -34,7 +34,7 @@ pub struct ToolsService {
     gateway: Arc<dyn domain_nodes::NodeGateway>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     jobs: Arc<dyn domain_servers::JobQueue>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl ToolsService {
@@ -60,7 +60,7 @@ impl ToolsService {
         gateway: Arc<dyn domain_nodes::NodeGateway>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
         jobs: Arc<dyn domain_servers::JobQueue>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             containers,
@@ -73,7 +73,7 @@ impl ToolsService {
             gateway,
             tasks,
             jobs,
-            activity,
+            audit,
         }
     }
 
@@ -497,7 +497,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.list",
+            AuditEvent::ServerFileList,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -532,7 +532,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.search",
+            AuditEvent::ServerFileSearch,
             server_id,
             serde_json::json!({ "path": path, "pattern": pattern }),
         )
@@ -561,7 +561,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.read",
+            AuditEvent::ServerFileRead,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -620,7 +620,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.write",
+            AuditEvent::ServerFileWrite,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -651,7 +651,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.create",
+            AuditEvent::ServerFileCreate,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -710,7 +710,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.rename",
+            AuditEvent::ServerFileRename,
             server_id,
             serde_json::json!({ "path": path, "destination": new_path }),
         )
@@ -747,7 +747,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.copy",
+            AuditEvent::ServerFileCopy,
             server_id,
             serde_json::json!({ "path": path, "destination": new_path }),
         )
@@ -791,7 +791,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.delete",
+            AuditEvent::ServerFileDelete,
             server_id,
             serde_json::json!({ "paths": normalized }),
         )
@@ -841,7 +841,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.chmod",
+            AuditEvent::ServerFileChmod,
             server_id,
             serde_json::json!({ "path": path, "permissions": permissions }),
         )
@@ -891,7 +891,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.compress",
+            AuditEvent::ServerFileCompress,
             server_id,
             serde_json::json!({
                 "destination": destination,
@@ -929,7 +929,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.decompress",
+            AuditEvent::ServerFileDecompress,
             server_id,
             serde_json::json!({ "source": source, "destination": destination }),
         )
@@ -988,7 +988,7 @@ impl ToolsService {
         self.record_file_activity(
             Some(actor),
             access_token,
-            "server:file.pull",
+            AuditEvent::ServerFilePull,
             server_id,
             serde_json::json!({
                 "path": path,
@@ -1058,7 +1058,7 @@ impl ToolsService {
         self.record_file_activity(
             None,
             None,
-            "server:file.download",
+            AuditEvent::ServerFileDownload,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -1090,7 +1090,7 @@ impl ToolsService {
         self.record_file_activity(
             None,
             None,
-            "server:file.upload",
+            AuditEvent::ServerFileUploaded,
             server_id,
             serde_json::json!({ "path": path }),
         )
@@ -1112,20 +1112,23 @@ impl ToolsService {
         &self,
         actor: Option<UserId>,
         access_token: Option<ApiKeyId>,
-        event: &str,
+        event: AuditEvent,
         server_id: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        let mut draft = ActivityDraft::new(
-            event,
-            vec![domain_operations::ActivitySubject::server(server_id)],
-        )
-        .with_optional_access_token(access_token)
-        .with_properties(properties);
-        if let Some(actor) = actor {
-            draft = draft.with_actor(actor);
-        }
-        self.activity.record(draft).await
+        let context = match (actor, access_token) {
+            (Some(user), Some(token)) => AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+            ),
+            (Some(user), None) => AuditContext::user(user),
+            (None, _) => AuditContext::system("tools", None),
+        };
+        let draft = context
+            .activity(event, self.clock.now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     /// Generate or rotate SFTP credentials for a user on a server.

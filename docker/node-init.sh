@@ -6,8 +6,8 @@
 # (`just node-init`) inside a live container.
 #
 # Two call sites: the node-init.service unit runs it on every boot, and a
-# developer runs it by hand after e.g. `just wings-build` to pick up the new
-# binary. It must run as root: Incus and Docker are root daemons.
+# developer runs it by hand to re-run the bring-up. It must run as root:
+# Incus and Docker are root daemons.
 set -euo pipefail
 
 log() { printf '\n=== node-init: %s\n' "$1"; }
@@ -85,14 +85,13 @@ init_incus() {
     incus network list --format csv | cut -d, -f1,2
 }
 
-place_wings() {
+wings_setup() {
     log "wings binary"
-    if [ -f /usr/local/bin/wings-src/wings ]; then
-        install -m 0755 /usr/local/bin/wings-src/wings /usr/local/bin/wings
-        echo "wings placed at /usr/local/bin/wings"
-    else
-        echo "no Wings binary in the wings-out volume yet; run \`just wings-build\` and then \`just node-init\`"
+    if [ ! -x /usr/local/bin/wings ]; then
+        echo "node-init: /usr/local/bin/wings is missing from the node image; rebuild it with \`just node-up\`" >&2
+        exit 1
     fi
+    echo "wings at /usr/local/bin/wings"
 
     log "wings config"
     mkdir -p /var/lib/pelican/volumes /var/lib/pelican/archives \
@@ -160,5 +159,5 @@ CONFIG
 start_services
 report_vm_availability
 init_incus
-place_wings
+wings_setup
 log "node runtime ready"

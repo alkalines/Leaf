@@ -273,6 +273,23 @@ pub struct ActivityEvent {
     pub properties: Value,
 }
 
+/// One activity record in the shape the agent drains to the panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityRecord {
+    /// The user id that performed the action, when known.
+    pub user: Option<String>,
+    /// The server id the event concerns.
+    pub server: Option<String>,
+    /// The event name.
+    pub event: String,
+    /// Event-specific metadata.
+    pub metadata: Value,
+    /// The client address, when reported.
+    pub ip: Option<String>,
+    /// The reported timestamp.
+    pub timestamp: Option<String>,
+}
+
 /// One server the shim answers for, with the daemon state around it.
 #[derive(Debug, Clone)]
 struct ServerEntry {
@@ -762,6 +779,22 @@ impl Shim {
         let mut combined = events;
         combined.append(&mut activity);
         *activity = combined;
+    }
+
+    /// Drain the activity records for the agent to forward to the panel.
+    #[must_use]
+    pub fn drain_activity(&self) -> Vec<ActivityRecord> {
+        self.take_activity()
+            .into_iter()
+            .map(|event| ActivityRecord {
+                user: event.user,
+                server: Some(event.server),
+                event: event.event,
+                metadata: event.properties,
+                ip: event.ip,
+                timestamp: None,
+            })
+            .collect()
     }
 
     pub(crate) fn record(&self, what: &str, outcome: &str) {

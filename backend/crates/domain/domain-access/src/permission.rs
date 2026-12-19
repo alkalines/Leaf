@@ -227,6 +227,8 @@ pub enum Permission {
     LogList,
     /// Read one log record.
     LogView,
+    /// Delete panel log files.
+    LogDelete,
     /// Read database hosts.
     DatabaseList,
     /// Read one database host.
@@ -237,8 +239,6 @@ pub enum Permission {
     DatabaseUpdate,
     /// Delete a database host.
     DatabaseDelete,
-    /// Delete log records.
-    LogDelete,
     /// Read notices.
     NoticeList,
     /// Read one notice.

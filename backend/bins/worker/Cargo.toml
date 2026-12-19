@@ -24,6 +24,9 @@ domain-settings.workspace = true
 domain-operations.workspace = true
 app-backups.workspace = true
 app-operations.workspace = true
+domain-audit.workspace = true
+domain-organizations.workspace = true
+app-audit.workspace = true
 app-servers.workspace = true
 app-mounts.workspace = true
 app-databases.workspace = true
@@ -37,12 +40,13 @@ jobs.workspace = true
 crypto.workspace = true
 panel-adapters.workspace = true
 plugin-host.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
 apalis.workspace = true
 apalis-postgres.workspace = true
 sea-orm.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-serde_json.workspace = true
 semver.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 

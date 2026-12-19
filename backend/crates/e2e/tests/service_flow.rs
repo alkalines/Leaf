@@ -63,22 +63,18 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         .await
         .expect("allocation stored");
 
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
     let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::new(leaf_kernel::clock::SystemClock),
-    ));
     let databases = Arc::new(app_databases::DatabaseService::new(
         Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
         Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
         Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
         servers.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service.clone(),
+        audit.sink.clone(),
     ));
     let service = ServerService::new(
         servers.clone(),
@@ -91,9 +87,8 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
-        logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        activity_service.clone(),
+        audit.sink.clone(),
         backups.clone(),
         restores.clone(),
         databases.clone(),
@@ -104,7 +99,6 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         nodes.clone(),
         gateway.clone(),
         backups,
-        logs,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -112,7 +106,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         hosts,
         destinations,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service,
+        audit.sink.clone(),
         databases.clone(),
     );
 
@@ -123,6 +117,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let created = service
@@ -215,22 +210,18 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         .await
         .expect("allocation stored");
 
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
     let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::new(leaf_kernel::clock::SystemClock),
-    ));
     let databases = Arc::new(app_databases::DatabaseService::new(
         Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
         Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
         Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
         servers.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service.clone(),
+        audit.sink.clone(),
     ));
     let service = ServerService::new(
         servers.clone(),
@@ -243,9 +234,8 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
-        logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        activity_service.clone(),
+        audit.sink.clone(),
         backups.clone(),
         restores.clone(),
         databases.clone(),
@@ -256,7 +246,6 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         nodes.clone(),
         gateway.clone(),
         backups,
-        logs,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -264,7 +253,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         hosts,
         destinations,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service,
+        audit.sink.clone(),
         databases.clone(),
     );
 
@@ -275,6 +264,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let created = service

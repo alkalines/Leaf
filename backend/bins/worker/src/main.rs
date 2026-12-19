@@ -11,18 +11,21 @@ use std::time::Duration;
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
+use app_audit::{ActivityIngestionService, AuditService};
 use app_backups::BackupService;
 use app_extensions::BackgroundTaskRunner;
 use app_mounts::MountService;
 use app_nodes::NodeService;
-use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
+use app_operations::{HttpWebhookDispatcher, WebhookAuditSink, WebhookService};
 use app_servers::configuration::ServerConfigurator;
 use app_servers::transfer::TransferService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
 use app_settings::SettingsService;
+use domain_audit::{AuditRepository, AuditSink, AuditUnitOfWork};
 use domain_backups::{BackupId, RestoreId, ScheduledBackup};
 use domain_extensions::{ExtensionExecutor, ExtensionPointRegistry};
 use domain_nodes::{NodeGateway, NodeRepository};
+use domain_organizations::OrganizationRepository;
 use domain_servers::job::Job;
 use domain_servers::{JobQueue, ServerRepository};
 use domain_settings::SettingsRepository;
@@ -32,11 +35,12 @@ use leaf_kernel::clock::SystemClock;
 use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
-    PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
-    PgBackupSettingsRepository, PgEggRepository, PgEggVariableRepository,
-    PgEmailTemplateRepository, PgMountRepository, PgNodeRepository, PgPanelSettingsRepository,
-    PgPendingUploadRepository, PgScheduleRepository, PgServerRepository, PgSettingsRepository,
-    PgTaskRepository, PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
+    PgAuditRepository, PgAuditSink, PgAuditUnitOfWork, PgBackupHostRepository,
+    PgBackupPlanRepository, PgBackupServerRepository, PgBackupSettingsRepository, PgEggRepository,
+    PgEggVariableRepository, PgEmailTemplateRepository, PgMountRepository, PgNodeRepository,
+    PgOrganizationRepository, PgPanelSettingsRepository, PgPendingUploadRepository,
+    PgScheduleRepository, PgServerRepository, PgSettingsRepository, PgTaskRepository,
+    PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
 };
 use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::Database;
@@ -69,6 +73,12 @@ async fn main() -> anyhow::Result<()> {
     let nodes = Arc::new(PgNodeRepository::new(connection.clone()));
     let servers: Arc<dyn ServerRepository> = Arc::new(PgServerRepository::new(connection.clone()));
 
+    let audit_repository: Arc<dyn AuditRepository> =
+        Arc::new(PgAuditRepository::new(connection.clone()));
+    let base_sink: Arc<dyn AuditSink> = Arc::new(PgAuditSink::new(connection.clone()));
+    let audit_unit: Arc<dyn AuditUnitOfWork> = Arc::new(PgAuditUnitOfWork::new(connection.clone()));
+    let organizations: Arc<dyn OrganizationRepository> =
+        Arc::new(PgOrganizationRepository::new(connection.clone()));
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
     let lookup = node_lookup(Arc::clone(&nodes));
@@ -79,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::clone(&servers),
         Arc::clone(&gateway),
         Arc::new(SystemClock),
+        base_sink.clone(),
     ));
     let backups: Arc<dyn domain_backups::BackupRepository> =
         Arc::new(persistence::PgBackupRepository::new(connection.clone()));
@@ -86,8 +97,6 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(persistence::PgRestoreRepository::new(connection.clone()));
     let hosts: Arc<dyn domain_backups::BackupHostRepository> =
         Arc::new(persistence::PgBackupHostRepository::new(connection.clone()));
-    let logs: Arc<dyn domain_operations::AuditLogRepository> =
-        Arc::new(persistence::PgAuditLogRepository::new(connection.clone()));
     let cipher: Arc<dyn leaf_kernel::cipher::SecretCipher> = Arc::new(
         crypto::AeadCipher::new(&config.secret_key).context("building the secret cipher")?,
     );
@@ -130,10 +139,6 @@ async fn main() -> anyhow::Result<()> {
             mailer,
             email_templates.clone(),
         ));
-    let activity_service = Arc::new(ActivityService::new(
-        Arc::new(PgActivityRepository::new(connection.clone())),
-        Arc::new(SystemClock),
-    ));
     let settings = Arc::new(SettingsService::new(Arc::new(
         PgSettingsRepository::new(connection.clone())
             .with_default_language(config.default_language.clone()),
@@ -151,8 +156,23 @@ async fn main() -> anyhow::Result<()> {
         current_settings.webhook_retention_days(),
         Arc::clone(&extensions),
     ));
-    activity_service.set_webhooks(Arc::clone(&webhook_service));
-    let activity: Arc<dyn app_operations::ActivitySink> = activity_service.clone();
+    let audit_sink: Arc<dyn AuditSink> = Arc::new(WebhookAuditSink::new(
+        base_sink,
+        Arc::clone(&webhook_service),
+    ));
+    let audit = Arc::new(AuditService::new(
+        audit_repository,
+        audit_sink.clone(),
+        audit_unit,
+        organizations,
+        Arc::new(SystemClock),
+    ));
+    let activity_ingestion = Arc::new(ActivityIngestionService::new(
+        audit_sink.clone(),
+        Arc::clone(&servers),
+        Arc::new(SystemClock),
+    ));
+    let activity: Arc<dyn AuditSink> = audit_sink.clone();
     let databases = Arc::new(app_databases::DatabaseService::new(
         Arc::new(persistence::PgDatabaseHostRepository::new(
             connection.clone(),
@@ -189,7 +209,6 @@ async fn main() -> anyhow::Result<()> {
         backups,
         restores,
         hosts,
-        logs,
         queue,
         cipher,
         activity,
@@ -223,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("recovering interrupted restores")?;
     let retention = Arc::new(RetentionPruner {
-        activity: activity_service,
+        audit: Arc::clone(&audit),
         webhooks: webhook_service,
         settings: settings_repository,
         interval: Duration::from_secs(config.retention_prune_seconds.max(1)),
@@ -238,7 +257,16 @@ async fn main() -> anyhow::Result<()> {
         retention,
         &config,
     );
-
+    tokio::spawn({
+        let audit = Arc::clone(&audit);
+        async move { reconcile_loop(audit).await }
+    });
+    tokio::spawn({
+        let nodes = Arc::clone(&nodes);
+        let gateway = Arc::clone(&gateway);
+        let ingestion = Arc::clone(&activity_ingestion);
+        async move { activity_ingest_loop(nodes, gateway, ingestion).await }
+    });
     tracing::info!(
         heartbeat_seconds = config.heartbeat_seconds,
         schedule_poll_seconds = config.schedule_poll_seconds,
@@ -380,10 +408,9 @@ struct WorkerPorts {
     backups: Arc<dyn domain_backups::BackupRepository>,
     restores: Arc<dyn domain_backups::RestoreRepository>,
     hosts: Arc<dyn domain_backups::BackupHostRepository>,
-    logs: Arc<dyn domain_operations::AuditLogRepository>,
     queue: Arc<dyn JobQueue>,
     cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
-    activity: Arc<dyn app_operations::ActivitySink>,
+    activity: Arc<dyn AuditSink>,
     databases: Arc<app_databases::DatabaseService>,
     notifications: Arc<dyn domain_notifications::Notifier>,
     panel_settings: Arc<dyn SettingsRepository>,
@@ -402,11 +429,11 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::clone(&ports.servers),
             Arc::clone(&ports.queue),
             Arc::new(PgTaskRepository::new(ports.connection.clone())),
+            Arc::clone(&ports.activity),
             Arc::new(PgBackupHostRepository::new(ports.connection.clone())),
             Arc::new(PgBackupSettingsRepository::new(ports.connection.clone())),
             Arc::clone(&ports.gateway),
             Arc::clone(&ports.cipher),
-            Arc::clone(&ports.activity),
             Arc::new(TransferSigner::new(
                 ports.secret_key.clone().into_bytes(),
                 Arc::new(SystemClock),
@@ -430,7 +457,6 @@ fn build_provisioning_service(
         Arc::clone(&ports.nodes),
         Arc::clone(&ports.gateway),
         Arc::clone(&ports.backups),
-        Arc::clone(&ports.logs),
         Arc::new(PgTaskRepository::new(ports.connection.clone())),
         Arc::new(persistence::PgInstalledApplicationRepository::new(
             ports.connection.clone(),
@@ -504,6 +530,64 @@ fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
     )
 }
 
+/// Append interrupted outcomes for orphaned intents at startup and
+/// periodically.
+async fn reconcile_loop(audit: Arc<AuditService>) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        let cutoff = SystemClock.now() - jiff::SignedDuration::from_secs(60);
+        match audit.reconcile_interrupted(cutoff).await {
+            Ok(appended) if !appended.is_empty() => {
+                tracing::warn!(
+                    count = appended.len(),
+                    "reconciled interrupted audit intents"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "audit reconciliation failed"),
+        }
+    }
+}
+
+/// Drain daemon activity from every node and ingest it through the shared
+/// audit sink.
+async fn activity_ingest_loop(
+    nodes: Arc<PgNodeRepository>,
+    gateway: Arc<dyn NodeGateway>,
+    ingestion: Arc<ActivityIngestionService>,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        let Ok(node_list) = NodeRepository::list(nodes.as_ref()).await else {
+            continue;
+        };
+        for node in node_list {
+            let Ok(records) = gateway.drain_activity(node.id()).await else {
+                continue;
+            };
+            if records.is_empty() {
+                continue;
+            }
+            let batch: Vec<domain_audit::DaemonActivityRecord> = records
+                .into_iter()
+                .map(|record| domain_audit::DaemonActivityRecord {
+                    user: record.user,
+                    server: record.server,
+                    event: record.event,
+                    metadata: serde_json::from_str(&record.metadata_json)
+                        .unwrap_or(serde_json::Value::Null),
+                    ip: record.ip,
+                    timestamp: record.timestamp,
+                })
+                .collect();
+            if let Err(error) = ingestion.ingest_batch(node.id(), &batch).await {
+                tracing::warn!(%error, "daemon activity ingestion failed");
+            }
+        }
+    }
+}
 /// Build the webhook service with the extension points so extension webhook
 /// types keep their payload templates and retry limits in the worker.
 fn build_webhook_service(
@@ -704,7 +788,7 @@ impl TransferBatchTicker {
 /// The retention pruner: every tick, drop activity records and webhook
 /// deliveries older than the configured retention.
 struct RetentionPruner {
-    activity: Arc<ActivityService>,
+    audit: Arc<AuditService>,
     webhooks: Arc<WebhookService>,
     settings: Arc<dyn SettingsRepository>,
     interval: Duration,
@@ -732,7 +816,9 @@ impl RetentionPruner {
         self.webhooks.set_retention(webhook_days);
         let deliveries = self.webhooks.prune().await?;
         let activity_days = i64::from(settings.activity_retention_days());
-        let records = self.activity.prune(activity_days).await?;
+        let cutoff =
+            SystemClock.now() - jiff::SignedDuration::from_hours(24 * activity_days.max(1));
+        let records = self.audit.prune_activity(cutoff).await?;
 
         if deliveries > 0 || records > 0 {
             tracing::info!(
@@ -791,16 +877,13 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain_operations::fakes::{InMemoryActivityRepository, InMemoryWebhookRepository};
-    use domain_operations::{
-        ActivityFilter, ActivityId, ActivityRecord, ActivityRepository, ActivitySubject,
-        WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
-    };
+    use domain_audit::{ActivityDraft, ActivityQuery, ActivityScope, AuditEvent, AuditSubject};
+    use domain_operations::fakes::InMemoryWebhookRepository;
+    use domain_operations::{WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository};
     use domain_settings::fakes::InMemorySettingsRepository;
     use domain_settings::{PanelSettings, PanelSettingsUpdate};
     use leaf_kernel::clock::FixedClock;
     use leaf_kernel::id::ServerId;
-    use std::net::{IpAddr, Ipv4Addr};
 
     #[tokio::test]
     async fn retention_pruner_uses_configured_retention_for_activity_and_deliveries() {
@@ -816,40 +899,38 @@ mod tests {
             .expect("valid settings");
         settings.save_panel_settings(&updated).await.expect("saved");
 
-        let activity_repo = Arc::new(InMemoryActivityRepository::default());
-        let old_record = ActivityRecord::new(
-            ActivityId::new(),
-            "server:start".to_owned(),
+        let contract = domain_audit::fakes::in_memory_contract();
+        let old_draft = ActivityDraft::new(
+            AuditEvent::ServerPowerStart,
+            None,
             "2026-11-01T12:00:00Z".parse().expect("instant"),
-            None,
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            None,
-            serde_json::Value::Null,
-            None,
-            vec![ActivitySubject::server(ServerId::new())],
         )
-        .expect("valid record");
-        let new_record = ActivityRecord::new(
-            ActivityId::new(),
-            "server:stop".to_owned(),
+        .with_server(ServerId::new())
+        .with_subject(AuditSubject::server(ServerId::new(), None));
+        contract
+            .sink
+            .append_activity(&old_draft)
+            .await
+            .expect("appended");
+        let new_draft = ActivityDraft::new(
+            AuditEvent::ServerPowerStop,
+            None,
             "2026-12-16T12:00:00Z".parse().expect("instant"),
-            None,
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            None,
-            serde_json::Value::Null,
-            None,
-            vec![ActivitySubject::server(ServerId::new())],
         )
-        .expect("valid record");
-        activity_repo.append(&old_record).await.expect("appended");
-        activity_repo.append(&new_record).await.expect("appended");
+        .with_server(ServerId::new())
+        .with_subject(AuditSubject::server(ServerId::new(), None));
+        contract
+            .sink
+            .append_activity(&new_draft)
+            .await
+            .expect("appended");
 
         let webhook_repo = Arc::new(InMemoryWebhookRepository::default());
         let webhook_id = WebhookId::new();
         let delivery = |attempted_at: &str| WebhookDelivery {
             id: WebhookDeliveryId::new(),
             webhook_id,
-            event: "activity.logged".to_owned(),
+            event: "server:power.start".to_owned(),
             endpoint_host: "example.com".to_owned(),
             payload: serde_json::json!({}),
             success: true,
@@ -866,14 +947,20 @@ mod tests {
             .await
             .expect("recorded");
 
-        let activity = Arc::new(ActivityService::new(activity_repo.clone(), clock.clone()));
+        let audit = Arc::new(AuditService::new(
+            contract.repository.clone(),
+            contract.sink.clone(),
+            contract.unit_of_work.clone(),
+            Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default()),
+            clock.clone(),
+        ));
         let webhooks = Arc::new(WebhookService::new(
             webhook_repo.clone(),
             clock,
             Arc::new(app_operations::DisabledDispatcher),
         ));
         let pruner = RetentionPruner {
-            activity,
+            audit,
             webhooks: webhooks.clone(),
             settings,
             interval: Duration::from_secs(3600),
@@ -882,12 +969,13 @@ mod tests {
         pruner.prune_once().await.expect("pruned");
 
         assert_eq!(webhooks.retention_days(), 7);
-        let records = activity_repo
-            .list(&ActivityFilter::default())
+        let records = contract
+            .repository
+            .query_activity(&ActivityQuery::default(), &ActivityScope::Global)
             .await
             .expect("listed");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].event(), "server:stop");
+        assert_eq!(records.entries().len(), 1);
+        assert_eq!(records.entries()[0].event(), AuditEvent::ServerPowerStop);
         let deliveries = webhook_repo
             .list_deliveries(webhook_id)
             .await
@@ -975,8 +1063,9 @@ mod tests {
 
     #[tokio::test]
     async fn worker_delivers_extension_webhook_with_its_template_and_retry_limit() {
+        use domain_audit::EventScope;
         use domain_extensions::{ResolvedExtensionPoints, WebhookTypeDefinition};
-        use domain_operations::{NewWebhook, WebhookScope};
+        use domain_operations::NewWebhook;
 
         let registry = Arc::new(ExtensionPointRegistry::new());
         registry
@@ -1005,19 +1094,19 @@ mod tests {
                 name: "extension hook".to_owned(),
                 description: None,
                 endpoint,
-                events: vec!["activity.logged".to_owned()],
+                events: vec!["server:power.start".to_owned()],
                 webhook_type: "slack".to_owned(),
                 payload_template: None,
                 headers: std::collections::BTreeMap::new(),
                 secret: "s3cret".to_owned(),
-                scope: WebhookScope::Global,
+                scope: EventScope::Global,
                 server_id: None,
             })
             .await
             .expect("extension webhook type is selectable");
 
         let delivered = service
-            .dispatch("activity.logged", None, serde_json::json!({"x": 1}))
+            .dispatch("server:power.start", None, serde_json::json!({"x": 1}))
             .await
             .expect("dispatched");
 
@@ -1034,7 +1123,7 @@ mod tests {
         assert!(
             bodies
                 .iter()
-                .all(|body| body.contains(r#""text":"activity.logged""#)),
+                .all(|body| body.contains(r#""text":"server:power.start""#)),
             "{bodies:?}"
         );
         server.abort();

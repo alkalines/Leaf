@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+domain-audit.workspace = true
 domain-users.workspace = true
 domain-sessions.workspace = true
 domain-notifications.workspace = true
@@ -19,8 +20,10 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 rand.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
 domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }

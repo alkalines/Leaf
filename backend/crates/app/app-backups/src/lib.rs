@@ -4,8 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::{ServerAccess, ServerPermission};
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+    SubjectType,
+};
 use domain_backups::{
     ArchiveUrl, Backup, BackupArchiveTransport, BackupCredentials, BackupHistoryEntry, BackupHost,
     BackupHostId, BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
@@ -27,6 +30,7 @@ use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 use leaf_kernel::transfer::{TransferAction, TransferSigner};
+use serde_json::json;
 /// What a caller supplies to register a backup destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBackupServer {
@@ -106,6 +110,26 @@ impl BackupActor {
         self.allowed_nodes
             .as_ref()
             .is_none_or(|allowed| allowed.contains(&node))
+    }
+
+    /// The audit context for actions this actor performs.
+    #[must_use]
+    pub fn audit_context(&self) -> AuditContext {
+        let actor = match self.access_token {
+            Some(token) => domain_audit::Actor::user_with_token(
+                self.user_id,
+                self.user_id.to_string(),
+                None,
+                token,
+            ),
+            None => domain_audit::Actor::user(
+                self.user_id,
+                self.user_id.to_string(),
+                None,
+                domain_audit::AuthMethod::Session,
+            ),
+        };
+        AuditContext::from_actor(actor)
     }
 }
 
@@ -266,7 +290,7 @@ pub struct BackupService {
     gateway: Arc<dyn NodeGateway>,
     cipher: Arc<dyn SecretCipher>,
     resolver: Option<Arc<dyn HostResolver>>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     signer: Arc<TransferSigner>,
     clock: Arc<dyn Clock>,
     extension_points: Option<Arc<ExtensionPointRegistry>>,
@@ -290,11 +314,11 @@ impl BackupService {
         servers: Arc<dyn ServerRepository>,
         jobs: Arc<dyn JobQueue>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
+        audit: Arc<dyn AuditSink>,
         hosts: Arc<dyn BackupHostRepository>,
         settings: Arc<dyn BackupSettingsRepository>,
         gateway: Arc<dyn NodeGateway>,
         cipher: Arc<dyn SecretCipher>,
-        activity: Arc<dyn ActivitySink>,
         signer: Arc<TransferSigner>,
         clock: Arc<dyn Clock>,
         pending_uploads: Arc<dyn PendingUploadRepository>,
@@ -314,7 +338,7 @@ impl BackupService {
             gateway,
             cipher,
             resolver: None,
-            activity,
+            audit,
             signer,
             clock,
             extension_points: None,
@@ -491,7 +515,7 @@ impl BackupService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:backup_destination.create",
+            AuditEvent::AdminBackupDestinationCreated,
             serde_json::json!({
                 "destination": destination.id().to_string(),
                 "name": destination.name(),
@@ -525,7 +549,7 @@ impl BackupService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:backup_destination.delete",
+            AuditEvent::AdminBackupDestinationDeleted,
             serde_json::json!({ "destination": id.to_string() }),
         )
         .await
@@ -656,7 +680,7 @@ impl BackupService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:backup_plan.create",
+            AuditEvent::AdminBackupPlanCreated,
             serde_json::json!({
                 "plan": plan.id().to_string(),
                 "name": plan.name(),
@@ -690,7 +714,7 @@ impl BackupService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:backup_plan.delete",
+            AuditEvent::AdminBackupPlanDeleted,
             serde_json::json!({ "plan": id.to_string() }),
         )
         .await
@@ -779,18 +803,39 @@ impl BackupService {
             ServerOwner::Organization(_) => None,
         });
         self.backups.create(&backup).await?;
-        self.record_activity(
-            created_by,
-            access_token,
-            "backup:create",
-            server,
-            serde_json::json!({
+        let context = created_by.map_or_else(
+            || AuditContext::system("backup-scheduler", Some("scheduled_backup")),
+            AuditContext::user,
+        );
+        let activity = context
+            .activity(AuditEvent::ServerBackupCreate, now)
+            .with_server(server)
+            .with_subject(AuditSubject::server(
+                server,
+                Some(server_record.name().to_owned()),
+            ))
+            .with_properties(json!({
                 "backup": backup.id().to_string(),
                 "destination": destination.to_string(),
-                "plan": plan.as_ref().map(ToString::to_string),
-            }),
-        )
-        .await?;
+                "plan": plan.map(|id| id.to_string()),
+            }));
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupRequested, now)
+                .with_outcome(AuditOutcome::Pending)
+                .with_subject(backup_subject(&backup)?)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "backup_type": backup.backup_type().as_str(),
+                    "destination_id": destination.to_string(),
+                    "plan_id": plan.map(|id| id.to_string()),
+                    "server_id": server.to_string(),
+                })),
+            Some(&server_record),
+        );
+        self.audit
+            .append_with_activity(&draft, Some(&activity))
+            .await?;
         self.start_backup_job(&mut backup, created_by, access_token)
             .await?;
         Ok(backup)
@@ -800,25 +845,53 @@ impl BackupService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown backup.
+    /// Returns [`DomainError::NotFound`] for an unknown backup and propagates
+    /// storage or audit failures.
     pub async fn complete_backup(
         &self,
         id: BackupId,
         archive_path: String,
         size_bytes: u64,
+        actor: impl Into<AuditContext>,
     ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let mut backup = self
             .backups
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
+        let previous_status = backup_status_name(backup.status());
+        let archive = archive_path.clone();
         backup.mark_successful(archive_path, size_bytes);
         self.backups.update(&backup).await?;
+        let server_record = self.servers.find_by_id(backup.server_id()).await?;
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "status",
+            Some(json!(previous_status)),
+            Some(json!("successful")),
+        )
+        .into_iter()
+        .collect();
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupSucceeded, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(backup_subject(&backup)?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "server_id": backup.server_id().to_string(),
+                    "archive_path": archive,
+                    "size_bytes": size_bytes,
+                })),
+            server_record.as_ref(),
+        );
+        self.audit.append(&draft).await?;
         self.rotate(backup.server_id()).await?;
         self.record_activity(
             backup.created_by(),
             None,
-            "backup:complete",
+            AuditEvent::ServerBackupComplete,
             backup.server_id(),
             serde_json::json!({
                 "backup": backup.id().to_string(),
@@ -834,27 +907,56 @@ impl BackupService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown backup.
-    pub async fn fail_backup(&self, id: BackupId, reason: String) -> Result<Backup, DomainError> {
+    /// Returns [`DomainError::NotFound`] for an unknown backup and propagates
+    /// storage or audit failures.
+    pub async fn fail_backup(
+        &self,
+        id: BackupId,
+        reason: String,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let mut backup = self
             .backups
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
+        let previous_status = backup_status_name(backup.status());
         let reason_text = reason.clone();
-        backup.mark_failed(reason);
+        backup.mark_failed(reason.clone());
         self.backups.update(&backup).await?;
-        self.record_activity(
-            backup.created_by(),
-            None,
-            "backup:fail",
-            backup.server_id(),
-            serde_json::json!({
+        let server_record = self.servers.find_by_id(backup.server_id()).await?;
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "status",
+            Some(json!(previous_status)),
+            Some(json!("failed")),
+        )
+        .into_iter()
+        .collect();
+        let activity = context
+            .activity(AuditEvent::ServerBackupFail, jiff::Timestamp::now())
+            .with_server(backup.server_id())
+            .with_subject(AuditSubject::server(backup.server_id(), None))
+            .with_properties(json!({
                 "backup": backup.id().to_string(),
                 "reason": reason_text,
-            }),
-        )
-        .await?;
+            }));
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupFailed, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Failure)
+                .with_subject(backup_subject(&backup)?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "server_id": backup.server_id().to_string(),
+                    "reason": reason,
+                })),
+            server_record.as_ref(),
+        );
+        self.audit
+            .append_with_activity(&draft, Some(&activity))
+            .await?;
         Ok(backup)
     }
 
@@ -893,13 +995,19 @@ impl BackupService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown backup or server,
-    /// [`DomainError::Conflict`] when the backup did not succeed, and
-    /// [`DomainError::Conflict`] when the server cannot enter restoring.
+    /// [`DomainError::Conflict`] when the backup did not succeed,
+    /// [`DomainError::Conflict`] when the server cannot enter restoring, and
+    /// propagates storage, queue, or audit failures.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "restore validates the backup, transitions the server, records the restore and task, and audits both outcomes"
+    )]
     pub async fn restore(
         &self,
         id: BackupId,
-        access_token: Option<ApiKeyId>,
+        actor: impl Into<AuditContext>,
     ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let backup = self
             .backups
             .find_by_id(id)
@@ -942,12 +1050,26 @@ impl BackupService {
         );
         self.tasks.create(&task).await?;
         self.servers.update(&server).await?;
+        let subject = backup_subject(&backup)?;
+        let requested = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerRestoreRequested, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Pending)
+                .with_subject(subject.clone())
+                .with_properties(json!({
+                    "backup_id": id.to_string(),
+                    "server_id": server.id().to_string(),
+                    "archive_path": archive.clone(),
+                })),
+            Some(&server),
+        );
+        self.audit.append(&requested).await?;
         if let Err(error) = self
             .jobs
             .enqueue(Job::Restore {
                 server_id: server.id(),
                 backup_id: Some(id.as_uuid()),
-                archive,
+                archive: archive.clone(),
             })
             .await
         {
@@ -961,12 +1083,26 @@ impl BackupService {
             let _ = task.fail(error.to_string(), failed_at);
             let _ = self.tasks.update(&task).await;
             self.notify_restore(&server, Err(reason)).await;
+            let failed = scoped_to_server(
+                context
+                    .draft(AuditEvent::ServerRestoreFailed, now)
+                    .with_outcome(AuditOutcome::Failure)
+                    .with_subject(subject)
+                    .with_properties(json!({
+                        "backup_id": id.to_string(),
+                        "server_id": server.id().to_string(),
+                        "archive_path": archive,
+                        "reason": error.to_string(),
+                    })),
+                Some(&server),
+            );
+            self.audit.append(&failed).await?;
             return Err(error);
         }
         self.record_activity(
             backup.created_by(),
-            access_token,
-            "backup:restore",
+            context.actor().token_id(),
+            AuditEvent::ServerBackupRestore,
             backup.server_id(),
             serde_json::json!({ "backup": id.to_string() }),
         )
@@ -1024,7 +1160,7 @@ impl BackupService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:panel_backup.create",
+            AuditEvent::AdminPanelBackupCreated,
             serde_json::json!({
                 "location": &record.location,
                 "size_bytes": record.size_bytes,
@@ -1104,7 +1240,7 @@ impl BackupService {
             self.record_activity(
                 None,
                 access_token,
-                "backup:delete",
+                AuditEvent::ServerBackupDelete,
                 server,
                 serde_json::json!({
                     "keep_successful": keep_successful,
@@ -1131,35 +1267,33 @@ impl BackupService {
         &self,
         actor: Option<UserId>,
         access_token: Option<ApiKeyId>,
-        event: &str,
+        event: AuditEvent,
         server: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        let mut draft =
-            ActivityDraft::new(event, vec![app_operations::ActivitySubject::server(server)])
-                .with_optional_access_token(access_token)
-                .with_properties(properties);
-        if let Some(actor) = actor {
-            draft = draft.with_actor(actor);
-        }
-        self.activity.record(draft).await
+        let context = activity_context(actor, access_token);
+        let draft = context
+            .activity(event, self.clock.now())
+            .with_server(server)
+            .with_subject(AuditSubject::server(server, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     async fn record_admin_activity(
         &self,
         actor: UserId,
         access_token: Option<ApiKeyId>,
-        event: &str,
+        event: AuditEvent,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(event, vec![app_operations::ActivitySubject::user(actor)])
-                    .with_actor(actor)
-                    .with_optional_access_token(access_token)
-                    .with_properties(properties),
-            )
-            .await
+        let context = activity_context(Some(actor), access_token);
+        let draft = context
+            .draft(event, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(AuditSubject::user(actor, None))
+            .with_properties(properties);
+        self.audit.append(&draft).await.map(|_| ())
     }
 
     fn encrypt_configuration(
@@ -1230,7 +1364,7 @@ impl BackupService {
         self.record_admin_activity(
             actor.user_id,
             actor.access_token,
-            "admin:backup_host.create",
+            AuditEvent::AdminBackupHostCreated,
             serde_json::json!({
                 "host": host.id().to_string(),
                 "name": host.name(),
@@ -1318,16 +1452,17 @@ impl BackupService {
         }
         self.hosts.update(&host).await?;
         let after = backup_host_audit_json(&host);
-        self.activity
-            .record_admin_change(
-                actor.user_id,
-                actor.access_token,
-                "admin:backup_host.update",
-                app_operations::ActivitySubject::user(actor.user_id),
-                &before,
-                &after,
-            )
-            .await?;
+        let changes = domain_audit::field_changes(&before, &after);
+        if !changes.is_empty() {
+            let draft = actor
+                .audit_context()
+                .draft(AuditEvent::AdminBackupHostUpdated, self.clock.now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(AuditSubject::user(actor.user_id, None))
+                .with_changes(changes)
+                .with_properties(json!({ "host": host.id().to_string() }));
+            self.audit.append(&draft).await?;
+        }
         Ok(host)
     }
 
@@ -1347,7 +1482,7 @@ impl BackupService {
         self.record_admin_activity(
             actor.user_id,
             actor.access_token,
-            "admin:backup_host.delete",
+            AuditEvent::AdminBackupHostDeleted,
             serde_json::json!({ "host": id.to_string() }),
         )
         .await
@@ -1379,7 +1514,7 @@ impl BackupService {
         self.record_admin_activity(
             actor.user_id,
             actor.access_token,
-            "admin:backup_settings.update",
+            AuditEvent::AdminBackupSettingsUpdated,
             serde_json::json!({
                 "random_host_selection": settings.random_host_selection(),
                 "throttled": settings.throttle().is_some(),
@@ -1411,7 +1546,7 @@ impl BackupService {
             self.record_activity(
                 backup.created_by(),
                 None,
-                "backup:fail",
+                AuditEvent::ServerBackupFail,
                 backup.server_id(),
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -1492,7 +1627,7 @@ impl BackupService {
             self.record_activity(
                 created_by,
                 access_token,
-                "backup:fail",
+                AuditEvent::ServerBackupFail,
                 backup.server_id(),
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -1872,7 +2007,7 @@ impl BackupService {
             self.record_activity(
                 created_by,
                 access_token,
-                "backup:skip",
+                AuditEvent::ServerBackupSkip,
                 server_id,
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -1955,7 +2090,7 @@ impl BackupService {
             self.record_activity(
                 created_by,
                 access_token,
-                "backup:create",
+                AuditEvent::ServerBackupCreate,
                 server.id(),
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -2003,7 +2138,7 @@ impl BackupService {
         self.record_activity(
             created_by,
             access_token,
-            "backup:create",
+            AuditEvent::ServerBackupCreate,
             server.id(),
             serde_json::json!({
                 "backup": backup.id().to_string(),
@@ -2114,7 +2249,7 @@ impl BackupService {
                     self.record_activity(
                         created_by,
                         None,
-                        "backup:complete",
+                        AuditEvent::ServerBackupComplete,
                         server.id(),
                         serde_json::json!({
                             "backup": backup.id().to_string(),
@@ -2129,7 +2264,7 @@ impl BackupService {
                     self.record_activity(
                         created_by,
                         None,
-                        "backup:fail",
+                        AuditEvent::ServerBackupFail,
                         server.id(),
                         serde_json::json!({ "backup": backup.id().to_string() }),
                     )
@@ -2142,7 +2277,7 @@ impl BackupService {
                 self.record_activity(
                     created_by,
                     None,
-                    "backup:fail",
+                    AuditEvent::ServerBackupFail,
                     server.id(),
                     serde_json::json!({
                         "backup": backup.id().to_string(),
@@ -2195,7 +2330,7 @@ impl BackupService {
             self.record_activity(
                 actor,
                 None,
-                "backup:complete",
+                AuditEvent::ServerBackupComplete,
                 backup.server_id(),
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -2214,7 +2349,7 @@ impl BackupService {
             self.record_activity(
                 actor,
                 None,
-                "backup:fail",
+                AuditEvent::ServerBackupFail,
                 backup.server_id(),
                 serde_json::json!({ "backup": backup.id().to_string() }),
             )
@@ -2245,7 +2380,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:rename",
+            AuditEvent::ServerBackupRename,
             backup.server_id(),
             serde_json::json!({
                 "backup": backup.id().to_string(),
@@ -2275,9 +2410,9 @@ impl BackupService {
         backup.set_locked(locked);
         self.backups.update(&backup).await?;
         let event = if locked {
-            "backup:lock"
+            AuditEvent::ServerBackupLock
         } else {
-            "backup:unlock"
+            AuditEvent::ServerBackupUnlock
         };
         self.record_activity(
             Some(actor.user_id),
@@ -2344,7 +2479,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:delete",
+            AuditEvent::ServerBackupDelete,
             backup.server_id(),
             serde_json::json!({ "backup": backup.id().to_string() }),
         )
@@ -2385,7 +2520,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:download",
+            AuditEvent::ServerBackupDownload,
             backup.server_id(),
             serde_json::json!({ "backup": backup.id().to_string() }),
         )
@@ -2496,7 +2631,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:restore",
+            AuditEvent::ServerBackupRestore,
             server.id(),
             serde_json::json!({
                 "backup": backup.id().to_string(),
@@ -2696,7 +2831,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:restore",
+            AuditEvent::ServerBackupRestore,
             server.id(),
             serde_json::json!({
                 "host": host_id.to_string(),
@@ -2769,7 +2904,7 @@ impl BackupService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "backup:restore",
+            AuditEvent::ServerBackupRestore,
             server.id(),
             serde_json::json!({
                 "source": "url",
@@ -2955,7 +3090,7 @@ impl BackupService {
         self.record_activity(
             Some(actor),
             access_token,
-            "backup:restore.complete",
+            AuditEvent::ServerBackupRestoreComplete,
             server.id(),
             restore_properties(restore),
         )
@@ -2985,7 +3120,7 @@ impl BackupService {
         self.record_activity(
             Some(actor),
             access_token,
-            "backup:restore.fail",
+            AuditEvent::ServerBackupRestoreFail,
             server.id(),
             properties,
         )
@@ -3319,7 +3454,7 @@ impl BackupService {
             self.record_activity(
                 None,
                 None,
-                "backup:restore.complete",
+                AuditEvent::ServerBackupRestoreComplete,
                 server.id(),
                 serde_json::json!({ "backup": backup.id().to_string() }),
             )
@@ -3341,7 +3476,7 @@ impl BackupService {
             self.record_activity(
                 None,
                 None,
-                "backup:restore.fail",
+                AuditEvent::ServerBackupRestoreFail,
                 server.id(),
                 serde_json::json!({
                     "backup": backup.id().to_string(),
@@ -3450,5 +3585,51 @@ fn backup_host_audit_json(host: &BackupHost) -> serde_json::Value {
 impl domain_backups::ScheduledBackup for BackupService {
     async fn run_scheduled_backup(&self, server_id: ServerId) -> Result<(), DomainError> {
         self.create_scheduled_backup(server_id).await.map(|_| ())
+    }
+}
+
+fn backup_status_name(status: &BackupStatus) -> &'static str {
+    match status {
+        BackupStatus::Pending => "pending",
+        BackupStatus::Successful => "successful",
+        BackupStatus::Failed(_) => "failed",
+        BackupStatus::Skipped(_) => "skipped",
+        BackupStatus::Restored => "restored",
+    }
+}
+
+fn backup_subject(backup: &Backup) -> Result<AuditSubject, DomainError> {
+    AuditSubject::new(
+        SubjectType::Backup,
+        backup.id().to_string(),
+        Some(backup.backup_type().as_str().to_owned()),
+    )
+}
+
+fn scoped_to_server(mut draft: AuditDraft, server: Option<&domain_servers::Server>) -> AuditDraft {
+    if let Some(server) = server {
+        draft = draft
+            .with_server(server.id())
+            .with_node(server.node_id())
+            .with_subject(AuditSubject::server(
+                server.id(),
+                Some(server.name().to_owned()),
+            ));
+        if let ServerOwner::Organization(organization) = server.owner() {
+            draft = draft
+                .with_organization(organization)
+                .with_subject(AuditSubject::organization(organization, None));
+        }
+    }
+    draft
+}
+
+fn activity_context(actor: Option<UserId>, access_token: Option<ApiKeyId>) -> AuditContext {
+    match (actor, access_token) {
+        (Some(user), Some(token)) => AuditContext::from_actor(
+            domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+        ),
+        (Some(user), None) => AuditContext::user(user),
+        (None, _) => AuditContext::system("backup-scheduler", Some("scheduled_backup")),
     }
 }

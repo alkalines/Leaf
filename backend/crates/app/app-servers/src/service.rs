@@ -1,6 +1,12 @@
 //! `ServerService`: who may act on a server, and creating one.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
 use domain_access::{ServerAccess, ServerPermission};
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+};
 use domain_backups::{
     BackupId, BackupRepository, RestoreId, RestoreRecord, RestoreRepository, RestoreStatus,
 };
@@ -14,8 +20,7 @@ use domain_servers::{
 use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use serde_json::json;
 
 /// How long a daemon-reported container status stays authoritative, in seconds.
 pub const REPORTED_STATUS_FRESHNESS_SECS: i64 = 30;
@@ -39,6 +44,8 @@ pub struct Actor {
     pub server_access: Option<ServerAccess>,
     /// The API key the request came through, when any.
     pub access_token: Option<ApiKeyId>,
+    /// The audit context for actions this actor performs.
+    pub audit: AuditContext,
 }
 
 impl Actor {
@@ -223,9 +230,8 @@ pub struct ServerService {
     pub(crate) plans: Arc<dyn domain_platform::VpsPlanRepository>,
     pub(crate) volumes: Arc<dyn domain_storage::VolumeRepository>,
     pub(crate) vpcs: Arc<dyn domain_networking::VpcRepository>,
-    pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
     pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
-    pub(crate) activity: Arc<dyn app_operations::ActivitySink>,
+    pub(crate) audit: Arc<dyn AuditSink>,
     pub(crate) tasks: Arc<dyn domain_operations::TaskRepository>,
     pub(crate) databases: Arc<app_databases::DatabaseService>,
     pub(crate) clock: Arc<dyn Clock>,
@@ -256,9 +262,8 @@ impl ServerService {
         plans: Arc<dyn domain_platform::VpsPlanRepository>,
         volumes: Arc<dyn domain_storage::VolumeRepository>,
         vpcs: Arc<dyn domain_networking::VpcRepository>,
-        logs: Arc<dyn domain_operations::AuditLogRepository>,
         passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
-        activity: Arc<dyn app_operations::ActivitySink>,
+        audit: Arc<dyn AuditSink>,
         backups: Arc<dyn BackupRepository>,
         restores: Arc<dyn RestoreRepository>,
         databases: Arc<app_databases::DatabaseService>,
@@ -277,11 +282,10 @@ impl ServerService {
             plans,
             volumes,
             vpcs,
-            logs,
             passthrough,
             tasks,
             databases,
-            activity,
+            audit,
             clock: Arc::new(SystemClock),
             template_mailer: None,
             reported: std::sync::Mutex::default(),
@@ -352,46 +356,21 @@ impl ServerService {
         gates.entry(node).or_default().clone()
     }
 
-    /// Record an activity entry for a server action.
-    pub(crate) async fn audit(
-        &self,
-        action: &str,
-        subject: &str,
-        parameters: serde_json::Value,
-        success: bool,
-    ) -> Result<(), DomainError> {
-        let entry = domain_operations::AuditLogEntry::new(
-            domain_operations::AuditLogId::new(),
-            domain_operations::AuditLogKind::Server,
-            None,
-            action.to_owned(),
-            Some(subject.to_owned()),
-            parameters,
-            success,
-            jiff::Timestamp::now(),
-        )?;
-        self.logs.append(&entry).await
-    }
-
     /// Record one activity event for a server action.
     pub(crate) async fn record_activity(
         &self,
         actor: &Actor,
-        event: &str,
+        event: AuditEvent,
         server: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                app_operations::ActivityDraft::new(
-                    event,
-                    vec![domain_operations::ActivitySubject::server(server)],
-                )
-                .with_actor(actor.user_id)
-                .with_optional_access_token(actor.access_token)
-                .with_properties(properties),
-            )
-            .await
+        let draft = actor
+            .audit
+            .activity(event, self.clock.now())
+            .with_server(server)
+            .with_subject(AuditSubject::server(server, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     /// Queue a task for a server operation.
@@ -513,14 +492,13 @@ impl ServerService {
         self.servers.update(&server).await?;
         self.record_activity(
             &actor,
-            "server:rename",
+            AuditEvent::ServerRename,
             id,
             serde_json::json!({ "old": old, "new": server.name() }),
         )
         .await?;
         Ok(server)
     }
-
     /// The server repository behind this service.
     #[must_use]
     pub fn servers(&self) -> &dyn ServerRepository {
@@ -629,6 +607,10 @@ impl ServerService {
     /// [`DomainError::Conflict`] when the node is not online, lacks capacity,
     /// or has no free allocation, and [`DomainError::Validation`] for a name
     /// or spec the domain rejects.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "server creation validates placement and capacity, persists the server and allocation, and records activity"
+    )]
     pub async fn create(&self, actor: Actor, new: NewServer) -> Result<Server, DomainError> {
         let owner = owner_for_creation(&actor, new.organization_id)?;
         let node = self
@@ -712,17 +694,46 @@ impl ServerService {
             return Err(error);
         }
         self.enqueue_provision(&server, &actor).await?;
-        self.record_activity(
-            &actor,
-            "server:create",
-            server.id(),
-            serde_json::json!({
+        let activity = actor
+            .audit
+            .activity(AuditEvent::ServerCreate, self.clock.now())
+            .with_server(server.id())
+            .with_subject(AuditSubject::server(
+                server.id(),
+                Some(server.name().to_owned()),
+            ))
+            .with_properties(json!({
                 "name": server.name(),
                 "kind": server.kind().as_str(),
                 "node": server.node_id().to_string(),
-            }),
+            }));
+        let context = actor.audit.clone();
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerCreated,
+            now(),
+            &server,
+            AuditOutcome::Success,
         )
-        .await?;
+        .with_properties(json!({
+            "name": server.name(),
+            "kind": server.kind().as_str(),
+            "node_id": server.node_id().to_string(),
+            "spec": {
+                "cores": server.spec().cores(),
+                "memory_mb": server.spec().memory_mb(),
+                "disk_gb": server.spec().disk_gb(),
+                "image": server.spec().image(),
+            },
+            "template_id": server.template_id(),
+            "iso_id": server.iso_id(),
+            "plan_id": server.plan_id(),
+            "reinstall_limit": server.reinstall_limit(),
+            "bandwidth_gb": server.bandwidth_limit().as_gb(),
+        }));
+        self.audit
+            .append_with_activity(&draft, Some(&activity))
+            .await?;
 
         placement.release().await?;
         self.send_server_template(&server, EmailTemplateKind::ServerCreated)
@@ -959,13 +970,30 @@ impl ServerService {
                 action,
             })
             .await?;
-        self.record_activity(
-            &actor,
-            &format!("server:power.{}", action.as_str()),
-            id,
-            serde_json::json!({ "action": action.as_str() }),
+        let activity_event = match action {
+            PowerAction::Start => AuditEvent::ServerPowerStart,
+            PowerAction::Stop => AuditEvent::ServerPowerStop,
+            PowerAction::Restart => AuditEvent::ServerPowerRestart,
+            PowerAction::Kill => AuditEvent::ServerPowerKill,
+        };
+        let activity = actor
+            .audit
+            .activity(activity_event, self.clock.now())
+            .with_server(id)
+            .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
+            .with_properties(json!({ "action": action.as_str() }));
+        let context = actor.audit.clone();
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerPowerRequested,
+            now(),
+            &server,
+            AuditOutcome::Success,
         )
-        .await?;
+        .with_properties(json!({ "action": action.as_str() }));
+        self.audit
+            .append_with_activity(&draft, Some(&activity))
+            .await?;
 
         Ok(record)
     }
@@ -978,9 +1006,23 @@ impl ServerService {
     /// [`DomainError::Conflict`] when it is already being deleted.
     pub async fn delete(&self, actor: Actor, id: ServerId) -> Result<(), DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
+        let context = actor.audit.clone();
         actor.require_full_access()?;
+        let at = now();
+        let previous = server.status();
 
         server.mark_deleting()?;
+        if !server.notes().trim().is_empty() {
+            let notes = server_audit_draft(
+                &context,
+                AuditEvent::ServerNotesArchived,
+                at,
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_properties(json!({ "notes": server.notes() }));
+            self.audit.append(&notes).await?;
+        }
         self.servers.update(&server).await?;
         self.addresses.release(id, actor.user_id).await?;
         // A deleted server no longer holds volumes or VPC addresses.
@@ -996,8 +1038,25 @@ impl ServerService {
             }
         }
         self.jobs.enqueue(Job::Delete { server_id: id }).await?;
-        self.record_activity(&actor, "server:delete", id, serde_json::json!({}))
-            .await
+        let activity = actor
+            .audit
+            .activity(AuditEvent::ServerDelete, self.clock.now())
+            .with_server(id)
+            .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
+            .with_properties(json!({}));
+        let requested = server_audit_draft(
+            &context,
+            AuditEvent::ServerDeletionRequested,
+            at,
+            &server,
+            AuditOutcome::Success,
+        );
+        self.audit
+            .append_with_activity(&requested, Some(&activity))
+            .await?;
+        let status = status_change_draft(&context, at, &server, previous, "delete_requested");
+        self.audit.append(&status).await?;
+        Ok(())
     }
 
     /// Force-delete a server even when its node is unreachable.
@@ -1038,7 +1097,7 @@ impl ServerService {
         self.servers.delete(id).await?;
         self.record_activity(
             &actor,
-            "server:delete",
+            AuditEvent::ServerDelete,
             id,
             serde_json::json!({ "force": true, "node_error": node_error }),
         )
@@ -1092,16 +1151,32 @@ impl ServerService {
         if server.owner() == new_owner {
             return Ok(server);
         }
-
+        let previous_owner = server.owner();
+        let context = actor.audit.clone();
         server.transfer_owner(new_owner);
         self.servers.update(&server).await?;
-        self.record_activity(
-            &actor,
-            "server:transfer",
-            id,
-            serde_json::json!({ "owner": new_owner.id_text() }),
-        )
-        .await?;
+        let mut changes = Vec::new();
+        if let Some(change) = FieldChange::diff(
+            "owner",
+            Some(json!({ "type": previous_owner.kind(), "id": previous_owner.id_text() })),
+            Some(json!({
+                "type": server.owner().kind(),
+                "id": server.owner().id_text(),
+            })),
+        ) {
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(changes);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -1219,34 +1294,29 @@ impl ServerService {
             }
             server.set_installed(true, now);
             self.servers.update(&server).await?;
-            self.activity
-                .record(
-                    app_operations::ActivityDraft::new(
-                        if reinstall {
-                            "server:reinstall.complete"
-                        } else {
-                            "server:install.complete"
-                        },
-                        vec![domain_operations::ActivitySubject::server(id)],
-                    )
-                    .with_properties(serde_json::json!({ "reinstall": reinstall })),
-                )
-                .await?;
+            let event = if reinstall {
+                AuditEvent::ServerReinstallComplete
+            } else {
+                AuditEvent::ServerInstallComplete
+            };
+            let draft = AuditContext::system("node", None)
+                .activity(event, now)
+                .with_server(id)
+                .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
+                .with_properties(serde_json::json!({ "reinstall": reinstall }));
+            self.audit.append_activity(&draft).await?;
             self.start_pending_restore(&mut server).await?;
         } else {
             if server.status() == ServerStatus::Installing {
                 let _ = server.fail_install_marked(reinstall, "the node reported a failed install");
                 self.servers.update(&server).await?;
             }
-            self.activity
-                .record(
-                    app_operations::ActivityDraft::new(
-                        "server:install.fail",
-                        vec![domain_operations::ActivitySubject::server(id)],
-                    )
-                    .with_properties(serde_json::json!({ "reinstall": reinstall })),
-                )
-                .await?;
+            let draft = AuditContext::system("node", None)
+                .activity(AuditEvent::ServerInstallFail, now)
+                .with_server(id)
+                .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
+                .with_properties(serde_json::json!({ "reinstall": reinstall }));
+            self.audit.append_activity(&draft).await?;
         }
         Ok(server)
     }
@@ -1344,14 +1414,74 @@ impl ServerService {
         if self.servers.find_by_id(id).await?.is_none() {
             return Err(DomainError::not_found("server"));
         }
-        self.activity
-            .record(
-                app_operations::ActivityDraft::new(
-                    "server:archive",
-                    vec![domain_operations::ActivitySubject::server(id)],
-                )
-                .with_properties(serde_json::json!({ "successful": successful })),
-            )
-            .await
+        let draft = AuditContext::system("node", None)
+            .activity(AuditEvent::ServerArchive, self.clock.now())
+            .with_server(id)
+            .with_properties(serde_json::json!({ "successful": successful }));
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
+}
+
+/// The current wall-clock instant for a panel-initiated audit entry.
+fn now() -> jiff::Timestamp {
+    jiff::Timestamp::now()
+}
+
+/// Build a server-scoped audit draft carrying its owner, node, and subjects.
+pub(crate) fn server_audit_draft(
+    context: &AuditContext,
+    event: AuditEvent,
+    at: jiff::Timestamp,
+    server: &Server,
+    outcome: AuditOutcome,
+) -> AuditDraft {
+    let mut draft = context
+        .draft(event, at)
+        .with_outcome(outcome)
+        .with_server(server.id())
+        .with_node(server.node_id())
+        .with_subject(AuditSubject::server(
+            server.id(),
+            Some(server.name().to_owned()),
+        ))
+        .with_subject(AuditSubject::node(server.node_id(), None));
+    if let ServerOwner::Organization(organization) = server.owner() {
+        draft = draft
+            .with_organization(organization)
+            .with_subject(AuditSubject::organization(organization, None));
+    }
+    draft
+}
+
+/// Build a status-transition entry from the server's previous status to its
+/// current one.
+pub(crate) fn status_change_draft(
+    context: &AuditContext,
+    at: jiff::Timestamp,
+    server: &Server,
+    previous: ServerStatus,
+    cause: &str,
+) -> AuditDraft {
+    let status = server.status();
+    let mut changes = Vec::new();
+    if let Some(change) = FieldChange::diff(
+        "status",
+        Some(json!(previous.as_str())),
+        Some(json!(status.as_str())),
+    ) {
+        changes.push(change);
+    }
+    server_audit_draft(
+        context,
+        AuditEvent::ServerStatusChanged,
+        at,
+        server,
+        AuditOutcome::Success,
+    )
+    .with_changes(changes)
+    .with_properties(json!({
+        "previous_status": previous.as_str(),
+        "status": status.as_str(),
+        "cause": cause,
+    }))
 }

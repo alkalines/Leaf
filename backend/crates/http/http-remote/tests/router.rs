@@ -16,7 +16,6 @@ use domain_backups::{
     RestoreStatus,
 };
 use domain_nodes::{Node, NodeRepository as _, NodeStatus};
-use domain_operations::{ActivityFilter, ActivityRepository as _};
 use domain_servers::{
     Allocation, Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec, ServerStatus,
     Transfer, TransferStatus,
@@ -1495,18 +1494,21 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     )
     .await;
     assert_eq!(denied_login.status(), StatusCode::FORBIDDEN);
-    let records = harness
-        .activities
-        .list(&ActivityFilter {
-            event: Some("server:sftp.deny".to_owned()),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerSftpDenied),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0].subjects(),
-        &[domain_operations::ActivitySubject::server(server.id())]
+        &[domain_audit::AuditSubject::server(server.id(), None)]
     );
     assert_eq!(records[0].properties()["user"], "denied");
 
@@ -1524,17 +1526,23 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     )
     .await;
     assert_eq!(stranger_login.status(), StatusCode::FORBIDDEN);
-    let records = harness
-        .activities
-        .list(&ActivityFilter {
-            event: Some("server:sftp.deny".to_owned()),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerSftpDenied),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
+    let records = page.entries();
     assert_eq!(records.len(), 2);
-    assert_eq!(records[1].properties()["user"], "stranger");
-    assert_eq!(records[1].actor(), Some(stranger.id()));
+    assert_eq!(records[0].properties()["user"], "stranger");
+    assert_eq!(
+        records[0].actor().and_then(domain_audit::Actor::user_id),
+        Some(stranger.id())
+    );
 
     let wrong = json!({
         "type": "password",
@@ -1607,18 +1615,21 @@ async fn remote_activity_is_ingested_for_the_calling_nodes_servers() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let records = harness
-        .activities
-        .list(&ActivityFilter {
-            event: Some("server:power.start".to_owned()),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerPowerStart),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0].subjects(),
-        &[domain_operations::ActivitySubject::server(server.id())]
+        &[domain_audit::AuditSubject::server(server.id(), None)]
     );
 }
 
@@ -1664,7 +1675,7 @@ fn document_includes_every_remote_path() {
 
 #[tokio::test]
 async fn remote_activity_dispatches_each_webhook_once() {
-    use domain_operations::{NewWebhook, WebhookScope};
+    use domain_operations::NewWebhook;
 
     let known = NodeId::new();
     let harness = Harness::new(known);
@@ -1683,7 +1694,7 @@ async fn remote_activity_dispatches_each_webhook_once() {
             payload_template: None,
             headers: BTreeMap::new(),
             secret: "s3cret".to_owned(),
-            scope: WebhookScope::Server,
+            scope: domain_audit::EventScope::Server,
             server_id: Some(server.id()),
         })
         .await

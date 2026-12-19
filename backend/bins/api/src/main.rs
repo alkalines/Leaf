@@ -39,6 +39,7 @@ use axum::http::{HeaderValue, Method, header};
 use axum::response::IntoResponse;
 use crypto::{AeadCipher, Argon2Hasher, TotpCode};
 use domain_access::{AccessEvent, AccessEvents};
+use domain_audit::{AuditRepository, AuditSink, AuditUnitOfWork};
 use domain_notifications::Notifier;
 use domain_ops::HealthConfig;
 use domain_users::{ProfilePreferences, User};
@@ -57,9 +58,10 @@ use panel_adapters::{
     SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
-    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
-    PgAuthSettingsRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupRepository,
-    PgBackupServerRepository, PgBackupSettingsRepository, PgBaremetalRepository, PgChallengeStore,
+    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditRepository,
+    PgAuditSink, PgAuditUnitOfWork, PgAuthSettingsRepository, PgBackupHostRepository,
+    PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
+    PgBackupSettingsRepository, PgBaremetalRepository, PgChallengeStore,
     PgConsoleSessionRepository, PgContainerRepository, PgDatabaseHostRepository, PgDiskRepository,
     PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository, PgDnsZoneRepository,
     PgDomainForwardingRepository, PgEggCatalogCache, PgEggRepository, PgEggUsage,
@@ -158,6 +160,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_installer::document());
     document.merge(http_ops::document());
     document.merge(http_extensions::document());
+    document.merge(http_audit::document());
     document.merge(http_remote::document());
     document.merge(service_document());
     document
@@ -366,10 +369,7 @@ async fn user_command() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
     let repositories = Repositories::new(&connection, &config.default_language);
-    let activity = Arc::new(app_operations::ActivityService::new(
-        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
-        Arc::new(SystemClock),
-    ));
+    let audit_sink: Arc<dyn AuditSink> = Arc::new(PgAuditSink::new(connection.clone()));
     let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
@@ -387,14 +387,14 @@ async fn user_command() -> anyhow::Result<()> {
         &connection,
         repositories.users.clone(),
         None,
-        activity.clone(),
+        audit_sink.clone(),
         auth_mailer,
         cipher,
     );
     let access = AccessService::new(
         repositories.roles.clone(),
         repositories.users.clone(),
-        activity,
+        audit_sink,
     );
 
     match command {
@@ -430,14 +430,22 @@ async fn user_command() -> anyhow::Result<()> {
         } => {
             let target = resolve_user(&auth, &identifier).await?;
             if let Some(email) = email {
-                auth.change_email_as_admin(target.id(), target.id(), &email)
-                    .await
-                    .context("changing the email")?;
+                auth.change_email_as_admin(
+                    domain_audit::AuditContext::user(target.id()),
+                    target.id(),
+                    &email,
+                )
+                .await
+                .context("changing the email")?;
             }
             if let Some(username) = username {
-                auth.change_username_as_admin(target.id(), target.id(), &username)
-                    .await
-                    .context("changing the username")?;
+                auth.change_username_as_admin(
+                    domain_audit::AuditContext::user(target.id()),
+                    target.id(),
+                    &username,
+                )
+                .await
+                .context("changing the username")?;
             }
             if let Some(display_name) = display_name {
                 let current = auth
@@ -454,14 +462,18 @@ async fn user_command() -> anyhow::Result<()> {
                     profile.customization().cloned(),
                 )
                 .context("validating the display name")?;
-                auth.update_profile(target.id(), preferences)
+                auth.update_profile(domain_audit::AuditContext::user(target.id()), preferences)
                     .await
                     .context("updating the display name")?;
             }
             if let Some(password) = password {
-                auth.set_password_as_admin(target.id(), target.id(), &password)
-                    .await
-                    .context("setting the password")?;
+                auth.set_password_as_admin(
+                    domain_audit::AuditContext::user(target.id()),
+                    target.id(),
+                    &password,
+                )
+                .await
+                .context("setting the password")?;
             }
             if let Some(admin) = admin {
                 set_root_admin(&access, target.id(), admin).await?;
@@ -503,7 +515,7 @@ async fn user_command() -> anyhow::Result<()> {
             {
                 bail!("the last Root Admin cannot be deleted");
             }
-            auth.delete_user(target.id(), target.id())
+            auth.delete_user(domain_audit::AuditContext::user(target.id()), target.id())
                 .await
                 .context("deleting the user")?;
             println!("deleted {} ({})", target.email().as_str(), target.id());
@@ -539,7 +551,11 @@ async fn grant_root_admin(access: &AccessService, user_id: UserId) -> anyhow::Re
         .await
         .context("seeding the Root Admin role")?;
     access
-        .assign_root_admin(user_id, root.id())
+        .assign_root_admin(
+            domain_audit::AuditContext::user(user_id),
+            user_id,
+            root.id(),
+        )
         .await
         .context("granting Root Admin")
 }
@@ -558,7 +574,11 @@ async fn set_root_admin(
         .await
         .context("seeding the Root Admin role")?;
     access
-        .unassign_role(user_id, None, user_id, root.id())
+        .unassign_role(
+            domain_audit::AuditContext::user(user_id),
+            user_id,
+            root.id(),
+        )
         .await
         .context("revoking Root Admin")
 }
@@ -704,52 +724,6 @@ async fn build_state(
         panel_mailer.clone(),
         email_templates.clone(),
     ));
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
-        Arc::clone(&clock),
-    ));
-    let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
-        leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings.clone(), cipher.clone())
-            .with_overrides(mail_overrides.clone())
-            .with_templates(email_templates.clone()),
-    );
-    let auth = build_auth_service(
-        connection,
-        users.clone(),
-        Some(notifications.clone()),
-        activity_service.clone(),
-        auth_mailer,
-        cipher.clone(),
-    );
-    let session_policy = leaf_kernel::policy::SessionPolicy {
-        inactivity_seconds: config.session_inactivity_seconds,
-        remember_me_seconds: config.session_remember_me_seconds,
-    };
-    let session_service = Arc::new(app_auth::SessionService::new(
-        sessions.clone(),
-        Arc::clone(&clock),
-        session_policy,
-    ));
-    let access = Arc::new(AccessService::new(
-        roles.clone(),
-        users.clone(),
-        activity_service.clone(),
-    ));
-    let authority = CertificateAuthority::load(&config.pki_dir)
-        .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
-    let node_service = Arc::new(NodeService::new(
-        nodes.clone(),
-        servers.clone(),
-        gateway.clone(),
-        Arc::clone(&clock),
-        app_nodes::NodeDeploymentPorts {
-            authority: Arc::new(NodePki::new(authority)),
-            cipher: cipher.clone(),
-            panel_url: config.mail.public_url.clone(),
-        },
-    ));
-
-    let audit_logs = Arc::new(PgAuditLogRepository::new(connection.clone()));
     let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
     let settings_service = Arc::new(
         SettingsService::with_environment(settings, settings_environment)
@@ -770,6 +744,78 @@ async fn build_state(
     let extension_compatibility: Arc<dyn domain_extensions::ExtensionCompatibility> =
         extension_host.clone();
     let extension_service = Arc::new(ExtensionService::new(extension_host_port));
+    let webhook_service = Arc::new(
+        app_operations::WebhookService::new(
+            Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
+            Arc::clone(&clock),
+            Arc::new(
+                app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(
+                    u64::from(effective_panel_settings.webhook_timeout_seconds()),
+                ))
+                .context("building the webhook dispatcher")?,
+            ),
+        )
+        .with_extension_points(Arc::clone(&extensions)),
+    );
+    webhook_service.set_retention(i64::from(effective_panel_settings.webhook_retention_days()));
+    let audit_repository: Arc<dyn AuditRepository> =
+        Arc::new(PgAuditRepository::new(connection.clone()));
+    let base_sink: Arc<dyn AuditSink> = Arc::new(PgAuditSink::new(connection.clone()));
+    let audit_unit: Arc<dyn AuditUnitOfWork> = Arc::new(PgAuditUnitOfWork::new(connection.clone()));
+    let audit_sink: Arc<dyn AuditSink> = Arc::new(app_operations::WebhookAuditSink::new(
+        base_sink,
+        Arc::clone(&webhook_service),
+    ));
+    let audit = Arc::new(app_audit::AuditService::new(
+        audit_repository,
+        audit_sink.clone(),
+        audit_unit,
+        organizations.clone(),
+        Arc::clone(&clock),
+    ));
+    let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
+        leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings.clone(), cipher.clone())
+            .with_overrides(mail_overrides.clone())
+            .with_templates(email_templates.clone()),
+    );
+    let auth = build_auth_service(
+        connection,
+        users.clone(),
+        Some(notifications.clone()),
+        audit_sink.clone(),
+        auth_mailer,
+        cipher.clone(),
+    );
+    let session_policy = leaf_kernel::policy::SessionPolicy {
+        inactivity_seconds: config.session_inactivity_seconds,
+        remember_me_seconds: config.session_remember_me_seconds,
+    };
+    let session_service = Arc::new(app_auth::SessionService::new(
+        sessions.clone(),
+        Arc::clone(&clock),
+        session_policy,
+        audit_sink.clone(),
+    ));
+    let access = Arc::new(AccessService::new(
+        roles.clone(),
+        users.clone(),
+        audit_sink.clone(),
+    ));
+    let authority = CertificateAuthority::load(&config.pki_dir)
+        .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
+    let node_service = Arc::new(NodeService::new(
+        nodes.clone(),
+        servers.clone(),
+        gateway.clone(),
+        Arc::clone(&clock),
+        app_nodes::NodeDeploymentPorts {
+            authority: Arc::new(NodePki::new(authority)),
+            cipher: cipher.clone(),
+            panel_url: config.mail.public_url.clone(),
+        },
+        audit_sink.clone(),
+    ));
+
     let networking = Arc::new(
         NetworkingService::new(
             Arc::new(PgIpPoolRepository::new(connection.clone())),
@@ -779,8 +825,8 @@ async fn build_state(
             Arc::new(PgNetworkOperationsRepository::new(connection.clone())),
             servers.clone(),
             gateway.clone(),
-            audit_logs.clone(),
             Arc::new(PgVpsPlanRepository::new(connection.clone())),
+            audit_sink.clone(),
         )
         .with_template_mailer(notifications.clone()),
     );
@@ -799,7 +845,7 @@ async fn build_state(
         transfer_repo.clone(),
         batch_repo,
         gateway.clone(),
-        activity_service.clone(),
+        audit_sink.clone(),
         Arc::new(PgBackupRepository::new(connection.clone())),
         Arc::clone(&clock),
         queue.clone(),
@@ -834,7 +880,7 @@ async fn build_state(
             Arc::new(SqlxDatabaseHost::new()),
             servers.clone(),
             cipher.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
         )
         .with_archive_store(archive_store.clone()),
     );
@@ -850,9 +896,8 @@ async fn build_state(
             Arc::new(PgVpsPlanRepository::new(connection.clone())),
             Arc::new(PgVolumeRepository::new(connection.clone())),
             Arc::new(PgVpcRepository::new(connection.clone())),
-            audit_logs.clone(),
             Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
-            activity_service.clone(),
+            audit_sink.clone(),
             Arc::new(PgBackupRepository::new(connection.clone())),
             Arc::new(PgRestoreRepository::new(connection.clone())),
             databases.clone(),
@@ -876,7 +921,7 @@ async fn build_state(
             sftp_sessions.clone(),
             Arc::new(TracingAccessEvents),
             rate_limiter.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
         )
         .with_extension_points(Arc::clone(&extensions))
         .with_clock(Arc::clone(&clock))
@@ -893,7 +938,7 @@ async fn build_state(
         gateway.clone(),
         Arc::new(PgTaskRepository::new(connection.clone())),
         queue.clone(),
-        activity_service.clone(),
+        audit_sink.clone(),
     ));
 
     if let Ok(bind) = std::env::var("SFTP_BIND") {
@@ -936,7 +981,7 @@ async fn build_state(
         templates: Arc::new(PgTemplateRepository::new(connection.clone())),
         isos: Arc::new(PgIsoRepository::new(connection.clone())),
         ip_pools: Arc::new(PgIpPoolRepository::new(connection.clone())),
-        logs: audit_logs.clone(),
+        audit: audit_sink.clone(),
         settings: panel_settings.clone(),
         email_templates: email_templates.clone(),
         servers: servers.clone(),
@@ -981,11 +1026,11 @@ async fn build_state(
             servers.clone(),
             queue.clone(),
             Arc::new(PgTaskRepository::new(connection.clone())),
+            audit_sink.clone(),
             Arc::new(PgBackupHostRepository::new(connection.clone())),
             Arc::new(PgBackupSettingsRepository::new(connection.clone())),
             gateway.clone(),
             cipher.clone(),
-            activity_service.clone(),
             transfer_signer.clone(),
             Arc::clone(&clock),
             Arc::new(PgPendingUploadRepository::new(connection.clone())),
@@ -1003,7 +1048,7 @@ async fn build_state(
             Arc::new(PgScheduleRepository::new(connection.clone())),
             servers.clone(),
             queue.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
             Arc::clone(&clock),
         )
         .with_task_limit(config.schedule_task_limit)
@@ -1012,9 +1057,9 @@ async fn build_state(
     let operations = Arc::new(
         OperationsService::new(
             Arc::new(PgTaskRepository::new(connection.clone())),
-            audit_logs.clone(),
             Arc::new(PgMonitoringRepository::new(connection.clone())),
             servers.clone(),
+            audit_sink.clone(),
         )
         .with_template_mailer(notifications.clone()),
     );
@@ -1044,6 +1089,7 @@ async fn build_state(
         Arc::new(PgHighAvailabilityRepository::new(connection.clone())),
         servers.clone(),
         gateway.clone(),
+        audit_sink.clone(),
     ));
     platform
         .ensure_email_templates()
@@ -1067,6 +1113,7 @@ async fn build_state(
             servers: servers.clone(),
         }),
         Arc::new(PgActiveOrganizationStore::new(connection.clone())),
+        audit_sink.clone(),
     ));
     let api_key_service = Arc::new(ApiKeyService::new(
         api_keys,
@@ -1075,7 +1122,7 @@ async fn build_state(
         organizations.clone(),
         Arc::clone(&clock),
         Arc::new(app_api_keys::Sha256SecretHasher),
-        activity_service.clone(),
+        audit_sink.clone(),
     ));
     let sso = build_sso(
         config,
@@ -1114,24 +1161,9 @@ async fn build_state(
         server_service.clone(),
         egg_repo.clone(),
         egg_variables.clone(),
-        activity_service.clone(),
+        audit_sink.clone(),
         configuration.clone(),
     ));
-    let webhook_service = Arc::new(
-        app_operations::WebhookService::new(
-            Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
-            Arc::clone(&clock),
-            Arc::new(
-                app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(
-                    u64::from(effective_panel_settings.webhook_timeout_seconds()),
-                ))
-                .context("building the webhook dispatcher")?,
-            ),
-        )
-        .with_extension_points(Arc::clone(&extensions)),
-    );
-    webhook_service.set_retention(i64::from(effective_panel_settings.webhook_retention_days()));
-    activity_service.set_webhooks(Arc::clone(&webhook_service));
     let health = Arc::new(HealthService::new(HealthPorts {
         probe: Arc::new(SystemHealthProbe::new(
             connection.clone(),
@@ -1180,7 +1212,8 @@ async fn build_state(
         databases,
         operations,
         editable_descriptions: config.editable_descriptions,
-        activity: activity_service,
+        audit,
+        activity_hide_admin: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         webhooks: webhook_service,
         mounts,
         transfers: transfer_service,
@@ -1303,7 +1336,7 @@ fn build_auth_service(
     connection: &DatabaseConnection,
     users: Arc<PgUserRepository>,
     notifier: Option<Arc<dyn Notifier>>,
-    activity: Arc<dyn app_operations::ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     mailer: Arc<dyn app_auth::Mailer>,
     cipher: Arc<dyn SecretCipher>,
 ) -> Arc<AuthService> {
@@ -1321,7 +1354,7 @@ fn build_auth_service(
         settings: Arc::new(PgAuthSettingsRepository::new(connection.clone())),
         cipher,
         clock: Arc::new(SystemClock),
-        activity,
+        audit,
     });
     if let Some(notifier) = notifier {
         service = service.with_notifier(notifier);
@@ -1376,6 +1409,7 @@ fn app(
         .merge(http_backups::router())
         .merge(http_databases::router())
         .merge(http_operations::router())
+        .merge(http_audit::router())
         .merge(http_platform::router())
         .merge(http_eggs::router())
         .merge(http_ops::router())

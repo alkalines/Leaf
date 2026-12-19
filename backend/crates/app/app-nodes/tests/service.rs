@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeDeploymentPorts, NodeService};
+use domain_audit::{AuditContext, AuditSink};
 use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeCertificateAuthority, NodeRepository, NodeScheme, NodeStatus};
 use domain_servers::fakes::InMemoryServerRepository;
@@ -53,6 +54,7 @@ fn node_service(
         gateway,
         clock,
         deployment_ports(),
+        audit_sink(),
     );
 
     (service, nodes, servers)
@@ -65,6 +67,14 @@ fn deployment_ports() -> NodeDeploymentPorts {
         panel_url: "https://panel.example.com".to_owned(),
     }
 }
+fn audit_sink() -> Arc<dyn AuditSink> {
+    domain_audit::fakes::in_memory_contract().sink
+}
+
+fn context() -> AuditContext {
+    AuditContext::user(UserId::new())
+}
+
 fn new_node(name: &str) -> NewNode {
     NewNode {
         name: name.to_owned(),
@@ -111,7 +121,7 @@ async fn registering_a_node_lists_it_with_the_registered_fields() {
     let (service, _, _) = node_service(clock);
 
     let registered = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     let listed = service.list().await.expect("lists");
@@ -131,12 +141,12 @@ async fn a_taken_node_name_is_a_conflict() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
     let error = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect_err("the name is taken");
 
@@ -150,7 +160,10 @@ async fn a_node_with_a_blank_hostname_is_rejected() {
     let mut bad = new_node("node-a");
     bad.hostname = "  ".to_owned();
 
-    let error = service.register(bad).await.expect_err("blank hostname");
+    let error = service
+        .register(context(), bad)
+        .await
+        .expect_err("blank hostname");
 
     assert!(matches!(error, DomainError::Validation { .. }), "{error}");
 }
@@ -160,12 +173,13 @@ async fn updating_a_node_changes_only_what_was_given() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
     let updated = service
         .update(
+            context(),
             node.id(),
             NodeChanges {
                 name: Some("node-renamed".to_owned()),
@@ -187,7 +201,7 @@ async fn removing_a_node_that_hosts_a_server_is_a_conflict() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, servers) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     servers
@@ -196,7 +210,7 @@ async fn removing_a_node_that_hosts_a_server_is_a_conflict() {
         .expect("the server is stored");
 
     let error = service
-        .remove(node.id())
+        .remove(context(), node.id())
         .await
         .expect_err("servers still point at it");
 
@@ -209,11 +223,14 @@ async fn removing_an_empty_node_deletes_it() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
-    service.remove(node.id()).await.expect("the node is empty");
+    service
+        .remove(context(), node.id())
+        .await
+        .expect("the node is empty");
 
     assert!(
         service.list().await.expect("lists").is_empty(),
@@ -293,6 +310,7 @@ async fn maintenance_survives_a_heartbeat() {
     let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
     service
         .update(
+            context(),
             node.id(),
             NodeChanges {
                 status: Some(NodeStatus::Maintenance),
@@ -319,6 +337,7 @@ async fn maintenance_survives_an_unreachable_heartbeat() {
     let (service, gateway, node) = service_with_node("node-a").await;
     service
         .update(
+            context(),
             node.id(),
             NodeChanges {
                 status: Some(NodeStatus::Maintenance),
@@ -345,14 +364,22 @@ async fn probing_a_node_asks_its_agent() {
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         clock.clone(),
         deployment_ports(),
+        audit_sink(),
     );
     let node = service_for_registration
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
-    let service = NodeService::new(nodes, servers, gateway, clock, deployment_ports());
+    let service = NodeService::new(
+        nodes,
+        servers,
+        gateway,
+        clock,
+        deployment_ports(),
+        audit_sink(),
+    );
 
     let info = service.probe(node.id()).await.expect("the agent answers");
 
@@ -370,7 +397,10 @@ async fn an_unknown_node_is_not_found() {
         DomainError::NotFound { .. }
     ));
     assert!(matches!(
-        service.remove(unknown).await.expect_err("unknown"),
+        service
+            .remove(context(), unknown)
+            .await
+            .expect_err("unknown"),
         DomainError::NotFound { .. }
     ));
     assert!(matches!(
@@ -392,7 +422,7 @@ async fn a_fresh_node_never_reported_stays_offline() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -407,7 +437,7 @@ async fn the_node_repository_keeps_what_the_service_wrote() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, nodes, _) = node_service(clock);
     let registered = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -436,7 +466,7 @@ async fn registering_a_node_stores_connection_and_service_fields() {
     new.description = Some("EU node".to_owned());
     new.tags = vec!["eu".to_owned(), "web".to_owned()];
 
-    let registered = service.register(new).await.expect("registers");
+    let registered = service.register(context(), new).await.expect("registers");
 
     assert_eq!(registered.scheme(), NodeScheme::Http);
     assert!(registered.is_behind_proxy());
@@ -460,7 +490,7 @@ async fn registering_a_loopback_node_is_rejected() {
     bad.hostname = "localhost".to_owned();
 
     let error = service
-        .register(bad)
+        .register(context(), bad)
         .await
         .expect_err("a loopback address is not a node address");
 
@@ -475,12 +505,13 @@ async fn updating_a_node_behind_proxy_aligns_listen_and_connect_ports() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
     let updated = service
         .update(
+            context(),
             node.id(),
             NodeChanges {
                 behind_proxy: Some(true),
@@ -496,6 +527,7 @@ async fn updating_a_node_behind_proxy_aligns_listen_and_connect_ports() {
 
     let error = service
         .update(
+            context(),
             node.id(),
             NodeChanges {
                 daemon_listen_port: Some(7000),
@@ -516,14 +548,23 @@ async fn viable_nodes_return_public_nodes_matching_every_requested_tag() {
     let (service, _, _) = node_service(clock);
     let mut public_tagged = new_node("node-a");
     public_tagged.tags = vec!["eu".to_owned(), "web".to_owned()];
-    service.register(public_tagged).await.expect("registers");
+    service
+        .register(context(), public_tagged)
+        .await
+        .expect("registers");
     let mut public_other = new_node("node-b");
     public_other.tags = vec!["eu".to_owned()];
-    service.register(public_other).await.expect("registers");
+    service
+        .register(context(), public_other)
+        .await
+        .expect("registers");
     let mut private_tagged = new_node("node-c");
     private_tagged.public = Some(false);
     private_tagged.tags = vec!["eu".to_owned(), "web".to_owned()];
-    service.register(private_tagged).await.expect("registers");
+    service
+        .register(context(), private_tagged)
+        .await
+        .expect("registers");
 
     let matching = service
         .viable_nodes(0, 0, 0, &["eu".to_owned(), "web".to_owned()])
@@ -568,7 +609,14 @@ async fn service_with_node_at(
     .expect("a valid node");
     nodes.create(&node).await.expect("stored");
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
-    let service = NodeService::new(nodes, servers, gateway.clone(), clock, deployment_ports());
+    let service = NodeService::new(
+        nodes,
+        servers,
+        gateway.clone(),
+        clock,
+        deployment_ports(),
+        audit_sink(),
+    );
 
     (service, gateway, node)
 }
@@ -657,6 +705,7 @@ fn service_with(
             cipher: Arc::new(ReverseCipher),
             panel_url: "https://panel.example.com".to_owned(),
         },
+        audit_sink(),
     );
     (service, nodes)
 }
@@ -714,7 +763,7 @@ async fn configuration_redacts_credentials_without_update_permission() {
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     let enrollment = service
@@ -758,7 +807,7 @@ async fn deployment_command_carries_panel_url_node_id_and_node_read_credential()
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -784,7 +833,7 @@ async fn rotation_invalidates_the_previous_credential() {
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     let previous = service
@@ -825,7 +874,7 @@ async fn an_expired_credential_is_rejected() {
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     let credential = service
@@ -858,7 +907,7 @@ async fn enrollment_token_is_one_time_and_signs_a_csr() {
         authority.clone(),
     );
     let node = service
-        .register(new_node("node-a"))
+        .register(context(), new_node("node-a"))
         .await
         .expect("registers");
     let token = service
@@ -902,6 +951,7 @@ async fn node_update_pushes_configuration_to_the_agent() {
 
     let outcome = service
         .update(
+            context(),
             node_id,
             NodeChanges {
                 base_directory: Some("/srv/updated".to_owned()),
@@ -935,6 +985,7 @@ async fn push_failure_still_saves_the_node_update() {
 
     let outcome = service
         .update(
+            context(),
             node_id,
             NodeChanges {
                 base_directory: Some("/srv/updated".to_owned()),

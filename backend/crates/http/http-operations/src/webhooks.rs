@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use domain_access::Permission;
-use domain_operations::{NewWebhook, Webhook, WebhookDelivery, WebhookId, WebhookScope};
+use domain_audit::{AuditEvent, AuditOutcome, EventScope, field_changes};
+use domain_operations::{NewWebhook, Webhook, WebhookDelivery, WebhookId};
 use http_core::{
     Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
@@ -49,7 +50,7 @@ fn default_type() -> String {
 
 impl WebhookRequest {
     fn into_new(self) -> Result<NewWebhook, ApiError> {
-        let scope = WebhookScope::parse(&self.scope).map_err(ApiError::from)?;
+        let scope = self.scope.parse::<EventScope>().map_err(ApiError::from)?;
         let server_id = match self.server_id {
             Some(id) => Some(id.parse::<ServerId>().map_err(ApiError::from)?),
             None => None,
@@ -302,8 +303,8 @@ pub async fn list_events(
 ) -> Result<Json<Page<EventView>>, ApiError> {
     actor.require(Permission::LogList)?;
     let scope = match query.scope.as_deref() {
-        Some(text) => WebhookScope::parse(text).map_err(ApiError::from)?,
-        None => WebhookScope::Server,
+        Some(text) => text.parse::<EventScope>().map_err(ApiError::from)?,
+        None => EventScope::Server,
     };
     let filter = text_filter(query.name.as_deref());
     let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "label"])?;
@@ -311,11 +312,8 @@ pub async fn list_events(
     let mut views: Vec<EventView> = state
         .webhooks
         .events(scope)
-        .iter()
-        .map(|(name, label)| EventView {
-            name: (*name).to_owned(),
-            label: (*label).to_owned(),
-        })
+        .into_iter()
+        .map(|(name, label)| EventView { name, label })
         .filter(|view| {
             text_matches(&view.name, filter.as_deref())
                 || text_matches(&view.label, filter.as_deref())
@@ -401,23 +399,16 @@ pub async fn create(
         .create(request.into_new()?)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:webhook.create",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "webhook": webhook.id().to_string(),
-                    "name": webhook.name(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let draft = actor
+        .audit()
+        .draft(AuditEvent::AdminWebhookCreated, state.clock.now())
+        .with_outcome(AuditOutcome::Success)
+        .with_subject(domain_audit::AuditSubject::user(actor.user_id, None))
+        .with_properties(serde_json::json!({
+            "webhook": webhook.id().to_string(),
+            "name": webhook.name(),
+        }));
+    state.audit.record(&draft).await.map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(webhook.into())))
 }
 
@@ -462,18 +453,20 @@ pub async fn update(
         .update(id, request.into_new()?)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:webhook.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &webhook_audit_json(&before),
-            &webhook_audit_json(&webhook),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let changes = field_changes(&webhook_audit_json(&before), &webhook_audit_json(&webhook));
+    if !changes.is_empty() {
+        let draft = actor
+            .audit()
+            .draft(AuditEvent::AdminWebhookUpdated, state.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(domain_audit::AuditSubject::user(actor.user_id, None))
+            .with_changes(changes)
+            .with_properties(serde_json::json!({
+                "webhook": webhook.id().to_string(),
+                "name": webhook.name(),
+            }));
+        state.audit.record(&draft).await.map_err(ApiError::from)?;
+    }
     Ok(Json(webhook.into()))
 }
 
@@ -492,23 +485,16 @@ pub async fn remove(
     let id = parse_id(&id)?;
     let webhook = state.webhooks.get(id).await.map_err(ApiError::from)?;
     state.webhooks.delete(id).await.map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:webhook.delete",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "webhook": id.to_string(),
-                    "name": webhook.name(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let draft = actor
+        .audit()
+        .draft(AuditEvent::AdminWebhookDeleted, state.clock.now())
+        .with_outcome(AuditOutcome::Success)
+        .with_subject(domain_audit::AuditSubject::user(actor.user_id, None))
+        .with_properties(serde_json::json!({
+            "webhook": id.to_string(),
+            "name": webhook.name(),
+        }));
+    state.audit.record(&draft).await.map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

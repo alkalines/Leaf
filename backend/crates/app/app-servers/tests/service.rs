@@ -110,14 +110,12 @@ struct Fixture {
     restores: Arc<domain_backups::fakes::InMemoryRestoreRepository>,
     hosts: Arc<domain_backups::fakes::InMemoryBackupHostRepository>,
     destinations: Arc<domain_backups::fakes::InMemoryBackupServerRepository>,
-    logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
+    audit: domain_audit::AuditContract,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
     users: Arc<InMemoryUserRepository>,
     mailer: Arc<RecordingMailer>,
     templates: Arc<InMemoryEmailTemplateRepository>,
-    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
-    activity_service: Arc<app_operations::ActivityService>,
     database_hosts: Arc<domain_databases::fakes::InMemoryDatabaseHostRepository>,
     server_databases: Arc<domain_databases::fakes::InMemoryServerDatabaseRepository>,
     database_port: Arc<domain_databases::fakes::FakeDatabaseHost>,
@@ -137,7 +135,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
     let plans = Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default());
     let volumes = Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default());
     let vpcs = Arc::new(domain_networking::fakes::InMemoryVpcRepository::default());
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
     let passthrough =
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default());
     let node = online_node(node_status);
@@ -160,11 +158,6 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         mailer.clone(),
         templates.clone(),
     ));
-    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        activity.clone(),
-        Arc::new(leaf_kernel::clock::SystemClock),
-    ));
     let database_hosts =
         Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default());
     let server_databases =
@@ -176,7 +169,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         database_port.clone(),
         servers.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service.clone(),
+        audit.sink.clone(),
     ));
     let allocation = domain_servers::Allocation::new(
         leaf_kernel::id::AllocationId::new(),
@@ -200,9 +193,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         plans.clone(),
         volumes.clone(),
         vpcs.clone(),
-        logs.clone(),
         passthrough.clone(),
-        activity_service.clone(),
+        audit.sink.clone(),
         backups.clone(),
         restores.clone(),
         databases.clone(),
@@ -224,7 +216,6 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         nodes.clone(),
         gateway.clone(),
         backups.clone(),
-        logs.clone(),
         tasks.clone(),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -232,7 +223,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         hosts.clone(),
         destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        activity_service.clone(),
+        audit.sink.clone(),
         databases.clone(),
     )
     .with_notifier(notifier.clone())
@@ -251,14 +242,12 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         restores,
         hosts,
         destinations,
-        logs,
+        audit,
         passthrough,
         notifier,
         users,
         mailer,
         templates,
-        activity,
-        activity_service,
         database_hosts,
         server_databases,
         database_port,
@@ -269,13 +258,15 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
 }
 
 fn owner() -> Actor {
+    let user_id = UserId::new();
     Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(user_id),
     }
 }
 
@@ -287,6 +278,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(user_id),
     }
 }
 
@@ -492,6 +484,7 @@ async fn an_administrator_creates_a_server_for_any_organization() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
     let mut request = new_server(node);
     request.organization_id = Some(organization);
@@ -616,6 +609,7 @@ async fn an_administrator_sees_anybodys_server() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     fixture
@@ -647,6 +641,7 @@ async fn listing_shows_only_what_the_actor_may_see() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
@@ -861,7 +856,6 @@ async fn a_failed_provisioning_records_the_reason() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -869,7 +863,7 @@ async fn a_failed_provisioning_records_the_reason() {
         fixture.hosts.clone(),
         fixture.destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.databases.clone(),
     );
 
@@ -987,7 +981,6 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -995,7 +988,7 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         fixture.hosts.clone(),
         fixture.destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.databases.clone(),
     );
     provisioning
@@ -1399,7 +1392,6 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -1407,7 +1399,7 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         fixture.hosts.clone(),
         fixture.destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.databases.clone(),
     );
     provisioning
@@ -1478,13 +1470,15 @@ async fn deleting_twice_is_a_conflict() {
 }
 
 fn admin() -> Actor {
+    let user_id = UserId::new();
     Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     }
 }
 
@@ -2211,7 +2205,6 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         fixture.nodes.clone(),
         fixture.gateway.clone(),
         fixture.backups.clone(),
-        fixture.logs.clone(),
         tasks.clone(),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -2219,7 +2212,7 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         fixture.hosts.clone(),
         fixture.destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.databases.clone(),
     );
 
@@ -2267,7 +2260,6 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         fixture.nodes.clone(),
         fixture.gateway.clone(),
         fixture.backups.clone(),
-        fixture.logs.clone(),
         tasks.clone(),
         applications.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -2275,7 +2267,7 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         fixture.hosts.clone(),
         fixture.destinations.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.databases.clone(),
     );
 
@@ -2305,7 +2297,6 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
 
 #[tokio::test]
 async fn a_completed_migration_records_an_activity_entry() {
-    use domain_operations::{ActivityFilter, ActivityRepository as _, AuditLogRepository as _};
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
     let source = fixture.nodes.list().await.expect("lists")[0].id();
@@ -2334,35 +2325,44 @@ async fn a_completed_migration_records_an_activity_entry() {
         .await
         .expect("the job runs");
 
-    let logs = fixture
-        .logs
-        .list(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    assert!(
-        logs.iter()
-            .any(|entry| entry.action() == "migrate server completed"),
-        "{logs:?}"
-    );
-    let activity = fixture
-        .activity
-        .list(&ActivityFilter::default())
-        .await
-        .expect("activity");
+    let entries = domain_audit::AuditRepository::query(
+        fixture.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::ServerMigrationSucceeded),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("audit");
+    assert_ne!(entries.entries(), []);
+    let activity = domain_audit::AuditRepository::query_activity(
+        fixture.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerMigrationComplete),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
     let record = activity
-        .iter()
-        .find(|record| record.event() == "server:migrate.complete")
+        .entries()
+        .first()
         .expect("migration completion recorded");
     assert_eq!(
         record.subjects(),
-        &[domain_operations::ActivitySubject::server(server.id())]
+        &[domain_audit::AuditSubject::server(
+            server.id(),
+            Some("mine".to_owned())
+        )]
     );
 }
 
 #[tokio::test]
 async fn a_rebuild_records_a_reinstall_entry() {
-    use domain_operations::AuditLogRepository as _;
-
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
     let node = fixture.nodes.list().await.expect("lists")[0].id();
@@ -2381,15 +2381,19 @@ async fn a_rebuild_records_a_reinstall_entry() {
         .await
         .expect("accepted");
 
-    let logs = fixture
-        .logs
-        .list(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerRebuild),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
     assert!(
-        logs.iter()
-            .any(|entry| entry.action() == "reinstall server"),
-        "{logs:?}"
+        !page.entries().is_empty(),
+        "the rebuild activity entry is recorded"
     );
 }
 
@@ -2561,6 +2565,7 @@ async fn an_administrator_lists_and_filters_every_server() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let all = fixture
@@ -2597,6 +2602,7 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
         allowed_nodes: Some(std::collections::BTreeSet::from([node])),
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(user),
     };
 
     let mine = provisioned_owner(ServerOwner::User(user), node);
@@ -2815,6 +2821,7 @@ async fn creating_from_configuration_matches_kind_resources_and_startup() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let created = fixture
@@ -2870,6 +2877,7 @@ async fn creating_from_an_orphaned_backup_restores_after_provisioning() {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
     let ciphertext = leaf_kernel::fakes::ReverseCipher
         .encrypt(
@@ -3068,8 +3076,6 @@ async fn recover_interrupted_restores_marks_records_and_servers_failed() {
 
 #[tokio::test]
 async fn server_lifecycle_changes_record_activity_with_actor_and_subject() {
-    use domain_operations::{ActivityFilter, ActivityRepository as _};
-
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
     let node = fixture.nodes.list().await.expect("lists")[0].id();
@@ -3082,27 +3088,33 @@ async fn server_lifecycle_changes_record_activity_with_actor_and_subject() {
         .await
         .expect("notes updated");
 
-    let records = fixture
-        .activity
-        .list(&ActivityFilter::default())
-        .await
-        .expect("listed");
-    let record = records
+    let page = domain_audit::AuditRepository::query(
+        fixture.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::ServerUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("listed");
+    let record = page.entries().first().expect("notes recorded");
+    assert_eq!(record.actor().user_id(), Some(actor.user_id));
+    assert!(record.subjects().iter().any(|subject| subject.kind()
+        == domain_audit::SubjectType::Server
+        && subject.id() == server.id().to_string()));
+    let notes = record
+        .changes()
         .iter()
-        .find(|record| record.event() == "server:notes.update")
-        .expect("notes activity recorded");
-    assert_eq!(record.actor(), Some(actor.user_id));
-    assert_eq!(
-        record.subjects(),
-        &[domain_operations::ActivitySubject::server(server.id())]
-    );
-    assert_eq!(record.properties()["notes"], "note");
+        .find(|change| change.field() == "notes")
+        .expect("notes change");
+    assert_eq!(notes.current(), Some(&serde_json::json!("note")));
 }
 
 #[tokio::test]
 async fn batch_transfers_record_activity_with_actor_and_subjects() {
-    use domain_operations::{ActivityFilter, ActivityRepository as _};
-
     let fixture = fixture(NodeStatus::Online).await;
     let source = fixture.nodes.list().await.expect("lists")[0].id();
     let target = Node::new(
@@ -3137,7 +3149,7 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         transfer_repo,
         batch_repo,
         fixture.gateway.clone(),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),
@@ -3165,25 +3177,35 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         .await
         .expect("cancelled");
 
-    let records = fixture
-        .activity
-        .list(&ActivityFilter::default())
-        .await
-        .expect("listed");
-    let start = records
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery::default(),
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("listed");
+    let start = page
+        .entries()
         .iter()
-        .find(|record| record.event() == "server:transfer.batch")
+        .find(|record| record.event() == domain_audit::AuditEvent::ServerTransferBatch)
         .expect("batch start recorded");
-    assert_eq!(start.actor(), Some(admin_actor.user_id));
+    assert_eq!(
+        start.actor().and_then(domain_audit::Actor::user_id),
+        Some(admin_actor.user_id)
+    );
     assert_eq!(
         start.subjects(),
-        &[domain_operations::ActivitySubject::server(server.id())]
+        &[domain_audit::AuditSubject::server(server.id(), None)]
     );
-    let cancel = records
+    let cancel = page
+        .entries()
         .iter()
-        .find(|record| record.event() == "server:transfer.batch.cancel")
+        .find(|record| record.event() == domain_audit::AuditEvent::ServerTransferBatchCancel)
         .expect("batch cancel recorded");
-    assert_eq!(cancel.actor(), Some(admin_actor.user_id));
+    assert_eq!(
+        cancel.actor().and_then(domain_audit::Actor::user_id),
+        Some(admin_actor.user_id)
+    );
 }
 
 #[tokio::test]
@@ -3215,7 +3237,7 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
         Arc::new(domain_servers::fakes::InMemoryTransferRepository::default()),
         batches,
         fixture.gateway.clone(),
-        fixture.activity_service.clone(),
+        fixture.audit.sink.clone(),
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),

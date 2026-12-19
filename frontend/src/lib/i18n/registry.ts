@@ -71,6 +71,7 @@ export class LanguageRegistry {
   private readonly catalogs = new Map<string, PartialMessageCatalog>()
   private readonly labels = new Map<string, string>()
   private readonly listeners = new Set<() => void>()
+  private cachedLanguages: LanguageOption[] | null = null
   private revision = 0
 
   constructor(packs: readonly LanguagePack[] = []) {
@@ -128,6 +129,7 @@ export class LanguageRegistry {
 
   private bump(): void {
     this.revision += 1
+    this.cachedLanguages = null
     for (const listener of this.listeners) {
       listener()
     }
@@ -140,10 +142,12 @@ export class LanguageRegistry {
 
   /// Every selectable language: core catalogs first, then plugin packs.
   languages(): LanguageOption[] {
-    return [...this.catalogs.keys()].map((code) => ({
+    if (this.cachedLanguages) return this.cachedLanguages
+    this.cachedLanguages = [...this.catalogs.keys()].map((code) => ({
       code,
       label: this.labels.get(code) ?? code,
     }))
+    return this.cachedLanguages
   }
 
   /// Translate a key in the given locale, falling back to English when the

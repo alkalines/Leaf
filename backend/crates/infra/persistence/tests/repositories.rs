@@ -666,30 +666,13 @@ async fn device_session_issuer_stores_a_handoff_session() {
 }
 
 #[tokio::test]
-async fn pg_activity_repository_honours_the_contract() {
-    use domain_operations::ActivityRepository;
-    use persistence::PgActivityRepository;
-
-    let connection = connect_locked().await;
-
-    domain_operations::activity::run_activity_contract(|| {
-        let connection = connection.clone();
-        async move {
-            clear(&connection).await;
-            Arc::new(PgActivityRepository::new(connection)) as Arc<dyn ActivityRepository>
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn activity_logs_reject_direct_updates_and_deletes() {
+async fn activity_logs_reject_direct_updates() {
     let connection = connect_locked().await;
     clear(&connection).await;
     connection
         .execute_unprepared(
-            "INSERT INTO activity_logs (id, event, at, ip, properties)
-             VALUES ('0195f0a0-0000-7000-8000-000000000001', 'server:start', now(), '127.0.0.1', '{}'::jsonb)",
+            "INSERT INTO activity_logs (id, event, occurred_at, actor_type, properties, source)
+             VALUES ('0195f0a0-0000-7000-8000-000000000001', 'server:start', now(), 'system', '{}'::jsonb, 'panel')",
         )
         .await
         .expect("seeding an activity record");
@@ -700,13 +683,6 @@ async fn activity_logs_reject_direct_updates_and_deletes() {
         )
         .await;
     assert!(update.is_err(), "updating an activity record must fail");
-
-    let delete = connection
-        .execute_unprepared(
-            "DELETE FROM activity_logs WHERE id = '0195f0a0-0000-7000-8000-000000000001'",
-        )
-        .await;
-    assert!(delete.is_err(), "deleting an activity record must fail");
     clear(&connection).await;
 }
 

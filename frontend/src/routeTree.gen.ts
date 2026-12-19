@@ -36,6 +36,7 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
 import { Route as AppAdminIndexRouteImport } from './routes/_app/admin/index'
 import { Route as AppAdminAccessRouteImport } from './routes/_app/admin/access'
 import { Route as AppAdminActivityRouteImport } from './routes/_app/admin/activity'
+import { Route as AppAdminAuditLogsRouteImport } from './routes/_app/admin/audit-logs'
 import { Route as AppAdminBackupsRouteImport } from './routes/_app/admin/backups'
 import { Route as AppAdminClusteringRouteImport } from './routes/_app/admin/clustering'
 import { Route as AppAdminDatabasesRouteImport } from './routes/_app/admin/databases'
@@ -211,6 +212,11 @@ const AppAdminAccessRoute = AppAdminAccessRouteImport.update({
 const AppAdminActivityRoute = AppAdminActivityRouteImport.update({
   id: '/activity',
   path: '/activity',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminAuditLogsRoute = AppAdminAuditLogsRouteImport.update({
+  id: '/audit-logs',
+  path: '/audit-logs',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppAdminBackupsRoute = AppAdminBackupsRouteImport.update({
@@ -451,6 +457,7 @@ export interface FileRoutesByFullPath {
   '/auth/': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
   '/admin/activity': typeof AppAdminActivityRoute
+  '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/databases': typeof AppAdminDatabasesRoute
@@ -517,6 +524,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
   '/admin/activity': typeof AppAdminActivityRoute
+  '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/databases': typeof AppAdminDatabasesRoute
@@ -589,6 +597,7 @@ export interface FileRoutesById {
   '/auth/': typeof AuthIndexRoute
   '/_app/admin/access': typeof AppAdminAccessRoute
   '/_app/admin/activity': typeof AppAdminActivityRoute
+  '/_app/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/_app/admin/backups': typeof AppAdminBackupsRoute
   '/_app/admin/clustering': typeof AppAdminClusteringRoute
   '/_app/admin/databases': typeof AppAdminDatabasesRoute
@@ -661,6 +670,7 @@ export interface FileRouteTypes {
     | '/auth/'
     | '/admin/access'
     | '/admin/activity'
+    | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
     | '/admin/databases'
@@ -727,6 +737,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/admin/access'
     | '/admin/activity'
+    | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
     | '/admin/databases'
@@ -798,6 +809,7 @@ export interface FileRouteTypes {
     | '/auth/'
     | '/_app/admin/access'
     | '/_app/admin/activity'
+    | '/_app/admin/audit-logs'
     | '/_app/admin/backups'
     | '/_app/admin/clustering'
     | '/_app/admin/databases'
@@ -1040,6 +1052,13 @@ declare module '@tanstack/react-router' {
       path: '/activity'
       fullPath: '/admin/activity'
       preLoaderRoute: typeof AppAdminActivityRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/audit-logs': {
+      id: '/_app/admin/audit-logs'
+      path: '/audit-logs'
+      fullPath: '/admin/audit-logs'
+      preLoaderRoute: typeof AppAdminAuditLogsRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/backups': {
@@ -1342,6 +1361,7 @@ declare module '@tanstack/react-router' {
 interface AppAdminRouteChildren {
   AppAdminAccessRoute: typeof AppAdminAccessRoute
   AppAdminActivityRoute: typeof AppAdminActivityRoute
+  AppAdminAuditLogsRoute: typeof AppAdminAuditLogsRoute
   AppAdminBackupsRoute: typeof AppAdminBackupsRoute
   AppAdminClusteringRoute: typeof AppAdminClusteringRoute
   AppAdminDatabasesRoute: typeof AppAdminDatabasesRoute
@@ -1377,6 +1397,7 @@ interface AppAdminRouteChildren {
 const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminAccessRoute: AppAdminAccessRoute,
   AppAdminActivityRoute: AppAdminActivityRoute,
+  AppAdminAuditLogsRoute: AppAdminAuditLogsRoute,
   AppAdminBackupsRoute: AppAdminBackupsRoute,
   AppAdminClusteringRoute: AppAdminClusteringRoute,
   AppAdminDatabasesRoute: AppAdminDatabasesRoute,

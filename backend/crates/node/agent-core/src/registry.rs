@@ -18,7 +18,7 @@ use crate::lifecycle::LifecycleProvider;
 use crate::media::MediaProvider;
 use crate::network::NetworkProvider;
 use crate::passthrough::PassthroughProvider;
-use crate::provider::{ExternalId, InstanceProvider};
+use crate::provider::{ActivityRecord, ExternalId, InstanceProvider};
 use crate::storage::StorageProvider;
 use crate::transfer::TransferProvider;
 
@@ -544,6 +544,15 @@ impl ProviderRegistry {
             }
         }
         keymaps
+    }
+
+    /// Drain daemon activity records from every registered provider.
+    #[must_use]
+    pub fn drain_activity(&self) -> Vec<ActivityRecord> {
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.instance.drain_activity())
+            .collect()
     }
 }
 

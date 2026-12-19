@@ -6,9 +6,9 @@
 
 pub mod access;
 pub mod active_organization;
-pub mod activity;
 mod aggregate;
 pub mod api_key;
+pub mod audit;
 pub mod auth;
 pub mod backup_hosts;
 pub mod challenge;
@@ -37,8 +37,8 @@ pub use eggs::{PgEggCatalogCache, PgEggRepository, PgEggUsage, PgEggVariableRepo
 
 pub use access::PgSubuserRepository;
 pub use active_organization::PgActiveOrganizationStore;
-pub use activity::PgActivityRepository;
 pub use api_key::PgApiKeyRepository;
+pub use audit::{PgAuditRepository, PgAuditSink, PgAuditUnitOfWork};
 pub use auth::PgTokenRepository;
 pub use backup_hosts::{
     PgBackupHostRepository, PgBackupSettingsRepository, PgPendingUploadRepository,

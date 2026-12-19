@@ -90,13 +90,20 @@ export function LanguageProvider({
     document.documentElement.lang = locale
   }, [locale])
 
+  const sessionRef = useRef(session.data)
+  sessionRef.current = session.data
+  const localeRef = useRef(locale)
+  localeRef.current = locale
+  const overrideRef = useRef(override)
+  overrideRef.current = override
+
   const setLanguage = useCallback(
     async (code: string) => {
       if (!registry.accepts(code)) return false
-      if (!session.data) return false
-      if (code === locale) return true
+      if (!sessionRef.current) return false
+      if (code === localeRef.current) return true
 
-      const previous = override
+      const previous = overrideRef.current
       setOverride(code)
       try {
         await updateRef.current.mutateAsync({ language: code })
@@ -108,7 +115,7 @@ export function LanguageProvider({
         return false
       }
     },
-    [locale, override, registry, session.data],
+    [registry],
   )
 
   const t = useCallback(

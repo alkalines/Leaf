@@ -115,7 +115,7 @@ pub async fn get_keymap(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -151,7 +151,7 @@ pub async fn set_keymap(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -193,7 +193,7 @@ pub async fn set_password(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -232,7 +232,7 @@ pub async fn open_session(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[domain_access::ServerPermission::ControlConsole],
     )
@@ -276,7 +276,7 @@ pub async fn list_sessions(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -375,7 +375,7 @@ pub async fn vnc_proxy(
             domain_access::ServerPermission::ControlConsole,
         ])
         .map_err(ApiError::from)?;
-    let actor = crate::actor_for(&state, user.id, user.is_admin, user.access_token)
+    let actor = crate::actor_for(&state, user.id, user.is_admin, user.token_id)
         .await?
         .with_server_access(access);
     if server.kind() != ServerKind::Vm {

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::configuration::{ServerConfiguration, ServerConfigurator};
-use app_operations::{ActivityDraft, ActivitySink};
+use domain_audit::{AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject};
 
 use domain_backups::{
     BackupHostRepository, BackupId, BackupRepository, BackupServerRepository, RestoreRecord,
@@ -24,7 +24,19 @@ use domain_servers::{
 };
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::ServerId;
+use leaf_kernel::id::{IntentId, ServerId};
+use serde_json::{Value, json};
+
+use crate::service::{server_audit_draft, status_change_draft};
+
+fn spec_properties(server: &Server) -> Value {
+    json!({
+        "cores": server.spec().cores(),
+        "memory_mb": server.spec().memory_mb(),
+        "disk_gb": server.spec().disk_gb(),
+        "image": server.spec().image(),
+    })
+}
 
 /// The instance a node is asked to create, from the panel's own record and,
 /// for a game server, its assembled configuration and egg.
@@ -111,12 +123,11 @@ pub struct ProvisioningService {
     hosts: Arc<dyn BackupHostRepository>,
     destinations: Arc<dyn BackupServerRepository>,
     cipher: Arc<dyn SecretCipher>,
-    logs: Arc<dyn domain_operations::AuditLogRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
     clock: Arc<dyn leaf_kernel::clock::Clock>,
     notifier: Option<Arc<dyn Notifier>>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     databases: Arc<app_databases::DatabaseService>,
     configurator: Option<Arc<ServerConfigurator>>,
 }
@@ -133,7 +144,6 @@ impl ProvisioningService {
         nodes: Arc<dyn domain_nodes::NodeRepository>,
         gateway: Arc<dyn NodeGateway>,
         backups: Arc<dyn BackupRepository>,
-        logs: Arc<dyn domain_operations::AuditLogRepository>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
         applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
         clock: Arc<dyn leaf_kernel::clock::Clock>,
@@ -141,7 +151,7 @@ impl ProvisioningService {
         hosts: Arc<dyn BackupHostRepository>,
         destinations: Arc<dyn BackupServerRepository>,
         cipher: Arc<dyn SecretCipher>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
         databases: Arc<app_databases::DatabaseService>,
     ) -> Self {
         Self {
@@ -153,12 +163,11 @@ impl ProvisioningService {
             hosts,
             destinations,
             cipher,
-            logs,
             tasks,
             applications,
             clock,
             notifier: None,
-            activity,
+            audit,
             databases,
             configurator: None,
         }
@@ -204,41 +213,85 @@ impl ProvisioningService {
         self.notify_owner(server, event).await;
     }
 
-    async fn audit(
-        &self,
-        action: &str,
-        subject: &str,
-        parameters: serde_json::Value,
-        success: bool,
-    ) -> Result<(), DomainError> {
-        let entry = domain_operations::AuditLogEntry::new(
-            domain_operations::AuditLogId::new(),
-            domain_operations::AuditLogKind::Server,
-            None,
-            action.to_owned(),
-            Some(subject.to_owned()),
-            parameters,
-            success,
-            self.clock.now(),
-        )?;
-        self.logs.append(&entry).await
+    fn worker_context() -> AuditContext {
+        AuditContext::system("worker", None)
     }
 
-    async fn record_activity(
+    async fn record_intent(
         &self,
-        event: &str,
-        server: ServerId,
-        properties: serde_json::Value,
+        event: AuditEvent,
+        server: &Server,
+        intent_id: IntentId,
+        properties: Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    event,
-                    vec![domain_operations::ActivitySubject::server(server)],
-                )
-                .with_properties(properties),
-            )
-            .await
+        let draft = server_audit_draft(
+            &Self::worker_context(),
+            event,
+            self.clock.now(),
+            server,
+            AuditOutcome::Pending,
+        )
+        .with_intent(intent_id)
+        .with_properties(properties);
+        self.audit.append(&draft).await?;
+        Ok(())
+    }
+
+    async fn record_outcome(
+        &self,
+        event: AuditEvent,
+        server: &Server,
+        intent_id: IntentId,
+        outcome: AuditOutcome,
+        properties: Value,
+    ) -> Result<(), DomainError> {
+        let draft = server_audit_draft(
+            &Self::worker_context(),
+            event,
+            self.clock.now(),
+            server,
+            outcome,
+        )
+        .with_intent(intent_id)
+        .with_properties(properties);
+        self.audit.append(&draft).await?;
+        Ok(())
+    }
+
+    async fn record_status_change(
+        &self,
+        server: &Server,
+        previous: ServerStatus,
+        cause: &str,
+    ) -> Result<(), DomainError> {
+        if server.status() == previous {
+            return Ok(());
+        }
+        let draft = status_change_draft(
+            &Self::worker_context(),
+            self.clock.now(),
+            server,
+            previous,
+            cause,
+        );
+        self.audit.append(&draft).await?;
+        Ok(())
+    }
+
+    async fn record_missing_server_failure(
+        &self,
+        event: AuditEvent,
+        server_id: ServerId,
+        reason: String,
+    ) -> Result<(), DomainError> {
+        let draft = Self::worker_context()
+            .draft(event, self.clock.now())
+            .with_outcome(AuditOutcome::Failure)
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(json!({ "reason": reason }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Execute one job.
@@ -290,6 +343,10 @@ impl ProvisioningService {
         }
     }
     /// Drive a server to `running`, or to `error` with the reason.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "provisioning drives idempotence, node creation, game installs, and both audit outcomes in one flow"
+    )]
     async fn provision(&self, server: Server) -> Result<(), DomainError> {
         let task_type = domain_operations::TaskType::Provision;
         let Some(mut stored) = self.servers.find_by_id(server.id()).await? else {
@@ -320,6 +377,18 @@ impl ProvisioningService {
         self.start_operation_task(task_type, stored.id()).await?;
         self.report_task_progress(task_type, stored.id(), 10)
             .await?;
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerProvisioningRequested,
+            &stored,
+            intent_id,
+            json!({
+                "node_id": stored.node_id().to_string(),
+                "spec": spec_properties(&stored),
+            }),
+        )
+        .await?;
 
         // A game server enters `installing` before the node creates it: the
         // provider runs the egg install script and starts the process as part
@@ -330,7 +399,17 @@ impl ProvisioningService {
                 let reason = error.to_string();
                 stored.mark_failed(reason.clone());
                 self.servers.update(&stored).await?;
-                self.finish_task(task_type, stored.id(), Err(reason))
+                self.finish_task(task_type, stored.id(), Err(reason.clone()))
+                    .await?;
+                self.record_outcome(
+                    AuditEvent::ServerProvisioningFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "provisioning_failed")
                     .await?;
                 return Ok(());
             }
@@ -340,9 +419,21 @@ impl ProvisioningService {
         let request = match self.instance_request(&stored).await {
             Ok(request) => request,
             Err(error) => {
-                return self
-                    .fail_provision(task_type, &mut stored, game, error.to_string())
+                let reason = error.to_string();
+                let result = self
+                    .fail_provision(task_type, &mut stored, game, reason.clone())
                     .await;
+                self.record_outcome(
+                    AuditEvent::ServerProvisioningFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "provisioning_failed")
+                    .await?;
+                return result;
             }
         };
         let external = match self
@@ -352,9 +443,21 @@ impl ProvisioningService {
         {
             Ok(external) => external,
             Err(error) => {
-                return self
-                    .fail_provision(task_type, &mut stored, game, error.to_string())
+                let reason = error.to_string();
+                let result = self
+                    .fail_provision(task_type, &mut stored, game, reason.clone())
                     .await;
+                self.record_outcome(
+                    AuditEvent::ServerProvisioningFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "provisioning_failed")
+                    .await?;
+                return result;
             }
         };
 
@@ -377,6 +480,16 @@ impl ProvisioningService {
                         Ok(serde_json::json!({ "provider_id": external })),
                     )
                     .await?;
+                    self.record_outcome(
+                        AuditEvent::ServerProvisioningSucceeded,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Success,
+                        json!({ "provider_id": external }),
+                    )
+                    .await?;
+                    self.record_status_change(&stored, previous, "provisioned")
+                        .await?;
                     self.notify_owner(
                         &stored,
                         NotificationEvent::InstallCompleted {
@@ -388,7 +501,18 @@ impl ProvisioningService {
                     self.continue_pending_restore(&mut stored).await?;
                 }
                 Err(error) => {
-                    self.finish_task(task_type, stored.id(), Err(error.to_string()))
+                    let reason = error.to_string();
+                    self.finish_task(task_type, stored.id(), Err(reason.clone()))
+                        .await?;
+                    self.record_outcome(
+                        AuditEvent::ServerProvisioningFailed,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Failure,
+                        json!({ "reason": reason }),
+                    )
+                    .await?;
+                    self.record_status_change(&stored, previous, "provisioning_failed")
                         .await?;
                 }
             }
@@ -408,6 +532,16 @@ impl ProvisioningService {
                     Ok(serde_json::json!({ "provider_id": external })),
                 )
                 .await?;
+                self.record_outcome(
+                    AuditEvent::ServerProvisioningSucceeded,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Success,
+                    json!({ "provider_id": external }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "provisioned")
+                    .await?;
                 self.notify_owner(
                     &stored,
                     NotificationEvent::InstallCompleted {
@@ -419,7 +553,18 @@ impl ProvisioningService {
                 self.continue_pending_restore(&mut stored).await?;
             }
             Err(error) => {
-                self.finish_task(task_type, stored.id(), Err(error.to_string()))
+                let reason = error.to_string();
+                self.finish_task(task_type, stored.id(), Err(reason.clone()))
+                    .await?;
+                self.record_outcome(
+                    AuditEvent::ServerProvisioningFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "provisioning_failed")
                     .await?;
             }
         }
@@ -487,6 +632,16 @@ impl ProvisioningService {
             return Ok(());
         }
 
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerDeletionRequested,
+            &stored,
+            intent_id,
+            json!({ "provider_id": stored.provider_id() }),
+        )
+        .await?;
+
         if let Some(provider_id) = stored.provider_id() {
             match self
                 .gateway
@@ -495,15 +650,35 @@ impl ProvisioningService {
             {
                 Ok(()) | Err(DomainError::NotFound { .. }) => {}
                 Err(error) => {
-                    stored.mark_failed(error.to_string());
+                    let reason = error.to_string();
+                    stored.mark_failed(reason.clone());
                     self.servers.update(&stored).await?;
+                    self.record_outcome(
+                        AuditEvent::ServerDeletionFailed,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Failure,
+                        json!({ "reason": reason }),
+                    )
+                    .await?;
+                    self.record_status_change(&stored, previous, "deletion_failed")
+                        .await?;
                     return Ok(());
                 }
             }
         }
 
         self.databases.delete_for_server(id).await?;
-        self.servers.delete(id).await
+        self.servers.delete(id).await?;
+        self.record_outcome(
+            AuditEvent::ServerDeletionSucceeded,
+            &stored,
+            intent_id,
+            AuditOutcome::Success,
+            json!({}),
+        )
+        .await?;
+        Ok(())
     }
 
     /// Apply a power action and leave the server in the state it produced.
@@ -512,9 +687,30 @@ impl ProvisioningService {
             return Ok(());
         };
 
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerPowerRequested,
+            &stored,
+            intent_id,
+            json!({ "action": action.as_str() }),
+        )
+        .await?;
+
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            stored.mark_failed("the server has no instance on its node");
+            let reason = "the server has no instance on its node".to_owned();
+            stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
+            self.record_outcome(
+                AuditEvent::ServerPowerFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason, "action": action.as_str() }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "power_failed")
+                .await?;
             return Ok(());
         };
 
@@ -532,14 +728,51 @@ impl ProvisioningService {
                     };
 
                     if let Err(error) = transition {
-                        stored.mark_failed(error.to_string());
+                        let reason = error.to_string();
+                        stored.mark_failed(reason.clone());
+                        self.servers.update(&stored).await?;
+                        self.record_outcome(
+                            AuditEvent::ServerPowerFailed,
+                            &stored,
+                            intent_id,
+                            AuditOutcome::Failure,
+                            json!({ "reason": reason, "action": action.as_str() }),
+                        )
+                        .await?;
+                        self.record_status_change(&stored, previous, "power_failed")
+                            .await?;
+                    } else {
+                        self.servers.update(&stored).await?;
+                        self.record_outcome(
+                            AuditEvent::ServerPowerSucceeded,
+                            &stored,
+                            intent_id,
+                            AuditOutcome::Success,
+                            json!({ "action": action.as_str() }),
+                        )
+                        .await?;
+                        self.record_status_change(&stored, previous, "power_action")
+                            .await?;
                     }
                 }
             }
-            Err(error) => stored.mark_failed(error.to_string()),
+            Err(error) => {
+                let reason = error.to_string();
+                stored.mark_failed(reason.clone());
+                self.servers.update(&stored).await?;
+                self.record_outcome(
+                    AuditEvent::ServerPowerFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason, "action": action.as_str() }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "power_failed")
+                    .await?;
+            }
         }
 
-        self.servers.update(&stored).await?;
         self.close_power_record(id, action).await
     }
 
@@ -585,6 +818,10 @@ impl ProvisioningService {
     }
 
     /// Reinstall a server's OS, leaving it running or errored.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "reinstall covers idempotence, the node rebuild call, and both audit outcomes"
+    )]
     async fn rebuild(
         &self,
         id: ServerId,
@@ -615,11 +852,30 @@ impl ProvisioningService {
         }
         self.start_operation_task(task_type, id).await?;
         self.report_task_progress(task_type, id, 10).await?;
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerReinstallRequested,
+            &stored,
+            intent_id,
+            json!({ "template": template, "hostname": hostname }),
+        )
+        .await?;
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
             let reason = "the server has no instance on its node".to_owned();
             let _ = stored.fail_install(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerReinstallFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "reinstall_failed")
+                .await?;
             return Ok(());
         };
         if stored.kind() == ServerKind::Game {
@@ -640,7 +896,17 @@ impl ProvisioningService {
             let reason = error.to_string();
             let _ = stored.fail_install(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerReinstallFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "reinstall_failed")
+                .await?;
             return Ok(());
         }
         self.report_task_progress(task_type, id, 80).await?;
@@ -648,7 +914,17 @@ impl ProvisioningService {
             let reason = error.to_string();
             let _ = stored.fail_install(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerReinstallFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "reinstall_failed")
+                .await?;
             return Ok(());
         }
         self.servers.update(&stored).await?;
@@ -658,6 +934,16 @@ impl ProvisioningService {
             Ok(serde_json::json!({ "template": template })),
         )
         .await?;
+        self.record_outcome(
+            AuditEvent::ServerReinstallSucceeded,
+            &stored,
+            intent_id,
+            AuditOutcome::Success,
+            json!({ "template": template }),
+        )
+        .await?;
+        self.record_status_change(&stored, previous, "reinstall_completed")
+            .await?;
         self.notify_owner(
             &stored,
             NotificationEvent::ReinstallCompleted {
@@ -853,6 +1139,10 @@ impl ProvisioningService {
     }
 
     /// Apply a resize, leaving the server in its prior state or errored.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resize covers idempotence, the node resize call, and both audit outcomes"
+    )]
     async fn resize(
         &self,
         id: ServerId,
@@ -882,11 +1172,36 @@ impl ProvisioningService {
         self.start_operation_task(task_type, id).await?;
         self.report_task_progress(task_type, id, 10).await?;
         let live = stored.previous_status() == Some(ServerStatus::Running);
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        let spec_values = json!({
+            "cores": spec.cores(),
+            "memory_mb": spec.memory_mb(),
+            "disk_gb": spec.disk_gb(),
+            "live": live,
+        });
+        self.record_intent(
+            AuditEvent::ServerResizeRequested,
+            &stored,
+            intent_id,
+            spec_values.clone(),
+        )
+        .await?;
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
             let reason = "the server has no instance on its node".to_owned();
             stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerResizeFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "resize_failed")
+                .await?;
             return Ok(());
         };
         let gateway = self.gateway.clone();
@@ -925,10 +1240,43 @@ impl ProvisioningService {
             }
         };
         self.servers.update(&stored).await?;
-        self.finish_task(task_type, id, outcome).await
+        let failed = outcome.is_err();
+        self.finish_task(task_type, id, outcome).await?;
+        if failed {
+            let reason = stored
+                .error_reason()
+                .unwrap_or("the resize failed")
+                .to_owned();
+            self.record_outcome(
+                AuditEvent::ServerResizeFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "resize_failed")
+                .await?;
+        } else {
+            self.record_outcome(
+                AuditEvent::ServerResizeSucceeded,
+                &stored,
+                intent_id,
+                AuditOutcome::Success,
+                spec_values,
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "resize_completed")
+                .await?;
+        }
+        Ok(())
     }
 
     /// Move a server to its pending node, or record the failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "migration checks each precondition, records its intent, and audits the outcome"
+    )]
     async fn migrate(&self, id: ServerId, live: bool) -> Result<(), DomainError> {
         let task_type = domain_operations::TaskType::Migrate;
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
@@ -953,25 +1301,67 @@ impl ProvisioningService {
         }
         self.start_operation_task(task_type, id).await?;
         self.report_task_progress(task_type, id, 10).await?;
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerMigrationRequested,
+            &stored,
+            intent_id,
+            json!({
+                "target_node": stored.pending_node().map(|node| node.to_string()),
+                "live": live,
+            }),
+        )
+        .await?;
         let Some(target) = stored.pending_node() else {
             let reason = "the migration has no destination".to_owned();
             stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerMigrationFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "migration_failed")
+                .await?;
             return Ok(());
         };
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
             let reason = "the server has no instance on its node".to_owned();
             stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerMigrationFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "migration_failed")
+                .await?;
             return Ok(());
         };
         let Some(destination) = self.nodes.find_by_id(target).await? else {
             let reason = "the migration destination is unknown".to_owned();
             stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
-            self.finish_task(task_type, id, Err(reason)).await?;
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerMigrationFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "migration_failed")
+                .await?;
             return Ok(());
         };
         let spec = domain_nodes::gateway::MigrateSpec {
@@ -981,80 +1371,79 @@ impl ProvisioningService {
             pool: None,
             format: None,
         };
-        match self
+        let failure = match self
             .gateway
             .migrate(stored.node_id(), &provider_id, &spec)
             .await
         {
-            Ok(()) => {
-                self.report_task_progress(task_type, id, 80).await?;
-                let outcome = match stored.complete_migrate() {
-                    Ok(()) => Ok(serde_json::json!({
-                        "target_node": destination.name(),
-                        "live": live,
-                    })),
-                    Err(error) => {
-                        let reason = error.to_string();
-                        stored.mark_failed(reason.clone());
-                        Err(reason)
-                    }
-                };
-                self.servers.update(&stored).await?;
-                self.finish_task(task_type, id, outcome).await?;
-                self.record_migrate_outcome(id, live, Ok(())).await
-            }
+            Ok(()) => stored
+                .complete_migrate()
+                .err()
+                .map(|error| error.to_string()),
             Err(error) => {
                 let reason = error.to_string();
                 stored.fail_migrate(reason.clone());
-                self.servers.update(&stored).await?;
-                self.finish_task(task_type, id, Err(reason.clone())).await?;
-                self.record_migrate_outcome(id, live, Err(reason)).await
+                Some(reason)
             }
+        };
+        if let Some(reason) = &failure {
+            stored.mark_failed(reason.clone());
         }
-    }
-
-    /// Record the audit and activity entries for a migration outcome.
-    async fn record_migrate_outcome(
-        &self,
-        id: ServerId,
-        live: bool,
-        outcome: Result<(), String>,
-    ) -> Result<(), DomainError> {
-        match outcome {
-            Ok(()) => {
-                self.audit(
-                    "migrate server completed",
-                    &id.to_string(),
-                    serde_json::json!({ "live": live }),
-                    true,
-                )
+        self.servers.update(&stored).await?;
+        if let Some(reason) = failure {
+            self.finish_task(task_type, id, Err(reason.clone())).await?;
+            self.record_outcome(
+                AuditEvent::ServerMigrationFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason.clone() }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "migration_failed")
                 .await?;
-                self.record_activity(
-                    "server:migrate.complete",
-                    id,
-                    serde_json::json!({ "live": live }),
-                )
-                .await
-            }
-            Err(reason) => {
-                self.audit(
-                    "migrate server failed",
-                    &id.to_string(),
-                    serde_json::json!({ "live": live, "reason": reason }),
-                    false,
-                )
+            let activity = Self::worker_context()
+                .activity(AuditEvent::ServerMigrationFail, self.clock.now())
+                .with_server(id)
+                .with_subject(AuditSubject::server(id, Some(stored.name().to_owned())))
+                .with_properties(json!({ "live": live, "reason": reason }));
+            self.audit.append_activity(&activity).await?;
+        } else {
+            self.report_task_progress(task_type, id, 80).await?;
+            self.finish_task(
+                task_type,
+                id,
+                Ok(serde_json::json!({
+                    "target_node": destination.name(),
+                    "live": live,
+                })),
+            )
+            .await?;
+            self.record_outcome(
+                AuditEvent::ServerMigrationSucceeded,
+                &stored,
+                intent_id,
+                AuditOutcome::Success,
+                json!({ "target_node": target.to_string() }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "migration_completed")
                 .await?;
-                self.record_activity(
-                    "server:migrate.fail",
-                    id,
-                    serde_json::json!({ "live": live, "reason": reason }),
-                )
-                .await
-            }
+            let activity = Self::worker_context()
+                .activity(AuditEvent::ServerMigrationComplete, self.clock.now())
+                .with_server(id)
+                .with_subject(AuditSubject::server(id, Some(stored.name().to_owned())))
+                .with_properties(json!({ "live": live }));
+            self.audit.append_activity(&activity).await?;
         }
+        Ok(())
     }
 
     /// Restore a server from a backup archive, returning it to running.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "restore records an intent, closes the task, and audits both outcomes"
+    )]
     async fn restore(
         &self,
         id: ServerId,
@@ -1062,17 +1451,32 @@ impl ProvisioningService {
         archive: &str,
     ) -> Result<(), DomainError> {
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            let reason = "the server no longer exists".to_owned();
             self.finish_task(
                 domain_operations::TaskType::Restore,
                 id,
-                Err("the server no longer exists".to_owned()),
+                Err(reason.clone()),
             )
             .await?;
+            self.record_missing_server_failure(AuditEvent::ServerRestoreFailed, id, reason)
+                .await?;
             return Ok(());
         };
         if stored.status() != ServerStatus::RestoringBackup {
             return Ok(());
         }
+        let intent_id = IntentId::new();
+        let previous = stored.status();
+        self.record_intent(
+            AuditEvent::ServerRestoreRequested,
+            &stored,
+            intent_id,
+            json!({
+                "archive": archive,
+                "backup_id": backup_id.map(|value| value.to_string()),
+            }),
+        )
+        .await?;
         let record = self
             .restores
             .list_by_server(stored.id())
@@ -1097,7 +1501,17 @@ impl ProvisioningService {
                 Err(reason.clone()),
             )
             .await?;
-            self.notify_restore(&stored, Err(reason)).await;
+            self.notify_restore(&stored, Err(reason.clone())).await;
+            self.record_outcome(
+                AuditEvent::ServerRestoreFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
+            )
+            .await?;
+            self.record_status_change(&stored, previous, "restore_failed")
+                .await?;
             return Ok(());
         };
         let gateway = self.gateway.clone();
@@ -1107,28 +1521,56 @@ impl ProvisioningService {
             .await
         {
             Ok(()) => {
-                let restored = stored.complete_restore();
-                if let Err(error) = &restored {
-                    let _ = stored.fail_restore(error.to_string());
+                let restored = stored.complete_restore().map_err(|error| error.to_string());
+                if let Err(reason) = &restored {
+                    let _ = stored.fail_restore(reason.clone());
                 }
                 self.servers.update(&stored).await?;
-                if let Some(backup_id) = backup_id
-                    && let Some(mut backup) = self
-                        .backups
-                        .find_by_id(BackupId::from_uuid(backup_id))
-                        .await?
-                {
-                    backup.mark_restored();
-                    self.backups.update(&backup).await?;
+                if let Err(reason) = &restored {
+                    self.finish_task(
+                        domain_operations::TaskType::Restore,
+                        stored.id(),
+                        Err(reason.clone()),
+                    )
+                    .await?;
+                    self.record_outcome(
+                        AuditEvent::ServerRestoreFailed,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Failure,
+                        json!({ "reason": reason.clone() }),
+                    )
+                    .await?;
+                    self.record_status_change(&stored, previous, "restore_failed")
+                        .await?;
+                } else {
+                    if let Some(backup_id) = backup_id
+                        && let Some(mut backup) = self
+                            .backups
+                            .find_by_id(BackupId::from_uuid(backup_id))
+                            .await?
+                    {
+                        backup.mark_restored();
+                        self.backups.update(&backup).await?;
+                    }
+                    self.finish_task(
+                        domain_operations::TaskType::Restore,
+                        stored.id(),
+                        Ok(serde_json::json!({ "backup_id": backup_id })),
+                    )
+                    .await?;
+                    self.record_outcome(
+                        AuditEvent::ServerRestoreSucceeded,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Success,
+                        json!({ "backup_id": backup_id.map(|value| value.to_string()) }),
+                    )
+                    .await?;
+                    self.record_status_change(&stored, previous, "restore_completed")
+                        .await?;
                 }
-                self.finish_task(
-                    domain_operations::TaskType::Restore,
-                    stored.id(),
-                    Ok(serde_json::json!({ "backup_id": backup_id })),
-                )
-                .await?;
-                self.notify_restore(&stored, restored.map_err(|error| error.to_string()))
-                    .await;
+                self.notify_restore(&stored, restored).await;
                 Ok(())
             }
             Err(error) => {
@@ -1141,7 +1583,17 @@ impl ProvisioningService {
                     Err(reason.clone()),
                 )
                 .await?;
-                self.notify_restore(&stored, Err(reason)).await;
+                self.notify_restore(&stored, Err(reason.clone())).await;
+                self.record_outcome(
+                    AuditEvent::ServerRestoreFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
+                )
+                .await?;
+                self.record_status_change(&stored, previous, "restore_failed")
+                    .await?;
                 Ok(())
             }
         }
@@ -1360,6 +1812,10 @@ impl ProvisioningService {
 
     /// Run a control panel or application installer inside the server and
     /// record the installed application only when the installer succeeds.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "application install records an intent, closes the task, and audits each failure"
+    )]
     async fn install_application(
         &self,
         server_id: ServerId,
@@ -1367,19 +1823,43 @@ impl ProvisioningService {
         command: &str,
     ) -> Result<(), DomainError> {
         let Some(stored) = self.servers.find_by_id(server_id).await? else {
+            let reason = "the server no longer exists".to_owned();
             self.finish_task(
                 domain_operations::TaskType::Install,
                 server_id,
-                Err("the server no longer exists".to_owned()),
+                Err(reason.clone()),
+            )
+            .await?;
+            self.record_missing_server_failure(
+                AuditEvent::ServerInstallationFailed,
+                server_id,
+                reason,
             )
             .await?;
             return Ok(());
         };
+        let intent_id = IntentId::new();
+        self.record_intent(
+            AuditEvent::ServerInstallationRequested,
+            &stored,
+            intent_id,
+            json!({ "installer": installer }),
+        )
+        .await?;
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            let reason = "the server has no instance on its node".to_owned();
             self.finish_task(
                 domain_operations::TaskType::Install,
                 server_id,
-                Err("the server has no instance on its node".to_owned()),
+                Err(reason.clone()),
+            )
+            .await?;
+            self.record_outcome(
+                AuditEvent::ServerInstallationFailed,
+                &stored,
+                intent_id,
+                AuditOutcome::Failure,
+                json!({ "reason": reason }),
             )
             .await?;
             return Ok(());
@@ -1396,10 +1876,19 @@ impl ProvisioningService {
         match outcome {
             Ok(output) if output.exit_code == 0 => {
                 let Some(installer) = domain_platform::find_installer(installer) else {
+                    let reason = format!("unknown installer `{installer}`");
                     self.finish_task(
                         domain_operations::TaskType::Install,
                         server_id,
-                        Err(format!("unknown installer `{installer}`")),
+                        Err(reason.clone()),
+                    )
+                    .await?;
+                    self.record_outcome(
+                        AuditEvent::ServerInstallationFailed,
+                        &stored,
+                        intent_id,
+                        AuditOutcome::Failure,
+                        json!({ "reason": reason }),
                     )
                     .await?;
                     return Ok(());
@@ -1419,24 +1908,50 @@ impl ProvisioningService {
                     Ok(serde_json::json!({ "installer": installer.id })),
                 )
                 .await?;
+                self.record_outcome(
+                    AuditEvent::ServerInstallationSucceeded,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Success,
+                    json!({ "installer": installer.id, "name": installer.name }),
+                )
+                .await?;
             }
             Ok(output) => {
+                let reason = format!(
+                    "the installer exited with {}: {}",
+                    output.exit_code,
+                    output.stderr.trim()
+                );
                 self.finish_task(
                     domain_operations::TaskType::Install,
                     server_id,
-                    Err(format!(
-                        "the installer exited with {}: {}",
-                        output.exit_code,
-                        output.stderr.trim()
-                    )),
+                    Err(reason.clone()),
+                )
+                .await?;
+                self.record_outcome(
+                    AuditEvent::ServerInstallationFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
                 )
                 .await?;
             }
             Err(error) => {
+                let reason = error.to_string();
                 self.finish_task(
                     domain_operations::TaskType::Install,
                     server_id,
-                    Err(error.to_string()),
+                    Err(reason.clone()),
+                )
+                .await?;
+                self.record_outcome(
+                    AuditEvent::ServerInstallationFailed,
+                    &stored,
+                    intent_id,
+                    AuditOutcome::Failure,
+                    json!({ "reason": reason }),
                 )
                 .await?;
             }

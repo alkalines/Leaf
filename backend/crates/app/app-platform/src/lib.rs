@@ -8,6 +8,9 @@ pub use panel_service::{PanelDatabaseArchive, PanelPorts, PanelService};
 use std::sync::Arc;
 pub use tools::{EDIT_LIMIT_BYTES, FileContent, FileEntry, ToolsService, normalize_file_path};
 
+use domain_audit::{
+    AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
+};
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::NodeGatewayParity;
 use domain_platform::{
@@ -27,6 +30,7 @@ use domain_platform::{
 use domain_servers::ServerRepository;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use serde_json::json;
 use sha2::Digest as _;
 
 /// The result of authenticating an API credential pair.
@@ -63,6 +67,7 @@ pub struct PlatformService {
     availability: Arc<dyn HighAvailabilityRepository>,
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl PlatformService {
@@ -89,6 +94,7 @@ impl PlatformService {
         availability: Arc<dyn HighAvailabilityRepository>,
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             vps_plans,
@@ -107,6 +113,7 @@ impl PlatformService {
             availability,
             servers,
             gateway,
+            audit,
         }
     }
 
@@ -386,8 +393,15 @@ impl PlatformService {
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
-    pub async fn set_maintenance(&self, enabled: bool) -> Result<PanelOperations, DomainError> {
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// storage or audit failures.
+    pub async fn set_maintenance(
+        &self,
+        actor: impl Into<AuditContext>,
+        enabled: bool,
+    ) -> Result<PanelOperations, DomainError> {
+        let context = require_user_context(actor)?;
+        let previous = self.panel_operations().await?.maintenance();
         self.settings
             .save(&PanelSetting::new(
                 "panel.maintenance".to_owned(),
@@ -395,6 +409,18 @@ impl PlatformService {
                 false,
             )?)
             .await?;
+        let changes: Vec<FieldChange> =
+            FieldChange::diff("value", Some(json!(previous)), Some(json!(enabled)))
+                .into_iter()
+                .collect();
+        self.audit_setting_change(
+            &context,
+            "panel.maintenance",
+            "Maintenance mode",
+            changes,
+            json!({ "key": "panel.maintenance", "value": enabled }),
+        )
+        .await?;
         self.panel_operations().await
     }
 
@@ -402,8 +428,15 @@ impl PlatformService {
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
-    pub async fn set_update_running(&self, running: bool) -> Result<PanelOperations, DomainError> {
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// storage or audit failures.
+    pub async fn set_update_running(
+        &self,
+        actor: impl Into<AuditContext>,
+        running: bool,
+    ) -> Result<PanelOperations, DomainError> {
+        let context = require_user_context(actor)?;
+        let previous = self.panel_operations().await?.update_running();
         self.settings
             .save(&PanelSetting::new(
                 "panel.update_running".to_owned(),
@@ -411,6 +444,18 @@ impl PlatformService {
                 false,
             )?)
             .await?;
+        let changes: Vec<FieldChange> =
+            FieldChange::diff("value", Some(json!(previous)), Some(json!(running)))
+                .into_iter()
+                .collect();
+        self.audit_setting_change(
+            &context,
+            "panel.update_running",
+            "Update running",
+            changes,
+            json!({ "key": "panel.update_running", "value": running }),
+        )
+        .await?;
         self.panel_operations().await
     }
 
@@ -572,9 +617,65 @@ impl PlatformService {
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
-    pub async fn save_email_settings(&self, settings: &EmailSettings) -> Result<(), DomainError> {
-        self.settings.save_email_settings(settings).await
+    /// Returns [`DomainError::Forbidden`] for a non-user actor and propagates
+    /// storage or audit failures.
+    pub async fn save_email_settings(
+        &self,
+        actor: impl Into<AuditContext>,
+        settings: &EmailSettings,
+    ) -> Result<(), DomainError> {
+        let context = require_user_context(actor)?;
+        let previous = self.settings.load_email_settings().await?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "transport",
+                previous.as_ref().map(|stored| json!(stored.transport())),
+                Some(json!(settings.transport())),
+            ),
+            FieldChange::diff(
+                "host",
+                previous.as_ref().map(|stored| json!(stored.host())),
+                Some(json!(settings.host())),
+            ),
+            FieldChange::diff(
+                "port",
+                previous.as_ref().map(|stored| json!(stored.port())),
+                Some(json!(settings.port())),
+            ),
+            FieldChange::diff(
+                "username",
+                previous.as_ref().map(|stored| json!(stored.username())),
+                Some(json!(settings.username())),
+            ),
+            FieldChange::diff(
+                "password",
+                previous
+                    .as_ref()
+                    .and_then(|stored| stored.password_ciphertext())
+                    .map(|ciphertext| json!(ciphertext)),
+                settings
+                    .password_ciphertext()
+                    .map(|ciphertext| json!(ciphertext)),
+            ),
+            FieldChange::diff(
+                "from_address",
+                previous.as_ref().map(|stored| json!(stored.from_address())),
+                Some(json!(settings.from_address())),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.settings.save_email_settings(settings).await?;
+        self.audit_setting_change(
+            &context,
+            "panel.email_settings",
+            "Email settings",
+            changes,
+            json!({ "key": "panel.email_settings" }),
+        )
+        .await?;
+        Ok(())
     }
 
     /// The stored mail settings, when configured.
@@ -680,15 +781,43 @@ impl PlatformService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a blank key.
+    /// Returns [`DomainError::Validation`] for a blank key,
+    /// [`DomainError::Forbidden`] for a non-user actor, and propagates storage
+    /// or audit failures.
     pub async fn save_setting(
         &self,
+        actor: impl Into<AuditContext>,
         key: String,
         value: String,
         read_only: bool,
     ) -> Result<PanelSetting, DomainError> {
+        let context = require_user_context(actor)?;
         let setting = PanelSetting::new(key, value, read_only)?;
+        let previous = self.settings.find(setting.key()).await?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "value",
+                previous.as_ref().map(|stored| json!(stored.value())),
+                Some(json!(setting.value())),
+            ),
+            FieldChange::diff(
+                "read_only",
+                previous.as_ref().map(|stored| json!(stored.is_read_only())),
+                Some(json!(setting.is_read_only())),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         self.settings.save(&setting).await?;
+        self.audit_setting_change(
+            &context,
+            setting.key(),
+            "Panel setting",
+            changes,
+            json!({ "key": setting.key() }),
+        )
+        .await?;
         Ok(setting)
     }
 
@@ -991,6 +1120,32 @@ impl PlatformService {
     pub async fn ha_for(&self, server: ServerId) -> Result<Option<HighAvailability>, DomainError> {
         self.availability.find_by_server(server).await
     }
+
+    async fn audit_setting_change(
+        &self,
+        context: &AuditContext,
+        key: &str,
+        label: &str,
+        changes: Vec<FieldChange>,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let subject = AuditSubject::new(
+            SubjectType::PanelSetting,
+            key.to_owned(),
+            Some(label.to_owned()),
+        )?;
+        let draft = context
+            .draft(AuditEvent::AdminSettingsUpdated, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(subject)
+            .with_changes(changes)
+            .with_properties(properties);
+        self.audit.append(&draft).await?;
+        Ok(())
+    }
 }
 
 /// Seed the default template for every kind that has none.
@@ -1034,4 +1189,15 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         .zip(right)
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0
+}
+
+/// Require an authenticated user context for an administrative action.
+pub(crate) fn require_user_context(
+    actor: impl Into<AuditContext>,
+) -> Result<AuditContext, DomainError> {
+    let context: AuditContext = actor.into();
+    if context.user_id().is_none() {
+        return Err(DomainError::Forbidden);
+    }
+    Ok(context)
 }

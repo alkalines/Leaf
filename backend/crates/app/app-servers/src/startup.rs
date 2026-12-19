@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use domain_access::ServerPermission;
+use domain_audit::{AuditEvent, AuditSink, AuditSubject};
 use domain_eggs::{Egg, EggRepository, EggVariableRepository};
 use domain_servers::Server;
 use leaf_kernel::error::DomainError;
@@ -75,7 +75,7 @@ pub struct StartupService {
     servers: Arc<ServerService>,
     eggs: Arc<dyn EggRepository>,
     variables: Arc<dyn EggVariableRepository>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     configuration: Arc<ConfigurationService>,
 }
 
@@ -86,14 +86,14 @@ impl StartupService {
         servers: Arc<ServerService>,
         eggs: Arc<dyn EggRepository>,
         variables: Arc<dyn EggVariableRepository>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
         configuration: Arc<ConfigurationService>,
     ) -> Self {
         Self {
             servers,
             eggs,
             variables,
-            activity,
+            audit,
             configuration,
         }
     }
@@ -290,18 +290,17 @@ impl StartupService {
         server.set_egg_variables(values);
         self.servers.servers().update(&server).await?;
         self.configuration.apply_configuration(&server).await?;
-        self.activity
-            .record(
-                ActivityDraft::new("server:egg.change", vec![ActivitySubject::server(id)])
-                    .with_actor(actor.user_id)
-                    .with_optional_access_token(actor.access_token)
-                    .with_properties(serde_json::json!({
-                        "old_egg": previous_egg.map(|egg| egg.to_string()),
-                        "new_egg": egg.id().to_string(),
-                        "preserve_variables": preserve_variables,
-                    })),
-            )
-            .await?;
+        let draft = actor
+            .audit
+            .activity(AuditEvent::ServerEggChange, jiff::Timestamp::now())
+            .with_server(id)
+            .with_subject(AuditSubject::server(id, None))
+            .with_properties(serde_json::json!({
+                "old_egg": previous_egg.map(|egg| egg.to_string()),
+                "new_egg": egg.id().to_string(),
+                "preserve_variables": preserve_variables,
+            }));
+        self.audit.append_activity(&draft).await?;
         self.build_settings(&server)
             .await
             .map_err(StartupError::from)
@@ -344,17 +343,13 @@ impl StartupService {
         server: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:startup.update",
-                    vec![ActivitySubject::server(server)],
-                )
-                .with_actor(actor.user_id)
-                .with_optional_access_token(actor.access_token)
-                .with_properties(properties),
-            )
-            .await
+        let draft = actor
+            .audit
+            .activity(AuditEvent::ServerStartupUpdate, jiff::Timestamp::now())
+            .with_server(server)
+            .with_subject(AuditSubject::server(server, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     async fn build_settings(&self, server: &Server) -> Result<StartupSettings, DomainError> {

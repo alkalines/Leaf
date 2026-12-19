@@ -966,20 +966,33 @@ async fn updating_a_node_records_changed_fields_in_activity() {
     .await;
     assert_eq!(updated.status(), StatusCode::OK);
 
-    let records = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:node.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminNodeUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].actor(), Some(admin.id()));
-    let properties = records[0].properties();
-    assert!(properties.get("memory_total_mb").is_some());
-    assert!(properties.get("name").is_none());
+    assert_eq!(records[0].actor().user_id(), Some(admin.id()));
+    assert!(
+        records[0]
+            .changes()
+            .iter()
+            .any(|change| change.field() == "memory_total_mb")
+    );
+    assert!(
+        records[0]
+            .changes()
+            .iter()
+            .all(|change| change.field() != "name")
+    );
 
     let unchanged = send(
         &app,
@@ -993,15 +1006,19 @@ async fn updating_a_node_records_changed_fields_in_activity() {
     )
     .await;
     assert_eq!(unchanged.status(), StatusCode::OK);
-    let records = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:node.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminNodeUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
 }
 
@@ -2217,17 +2234,21 @@ async fn an_action_performed_with_an_api_key_records_the_token_in_activity() {
     .await;
     assert_eq!(updated.status(), StatusCode::OK);
 
-    let records = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:node.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminNodeUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].access_token(), Some(key.id()));
+    assert_eq!(records[0].actor().token_id(), Some(key.id()));
 }
 
 #[tokio::test]
@@ -2507,17 +2528,21 @@ async fn node_terminal_opens_a_recorded_session() {
             .expect("a websocket path")
             .starts_with(&format!("/api/v1/nodes/{node}/terminal/ws"))
     );
-    let records = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:node.terminal.open".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminNodeTerminalOpened),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
-    assert!(records[0].actor().is_some());
+    assert!(records[0].actor().user_id().is_some());
 }
 
 #[tokio::test]
@@ -2569,22 +2594,26 @@ async fn node_terminal_socket_runs_commands_and_logs_the_duration() {
     drop(socket);
     let mut records = Vec::new();
     for _ in 0..50 {
-        records = harness
-            .state
-            .activity
-            .list(&domain_operations::ActivityFilter {
-                event: Some("admin:node.terminal".to_owned()),
-                ..domain_operations::ActivityFilter::default()
-            })
-            .await
-            .expect("lists activity");
+        let page = domain_audit::AuditRepository::query(
+            harness.audit.repository.as_ref(),
+            &domain_audit::AuditQuery {
+                event: Some(domain_audit::AuditEvent::AdminNodeTerminal),
+                ..domain_audit::AuditQuery::default()
+            },
+            &domain_audit::AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("lists audit");
+        records = page.entries().to_vec();
         if !records.is_empty() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(records.len(), 1);
-    assert!(records[0].actor().is_some());
+    assert!(records[0].actor().user_id().is_some());
     assert!(records[0].properties()["duration_ms"].is_u64());
     task.abort();
 }

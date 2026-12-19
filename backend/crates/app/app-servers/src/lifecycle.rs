@@ -7,15 +7,17 @@
 //! calls the node gateway for operations that must happen synchronously.
 
 use domain_access::ServerPermission;
+use domain_audit::{AuditEvent, AuditOutcome, AuditSubject, FieldChange};
 use domain_nodes::gateway::{CloneSpec, MigrateDiskSpec};
 use domain_servers::job::Job;
 use domain_servers::{
     AdvancedConfig, CdRomSlot, PowerAction, Server, ServerKind, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId};
+use leaf_kernel::id::{IntentId, NodeId, ServerId};
+use serde_json::json;
 
-use crate::service::{Actor, ServerService};
+use crate::service::{Actor, ServerService, server_audit_draft, status_change_draft};
 
 impl ServerService {
     /// Rebuild a server from an OS template.
@@ -42,9 +44,11 @@ impl ServerService {
         }
         domain_servers::validate_rebuild_password(&root_password)?;
         let is_admin = actor.is_admin;
-        let mut server = self.get(actor.clone(), id).await?;
+        let context = actor.audit.clone();
         actor.require_server_permission(ServerPermission::SettingsReinstall)?;
+        let mut server = self.get(actor.clone(), id).await?;
         self.ensure_operable(&server).await?;
+        let previous = server.status();
         self.plan_feature(&server, |features| features.rebuild)
             .await?;
         if let Some(hostname) = hostname.clone() {
@@ -81,20 +85,29 @@ impl ServerService {
             .await;
             return Err(error);
         }
-        self.record_activity(
-            &actor,
-            "server:rebuild",
-            id,
-            serde_json::json!({ "template": &template, "hostname": &hostname }),
+        let activity = actor
+            .audit
+            .activity(AuditEvent::ServerRebuild, self.clock.now())
+            .with_server(id)
+            .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
+            .with_properties(json!({ "template": &template, "hostname": &hostname }));
+        self.audit.append_activity(&activity).await?;
+        let at = jiff::Timestamp::now();
+        let requested = server_audit_draft(
+            &context,
+            AuditEvent::ServerRebuildRequested,
+            at,
+            &server,
+            AuditOutcome::Success,
         )
-        .await?;
-        self.audit(
-            "reinstall server",
-            &id.to_string(),
-            serde_json::json!({ "template": template, "hostname": hostname }),
-            true,
-        )
-        .await?;
+        .with_properties(json!({
+            "template": template,
+            "hostname": server.hostname(),
+            "reinstall_count": server.reinstall_count(),
+        }));
+        self.audit.append(&requested).await?;
+        let status = status_change_draft(&context, at, &server, previous, "rebuild_requested");
+        self.audit.append(&status).await?;
         Ok(server)
     }
 
@@ -150,13 +163,11 @@ impl ServerService {
             .await;
             return Err(error);
         }
-        self.record_activity(&actor, "server:reinstall", id, serde_json::json!({}))
-            .await?;
-        self.audit(
-            "reinstall server",
-            &id.to_string(),
+        self.record_activity(
+            &actor,
+            AuditEvent::ServerReinstall,
+            id,
             serde_json::json!({}),
-            true,
         )
         .await?;
         Ok(server)
@@ -174,6 +185,10 @@ impl ServerService {
     /// [`DomainError::Conflict`] when the server is locked, in rescue, or
     /// cannot be cloned in its current state, and [`DomainError::Validation`]
     /// when the name is blank.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "clone spans validation, the node call, both audit outcomes, and status transitions"
+    )]
     pub async fn clone(
         &self,
         actor: Actor,
@@ -185,6 +200,7 @@ impl ServerService {
         if name.trim().is_empty() {
             return Err(DomainError::validation("name", "blank"));
         }
+        let context = actor.audit.clone();
         let target_node_name = match target_node {
             Some(node) => Some(self.node_name(node).await?),
             None => None,
@@ -192,6 +208,7 @@ impl ServerService {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
+        let previous = server.status();
         self.ensure_clone_name_free(target_node.unwrap_or(server.node_id()), &name)
             .await?;
         let live = server.status() == ServerStatus::Running;
@@ -202,6 +219,24 @@ impl ServerService {
             .to_owned();
         let source_node = server.node_id();
         self.servers.update(&server).await?;
+        let at = jiff::Timestamp::now();
+        let intent_id = IntentId::new();
+        let status = status_change_draft(&context, at, &server, previous, "clone_requested");
+        self.audit.append(&status).await?;
+        let intent = server_audit_draft(
+            &context,
+            AuditEvent::ServerCloneRequested,
+            at,
+            &server,
+            AuditOutcome::Pending,
+        )
+        .with_intent(intent_id)
+        .with_properties(json!({
+            "name": name,
+            "include_disks": include_disks,
+            "target_node": target_node.map(|node| node.to_string()),
+        }));
+        self.audit.append(&intent).await?;
 
         let subject = domain_operations::TaskSubject::Server(id);
         let clone_task = domain_operations::TaskType::Clone;
@@ -227,6 +262,25 @@ impl ServerService {
                 let _ = self
                     .finish_task(clone_task, subject, Err(error.to_string()))
                     .await;
+                let reason = error.to_string();
+                let failed = server_audit_draft(
+                    &context,
+                    AuditEvent::ServerCloneFailed,
+                    jiff::Timestamp::now(),
+                    &server,
+                    AuditOutcome::Failure,
+                )
+                .with_intent(intent_id)
+                .with_properties(json!({ "reason": reason }));
+                self.audit.append(&failed).await?;
+                let status = status_change_draft(
+                    &context,
+                    jiff::Timestamp::now(),
+                    &server,
+                    ServerStatus::Cloning,
+                    "clone_failed",
+                );
+                self.audit.append(&status).await?;
                 return Err(error);
             }
         };
@@ -242,7 +296,7 @@ impl ServerService {
             server.kind(),
             server.spec().clone(),
         )?;
-        clone.set_provider_id(Some(cloned_provider));
+        clone.set_provider_id(Some(cloned_provider.clone()));
         if live {
             // The node cloned a running instance, so the copy is running too.
             clone.mark_running()?;
@@ -265,6 +319,28 @@ impl ServerService {
         }
         self.record_clone_completion(&actor, id, &clone, include_disks)
             .await?;
+        let succeeded = server_audit_draft(
+            &context,
+            AuditEvent::ServerCloneSucceeded,
+            jiff::Timestamp::now(),
+            &server,
+            AuditOutcome::Success,
+        )
+        .with_intent(intent_id)
+        .with_properties(json!({
+            "clone_id": clone.id().to_string(),
+            "name": clone.name(),
+            "provider_id": cloned_provider,
+        }));
+        self.audit.append(&succeeded).await?;
+        let status = status_change_draft(
+            &context,
+            jiff::Timestamp::now(),
+            &server,
+            ServerStatus::Cloning,
+            "clone_succeeded",
+        );
+        self.audit.append(&status).await?;
         Ok(clone)
     }
 
@@ -276,24 +352,20 @@ impl ServerService {
         clone: &Server,
         include_disks: bool,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                app_operations::ActivityDraft::new(
-                    "server:clone",
-                    vec![
-                        domain_operations::ActivitySubject::server(source),
-                        domain_operations::ActivitySubject::server(clone.id()),
-                    ],
-                )
-                .with_actor(actor.user_id)
-                .with_optional_access_token(actor.access_token)
-                .with_properties(serde_json::json!({
-                    "clone": clone.id().to_string(),
-                    "name": clone.name(),
-                    "include_disks": include_disks,
-                })),
-            )
-            .await?;
+        let draft = actor
+            .audit
+            .activity(AuditEvent::ServerClone, self.clock.now())
+            .with_server(source)
+            .with_subjects(vec![
+                AuditSubject::server(source, None),
+                AuditSubject::server(clone.id(), Some(clone.name().to_owned())),
+            ])
+            .with_properties(serde_json::json!({
+                "clone": clone.id().to_string(),
+                "name": clone.name(),
+                "include_disks": include_disks,
+            }));
+        self.audit.append_activity(&draft).await?;
         self.finish_task(
             domain_operations::TaskType::Clone,
             domain_operations::TaskSubject::Server(source),
@@ -342,8 +414,10 @@ impl ServerService {
         id: ServerId,
         password: String,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         self.ensure_operable(&server).await?;
+        let previous = server.status();
         self.plan_feature(&server, |features| features.rescue)
             .await?;
         server.enable_rescue(password.clone())?;
@@ -403,8 +477,21 @@ impl ServerService {
             Ok(serde_json::json!({ "rescue": true })),
         )
         .await?;
-        self.record_activity(&actor, "server:rescue.enable", id, serde_json::json!({}))
-            .await?;
+        self.record_activity(
+            &actor,
+            AuditEvent::ServerRescueEnable,
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
+        let status = status_change_draft(
+            &context,
+            jiff::Timestamp::now(),
+            &server,
+            previous,
+            "rescue_enabled",
+        );
+        self.audit.append(&status).await?;
         Ok(server)
     }
 
@@ -415,9 +502,11 @@ impl ServerService {
     /// Returns [`DomainError::NotFound`] for a server the actor may not see and
     /// [`DomainError::Conflict`] when rescue is not enabled.
     pub async fn disable_rescue(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
+        let previous = server.status();
         server.disable_rescue()?;
         let node_id = server.node_id();
         let provider_id = server
@@ -461,8 +550,23 @@ impl ServerService {
             Ok(serde_json::json!({ "rescue": false })),
         )
         .await?;
-        self.record_activity(&actor, "server:rescue.disable", id, serde_json::json!({}))
-            .await?;
+        self.record_activity(
+            &actor,
+            AuditEvent::ServerRescueDisable,
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
+        if previous != server.status() {
+            let status = status_change_draft(
+                &context,
+                jiff::Timestamp::now(),
+                &server,
+                previous,
+                "rescue_disabled",
+            );
+            self.audit.append(&status).await?;
+        }
         Ok(server)
     }
 
@@ -481,7 +585,9 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
+        let previous = server.is_locked();
         if locked {
             server.lock();
         } else {
@@ -489,12 +595,27 @@ impl ServerService {
         }
         self.servers.update(&server).await?;
         let event = if locked {
-            "server:lock"
+            AuditEvent::ServerLock
         } else {
-            "server:unlock"
+            AuditEvent::ServerUnlock
         };
         self.record_activity(&actor, event, id, serde_json::json!({ "locked": locked }))
             .await?;
+        if let Some(change) = FieldChange::diff(
+            "locked",
+            Some(json!(previous)),
+            Some(json!(server.is_locked())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -511,16 +632,33 @@ impl ServerService {
         id: ServerId,
         hostname: String,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
         if server.is_locked() {
             return Err(DomainError::conflict("the server is locked"));
         }
+        let previous = server.hostname().map(ToOwned::to_owned);
         server.set_hostname(hostname.clone())?;
         let node_id = server.node_id();
         let provider_id = server.provider_id().map(str::to_owned);
         self.servers.update(&server).await?;
+        if let Some(change) = FieldChange::diff(
+            "hostname",
+            previous.as_deref().map(|value| json!(value)),
+            server.hostname().map(|value| json!(value)),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         if let Some(provider_id) = provider_id {
             self.gateway()
                 .set_hostname(node_id, &provider_id, &hostname)
@@ -528,7 +666,7 @@ impl ServerService {
         }
         self.record_activity(
             &actor,
-            "server:hostname.update",
+            AuditEvent::ServerHostnameUpdate,
             id,
             serde_json::json!({ "hostname": server.hostname() }),
         )
@@ -549,6 +687,7 @@ impl ServerService {
         id: ServerId,
         password: String,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
@@ -561,13 +700,16 @@ impl ServerService {
                 .set_root_password(node_id, &provider_id, &password)
                 .await?;
         }
-        self.record_activity(
-            &actor,
-            "server:root_password.update",
-            id,
-            serde_json::json!({}),
+        let change = FieldChange::new("root_password", None, None)?;
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerUpdated,
+            jiff::Timestamp::now(),
+            &server,
+            AuditOutcome::Success,
         )
-        .await?;
+        .with_changes(vec![change]);
+        self.audit.append(&draft).await?;
         Ok(server)
     }
 
@@ -584,8 +726,11 @@ impl ServerService {
         notes: Option<String>,
         tags: Option<Vec<String>>,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        let previous_notes = server.notes().to_owned();
+        let previous_tags: Vec<String> = server.tags().iter().cloned().collect();
         if let Some(notes) = notes {
             server.set_notes(notes);
         }
@@ -593,16 +738,33 @@ impl ServerService {
             server.set_tags(tags)?;
         }
         self.servers.update(&server).await?;
-        self.record_activity(
-            &actor,
-            "server:notes.update",
-            id,
-            serde_json::json!({
-                "notes": server.notes(),
-                "tags": server.tags(),
-            }),
-        )
-        .await?;
+        let mut changes = Vec::new();
+        if let Some(change) = FieldChange::diff(
+            "notes",
+            Some(json!(previous_notes)),
+            Some(json!(server.notes())),
+        ) {
+            changes.push(change);
+        }
+        let current_tags: Vec<String> = server.tags().iter().cloned().collect();
+        if let Some(change) = FieldChange::diff(
+            "tags",
+            Some(json!(previous_tags)),
+            Some(json!(current_tags)),
+        ) {
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(changes);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -621,20 +783,27 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        let previous = server.advanced().clone();
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
-        self.record_activity(
-            &actor,
-            "server:advanced.update",
-            id,
-            serde_json::json!({
-                "advanced": serde_json::to_value(server.advanced())
-                    .unwrap_or(serde_json::Value::Null),
-            }),
-        )
-        .await?;
+        if let Some(change) = FieldChange::diff(
+            "advanced",
+            Some(json!(previous)),
+            Some(json!(server.advanced())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -650,21 +819,31 @@ impl ServerService {
         id: ServerId,
         at: Option<domain_servers::SelfShutdown>,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        let previous = server.self_shutdown();
         if at.is_some() {
             self.plan_feature(&server, |features| features.self_shutdown)
                 .await?;
         }
         server.set_self_shutdown(at)?;
         self.servers.update(&server).await?;
-        self.record_activity(
-            &actor,
-            "server:self_shutdown.update",
-            id,
-            serde_json::json!({ "at": server.self_shutdown() }),
-        )
-        .await?;
+        if let Some(change) = FieldChange::diff(
+            "self_shutdown",
+            Some(self_shutdown_value(previous)),
+            Some(self_shutdown_value(server.self_shutdown())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -685,9 +864,12 @@ impl ServerService {
         id: ServerId,
         spec: ServerSpec,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
+        let previous_status = server.status();
+        let previous_spec = server.spec().clone();
         let mut probe = server.clone();
         probe.begin_resize()?;
         probe.complete_resize(spec.clone())?;
@@ -705,7 +887,7 @@ impl ServerService {
         .await?;
         self.record_activity(
             &actor,
-            "server:resize",
+            AuditEvent::ServerResize,
             id,
             serde_json::json!({
                 "cores": spec.cores(),
@@ -718,7 +900,7 @@ impl ServerService {
             .jobs
             .enqueue(Job::Resize {
                 server_id: id,
-                spec,
+                spec: spec.clone(),
             })
             .await
         {
@@ -732,6 +914,29 @@ impl ServerService {
             .await;
             return Err(error);
         }
+        let at = jiff::Timestamp::now();
+        let requested = server_audit_draft(
+            &context,
+            AuditEvent::ServerResizeRequested,
+            at,
+            &server,
+            AuditOutcome::Success,
+        )
+        .with_properties(json!({
+            "cores": spec.cores(),
+            "memory_mb": spec.memory_mb(),
+            "disk_gb": spec.disk_gb(),
+            "image": spec.image(),
+            "previous": {
+                "cores": previous_spec.cores(),
+                "memory_mb": previous_spec.memory_mb(),
+                "disk_gb": previous_spec.disk_gb(),
+            },
+        }));
+        self.audit.append(&requested).await?;
+        let status =
+            status_change_draft(&context, at, &server, previous_status, "resize_requested");
+        self.audit.append(&status).await?;
         Ok(server)
     }
 
@@ -748,18 +953,53 @@ impl ServerService {
         plan_id: uuid::Uuid,
         spec: ServerSpec,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
-        let properties = serde_json::json!({
-            "plan": plan_id.to_string(),
-            "cores": spec.cores(),
-            "memory_mb": spec.memory_mb(),
-            "disk_gb": spec.disk_gb(),
-        });
+        let previous_plan = server.plan_id();
+        let previous_spec = server.spec().clone();
         server.upgrade_plan(plan_id, spec)?;
         self.servers.update(&server).await?;
-        self.record_activity(&actor, "server:plan.update", id, properties)
-            .await?;
+        let mut changes = Vec::new();
+        if let Some(change) = FieldChange::diff(
+            "plan_id",
+            Some(json!(previous_plan)),
+            Some(json!(server.plan_id())),
+        ) {
+            changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "cores",
+            Some(json!(previous_spec.cores())),
+            Some(json!(server.spec().cores())),
+        ) {
+            changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "memory_mb",
+            Some(json!(previous_spec.memory_mb())),
+            Some(json!(server.spec().memory_mb())),
+        ) {
+            changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "disk_gb",
+            Some(json!(previous_spec.disk_gb())),
+            Some(json!(server.spec().disk_gb())),
+        ) {
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(changes);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -775,6 +1015,10 @@ impl ServerService {
     /// [`DomainError::Forbidden`] for a non-administrator,
     /// [`DomainError::Validation`] for a destination equal to the current node,
     /// and [`DomainError::Conflict`] when the server is locked or in rescue.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "migration validates destination and passthrough rules, admits capacity, queues the job, and audits both outcomes"
+    )]
     pub async fn migrate(
         &self,
         actor: Actor,
@@ -785,8 +1029,11 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         self.ensure_operable(&server).await?;
+        let previous = server.status();
+        let source_node = server.node_id();
         server.begin_migrate(target_node)?;
         let destination = self
             .nodes
@@ -845,30 +1092,40 @@ impl ServerService {
                 Err(reason.clone()),
             )
             .await;
-            let _ = self
-                .audit(
-                    "migrate server failed",
-                    &id.to_string(),
-                    serde_json::json!({
-                        "target": target_node.to_string(),
-                        "live": live,
-                        "error": reason,
-                    }),
-                    false,
-                )
-                .await;
+            let at = jiff::Timestamp::now();
+            let failed = server_audit_draft(
+                &context,
+                AuditEvent::ServerMigrationFailed,
+                at,
+                &server,
+                AuditOutcome::Failure,
+            )
+            .with_properties(json!({ "reason": reason }));
+            self.audit.append(&failed).await?;
+            let status =
+                status_change_draft(&context, at, &server, previous, "migration_request_failed");
+            self.audit.append(&status).await?;
             return Err(error);
         }
-        self.audit(
-            "migrate server started",
-            &id.to_string(),
-            serde_json::json!({ "target": target_node.to_string(), "live": live }),
-            true,
+        let at = jiff::Timestamp::now();
+        let requested = server_audit_draft(
+            &context,
+            AuditEvent::ServerMigrationRequested,
+            at,
+            &server,
+            AuditOutcome::Success,
         )
-        .await?;
+        .with_properties(json!({
+            "source_node": source_node.to_string(),
+            "target_node": target_node.to_string(),
+            "live": live,
+        }));
+        self.audit.append(&requested).await?;
+        let status = status_change_draft(&context, at, &server, previous, "migration_requested");
+        self.audit.append(&status).await?;
         self.record_activity(
             &actor,
-            "server:migrate",
+            AuditEvent::ServerMigrationStart,
             id,
             serde_json::json!({ "target_node": target_node.to_string(), "live": live }),
         )
@@ -1011,7 +1268,7 @@ impl ServerService {
         .await?;
         self.record_activity(
             &actor,
-            "server:disk.migrate",
+            AuditEvent::ServerDiskMigrate,
             id,
             serde_json::json!({
                 "from_pool": &spec.from_pool,
@@ -1033,6 +1290,7 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         if server.is_suspended() {
@@ -1059,10 +1317,18 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, true)
                 .await?;
         }
-        self.record_activity(&actor, "server:suspend", id, serde_json::json!({}))
+        self.record_activity(&actor, AuditEvent::ServerSuspend, id, serde_json::json!({}))
             .await?;
         self.send_server_template(&server, domain_platform::EmailTemplateKind::ServerSuspended)
             .await;
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerSuspended,
+            jiff::Timestamp::now(),
+            &server,
+            AuditOutcome::Success,
+        );
+        self.audit.append(&draft).await?;
         Ok(server)
     }
 
@@ -1072,6 +1338,7 @@ impl ServerService {
     ///
     /// Returns [`DomainError::NotFound`] for an invisible server.
     pub async fn unsuspend(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         if !server.is_suspended() {
@@ -1091,13 +1358,26 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, false)
                 .await?;
         }
-        self.record_activity(&actor, "server:unsuspend", id, serde_json::json!({}))
-            .await?;
+        self.record_activity(
+            &actor,
+            AuditEvent::ServerUnsuspend,
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
         self.send_server_template(
             &server,
             domain_platform::EmailTemplateKind::ServerUnsuspended,
         )
         .await;
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerUnsuspended,
+            jiff::Timestamp::now(),
+            &server,
+            AuditOutcome::Success,
+        );
+        self.audit.append(&draft).await?;
         Ok(server)
     }
 
@@ -1192,7 +1472,7 @@ impl ServerService {
         .await?;
         self.record_activity(
             &actor,
-            "server:template.create",
+            AuditEvent::ServerTemplateCreate,
             id,
             serde_json::json!({ "name": name }),
         )
@@ -1207,6 +1487,10 @@ impl ServerService {
     /// Returns [`DomainError::NotFound`] for an invisible server,
     /// [`DomainError::Conflict`] when the slot already holds another ISO or the
     /// server is busy, and propagates the node's failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ISO attach updates boot order, drives the node call through the task lifecycle, and audits the change"
+    )]
     pub async fn attach_iso(
         &self,
         actor: Actor,
@@ -1215,9 +1499,11 @@ impl ServerService {
         slot: CdRomSlot,
         boot: bool,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
+        let previous = server.advanced().clone();
         self.plan_feature(&server, |features| features.iso).await?;
         let provider_id = server.provider_id().map(str::to_owned);
         let mut advanced = server.advanced().clone();
@@ -1288,7 +1574,7 @@ impl ServerService {
         self.servers.update(&server).await?;
         self.record_activity(
             &actor,
-            "server:iso.attach",
+            AuditEvent::ServerIsoAttach,
             id,
             serde_json::json!({
                 "iso": iso_id.to_string(),
@@ -1297,6 +1583,21 @@ impl ServerService {
             }),
         )
         .await?;
+        if let Some(change) = FieldChange::diff(
+            "advanced",
+            Some(json!(previous)),
+            Some(json!(server.advanced())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -1312,9 +1613,11 @@ impl ServerService {
         id: ServerId,
         slot: CdRomSlot,
     ) -> Result<Server, DomainError> {
+        let context = actor.audit.clone();
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
+        let previous = server.advanced().clone();
         let provider_id = server.provider_id().map(str::to_owned);
         if let Some(provider_id) = provider_id {
             let gateway = self.gateway();
@@ -1327,11 +1630,26 @@ impl ServerService {
         self.servers.update(&server).await?;
         self.record_activity(
             &actor,
-            "server:iso.detach",
+            AuditEvent::ServerIsoDetach,
             id,
             serde_json::json!({ "slot": slot.as_str() }),
         )
         .await?;
+        if let Some(change) = FieldChange::diff(
+            "advanced",
+            Some(json!(previous)),
+            Some(json!(server.advanced())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -1339,5 +1657,13 @@ impl ServerService {
     #[must_use]
     pub fn kind_of(server: &Server) -> ServerKind {
         server.kind()
+    }
+}
+
+/// Render a self-shutdown time as a JSON value for a field change.
+fn self_shutdown_value(at: Option<domain_servers::SelfShutdown>) -> serde_json::Value {
+    match at {
+        Some(at) => json!({ "hour": at.hour(), "minute": at.minute() }),
+        None => serde_json::Value::Null,
     }
 }

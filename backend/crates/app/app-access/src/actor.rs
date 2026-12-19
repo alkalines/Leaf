@@ -146,6 +146,26 @@ impl Actor {
             Err(DomainError::Forbidden)
         }
     }
+
+    /// The audit context for actions this actor performs.
+    #[must_use]
+    pub fn audit_context(&self) -> domain_audit::AuditContext {
+        let actor = match self.access_token {
+            Some(token) => domain_audit::Actor::user_with_token(
+                self.user_id,
+                self.user_id.to_string(),
+                None,
+                token,
+            ),
+            None => domain_audit::Actor::user(
+                self.user_id,
+                self.user_id.to_string(),
+                None,
+                domain_audit::AuthMethod::Session,
+            ),
+        };
+        domain_audit::AuditContext::from_actor(actor)
+    }
 }
 
 #[cfg(test)]

@@ -275,6 +275,7 @@ mod tests {
                 "DeleteBackup",
                 "DownloadBackup",
                 "ExecInstance",
+                "DrainActivity",
             ]
         );
     }
@@ -372,6 +373,7 @@ mod tests {
                 ("DeleteBackup", false, false),
                 ("DownloadBackup", false, false),
                 ("ExecInstance", false, false),
+                ("DrainActivity", false, false),
             ]
         );
     }

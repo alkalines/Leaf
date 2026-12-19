@@ -519,18 +519,15 @@ pub async fn update_branding(
         .map_err(ApiError::from)?;
     let before_json = serde_json::to_value(&before).unwrap_or_default();
     let after_json = serde_json::to_value(&branding).unwrap_or_default();
-    let _ = state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:settings.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &before_json,
-            &after_json,
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminSettingsUpdated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        domain_audit::field_changes(&before_json, &after_json),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(branding_view(&branding)))
 }
 
@@ -641,25 +638,24 @@ pub async fn update_panel_settings(
         after.webhook_timeout_seconds(),
     )));
     state.webhooks.prune().await.map_err(ApiError::from)?;
+    let cutoff = state.clock.now()
+        - jiff::SignedDuration::from_hours(24 * i64::from(after.activity_retention_days()).max(1));
     state
-        .activity
-        .prune(i64::from(after.activity_retention_days()))
+        .audit
+        .prune_activity(cutoff)
         .await
         .map_err(ApiError::from)?;
     let before_json = serde_json::to_value(&before).unwrap_or_default();
     let after_json = serde_json::to_value(&after).unwrap_or_default();
-    let _ = state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:settings.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &before_json,
-            &after_json,
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminSettingsUpdated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        domain_audit::field_changes(&before_json, &after_json),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(panel_settings_response(&view)))
 }
 

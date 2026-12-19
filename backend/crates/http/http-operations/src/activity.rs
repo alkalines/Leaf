@@ -1,11 +1,13 @@
 //! Activity feeds and daemon ingestion.
 
-use app_operations::NodeActivityEvent;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use domain_access::{Permission, ServerPermission};
-use domain_operations::{ActivityFilter, ActivityRecord, ActivitySubject};
+use domain_audit::{
+    ActivityDraft, ActivityEntry, ActivityQuery as AuditActivityQuery, ActivityScope,
+    Actor as AuditActor, AuditEvent, AuditSource, AuthMethod,
+};
 use http_core::{
     Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
 };
@@ -110,27 +112,28 @@ pub async fn list_account_activity(
     State(state): State<AppState>,
     Query(query): Query<ActivityQuery>,
 ) -> Result<Json<Page<ActivityView>>, ApiError> {
-    let mut by_actor = state
-        .activity
-        .list(&ActivityFilter {
-            actor: Some(actor.user_id),
-            event: query.event.clone(),
-            ..ActivityFilter::default()
-        })
+    let event = match parse_event(query.event.as_deref()) {
+        ParsedEvent::Any => None,
+        ParsedEvent::Only(event) => Some(event),
+        ParsedEvent::Invalid => return Ok(Json(empty_page(&query))),
+    };
+    let scope = ActivityScope::Account {
+        user_id: actor.user_id,
+        see_ip: true,
+    };
+    let page = state
+        .audit
+        .query_activity(
+            &AuditActivityQuery {
+                event,
+                actor_id: Some(actor.user_id),
+                ..AuditActivityQuery::default()
+            },
+            &scope,
+        )
         .await
         .map_err(ApiError::from)?;
-    let by_subject = state
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(ActivitySubject::user(actor.user_id)),
-            event: query.event.clone(),
-            ..ActivityFilter::default()
-        })
-        .await
-        .map_err(ApiError::from)?;
-    by_actor.extend(by_subject);
-    by_actor.retain(|record| !record.event().starts_with("admin:"));
-    paged_views(&state, &actor, &query, by_actor, true)
+    paged_views(&actor, &query, page.entries().to_vec(), &scope)
 }
 
 /// `GET /servers/{id}/activity`: one server's feed.
@@ -153,30 +156,39 @@ pub async fn list_server_activity(
     {
         return Err(ApiError::forbidden());
     }
-    let records = state
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(ActivitySubject::server(server.id())),
-            event: query.event.clone(),
-            actor: query.actor.clone().and_then(|id| id.parse().ok()),
-            ..ActivityFilter::default()
-        })
+    let event = match parse_event(query.event.as_deref()) {
+        ParsedEvent::Any => None,
+        ParsedEvent::Only(event) => Some(event),
+        ParsedEvent::Invalid => return Ok(Json(empty_page(&query))),
+    };
+    let scope = ActivityScope::Server {
+        server_id: server.id(),
+        see_ip: true,
+    };
+    let page = state
+        .audit
+        .query_activity(
+            &AuditActivityQuery {
+                event,
+                actor_id: query.actor.as_deref().and_then(|id| id.parse().ok()),
+                server_id: Some(server.id()),
+                ..AuditActivityQuery::default()
+            },
+            &scope,
+        )
         .await
         .map_err(ApiError::from)?;
     let owner_id = match server.owner() {
         domain_servers::ServerOwner::User(owner) => Some(owner),
         domain_servers::ServerOwner::Organization(_) => None,
     };
-    let hide_admin = state.activity.hide_admin_activity();
+    let hide_admin = state.hide_admin_activity();
     let mut subuser_cache: std::collections::BTreeMap<UserId, bool> =
         std::collections::BTreeMap::new();
-    let mut visible = Vec::with_capacity(records.len());
-    for record in records {
-        if record.event().starts_with("admin:") {
-            continue;
-        }
+    let mut visible = Vec::with_capacity(page.entries().len());
+    for entry in page.entries() {
         let keep = if hide_admin {
-            match record.actor() {
+            match entry.actor().and_then(AuditActor::user_id) {
                 None => true,
                 Some(actor_id) if Some(actor_id) == owner_id => true,
                 Some(actor_id) => {
@@ -198,10 +210,10 @@ pub async fn list_server_activity(
             true
         };
         if keep {
-            visible.push(record);
+            visible.push(entry.clone());
         }
     }
-    paged_views(&state, &actor, &query, visible, false)
+    paged_views(&actor, &query, visible, &scope)
 }
 
 /// `GET /admin/activity`: the global administrator feed.
@@ -216,21 +228,26 @@ pub async fn list_admin_activity(
     Query(query): Query<ActivityQuery>,
 ) -> Result<Json<Page<ActivityView>>, ApiError> {
     actor.require(Permission::LogList)?;
-    let records = state
-        .activity
-        .list(&ActivityFilter {
-            event: query.event.clone(),
-            actor: query.actor.clone().and_then(|id| id.parse().ok()),
-            subject: query
-                .server
-                .clone()
-                .and_then(|id| id.parse().ok())
-                .map(ActivitySubject::server),
-            ..ActivityFilter::default()
-        })
+    let event = match parse_event(query.event.as_deref()) {
+        ParsedEvent::Any => None,
+        ParsedEvent::Only(event) => Some(event),
+        ParsedEvent::Invalid => return Ok(Json(empty_page(&query))),
+    };
+    let scope = ActivityScope::Global;
+    let page = state
+        .audit
+        .query_activity(
+            &AuditActivityQuery {
+                event,
+                actor_id: query.actor.as_deref().and_then(|id| id.parse().ok()),
+                server_id: query.server.as_deref().and_then(|id| id.parse().ok()),
+                ..AuditActivityQuery::default()
+            },
+            &scope,
+        )
         .await
         .map_err(ApiError::from)?;
-    paged_views(&state, &actor, &query, records, true)
+    paged_views(&actor, &query, page.entries().to_vec(), &scope)
 }
 
 /// `POST /nodes/{id}/activity`: ingest a daemon activity batch.
@@ -262,39 +279,94 @@ pub async fn ingest_node_activity(
         .list_by_node(node)
         .await
         .map_err(ApiError::from)?;
-    let mut events = Vec::with_capacity(batch.events.len());
+    let mut stored = 0;
     for item in batch.events {
-        events.push(NodeActivityEvent {
-            event: item.event,
-            server_id: item.server.parse::<ServerId>().map_err(ApiError::from)?,
-            timestamp: item.timestamp,
-            actor: item.actor_id.and_then(|id| id.parse::<UserId>().ok()),
-            ip: item.ip.and_then(|ip| ip.parse().ok()),
-            description: item.description,
-            properties: if item.properties.is_null() {
-                serde_json::json!({})
-            } else {
-                item.properties
+        let Ok(server_id) = item.server.parse::<ServerId>() else {
+            continue;
+        };
+        if !servers.iter().any(|server| server.id() == server_id) {
+            continue;
+        }
+        let Ok(event) = item.event.parse::<AuditEvent>() else {
+            continue;
+        };
+        if event.scope() != domain_audit::EventScope::Server {
+            continue;
+        }
+        let (occurred_at, reported_timestamp) = match item.timestamp.as_deref() {
+            Some(text) => match text.parse::<jiff::Timestamp>() {
+                Ok(at) => (at, None),
+                Err(_) => (state.clock.now(), Some(text.to_owned())),
             },
-        });
+            None => (state.clock.now(), None),
+        };
+        let actor = item
+            .actor_id
+            .and_then(|id| id.parse::<UserId>().ok())
+            .map(|id| AuditActor::user(id, id.to_string(), None, AuthMethod::Session));
+        let mut properties = if item.properties.is_null() {
+            serde_json::json!({})
+        } else {
+            item.properties
+        };
+        if let Some(timestamp) = reported_timestamp
+            && let Some(map) = properties.as_object_mut()
+        {
+            map.insert(
+                "reported_timestamp".to_owned(),
+                serde_json::Value::String(timestamp),
+            );
+        }
+        let draft = ActivityDraft::new(event, actor, occurred_at)
+            .with_server(server_id)
+            .with_source(AuditSource::Agent)
+            .with_ip(item.ip)
+            .with_description(item.description)
+            .with_properties(properties)
+            .with_subject(domain_audit::AuditSubject::server(server_id, None));
+        state
+            .audit
+            .record_activity(&draft)
+            .await
+            .map_err(ApiError::from)?;
+        stored += 1;
     }
-    let stored = state
-        .activity
-        .ingest_node_events(node, &servers, events)
-        .await
-        .map_err(ApiError::from)?;
     Ok(Json(NodeActivityReport { stored }))
 }
+
+enum ParsedEvent {
+    Any,
+    Only(AuditEvent),
+    Invalid,
+}
+
+fn parse_event(text: Option<&str>) -> ParsedEvent {
+    match text {
+        None => ParsedEvent::Any,
+        Some(text) => match text.parse::<AuditEvent>() {
+            Ok(event) => ParsedEvent::Only(event),
+            Err(_) => ParsedEvent::Invalid,
+        },
+    }
+}
+
+fn empty_page(query: &ActivityQuery) -> Page<ActivityView> {
+    PageQuery {
+        page: query.page,
+        per_page: query.per_page,
+    }
+    .paginate(Vec::new())
+}
+
 fn paged_views(
-    state: &AppState,
     actor: &Actor,
     query: &ActivityQuery,
-    records: Vec<ActivityRecord>,
-    account_feed: bool,
+    records: Vec<ActivityEntry>,
+    scope: &ActivityScope,
 ) -> Result<Json<Page<ActivityView>>, ApiError> {
     let sort = resolve_sort(query.sort.as_deref(), "at", &["at", "event", "id"])?;
     let direction = SortDirection::parse(query.direction.as_deref())?;
-    let mut views = views(state, actor, records, account_feed);
+    let mut views = views(actor, records, scope);
     sort_strings(&mut views, direction, |view| match sort {
         "event" => view.event.clone(),
         "id" => view.id.clone(),
@@ -318,33 +390,37 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-fn views(
-    _state: &AppState,
-    actor: &Actor,
-    records: Vec<ActivityRecord>,
-    _account_feed: bool,
-) -> Vec<ActivityView> {
+fn views(actor: &Actor, records: Vec<ActivityEntry>, scope: &ActivityScope) -> Vec<ActivityView> {
     let sees_ip = actor.allows(Permission::LogView);
     let mut records = records;
-    records.sort_by_key(ActivityRecord::at);
+    records.sort_by_key(ActivityEntry::occurred_at);
     records
         .into_iter()
         .map(|record| {
-            let ip = if sees_ip || record.actor() == Some(actor.user_id) {
-                Some(record.ip().to_string())
+            let actor_id = record.actor().and_then(AuditActor::user_id);
+            let ip = if sees_ip || actor_id == Some(actor.user_id) {
+                record.ip().map(str::to_owned)
             } else {
                 None
             };
+            let entry = if sees_ip || actor_id == Some(actor.user_id) {
+                record.clone()
+            } else {
+                scope.visible_entry(&record)
+            };
             ActivityView {
-                id: record.id().to_string(),
-                event: record.event().to_owned(),
-                at: record.at().to_string(),
-                actor_id: record.actor().map(|id| id.to_string()),
+                id: entry.id().to_string(),
+                event: entry.event().as_str().to_owned(),
+                at: entry.occurred_at().to_string(),
+                actor_id: actor_id.map(|id| id.to_string()),
                 ip,
-                description: record.description().map(str::to_owned),
-                properties: record.properties().clone(),
-                access_token: record.access_token().map(|id| id.to_string()),
-                subjects: record
+                description: entry.description().map(str::to_owned),
+                properties: entry.properties().clone(),
+                access_token: entry
+                    .actor()
+                    .and_then(AuditActor::token_id)
+                    .map(|id| id.to_string()),
+                subjects: entry
                     .subjects()
                     .iter()
                     .map(|subject| ActivitySubjectView {

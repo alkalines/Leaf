@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
+use domain_audit::{
+    AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, field_changes,
+};
 use domain_databases::host::DatabaseHost;
 use domain_databases::ids::{DatabaseHostId, ServerDatabaseId};
 use domain_databases::naming::{prefixed_identifier, validate_database_name, validate_remote};
@@ -108,7 +110,7 @@ pub struct DatabaseService {
     port: Arc<dyn DatabaseHostPort>,
     servers: Arc<dyn ServerRepository>,
     cipher: Arc<dyn SecretCipher>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     archive: Option<Arc<dyn BackupArchiveStore>>,
 }
 
@@ -121,7 +123,7 @@ impl DatabaseService {
         port: Arc<dyn DatabaseHostPort>,
         servers: Arc<dyn ServerRepository>,
         cipher: Arc<dyn SecretCipher>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             hosts,
@@ -129,7 +131,7 @@ impl DatabaseService {
             port,
             servers,
             cipher,
-            activity,
+            audit,
             archive: None,
         }
     }
@@ -176,7 +178,7 @@ impl DatabaseService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:database_host.create",
+            AuditEvent::AdminDatabaseHostCreated,
             serde_json::json!({
                 "host": host.id().to_string(),
                 "name": host.name(),
@@ -271,16 +273,19 @@ impl DatabaseService {
         }
         self.hosts.update(&host).await?;
         let after = database_host_audit_json(&host);
-        self.activity
-            .record_admin_change(
-                actor,
-                access_token,
-                "admin:database_host.update",
-                ActivitySubject::user(actor),
-                &before,
-                &after,
-            )
-            .await?;
+        let changes = field_changes(&before, &after);
+        if !changes.is_empty() {
+            let draft = Self::admin_context(actor, access_token)
+                .draft(AuditEvent::AdminDatabaseHostUpdated, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(AuditSubject::user(actor, None))
+                .with_changes(changes)
+                .with_properties(serde_json::json!({
+                    "host": host.id().to_string(),
+                    "name": host.name(),
+                }));
+            self.audit.append(&draft).await?;
+        }
         self.summary(host).await
     }
 
@@ -305,27 +310,38 @@ impl DatabaseService {
         self.record_admin_activity(
             actor,
             access_token,
-            "admin:database_host.delete",
+            AuditEvent::AdminDatabaseHostDeleted,
             serde_json::json!({ "host": host.id().to_string() }),
         )
         .await
+    }
+
+    fn admin_context(actor: UserId, access_token: Option<ApiKeyId>) -> AuditContext {
+        match access_token {
+            Some(token) => AuditContext::from_actor(domain_audit::Actor::user_with_token(
+                actor,
+                actor.to_string(),
+                None,
+                token,
+            )),
+            None => AuditContext::user(actor),
+        }
     }
 
     async fn record_admin_activity(
         &self,
         actor: UserId,
         access_token: Option<ApiKeyId>,
-        event: &str,
+        event: AuditEvent,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(event, vec![ActivitySubject::user(actor)])
-                    .with_actor(actor)
-                    .with_optional_access_token(access_token)
-                    .with_properties(properties),
-            )
-            .await
+        let draft = Self::admin_context(actor, access_token)
+            .draft(event, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(AuditSubject::user(actor, None))
+            .with_properties(properties);
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     // --- Server databases ----------------------------------------------------
@@ -414,20 +430,15 @@ impl DatabaseService {
             request.max_connections,
         )?;
         self.databases.create(&database).await?;
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:database.create",
-                    vec![ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor)
-                .with_optional_access_token(access_token)
-                .with_properties(serde_json::json!({
-                    "database": name,
-                    "host": host.id().to_string(),
-                })),
-            )
-            .await?;
+        let draft = Self::admin_context(actor, access_token)
+            .activity(AuditEvent::ServerDatabaseCreate, jiff::Timestamp::now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "database": name,
+                "host": host.id().to_string(),
+            }));
+        self.audit.append_activity(&draft).await?;
 
         Ok(DatabaseWithPassword {
             database,
@@ -548,20 +559,15 @@ impl DatabaseService {
         let ciphertext = self.cipher.encrypt(&password)?;
         database.set_password_ciphertext(ciphertext)?;
         self.databases.update(&database).await?;
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:database.rotate",
-                    vec![ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor)
-                .with_optional_access_token(access_token)
-                .with_properties(serde_json::json!({
-                    "database": database.name(),
-                    "host": host.id().to_string(),
-                })),
-            )
-            .await?;
+        let draft = Self::admin_context(actor, access_token)
+            .activity(AuditEvent::ServerDatabaseRotate, jiff::Timestamp::now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "database": database.name(),
+                "host": host.id().to_string(),
+            }));
+        self.audit.append_activity(&draft).await?;
 
         Ok(DatabaseWithPassword {
             database,
@@ -600,22 +606,17 @@ impl DatabaseService {
             ServerDatabaseId::new()
         );
         let location = archive.store(&name, &bytes).await?;
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:database.backup",
-                    vec![ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor)
-                .with_optional_access_token(access_token)
-                .with_properties(serde_json::json!({
-                    "database": database.name(),
-                    "host": host.id().to_string(),
-                    "location": &location,
-                    "size_bytes": size_bytes,
-                })),
-            )
-            .await?;
+        let draft = Self::admin_context(actor, access_token)
+            .activity(AuditEvent::ServerDatabaseBackup, jiff::Timestamp::now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "database": database.name(),
+                "host": host.id().to_string(),
+                "location": &location,
+                "size_bytes": size_bytes,
+            }));
+        self.audit.append_activity(&draft).await?;
         Ok(DatabaseBackup {
             database_id: database.id(),
             location,
@@ -656,20 +657,15 @@ impl DatabaseService {
         let host = self.host_of(&database).await?;
         self.drop_remote(&host, &database).await?;
         self.databases.delete(database.id()).await?;
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:database.delete",
-                    vec![ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor)
-                .with_optional_access_token(access_token)
-                .with_properties(serde_json::json!({
-                    "database": database.name(),
-                    "host": host.id().to_string(),
-                })),
-            )
-            .await?;
+        let draft = Self::admin_context(actor, access_token)
+            .activity(AuditEvent::ServerDatabaseDelete, jiff::Timestamp::now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "database": database.name(),
+                "host": host.id().to_string(),
+            }));
+        self.audit.append_activity(&draft).await?;
 
         Ok(())
     }

@@ -2,7 +2,7 @@ import { cn } from "cn"
 import { OrganizationsSettings } from "@/components/auth/organization/organizations-settings"
 import { Appearance } from "@/components/auth/theme/appearance"
 import { AccountSettings } from "./account/account-settings"
-import { AccountActivity } from "./activity"
+import { ActivitySettings } from "./account/activity-settings"
 import { SecuritySettings } from "./security/security-settings"
 
 export type SettingsView =
@@ -40,7 +40,7 @@ export function Settings({ className, view, path }: SettingsProps) {
       {currentView === "security" ? <SecuritySettings /> : null}
       {currentView === "appearance" ? <Appearance /> : null}
       {currentView === "organizations" ? <OrganizationsSettings /> : null}
-      {currentView === "activity" ? <AccountActivity /> : null}
+      {currentView === "activity" ? <ActivitySettings /> : null}
     </div>
   )
 }

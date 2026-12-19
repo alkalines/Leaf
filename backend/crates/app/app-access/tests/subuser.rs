@@ -10,10 +10,10 @@ use domain_access::fakes::{InMemoryAccessEvents, InMemorySubuserRepository, Reco
 use domain_access::{
     Permission, PermissionSet, Role, ServerPermission, ServerPermissionSet, SubuserRepository,
 };
+use domain_audit::fakes::in_memory_contract;
+use domain_audit::{ActivityQuery, ActivityScope, AuditEvent, AuditRepository};
 use domain_notifications::NotificationEvent;
 use domain_notifications::fakes::RecordingNotifier;
-use domain_operations::fakes::InMemoryActivityRepository;
-use domain_operations::{ActivityFilter, ActivityRepository};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use domain_users::fakes::InMemoryUserRepository;
@@ -83,7 +83,7 @@ struct SubuserFixture {
     revoker: Arc<RecordingSftpRevoker>,
     events: Arc<InMemoryAccessEvents>,
     notifier: Arc<RecordingNotifier>,
-    activity: Arc<InMemoryActivityRepository>,
+    activity: Arc<dyn AuditRepository>,
 }
 
 fn subuser_fixture() -> SubuserFixture {
@@ -93,7 +93,7 @@ fn subuser_fixture() -> SubuserFixture {
     let revoker = Arc::new(RecordingSftpRevoker::default());
     let events = Arc::new(InMemoryAccessEvents::default());
     let notifier = Arc::new(RecordingNotifier::default());
-    let activity = Arc::new(InMemoryActivityRepository::default());
+    let contract = in_memory_contract();
 
     let clock: Arc<dyn leaf_kernel::clock::Clock> = Arc::new(leaf_kernel::clock::FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("instant"),
@@ -109,10 +109,7 @@ fn subuser_fixture() -> SubuserFixture {
             app_access::RateLimitPolicies::default(),
             clock,
         )),
-        Arc::new(app_operations::ActivityService::new(
-            activity.clone(),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        contract.sink.clone(),
     )
     .with_notifier(notifier.clone());
 
@@ -124,7 +121,7 @@ fn subuser_fixture() -> SubuserFixture {
         revoker,
         events,
         notifier,
-        activity,
+        activity: contract.repository,
     }
 }
 
@@ -444,14 +441,18 @@ async fn changing_permissions_is_logged_with_the_new_set() {
         fixture.revoker.revocations(),
         vec![(server.id(), member.id())]
     );
-    let records = fixture
+    let page = fixture
         .activity
-        .list(&ActivityFilter {
-            event: Some("server:subuser.update".to_owned()),
-            ..ActivityFilter::default()
-        })
+        .query_activity(
+            &ActivityQuery {
+                event: Some(AuditEvent::ServerSubuserUpdate),
+                ..ActivityQuery::default()
+            },
+            &ActivityScope::Global,
+        )
         .await
         .expect("listed");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
     let recorded = records[0]
         .properties()
@@ -495,14 +496,18 @@ async fn removing_a_subuser_logs_the_removed_permissions() {
         .await
         .expect("removed");
 
-    let records = fixture
+    let page = fixture
         .activity
-        .list(&ActivityFilter {
-            event: Some("server:subuser.delete".to_owned()),
-            ..ActivityFilter::default()
-        })
+        .query_activity(
+            &ActivityQuery {
+                event: Some(AuditEvent::ServerSubuserDelete),
+                ..ActivityQuery::default()
+            },
+            &ActivityScope::Global,
+        )
         .await
         .expect("listed");
+    let records = page.entries();
     assert_eq!(records.len(), 1);
     let removed = records[0]
         .properties()

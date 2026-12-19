@@ -261,17 +261,6 @@ parity_entity!(
 );
 
 parity_entity!(
-    /// `audit_logs`.
-    audit_log,
-    "audit_logs",
-    {
-        pub kind: String,
-        pub actor: Option<Uuid>,
-        pub at: DateTimeWithTimeZone,
-    }
-);
-
-parity_entity!(
     /// `monitoring_samples`.
     monitoring_sample,
     "monitoring_samples",

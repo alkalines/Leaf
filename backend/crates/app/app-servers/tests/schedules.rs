@@ -3,15 +3,12 @@
 
 use std::sync::Arc;
 
-use app_operations::ActivityService;
 use app_servers::{
     Actor, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleService, ScheduleTaskDocument,
     TaskTypeRegistry,
 };
 use domain_access::{PermissionSet, ServerAccess, ServerPermission, ServerPermissionSet};
 use domain_extensions::{ExtensionPointRegistry, ResolvedExtensionPoints, TaskTypeDefinition};
-use domain_operations::ActivityFilter;
-use domain_operations::fakes::InMemoryActivityRepository;
 use domain_servers::fakes::{FakeJobQueue, InMemoryScheduleRepository, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
@@ -38,7 +35,7 @@ struct Fixture {
     service: ScheduleService,
     servers: Arc<InMemoryServerRepository>,
     jobs: Arc<FakeJobQueue>,
-    activity: Arc<ActivityService>,
+    activity: domain_audit::AuditContract,
     owner: UserId,
     server: ServerId,
     node: NodeId,
@@ -69,15 +66,12 @@ async fn fixture_with(limit: u32, task_types: TaskTypeRegistry) -> Fixture {
     servers.create(&server).await.expect("the server is stored");
     let jobs = Arc::new(FakeJobQueue::default());
     let clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
-    let activity = Arc::new(ActivityService::new(
-        Arc::new(InMemoryActivityRepository::default()),
-        clock.clone(),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let service = ScheduleService::new(
         Arc::new(InMemoryScheduleRepository::default()),
         servers.clone(),
         jobs.clone(),
-        activity.clone(),
+        activity.sink.clone(),
         clock,
     )
     .with_task_limit(limit)
@@ -109,6 +103,7 @@ fn owner_actor(fixture: &Fixture) -> Actor {
             None,
         )),
         access_token: None,
+        audit: domain_audit::AuditContext::user(fixture.owner),
     }
 }
 
@@ -127,6 +122,7 @@ fn subuser_actor(fixture: &Fixture, user: UserId, permissions: &[ServerPermissio
             Some(ServerPermissionSet::new(permissions.iter().copied())),
         )),
         access_token: None,
+        audit: domain_audit::AuditContext::user(user),
     }
 }
 
@@ -146,6 +142,7 @@ fn stranger_actor(fixture: &Fixture) -> Actor {
             None,
         )),
         access_token: None,
+        audit: domain_audit::AuditContext::user(user),
     }
 }
 
@@ -179,6 +176,10 @@ fn task(schedule: &Schedule) -> ScheduleTask {
     .expect("a valid task")
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario walks create, list, update, task storage, delete, and activity"
+)]
 #[tokio::test]
 async fn owner_creates_lists_updates_and_deletes_with_activity() {
     let fixture = fixture().await;
@@ -262,14 +263,17 @@ async fn owner_creates_lists_updates_and_deletes_with_activity() {
         "deleting a schedule removes its tasks"
     );
 
-    let records = fixture
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     for event in [
         "server:schedule.create",
         "server:schedule.update",
@@ -277,9 +281,12 @@ async fn owner_creates_lists_updates_and_deletes_with_activity() {
     ] {
         let record = records
             .iter()
-            .find(|record| record.event() == event)
+            .find(|record| record.event().as_str() == event)
             .unwrap_or_else(|| panic!("a {event} record"));
-        assert_eq!(record.actor(), Some(fixture.owner));
+        assert_eq!(
+            record.actor().and_then(domain_audit::Actor::user_id),
+            Some(fixture.owner)
+        );
         assert_eq!(
             record.properties()["schedule"],
             created.schedule.id().to_string()
@@ -635,17 +642,20 @@ async fn export_then_import_preserves_cron_fields_and_tasks() {
         .expect("the owner exports the imported schedule");
     assert_eq!(reexported, exported);
 
-    let records = fixture
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     assert!(
         records.iter().any(|record| {
-            record.event() == "server:schedule.create"
+            record.event().as_str() == "server:schedule.create"
                 && record.properties()["schedule"] == imported.schedule.id().to_string()
         }),
         "importing records a schedule create event for the new schedule"
@@ -770,14 +780,17 @@ async fn import_rejects_invalid_documents_without_saving() {
             .is_empty(),
         "no invalid document creates a schedule"
     );
-    let records = fixture
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     assert!(records.is_empty(), "no invalid document records activity");
 }
 
@@ -1100,18 +1113,21 @@ async fn manual_run_enqueues_the_job_for_an_inactive_schedule() {
         vec![Job::RunSchedule { schedule_id }],
         "the manual run enqueues the worker job"
     );
-    let records = fixture
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     assert!(
         records
             .iter()
-            .any(|record| record.event() == "server:schedule.execute"),
+            .any(|record| record.event().as_str() == "server:schedule.execute"),
         "a schedule execute activity record exists"
     );
 

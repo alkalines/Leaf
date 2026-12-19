@@ -241,7 +241,7 @@ pub async fn get_node_configuration(
         &state,
         request_actor.user_id,
         request_actor.is_admin(),
-        request_actor.access_token,
+        request_actor.token_id,
     )
     .await?;
     let configuration = state

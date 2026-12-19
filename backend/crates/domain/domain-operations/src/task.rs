@@ -75,8 +75,6 @@ macro_rules! identifier {
 identifier! {
     /// Identifier of a task.
     TaskId,
-    /// Identifier of an audit log entry.
-    AuditLogId,
     /// Identifier of a monitoring sample.
     MonitoringSampleId,
     /// Identifier of a system alert.

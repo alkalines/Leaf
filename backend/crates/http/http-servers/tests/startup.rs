@@ -7,7 +7,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_nodes::{Node, NodeRepository, NodeStatus};
-use domain_operations::{ActivityFilter, ActivitySubject};
 use domain_servers::{Allocation, ServerRepository};
 use http_core::testing::Harness;
 use leaf_kernel::id::{AllocationId, EggId, NodeId, ServerId};
@@ -486,20 +485,21 @@ async fn updating_a_user_editable_variable_stores_it_resolves_it_and_records_act
         .expect("stored");
     assert_eq!(stored.variable_value("JAVA_VERSION"), Some("17"));
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
     assert!(
         records
             .iter()
-            .any(|record| record.event() == "server:startup.update"),
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerStartupUpdate),
         "a startup edit record exists"
     );
 }
@@ -750,20 +750,21 @@ async fn changing_the_egg_resets_image_startup_and_variables_to_defaults() {
     assert_eq!(stored.variable_value("OPTIONAL"), None);
     assert_eq!(stored.variable_value("READ_ONLY"), None);
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(ActivitySubject::server(fixture.server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
     assert!(
         records
             .iter()
-            .any(|record| record.event() == "server:egg.change"),
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerEggChange),
         "an egg change record exists"
     );
 }

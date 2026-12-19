@@ -64,7 +64,8 @@ pub use network::{
 };
 pub use passthrough::{PassthroughDeviceInfo, PassthroughKind, PassthroughProvider};
 pub use provider::{
-    ConsoleInput, ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
+    ActivityRecord, ConsoleInput, ConsoleSession, ExternalId, InstanceProvider, PowerAction,
+    ProgressSink,
 };
 pub use registry::ProviderRegistry;
 pub use spec::InstanceSpec;

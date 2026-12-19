@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain_audit::{AuditContext, AuditEvent, AuditSink, AuditSubject};
 use domain_backups::BackupRepository;
 use domain_nodes::NodeGateway;
 use domain_nodes::NodeRepository;
@@ -49,7 +50,7 @@ pub struct TransferService {
     transfers: Arc<dyn TransferRepository>,
     batches: Arc<dyn TransferBatchRepository>,
     gateway: Arc<dyn NodeGateway>,
-    activity: Arc<dyn app_operations::ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     backups: Arc<dyn BackupRepository>,
     clock: Arc<dyn Clock>,
     jobs: Arc<dyn JobQueue>,
@@ -60,7 +61,7 @@ impl TransferService {
     /// Build the service over its ports.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the transfer service composes its repositories, gateway, activity sink, and clock in one place"
+        reason = "the transfer service composes its repositories, gateway, audit sink, and clock in one place"
     )]
     #[must_use]
     pub fn new(
@@ -69,7 +70,7 @@ impl TransferService {
         transfers: Arc<dyn TransferRepository>,
         batches: Arc<dyn TransferBatchRepository>,
         gateway: Arc<dyn NodeGateway>,
-        activity: Arc<dyn app_operations::ActivitySink>,
+        audit: Arc<dyn AuditSink>,
         backups: Arc<dyn BackupRepository>,
         clock: Arc<dyn Clock>,
         jobs: Arc<dyn JobQueue>,
@@ -81,7 +82,7 @@ impl TransferService {
             transfers,
             batches,
             gateway,
-            activity,
+            audit,
             backups,
             clock,
             jobs,
@@ -93,17 +94,22 @@ impl TransferService {
         &self,
         actor: Option<UserId>,
         access_token: Option<ApiKeyId>,
-        event: &str,
-        subjects: Vec<app_operations::ActivitySubject>,
+        event: AuditEvent,
+        subjects: Vec<AuditSubject>,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        let mut draft = app_operations::ActivityDraft::new(event, subjects)
-            .with_optional_access_token(access_token)
+        let context = match (actor, access_token) {
+            (Some(user), Some(token)) => AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+            ),
+            (Some(user), None) => AuditContext::user(user),
+            (None, _) => AuditContext::system("transfer", None),
+        };
+        let draft = context
+            .activity(event, self.clock.now())
+            .with_subjects(subjects)
             .with_properties(properties);
-        if let Some(actor) = actor {
-            draft = draft.with_actor(actor);
-        }
-        self.activity.record(draft).await
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     /// Start a transfer of one server to another node.
@@ -240,18 +246,20 @@ impl TransferService {
             self.servers.update(&server).await?;
             return Err(error);
         }
-        let mut draft = app_operations::ActivityDraft::new(
-            "server:transfer.start",
-            vec![app_operations::ActivitySubject::server(id)],
-        )
-        .with_optional_access_token(access_token)
-        .with_properties(serde_json::json!({
-            "target_node": target.id().to_string(),
-        }));
-        if let Some(actor) = actor {
-            draft = draft.with_actor(actor);
-        }
-        self.activity.record(draft).await?;
+        let context = match (actor, access_token) {
+            (Some(user), Some(token)) => AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+            ),
+            (Some(user), None) => AuditContext::user(user),
+            (None, _) => AuditContext::system("transfer", None),
+        };
+        let draft = context
+            .activity(AuditEvent::ServerTransferStart, self.clock.now())
+            .with_subjects(vec![AuditSubject::server(id, None)])
+            .with_properties(serde_json::json!({
+                "target_node": target.id().to_string(),
+            }));
+        self.audit.append_activity(&draft).await?;
         Ok(transfer)
     }
 
@@ -316,10 +324,8 @@ impl TransferService {
             self.record_activity(
                 None,
                 None,
-                "server:transfer.fail",
-                vec![app_operations::ActivitySubject::server(
-                    transfer.server_id(),
-                )],
+                AuditEvent::ServerTransferFail,
+                vec![AuditSubject::server(transfer.server_id(), None)],
                 serde_json::json!({ "reason": error.to_string() }),
             )
             .await?;
@@ -365,8 +371,8 @@ impl TransferService {
             self.record_activity(
                 None,
                 None,
-                "server:transfer.fail",
-                vec![app_operations::ActivitySubject::server(id)],
+                AuditEvent::ServerTransferFail,
+                vec![AuditSubject::server(id, None)],
                 serde_json::json!({ "reason": reason_text.clone() }),
             )
             .await?;
@@ -408,8 +414,8 @@ impl TransferService {
         self.record_activity(
             None,
             None,
-            "server:transfer.complete",
-            vec![app_operations::ActivitySubject::server(id)],
+            AuditEvent::ServerTransferComplete,
+            vec![AuditSubject::server(id, None)],
             serde_json::json!({}),
         )
         .await?;
@@ -470,10 +476,8 @@ impl TransferService {
             self.record_activity(
                 None,
                 None,
-                "server:transfer.fail",
-                vec![app_operations::ActivitySubject::server(
-                    transfer.server_id(),
-                )],
+                AuditEvent::ServerTransferFail,
+                vec![AuditSubject::server(transfer.server_id(), None)],
                 serde_json::json!({ "reason": reason }),
             )
             .await?;
@@ -513,8 +517,8 @@ impl TransferService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "server:transfer.cancel",
-            vec![app_operations::ActivitySubject::server(id)],
+            AuditEvent::ServerTransferCancel,
+            vec![AuditSubject::server(id, None)],
             serde_json::json!({}),
         )
         .await?;
@@ -633,7 +637,7 @@ impl TransferService {
             .record_activity(
                 Some(actor.user_id),
                 actor.access_token,
-                "server:transfer.batch",
+                AuditEvent::ServerTransferBatch,
                 batch_subjects(&batch),
                 serde_json::json!({
                     "batch": batch.id().to_string(),
@@ -741,7 +745,7 @@ impl TransferService {
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
-            "server:transfer.batch.cancel",
+            AuditEvent::ServerTransferBatchCancel,
             batch_subjects(&batch),
             serde_json::json!({ "batch": id.to_string() }),
         )
@@ -1130,14 +1134,14 @@ impl TransferService {
     }
 }
 
-fn batch_subjects(batch: &TransferBatch) -> Vec<app_operations::ActivitySubject> {
-    let mut subjects: Vec<app_operations::ActivitySubject> = batch
+fn batch_subjects(batch: &TransferBatch) -> Vec<AuditSubject> {
+    let mut subjects: Vec<AuditSubject> = batch
         .items()
         .iter()
-        .map(|item| app_operations::ActivitySubject::server(item.server_id))
+        .map(|item| AuditSubject::server(item.server_id, None))
         .collect();
     if subjects.is_empty() {
-        subjects.push(app_operations::ActivitySubject::node(batch.source_node()));
+        subjects.push(AuditSubject::node(batch.source_node(), None));
     }
     subjects
 }

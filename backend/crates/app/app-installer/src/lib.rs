@@ -260,7 +260,11 @@ impl InstallerService {
         let role = self.ports.access.ensure_root_admin(RoleId::new()).await?;
         self.ports
             .access
-            .assign_root_admin(user.id(), role.id())
+            .assign_root_admin(
+                domain_audit::AuditContext::user(user.id()),
+                user.id(),
+                role.id(),
+            )
             .await?;
 
         for egg_id in &request.eggs {

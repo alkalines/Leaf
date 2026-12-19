@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::ServerPermission;
+use domain_audit::{AuditEvent, AuditSink, AuditSubject};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
     NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleRepository, ScheduleTask,
@@ -56,7 +56,7 @@ pub struct ScheduleService {
     schedules: Arc<dyn ScheduleRepository>,
     servers: Arc<dyn ServerRepository>,
     jobs: Arc<dyn JobQueue>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     clock: Arc<dyn Clock>,
     task_limit: u32,
     task_types: TaskTypeRegistry,
@@ -69,14 +69,14 @@ impl ScheduleService {
         schedules: Arc<dyn ScheduleRepository>,
         servers: Arc<dyn ServerRepository>,
         jobs: Arc<dyn JobQueue>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             schedules,
             servers,
             jobs,
-            activity,
+            audit,
             clock,
             task_limit: DEFAULT_TASK_LIMIT,
             task_types: TaskTypeRegistry::builtin(),
@@ -168,8 +168,13 @@ impl ScheduleService {
 
         let schedule = Schedule::new(ScheduleId::new(), server_id, new, self.clock.now())?;
         self.schedules.create(&schedule).await?;
-        self.record(actor, "server:schedule.create", server_id, &schedule)
-            .await?;
+        self.record(
+            actor,
+            AuditEvent::ServerScheduleCreate,
+            server_id,
+            &schedule,
+        )
+        .await?;
 
         Ok(ScheduleEntry {
             schedule,
@@ -197,8 +202,13 @@ impl ScheduleService {
         let mut entry = self.entry(server_id, schedule_id).await?;
         entry.schedule.update(changes, self.clock.now())?;
         self.schedules.update(&entry.schedule).await?;
-        self.record(actor, "server:schedule.update", server_id, &entry.schedule)
-            .await?;
+        self.record(
+            actor,
+            AuditEvent::ServerScheduleUpdate,
+            server_id,
+            &entry.schedule,
+        )
+        .await?;
 
         Ok(entry)
     }
@@ -221,8 +231,13 @@ impl ScheduleService {
 
         let entry = self.entry(server_id, schedule_id).await?;
         self.schedules.delete(schedule_id).await?;
-        self.record(actor, "server:schedule.delete", server_id, &entry.schedule)
-            .await?;
+        self.record(
+            actor,
+            AuditEvent::ServerScheduleDelete,
+            server_id,
+            &entry.schedule,
+        )
+        .await?;
         Ok(())
     }
 
@@ -245,8 +260,13 @@ impl ScheduleService {
         self.authorize(actor, server_id, ServerPermission::ScheduleUpdate)
             .await?;
         let entry = self.entry(server_id, schedule_id).await?;
-        self.record(actor, "server:schedule.execute", server_id, &entry.schedule)
-            .await?;
+        self.record(
+            actor,
+            AuditEvent::ServerScheduleExecute,
+            server_id,
+            &entry.schedule,
+        )
+        .await?;
         self.jobs
             .enqueue(Job::RunSchedule {
                 schedule_id: entry.schedule.id(),
@@ -310,7 +330,7 @@ impl ScheduleService {
         self.schedules.create_task(&task).await?;
         self.record_task(
             actor,
-            "server:schedule.task.create",
+            AuditEvent::ServerTaskCreate,
             server_id,
             &entry.schedule,
             &task,
@@ -397,7 +417,7 @@ impl ScheduleService {
         self.schedules.update_task(&updated).await?;
         self.record_task(
             actor,
-            "server:schedule.task.update",
+            AuditEvent::ServerTaskUpdate,
             server_id,
             &entry.schedule,
             &updated,
@@ -442,7 +462,7 @@ impl ScheduleService {
         self.schedules.delete_task(task_id).await?;
         self.record_task(
             actor,
-            "server:schedule.task.delete",
+            AuditEvent::ServerTaskDelete,
             server_id,
             &entry.schedule,
             &current,
@@ -559,8 +579,13 @@ impl ScheduleService {
                 return Err(error);
             }
         }
-        self.record(actor, "server:schedule.create", server_id, &schedule)
-            .await?;
+        self.record(
+            actor,
+            AuditEvent::ServerScheduleCreate,
+            server_id,
+            &schedule,
+        )
+        .await?;
 
         Ok(ScheduleEntry { schedule, tasks })
     }
@@ -636,50 +661,42 @@ impl ScheduleService {
     async fn record(
         &self,
         actor: &Actor,
-        event: &str,
+        event: AuditEvent,
         server_id: ServerId,
         schedule: &Schedule,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    event,
-                    vec![app_operations::ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_optional_access_token(actor.access_token)
-                .with_properties(serde_json::json!({
-                    "schedule": schedule.id().to_string(),
-                    "name": schedule.name(),
-                })),
-            )
-            .await
+        let draft = actor
+            .audit
+            .activity(event, self.clock.now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "schedule": schedule.id().to_string(),
+                "name": schedule.name(),
+            }));
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     async fn record_task(
         &self,
         actor: &Actor,
-        event: &str,
+        event: AuditEvent,
         server_id: ServerId,
         schedule: &Schedule,
         task: &ScheduleTask,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    event,
-                    vec![app_operations::ActivitySubject::server(server_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_optional_access_token(actor.access_token)
-                .with_properties(serde_json::json!({
-                    "schedule": schedule.id().to_string(),
-                    "task": task.id().to_string(),
-                    "name": schedule.name(),
-                    "action": task.action(),
-                })),
-            )
-            .await
+        let draft = actor
+            .audit
+            .activity(event, self.clock.now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(serde_json::json!({
+                "schedule": schedule.id().to_string(),
+                "task": task.id().to_string(),
+                "name": schedule.name(),
+                "action": task.action(),
+            }));
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 }
 

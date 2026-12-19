@@ -8,7 +8,8 @@ pub mod m20261216_000003_parity_tables;
 pub mod m20261217_000001_access_tables;
 pub mod m20261218_000001_security_tables;
 pub mod m20261219_000001_node_capacity;
-pub mod m20261220_000001_activity_logs;
+pub mod m20261220_000001_audit_ledger;
+pub mod m20261220_000002_activity_logs;
 pub mod m20261220_000002_webhooks;
 pub mod m20261220_000003_server_limits;
 pub mod m20261220_000004_server_description;
@@ -50,7 +51,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261217_000001_access_tables::Migration),
             Box::new(m20261218_000001_security_tables::Migration),
             Box::new(m20261219_000001_node_capacity::Migration),
-            Box::new(m20261220_000001_activity_logs::Migration),
+            Box::new(m20261220_000001_audit_ledger::Migration),
+            Box::new(m20261220_000002_activity_logs::Migration),
             Box::new(m20261220_000002_webhooks::Migration),
             Box::new(m20261220_000003_server_limits::Migration),
             Box::new(m20261220_000004_server_description::Migration),

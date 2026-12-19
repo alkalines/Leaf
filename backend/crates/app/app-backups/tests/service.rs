@@ -56,7 +56,7 @@ struct Fixture {
     jobs: Arc<FakeJobQueue>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
-    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
+    activity: domain_audit::AuditContract,
 }
 
 fn fixture() -> Fixture {
@@ -74,11 +74,7 @@ fn fixture() -> Fixture {
         Arc::clone(&clock),
         900,
     ));
-    let activity_repo = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
-    let activity = Arc::new(app_operations::ActivityService::new(
-        activity_repo.clone(),
-        Arc::clone(&clock),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -87,11 +83,11 @@ fn fixture() -> Fixture {
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
+        activity.sink.clone(),
         Arc::new(InMemoryBackupHostRepository::default()),
         Arc::new(InMemoryBackupSettingsRepository::default()),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         Arc::new(ReverseCipher),
-        activity,
         signer,
         clock,
         Arc::new(InMemoryPendingUploadRepository::default()),
@@ -107,7 +103,7 @@ fn fixture() -> Fixture {
         jobs,
         tasks,
         notifier,
-        activity: activity_repo,
+        activity,
     }
 }
 
@@ -139,7 +135,7 @@ async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
 
     fixture
         .service
-        .restore(backup.id(), None)
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
         .expect("the restore is accepted");
 
@@ -199,7 +195,7 @@ async fn restoring_an_incomplete_backup_is_a_conflict() {
 
     let error = fixture
         .service
-        .restore(backup.id(), None)
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
         .expect_err("a pending backup cannot be restored");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
@@ -226,7 +222,12 @@ async fn completing_a_manual_backup_notifies_the_owner() {
 
     fixture
         .service
-        .complete_backup(backup.id(), "/backups/manual.tar".to_owned(), 2048)
+        .complete_backup(
+            backup.id(),
+            "/backups/manual.tar".to_owned(),
+            2048,
+            domain_audit::AuditContext::user(UserId::new()),
+        )
         .await
         .expect("completed");
 
@@ -268,7 +269,12 @@ async fn completing_a_scheduled_backup_notifies_the_owner_as_scheduled() {
 
     fixture
         .service
-        .complete_backup(scheduled.id(), "/backups/nightly.tar".to_owned(), 4096)
+        .complete_backup(
+            scheduled.id(),
+            "/backups/nightly.tar".to_owned(),
+            4096,
+            domain_audit::AuditContext::user(UserId::new()),
+        )
         .await
         .expect("completed");
 
@@ -308,10 +314,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
         Arc::clone(&clock),
         900,
     ));
-    let activity = Arc::new(app_operations::ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::clone(&clock),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -320,11 +323,11 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
         servers.clone(),
         Arc::new(RefusingJobQueue),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        activity.sink.clone(),
         Arc::new(InMemoryBackupHostRepository::default()),
         Arc::new(InMemoryBackupSettingsRepository::default()),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         Arc::new(ReverseCipher),
-        activity,
         signer,
         clock,
         Arc::new(InMemoryPendingUploadRepository::default()),
@@ -340,7 +343,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
     backups.create(&backup).await.expect("stored");
 
     service
-        .restore(backup.id(), None)
+        .restore(backup.id(), domain_audit::AuditContext::user(UserId::new()))
         .await
         .expect_err("the queue refuses the restore job");
 
@@ -402,8 +405,6 @@ async fn reporting_completion_notifies_the_owner() {
 
 #[tokio::test]
 async fn legacy_backup_completion_records_activity_with_actor_and_subject() {
-    use domain_operations::{ActivityFilter, ActivityRepository as _};
-
     let fixture = fixture();
     let owner = UserId::new();
     let server_record = server();
@@ -425,24 +426,32 @@ async fn legacy_backup_completion_records_activity_with_actor_and_subject() {
 
     fixture
         .service
-        .complete_backup(backup.id(), "/backups/a.tar".to_owned(), 42)
+        .complete_backup(
+            backup.id(),
+            "/backups/a.tar".to_owned(),
+            42,
+            domain_audit::AuditContext::user(owner),
+        )
         .await
         .expect("completed");
 
-    let records = fixture
-        .activity
-        .list(&ActivityFilter::default())
-        .await
-        .expect("listed");
-    let record = records
-        .iter()
-        .find(|record| record.event() == "backup:complete")
-        .expect("completion recorded");
-    assert_eq!(record.actor(), Some(owner));
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerBackupComplete),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("listed");
+    let record = page.entries().first().expect("completion recorded");
+    assert_eq!(
+        record.actor().and_then(domain_audit::Actor::user_id),
+        Some(owner)
+    );
     assert_eq!(
         record.subjects(),
-        &[domain_operations::ActivitySubject::server(
-            server_record.id()
-        )]
+        &[domain_audit::AuditSubject::server(server_record.id(), None)]
     );
 }

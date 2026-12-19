@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 app-operations.workspace = true
 domain-platform.workspace = true
+domain-audit.workspace = true
 domain-media.workspace = true
 domain-networking.workspace = true
 domain-nodes.workspace = true
@@ -30,6 +31,10 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
+domain-media = { path = "../../domain/domain-media", features = ["fakes"] }
+domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
+domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }

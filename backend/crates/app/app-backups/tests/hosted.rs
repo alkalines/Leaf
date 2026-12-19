@@ -9,7 +9,6 @@ use app_backups::{
     BackupActor, BackupCompletionReport, BackupHostChanges, BackupService, NewBackupHost,
     NewBackupPlan, NewBackupServer, NewHostedBackup,
 };
-use app_operations::ActivityService;
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
@@ -47,7 +46,7 @@ struct Fixture {
     pending_uploads: Arc<InMemoryPendingUploadRepository>,
     archive_transport: Arc<domain_backups::fakes::RecordingBackupArchiveTransport>,
     gateway: Arc<FakeNodeGateway>,
-    activity: Arc<ActivityService>,
+    activity: domain_audit::AuditContract,
     clock: Arc<FixedClock>,
     notifier: Arc<RecordingNotifier>,
     jobs: Arc<FakeJobQueue>,
@@ -80,10 +79,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         Arc::clone(&clock_dyn),
         900,
     ));
-    let activity = Arc::new(ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::clone(&clock_dyn),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     let notifier = Arc::new(RecordingNotifier::default());
     let extensions = Arc::new(ExtensionPointRegistry::new());
     let resolver = Arc::new(FakeHostResolver::default());
@@ -95,11 +91,11 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
+        activity.sink.clone(),
         hosts.clone(),
         settings.clone(),
         gateway.clone(),
         Arc::new(ReverseCipher),
-        activity.clone(),
         signer,
         clock_dyn,
         pending_uploads.clone(),
@@ -140,10 +136,7 @@ fn restarted_service(fixture: &Fixture) -> BackupService {
         Arc::clone(&clock),
         900,
     ));
-    let activity = Arc::new(ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::clone(&clock),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract();
     BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -152,11 +145,11 @@ fn restarted_service(fixture: &Fixture) -> BackupService {
         fixture.servers.clone(),
         Arc::new(FakeJobQueue::default()),
         fixture.tasks.clone(),
+        activity.sink.clone(),
         fixture.hosts.clone(),
         fixture.settings.clone(),
         fixture.gateway.clone(),
         Arc::new(ReverseCipher),
-        activity,
         signer,
         clock,
         fixture.pending_uploads.clone(),
@@ -632,20 +625,23 @@ async fn rename_lock_and_delete_rules_and_events() {
             .is_none()
     );
 
-    let records = fixture
-        .activity
-        .list(&domain_operations::ActivityFilter::default())
-        .await
-        .expect("activity lists");
-    let events: Vec<&str> = records
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery::default(),
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let events: Vec<&str> = page
+        .entries()
         .iter()
-        .map(domain_operations::ActivityRecord::event)
+        .map(|record| record.event().as_str())
         .collect();
     for expected in [
-        "backup:rename",
-        "backup:lock",
-        "backup:unlock",
-        "backup:delete",
+        "server:backup.rename",
+        "server:backup.lock",
+        "server:backup.unlock",
+        "server:backup.delete",
     ] {
         assert!(
             events.contains(&expected),
@@ -1103,18 +1099,19 @@ async fn completing_logs_a_backup_complete_event() {
         .expect("backup is queued");
     run_jobs(&fixture).await;
 
-    let records = fixture
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(server.id())),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerBackupComplete),
+            server_id: Some(server.id()),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
     assert!(
-        records
-            .iter()
-            .any(|record| record.event() == "backup:complete"),
+        !page.entries().is_empty(),
         "the completion event is recorded"
     );
 }
@@ -1797,20 +1794,32 @@ async fn host_updates_audit_changed_fields_and_redact_configuration() {
         .await
         .expect("unchanged");
 
-    let records = fixture
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:backup_host.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
-    assert_eq!(records.len(), 1);
-    let properties = records[0].properties();
-    assert_eq!(properties["name"]["new"], "renamed");
-    assert_eq!(properties["configuration"]["old"], "[redacted]");
-    assert_eq!(properties["configuration"]["new"], "[redacted]");
-    assert!(properties.get("schema").is_none());
+    let page = domain_audit::AuditRepository::query(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminBackupHostUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("audit lists");
+    assert_eq!(page.entries().len(), 1);
+    let changes = page.entries()[0].changes();
+    let find = |field: &str| {
+        changes
+            .iter()
+            .find(|change| change.field() == field)
+            .expect("change")
+    };
+    assert_eq!(find("name").current(), Some(&serde_json::json!("renamed")));
+    let configuration = find("configuration");
+    assert!(configuration.is_redacted());
+    assert_eq!(configuration.previous(), None);
+    assert_eq!(configuration.current(), None);
+    assert!(changes.iter().all(|change| change.field() != "schema"));
 }
 
 #[tokio::test]
@@ -2094,15 +2103,17 @@ async fn scheduled_backups_skip_suspended_servers_and_record_the_skip() {
     assert!(
         matches!(history[0].status(), BackupStatus::Skipped(reason) if reason.contains("suspended"))
     );
-    let records = fixture
-        .activity
-        .list(&domain_operations::ActivityFilter::default())
-        .await
-        .expect("activity lists");
-    assert!(
-        records.iter().any(|record| record.event() == "backup:skip"),
-        "the skip is recorded"
-    );
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.activity.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerBackupSkip),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    assert!(!page.entries().is_empty(), "the skip is recorded");
 
     let scheduled = fixture
         .service
@@ -2510,7 +2521,7 @@ async fn legacy_destination_backup_downloads_deletes_and_restores_through_the_de
 
     fixture
         .service
-        .restore(backup.id(), None)
+        .restore(backup.id(), domain_audit::AuditContext::user(fixture.owner))
         .await
         .expect("the restore is queued");
     let restores = fixture

@@ -36,6 +36,7 @@ fn actor(user: UserId) -> Actor {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(user),
     }
 }
 
@@ -73,10 +74,7 @@ async fn fixture_inner(
         Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
         servers.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
-        Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        domain_audit::fakes::in_memory_contract().sink,
     ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
@@ -89,12 +87,8 @@ async fn fixture_inner(
         Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
-        Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default()),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        domain_audit::fakes::in_memory_contract().sink,
         Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
         Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default()),
         databases.clone(),

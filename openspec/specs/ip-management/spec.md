@@ -96,12 +96,12 @@ An administrator or the owner SHALL set a PTR record for a server's IP where rev
 - **THEN** the server reports anti-spoofing disabled and the change is logged
 
 ### Requirement: IP logs
-IP allocation, release, and change SHALL be recorded in an IP log with the server, address, actor, and time. An administrator SHALL prune old entries.
+IP allocation, release, and change SHALL be recorded in an IP log with the server, address, actor, and time. IP log entries SHALL NOT be deleted or pruned through the application.
 
 #### Scenario: Allocation logged
 - **WHEN** an IP is assigned to a server
 - **THEN** an IP log entry records the assignment
 
-#### Scenario: Old entries pruned
-- **WHEN** an administrator prunes IP log entries
-- **THEN** entries outside the selected range are removed
+#### Scenario: Prune refused
+- **WHEN** an administrator attempts to prune IP log entries
+- **THEN** the request is refused and the entries remain

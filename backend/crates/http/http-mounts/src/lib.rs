@@ -251,23 +251,18 @@ pub async fn create(
         .create(request.into_new(), allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:mount.create",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "mount": mount.id().to_string(),
-                    "name": mount.name(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminMountCreated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        Vec::new(),
+        serde_json::json!({
+            "mount": mount.id().to_string(),
+            "name": mount.name(),
+        }),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(MountView::from(&mount))))
 }
 
@@ -320,18 +315,22 @@ pub async fn update(
         .update(id, request.into_changes(), allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:mount.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &mount_audit_json(&before),
-            &mount_audit_json(&mount),
+    let changes =
+        domain_audit::field_changes(&mount_audit_json(&before), &mount_audit_json(&mount));
+    if !changes.is_empty() {
+        http_core::record_admin_audit(
+            &state,
+            &actor,
+            domain_audit::AuditEvent::AdminMountUpdated,
+            domain_audit::AuditSubject::user(actor.user_id, None),
+            changes,
+            serde_json::json!({
+                "mount": mount.id().to_string(),
+                "name": mount.name(),
+            }),
         )
-        .await
-        .map_err(ApiError::from)?;
+        .await?;
+    }
     Ok(Json(MountView::from(&mount)))
 }
 
@@ -360,23 +359,18 @@ pub async fn remove(
         .delete(id, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:mount.delete",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "mount": id.to_string(),
-                    "name": mount.name(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminMountDeleted,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        Vec::new(),
+        serde_json::json!({
+            "mount": id.to_string(),
+            "name": mount.name(),
+        }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

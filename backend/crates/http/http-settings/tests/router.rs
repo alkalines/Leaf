@@ -404,32 +404,44 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
     let actor = leaf_kernel::id::UserId::new();
 
     // Seed an old activity record, then advance time so it falls past retention.
+    let old_server = leaf_kernel::id::ServerId::new();
     harness
         .state
-        .activity
-        .record(
-            app_operations::ActivityDraft::new(
-                "server:old",
-                vec![app_operations::ActivitySubject::server(
-                    leaf_kernel::id::ServerId::new(),
-                )],
+        .audit
+        .record_activity(
+            &domain_audit::ActivityDraft::new(
+                domain_audit::AuditEvent::ServerPowerStart,
+                Some(domain_audit::Actor::user(
+                    actor,
+                    actor.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )),
+                harness.state.clock.now(),
             )
-            .with_actor(actor),
+            .with_server(old_server)
+            .with_subject(domain_audit::AuditSubject::server(old_server, None)),
         )
         .await
         .expect("recorded");
     harness.fixed_clock.advance(20 * 24 * 60 * 60);
+    let fresh_server = leaf_kernel::id::ServerId::new();
     harness
         .state
-        .activity
-        .record(
-            app_operations::ActivityDraft::new(
-                "server:fresh",
-                vec![app_operations::ActivitySubject::server(
-                    leaf_kernel::id::ServerId::new(),
-                )],
+        .audit
+        .record_activity(
+            &domain_audit::ActivityDraft::new(
+                domain_audit::AuditEvent::ServerPowerStop,
+                Some(domain_audit::Actor::user(
+                    actor,
+                    actor.to_string(),
+                    None,
+                    domain_audit::AuthMethod::Session,
+                )),
+                harness.state.clock.now(),
             )
-            .with_actor(actor),
+            .with_server(fresh_server)
+            .with_subject(domain_audit::AuditSubject::server(fresh_server, None)),
         )
         .await
         .expect("recorded");
@@ -447,7 +459,7 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
             payload_template: None,
             headers: std::collections::BTreeMap::new(),
             secret: "secret".to_owned(),
-            scope: domain_operations::WebhookScope::Global,
+            scope: domain_audit::EventScope::Global,
             server_id: None,
         })
         .await
@@ -512,7 +524,7 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
     // Subsequent reads and background services use the new values.
     let read = call(&app, "GET", "/api/v1/settings", &admin_cookie, None).await;
     assert_eq!(json(read).await["operations"]["activity_hide_admin"], true);
-    assert!(harness.state.activity.hide_admin_activity());
+    assert!(harness.state.hide_admin_activity());
     assert_eq!(
         harness
             .state
@@ -528,20 +540,25 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
     );
 
     // Old activity and webhook deliveries were pruned; fresh activity stays.
-    let activity = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter::default())
-        .await
-        .expect("lists");
+    let activity = domain_audit::AuditRepository::query_activity(
+        harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery::default(),
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists");
     assert!(
-        activity.iter().all(|record| record.event() != "server:old"),
+        activity
+            .entries()
+            .iter()
+            .all(|record| record.event() != domain_audit::AuditEvent::ServerPowerStart),
         "old activity was pruned"
     );
     assert!(
         activity
+            .entries()
             .iter()
-            .any(|record| record.event() == "server:fresh")
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerPowerStop)
     );
     assert!(
         harness
@@ -555,23 +572,39 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
     );
 
     // The audit record names the changed keys and redacts the secret.
-    let audit = harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:settings.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists audit");
-    let record = audit.last().expect("an audit record");
-    let properties = record.properties();
-    assert_eq!(properties["extension_hub_token"]["old"], "[redacted]");
-    assert_eq!(properties["extension_hub_token"]["new"], "[redacted]");
-    assert!(!properties.to_string().contains("super-secret-token"));
+    let audit = domain_audit::AuditRepository::query(
+        harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminSettingsUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("lists audit");
+    let record = audit.entries().last().expect("an audit record");
+    let changes = record.changes();
+    let find = |field: &str| {
+        changes
+            .iter()
+            .find(|change| change.field() == field)
+            .expect("change")
+    };
+    let token = find("extension_hub_token");
+    assert!(token.is_redacted());
+    assert_eq!(token.previous(), None);
+    assert_eq!(token.current(), None);
+    assert!(
+        !record
+            .properties()
+            .to_string()
+            .contains("super-secret-token")
+    );
     assert_eq!(
-        properties["extension_hub_url"]["new"],
-        "https://hub.example.test"
+        find("extension_hub_url").current(),
+        Some(&serde_json::json!("https://hub.example.test"))
     );
 
     // The configured rate limit governs checks.

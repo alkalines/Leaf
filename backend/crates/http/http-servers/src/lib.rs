@@ -459,7 +459,7 @@ pub async fn addresses(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::AllocationRead],
     )
@@ -601,7 +601,7 @@ pub async fn admin_list(
         &state,
         request_actor.user_id,
         request_actor.is_admin(),
-        request_actor.access_token,
+        request_actor.token_id,
     )
     .await?;
     let servers = state
@@ -1025,7 +1025,7 @@ pub async fn get(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1075,7 +1075,7 @@ pub async fn update(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &required,
     )
@@ -1104,22 +1104,17 @@ pub async fn update(
             .update(&server)
             .await
             .map_err(ApiError::from)?;
-        state
-            .activity
-            .record(http_core::with_access_token(
-                user.access_token,
-                app_operations::ActivityDraft::new(
-                    "server:description.update",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "old": previous,
-                    "new": description,
-                })),
-            ))
-            .await
-            .map_err(ApiError::from)?;
+        http_core::record_server_activity(
+            &state,
+            &actor.audit,
+            domain_audit::AuditEvent::ServerDescriptionUpdate,
+            server.id(),
+            serde_json::json!({
+                "old": previous,
+                "new": description,
+            }),
+        )
+        .await?;
     }
     if let Some(image) = changes.image {
         state
@@ -1134,19 +1129,14 @@ pub async fn update(
             .update(&server)
             .await
             .map_err(ApiError::from)?;
-        state
-            .activity
-            .record(http_core::with_access_token(
-                user.access_token,
-                app_operations::ActivityDraft::new(
-                    "server:image.update",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({ "image": server.spec().image() })),
-            ))
-            .await
-            .map_err(ApiError::from)?;
+        http_core::record_server_activity(
+            &state,
+            &actor.audit,
+            domain_audit::AuditEvent::ServerImageUpdate,
+            server.id(),
+            serde_json::json!({ "image": server.spec().image() }),
+        )
+        .await?;
     }
 
     Ok(Json(view(&server)))
@@ -1182,7 +1172,7 @@ pub async fn remove(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1196,7 +1186,7 @@ pub async fn remove(
             .map_err(ApiError::from)?;
         state
             .backups
-            .delete_for_server(id, options.keep_backups, user.access_token)
+            .delete_for_server(id, options.keep_backups, user.token_id)
             .await
             .map_err(ApiError::from)?;
         let mut body = serde_json::to_value(view(&server))
@@ -1211,7 +1201,7 @@ pub async fn remove(
         .map_err(ApiError::from)?;
     state
         .backups
-        .delete_for_server(id, options.keep_backups, user.access_token)
+        .delete_for_server(id, options.keep_backups, user.token_id)
         .await
         .map_err(ApiError::from)?;
     let server = state.servers.get(actor, id).await.map_err(ApiError::from)?;
@@ -1266,7 +1256,7 @@ pub async fn power(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[required],
     )
@@ -1304,7 +1294,7 @@ pub async fn power_history(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1587,7 +1577,7 @@ pub async fn transfer(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1619,7 +1609,7 @@ async fn memberships(
 }
 
 pub(crate) async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
-    actor_for(state, user.id, user.is_admin, user.access_token).await
+    actor_for(state, user.id, user.is_admin, user.token_id).await
 }
 
 pub(crate) async fn actor_for(
@@ -1639,6 +1629,12 @@ pub(crate) async fn actor_for(
             .map_err(ApiError::from)?,
         server_access: None,
         access_token,
+        audit: match access_token {
+            Some(token) => domain_audit::AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user_id, user_id.to_string(), None, token),
+            ),
+            None => domain_audit::AuditContext::user(user_id),
+        },
     })
 }
 
@@ -1842,7 +1838,7 @@ pub async fn resources(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[],
     )
@@ -1946,28 +1942,23 @@ pub async fn update_limits(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:server.limits",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "swap_mb": server.resource_limits().swap_mb(),
-                    "io_weight": server.resource_limits().io_weight(),
-                    "cpu_percent": server.resource_limits().cpu_percent(),
-                    "oom_killer": server.resource_limits().oom_killer(),
-                    "database_limit": server.feature_limits().databases(),
-                    "allocation_limit": server.feature_limits().allocations(),
-                    "backup_limit": server.feature_limits().backups(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminServerLimitsUpdated,
+        domain_audit::AuditSubject::server(server.id(), None),
+        Vec::new(),
+        serde_json::json!({
+            "swap_mb": server.resource_limits().swap_mb(),
+            "io_weight": server.resource_limits().io_weight(),
+            "cpu_percent": server.resource_limits().cpu_percent(),
+            "oom_killer": server.resource_limits().oom_killer(),
+            "database_limit": server.feature_limits().databases(),
+            "allocation_limit": server.feature_limits().allocations(),
+            "backup_limit": server.feature_limits().backups(),
+        }),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2044,7 +2035,7 @@ pub async fn list_allocations(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::AllocationRead],
     )
@@ -2200,19 +2191,14 @@ pub async fn add_allocation(
             .await
             .map_err(ApiError::from)?;
     }
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:allocation.create",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(user.id)
-            .with_properties(serde_json::json!({ "allocation": bound.id().to_string() })),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &user.audit(),
+        domain_audit::AuditEvent::ServerAllocationCreate,
+        server.id(),
+        serde_json::json!({ "allocation": bound.id().to_string() }),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(AllocationView::from(bound))))
 }
 
@@ -2240,7 +2226,7 @@ pub async fn update_allocation(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::AllocationUpdate],
     )
@@ -2295,19 +2281,14 @@ pub async fn update_allocation(
         .update_allocation(&allocation)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:allocation.update",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "allocation": allocation.id().to_string() })),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &actor.audit,
+        domain_audit::AuditEvent::ServerAllocationUpdate,
+        server.id(),
+        serde_json::json!({ "allocation": allocation.id().to_string() }),
+    )
+    .await?;
     Ok(Json(AllocationView::from(allocation)))
 }
 
@@ -2333,7 +2314,7 @@ pub async fn release_allocation(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::AllocationDelete],
     )
@@ -2383,19 +2364,14 @@ pub async fn release_allocation(
                 .map_err(ApiError::from)?;
         }
     }
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:allocation.delete",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "allocation": allocation_id.to_string() })),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &actor.audit,
+        domain_audit::AuditEvent::ServerAllocationDelete,
+        server.id(),
+        serde_json::json!({ "allocation": allocation_id.to_string() }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2504,20 +2480,15 @@ pub async fn set_install_state(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:server.install_state",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({ "installed": request.installed })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminServerInstallStateUpdated,
+        domain_audit::AuditSubject::server(server.id(), None),
+        Vec::new(),
+        serde_json::json!({ "installed": request.installed }),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2542,7 +2513,7 @@ pub async fn upload_icon(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::SettingsChangeIcon],
     )
@@ -2559,18 +2530,14 @@ pub async fn upload_icon(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:icon.update",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &actor.audit,
+        domain_audit::AuditEvent::ServerIconUpdate,
+        server.id(),
+        serde_json::json!({}),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2591,7 +2558,7 @@ pub async fn remove_icon(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::SettingsChangeIcon],
     )
@@ -2608,18 +2575,14 @@ pub async fn remove_icon(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:icon.delete",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &actor.audit,
+        domain_audit::AuditEvent::ServerIconDelete,
+        server.id(),
+        serde_json::json!({}),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2651,20 +2614,15 @@ pub async fn set_skip_install_scripts(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:server.skip_scripts",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({ "skip": request.skip })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminServerSkipScriptsUpdated,
+        domain_audit::AuditSubject::server(server.id(), None),
+        Vec::new(),
+        serde_json::json!({ "skip": request.skip }),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2696,19 +2654,15 @@ pub async fn set_labels(
         .update(&server)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:server.labels",
-                    vec![app_operations::ActivitySubject::server(server.id())],
-                )
-                .with_actor(actor.user_id),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminServerLabelsUpdated,
+        domain_audit::AuditSubject::server(server.id(), None),
+        Vec::new(),
+        serde_json::json!({}),
+    )
+    .await?;
     Ok(Json(view(&server)))
 }
 
@@ -2781,7 +2735,7 @@ pub async fn send_command(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::ControlConsole],
     )
@@ -2815,19 +2769,14 @@ pub async fn send_command(
     }
     drop(input_tx);
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), pump).await;
-    state
-        .activity
-        .record(http_core::with_access_token(
-            user.access_token,
-            app_operations::ActivityDraft::new(
-                "server:command",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "command": request.command })),
-        ))
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_server_activity(
+        &state,
+        &actor.audit,
+        domain_audit::AuditEvent::ServerConsoleCommand,
+        server.id(),
+        serde_json::json!({ "command": request.command }),
+    )
+    .await?;
     Ok(Json(CommandView { output }))
 }
 
@@ -2849,7 +2798,7 @@ pub async fn command_history(
         user.id,
         user.permissions,
         user.is_admin,
-        user.access_token,
+        user.token_id,
         id,
         &[ServerPermission::ControlConsole],
     )
@@ -2858,15 +2807,22 @@ pub async fn command_history(
     let _ = resolve_sort(query.sort.as_deref(), "command", &["command"])?;
     let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(server.id())),
-            event: Some("server:command".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
+        .audit
+        .query_activity(
+            &domain_audit::ActivityQuery {
+                event: Some(domain_audit::AuditEvent::ServerConsoleCommand),
+                server_id: Some(server.id()),
+                ..domain_audit::ActivityQuery::default()
+            },
+            &domain_audit::ActivityScope::Server {
+                server_id: server.id(),
+                see_ip: false,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     let mut commands: Vec<String> = records
+        .entries()
         .iter()
         .filter_map(|record| {
             record
@@ -2981,7 +2937,7 @@ pub async fn start_transfer(
         actor.user_id,
         actor.permissions,
         is_admin,
-        actor.access_token,
+        actor.token_id,
         id,
         &[],
     )
@@ -3032,7 +2988,7 @@ pub async fn get_transfer(
         actor.user_id,
         actor.permissions,
         is_admin,
-        actor.access_token,
+        actor.token_id,
         id,
         &[],
     )
@@ -3077,7 +3033,7 @@ pub async fn cancel_transfer(
         actor.user_id,
         actor.permissions,
         is_admin,
-        actor.access_token,
+        actor.token_id,
         id,
         &[],
     )
@@ -3228,7 +3184,7 @@ pub async fn start_batch(
         actor.user_id,
         actor.permissions,
         is_admin,
-        actor.access_token,
+        actor.token_id,
         servers
             .first()
             .copied()
@@ -3326,7 +3282,8 @@ pub async fn cancel_batch(
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
-        access_token: actor.access_token,
+        access_token: actor.token_id,
+        audit: actor.audit(),
     };
     let batch = state
         .transfers

@@ -1917,22 +1917,26 @@ async fn renaming_a_server_records_activity() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
     let record = records
         .iter()
-        .find(|record| record.event() == "server:rename")
+        .find(|record| record.event() == domain_audit::AuditEvent::ServerRename)
         .expect("a rename record");
 
-    assert_eq!(record.actor(), Some(fixture.owner_id));
+    assert_eq!(
+        record.actor().and_then(domain_audit::Actor::user_id),
+        Some(fixture.owner_id)
+    );
     assert_eq!(record.properties()["old"], "mine");
     assert_eq!(record.properties()["new"], "renamed");
 }
@@ -2029,20 +2033,21 @@ async fn description_changes_respect_the_editable_flag_and_record_activity() {
     let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(server["description"], "primary web");
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    let records = page.entries();
     assert!(
         records
             .iter()
-            .any(|record| record.event() == "server:description.update")
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerDescriptionUpdate)
     );
 
     fixture.harness.state.editable_descriptions = false;
@@ -3137,24 +3142,25 @@ async fn schedules_crud_validate_cron_and_compute_next_run() {
     let missing = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     for event in [
-        "server:schedule.create",
-        "server:schedule.update",
-        "server:schedule.delete",
+        domain_audit::AuditEvent::ServerScheduleCreate,
+        domain_audit::AuditEvent::ServerScheduleUpdate,
+        domain_audit::AuditEvent::ServerScheduleDelete,
     ] {
         assert!(
             records.iter().any(|record| record.event() == event),
-            "a {event} activity record exists"
+            "a {event:?} activity record exists"
         );
     }
 }
@@ -3204,20 +3210,21 @@ async fn manual_schedule_run_is_accepted_and_logged() {
         )),
         "the manual run enqueues the worker job"
     );
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     assert!(
         records
             .iter()
-            .any(|record| record.event() == "server:schedule.execute"),
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerScheduleExecute),
         "a schedule execute activity record exists"
     );
 
@@ -3893,24 +3900,25 @@ async fn schedule_tasks_crud_reorder_and_validate() {
     .await;
     assert_eq!(over_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(fixture.server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity lists");
+    let records = page.entries();
     for event in [
-        "server:schedule.task.create",
-        "server:schedule.task.update",
-        "server:schedule.task.delete",
+        domain_audit::AuditEvent::ServerTaskCreate,
+        domain_audit::AuditEvent::ServerTaskUpdate,
+        domain_audit::AuditEvent::ServerTaskDelete,
     ] {
         assert!(
             records.iter().any(|record| record.event() == event),
-            "a {event} activity record exists"
+            "a {event:?} activity record exists"
         );
     }
 }

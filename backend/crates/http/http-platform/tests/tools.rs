@@ -6,7 +6,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::{ServerPermission, ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
-use domain_operations::{ActivityFilter, ActivitySubject};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -1324,32 +1323,33 @@ async fn file_operations_rename_copy_wildcard_delete_archive_and_chmod() {
         .collect();
     assert_eq!(names, ["keep.txt"], "wildcards remove only matching files");
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&ActivityFilter {
-            subject: Some(ActivitySubject::server(server)),
-            ..ActivityFilter::default()
-        })
-        .await
-        .expect("lists activity");
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
     assert!(
-        records.iter().any(|record| {
-            record.event() == "server:file.delete"
+        page.entries().iter().any(|record| {
+            record.event() == domain_audit::AuditEvent::ServerFileDelete
                 && record.properties()["paths"] == serde_json::json!(["/work/*.log"])
         }),
-        "the delete is recorded: {records:?}"
+        "the delete is recorded: {:?}",
+        page.entries()
     );
     assert!(
-        records
+        page.entries()
             .iter()
-            .any(|record| record.event() == "server:file.write")
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerFileWrite)
     );
     assert!(
-        records
+        page.entries()
             .iter()
-            .any(|record| record.event() == "server:file.rename")
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerFileRename)
     );
 
     fixture

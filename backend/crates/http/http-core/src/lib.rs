@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use domain_access::{Permission, PermissionSet, ServerAccess};
 use domain_servers::{Server, ServerOwner};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ApiKeyId, ServerId, UserId};
+use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
@@ -101,10 +101,12 @@ pub struct AppState {
     pub schedules: Arc<app_servers::ScheduleService>,
     /// Tasks, audit logs, and monitoring.
     pub operations: Arc<OperationsService>,
+    /// Audit ledger queries, recording, integrity, and reconciliation.
+    pub audit: Arc<app_audit::AuditService>,
     /// Node groups, server groups, and high availability.
     pub clustering: Arc<ClusteringService>,
-    /// Append-only activity recording and retention.
-    pub activity: Arc<app_operations::ActivityService>,
+    /// Whether administrator actions are hidden from member activity feeds.
+    pub activity_hide_admin: Arc<std::sync::atomic::AtomicBool>,
     /// Webhook configuration and delivery.
     pub webhooks: Arc<app_operations::WebhookService>,
     /// Mount administration, associations, and server mount resolution.
@@ -255,8 +257,10 @@ impl AppState {
         &self,
         settings: &domain_settings::PanelSettings,
     ) -> Result<(), DomainError> {
-        self.activity
-            .set_hide_admin_activity(settings.activity_hide_admin());
+        self.activity_hide_admin.store(
+            settings.activity_hide_admin(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         for action in domain_settings::RateLimitActionSetting::ALL {
             let mapped = match action {
                 domain_settings::RateLimitActionSetting::Websocket => {
@@ -292,6 +296,13 @@ impl AppState {
             settings.extension_import_size_limit_bytes(),
         )?;
         Ok(())
+    }
+
+    /// Whether administrator actions are hidden from member feeds.
+    #[must_use]
+    pub fn hide_admin_activity(&self) -> bool {
+        self.activity_hide_admin
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Admit a rate-limited request or refuse it with `429`.
@@ -699,19 +710,6 @@ pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError
     ))
 }
 
-/// Attach the API key that authenticated a request, when any, to an activity
-/// draft.
-#[must_use]
-pub fn with_access_token(
-    access_token: Option<ApiKeyId>,
-    draft: app_operations::ActivityDraft,
-) -> app_operations::ActivityDraft {
-    match access_token {
-        Some(token) => draft.with_access_token(token),
-        None => draft,
-    }
-}
-
 /// The authenticated user behind a request.
 ///
 /// Carries the resolved permission set and whether the account administers the
@@ -725,8 +723,12 @@ pub struct CurrentUser {
     pub is_admin: bool,
     /// The account's effective permissions.
     pub permissions: PermissionSet,
-    /// The API key the request came through, when any.
-    pub access_token: Option<ApiKeyId>,
+    /// The API key used, when the identity came from one.
+    pub token_id: Option<leaf_kernel::id::ApiKeyId>,
+    /// The organization the token belongs to, when organization-owned.
+    pub token_organization_id: Option<leaf_kernel::id::OrganizationId>,
+    /// The audit actor, client details, and correlation for this request.
+    pub audit: domain_audit::AuditContext,
 }
 
 impl CurrentUser {
@@ -747,15 +749,6 @@ impl CurrentUser {
         } else {
             Err(ApiError::forbidden())
         }
-    }
-
-    /// Attach the API key that authenticated this request, when any.
-    #[must_use]
-    pub fn attach_token(
-        &self,
-        draft: app_operations::ActivityDraft,
-    ) -> app_operations::ActivityDraft {
-        with_access_token(self.access_token, draft)
     }
 
     /// Load a server and resolve this caller's access to it.
@@ -782,8 +775,14 @@ pub struct Actor {
     pub user_id: UserId,
     /// The acting permissions.
     pub permissions: PermissionSet,
-    /// The API key the request came through, when any.
-    pub access_token: Option<ApiKeyId>,
+    /// Whether the identity came from an API key.
+    pub from_api_key: bool,
+    /// The API key used, when the identity came from one.
+    pub token_id: Option<leaf_kernel::id::ApiKeyId>,
+    /// The organization the token belongs to, when organization-owned.
+    pub token_organization_id: Option<leaf_kernel::id::OrganizationId>,
+    /// The audit actor, client details, and correlation for this request.
+    pub audit: domain_audit::AuditContext,
 }
 
 impl Actor {
@@ -809,18 +808,8 @@ impl Actor {
     /// Whether the identity came from an API key.
     #[must_use]
     pub fn from_api_key(&self) -> bool {
-        self.access_token.is_some()
+        self.from_api_key
     }
-
-    /// Attach the API key that authenticated this request, when any.
-    #[must_use]
-    pub fn attach_token(
-        &self,
-        draft: app_operations::ActivityDraft,
-    ) -> app_operations::ActivityDraft {
-        with_access_token(self.access_token, draft)
-    }
-
     /// Whether the actor is a Root Admin.
     #[must_use]
     pub fn is_root_admin(&self) -> bool {
@@ -849,6 +838,45 @@ impl Actor {
     }
 }
 
+impl Actor {
+    /// The audit context for this request.
+    #[must_use]
+    pub fn audit(&self) -> domain_audit::AuditContext {
+        self.audit.clone()
+    }
+}
+
+impl CurrentUser {
+    /// The audit context for this request.
+    #[must_use]
+    pub fn audit(&self) -> domain_audit::AuditContext {
+        self.audit.clone()
+    }
+}
+
+fn audit_context(actor: domain_audit::Actor, parts: &Parts) -> domain_audit::AuditContext {
+    let ip = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip().to_string());
+    let user_agent = parts
+        .headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    domain_audit::AuditContext::from_actor(actor).with_client(ip, user_agent)
+}
+
+fn role_label(permissions: &PermissionSet) -> Option<&'static str> {
+    if permissions.is_root_admin() {
+        Some("root admin")
+    } else if permissions.is_admin() {
+        Some("admin")
+    } else {
+        None
+    }
+}
+
 /// Resolve the caller from a bearer key or a session cookie.
 ///
 /// A bearer key and a session cookie are never combined: presenting a bearer
@@ -858,6 +886,10 @@ impl Actor {
 ///
 /// Returns `401` without a valid credential, `403` for a covered account that
 /// has not enrolled two-factor, and `403` for a key outside its allowlist.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the extractor resolves API-key and session credentials in one place"
+)]
 pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor, ApiError> {
     if let Some(authorization) = parts
         .headers
@@ -889,10 +921,29 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
             domain_api_keys::KeyOwner::User(id) => id,
             domain_api_keys::KeyOwner::Organization(_) => authenticated.key.created_by(),
         };
+        let label = state.auth.find_user(user_id).await.ok().map_or_else(
+            || user_id.to_string(),
+            |user| user.email().as_str().to_owned(),
+        );
+        let token_organization_id = match authenticated.owner {
+            domain_api_keys::KeyOwner::Organization(organization_id) => Some(organization_id),
+            domain_api_keys::KeyOwner::User(_) => None,
+        };
         return Ok(Actor {
             user_id,
-            permissions: authenticated.effective_scope,
-            access_token: Some(authenticated.key.id()),
+            permissions: authenticated.effective_scope.clone(),
+            from_api_key: true,
+            token_id: Some(authenticated.key.id()),
+            token_organization_id,
+            audit: audit_context(
+                domain_audit::Actor::user_with_token(
+                    user_id,
+                    label,
+                    role_label(&authenticated.effective_scope),
+                    authenticated.key.id(),
+                ),
+                parts,
+            ),
         });
     }
 
@@ -936,8 +987,19 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
 
     Ok(Actor {
         user_id: user.id(),
-        permissions,
-        access_token: None,
+        permissions: permissions.clone(),
+        from_api_key: false,
+        token_id: None,
+        token_organization_id: None,
+        audit: audit_context(
+            domain_audit::Actor::user(
+                user.id(),
+                user.email().as_str().to_owned(),
+                role_label(&permissions),
+                domain_audit::AuthMethod::Session,
+            ),
+            parts,
+        ),
     })
 }
 
@@ -963,7 +1025,9 @@ impl FromRequestParts<AppState> for CurrentUser {
             id: actor.user_id,
             is_admin: actor.permissions.is_admin(),
             permissions: actor.permissions,
-            access_token: actor.access_token,
+            token_id: actor.token_id,
+            token_organization_id: actor.token_organization_id,
+            audit: actor.audit,
         })
     }
 }
@@ -1137,6 +1201,56 @@ pub struct PageOf<T> {
     pub data: Vec<T>,
     /// Where this page sits in the whole.
     pub meta: PageMeta,
+}
+
+/// Record an administrative audit entry for `actor` with `event`, `subject`,
+/// optional `changes`, and `properties`.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn record_admin_audit(
+    state: &AppState,
+    actor: &Actor,
+    event: domain_audit::AuditEvent,
+    subject: domain_audit::AuditSubject,
+    changes: Vec<domain_audit::FieldChange>,
+    properties: serde_json::Value,
+) -> Result<(), ApiError> {
+    let draft = actor
+        .audit()
+        .draft(event, state.clock.now())
+        .with_outcome(domain_audit::AuditOutcome::Success)
+        .with_subject(subject)
+        .with_changes(changes)
+        .with_properties(properties);
+    state.audit.record(&draft).await.map_err(ApiError::from)?;
+    Ok(())
+}
+
+/// Record an operational activity entry for a server action.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn record_server_activity(
+    state: &AppState,
+    audit: &domain_audit::AuditContext,
+    event: domain_audit::AuditEvent,
+    server_id: ServerId,
+    properties: serde_json::Value,
+) -> Result<(), ApiError> {
+    let draft = audit
+        .activity(event, state.clock.now())
+        .with_server(server_id)
+        .with_subject(domain_audit::AuditSubject::server(server_id, None))
+        .with_properties(properties);
+    state
+        .audit
+        .record_activity(&draft)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(())
 }
 
 #[cfg(test)]

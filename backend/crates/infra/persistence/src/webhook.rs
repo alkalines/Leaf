@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use db_entities::webhook::{configuration as webhook, webhook_delivery};
+use domain_audit::EventScope;
 use domain_operations::{
     NewWebhook, Webhook, WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
-    WebhookScope,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
@@ -149,7 +149,7 @@ fn row_to_webhook(row: webhook::Model) -> Result<Webhook, DomainError> {
         .map_err(|_| DomainError::validation("events", "malformed stored events"))?;
     let headers: BTreeMap<String, String> = serde_json::from_value(row.headers)
         .map_err(|_| DomainError::validation("headers", "malformed stored headers"))?;
-    let scope = WebhookScope::parse(&row.scope)?;
+    let scope: EventScope = row.scope.parse()?;
     let mut webhook = Webhook::new(
         WebhookId::from_uuid(row.id),
         NewWebhook {

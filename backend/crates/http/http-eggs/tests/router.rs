@@ -1253,21 +1253,29 @@ async fn updating_an_egg_audits_only_changed_fields_and_skips_unchanged_saves() 
         assert_eq!(updated.status(), StatusCode::OK);
     }
 
-    let records = fixture
-        .harness
-        .state
-        .activity
-        .list(&domain_operations::ActivityFilter {
-            event: Some("admin:egg.update".to_owned()),
-            ..domain_operations::ActivityFilter::default()
-        })
-        .await
-        .expect("activity lists");
-    assert_eq!(records.len(), 1);
-    let properties = records[0].properties();
-    assert_eq!(properties["name"]["old"], "Vanilla");
-    assert_eq!(properties["name"]["new"], "Renamed");
-    assert!(properties.get("author").is_none());
+    let page = domain_audit::AuditRepository::query(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::AuditQuery {
+            event: Some(domain_audit::AuditEvent::AdminEggUpdated),
+            ..domain_audit::AuditQuery::default()
+        },
+        &domain_audit::AuditScope::Global {
+            allowed_nodes: None,
+        },
+    )
+    .await
+    .expect("audit lists");
+    assert_eq!(page.entries().len(), 1);
+    let changes = page.entries()[0].changes();
+    let find = |field: &str| {
+        changes
+            .iter()
+            .find(|change| change.field() == field)
+            .expect("change")
+    };
+    assert_eq!(find("name").previous(), Some(&serde_json::json!("Vanilla")));
+    assert_eq!(find("name").current(), Some(&serde_json::json!("Renamed")));
+    assert!(changes.iter().all(|change| change.field() != "author"));
 }
 
 #[tokio::test]

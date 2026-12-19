@@ -1502,22 +1502,19 @@ pub async fn save_email_settings(
     }
     state
         .platform
-        .save_email_settings(&settings)
+        .save_email_settings(actor.audit(), &settings)
         .await
         .map_err(ApiError::from)?;
     let after = mail_audit_json(&settings);
-    let _ = state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:settings.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &before,
-            &after,
-        )
-        .await
-        .map_err(ApiError::from)?;
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminSettingsUpdated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        domain_audit::field_changes(&before, &after),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(email_settings_view(&settings, locked)))
 }
 
@@ -1778,7 +1775,7 @@ pub async fn save_setting(
     actor.require(Permission::SettingsUpdate)?;
     let setting = state
         .platform
-        .save_setting(key, request.value, request.read_only)
+        .save_setting(actor.audit(), key, request.value, request.read_only)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(setting_view(&setting)))
@@ -2654,7 +2651,7 @@ pub async fn set_maintenance(
     actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
-        .set_maintenance(request.enabled)
+        .set_maintenance(actor.audit(), request.enabled)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelOperationsView {
@@ -2687,7 +2684,7 @@ pub async fn set_update_running(
     actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
-        .set_update_running(request.running)
+        .set_update_running(actor.audit(), request.running)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelOperationsView {

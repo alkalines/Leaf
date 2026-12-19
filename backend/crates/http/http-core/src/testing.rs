@@ -72,10 +72,7 @@ use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemor
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
-use domain_operations::fakes::{
-    InMemoryActivityRepository, InMemoryAuditLogRepository, InMemoryMonitoringRepository,
-    InMemoryTaskRepository,
-};
+use domain_operations::fakes::{InMemoryMonitoringRepository, InMemoryTaskRepository};
 use domain_ops::HealthConfig;
 use domain_ops::fakes::{FakeHealthProbe, FakePanelLogUploader, InMemoryPanelLogStore};
 use domain_platform::ports::{
@@ -411,8 +408,8 @@ pub struct Harness {
     pub catalog_cache: Arc<InMemoryEggCatalogCache>,
     /// The backup records the service stores.
     pub backup_records: Arc<InMemoryBackupRepository>,
-    /// The activity records the services append.
-    pub activities: Arc<InMemoryActivityRepository>,
+    /// The audit contract the services append to.
+    pub audit: domain_audit::AuditContract,
     /// The S3 multipart transport fake behind the backup service.
     pub archive_transport: Arc<RecordingBackupArchiveTransport>,
     /// The backup hosts the service stores.
@@ -486,11 +483,21 @@ impl Harness {
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
 
-        let activities = Arc::new(InMemoryActivityRepository::default());
-        let activity_service = Arc::new(app_operations::ActivityService::new(
-            activities.clone(),
-            Arc::clone(&clock),
-        ));
+        let audit_contract = domain_audit::fakes::in_memory_contract();
+        let webhook_dispatcher = Arc::new(RecordingWebhookDispatcher::default());
+        let webhook_service = Arc::new(
+            app_operations::WebhookService::new(
+                Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
+                Arc::clone(&clock),
+                webhook_dispatcher.clone(),
+            )
+            .with_extension_points(Arc::clone(&extensions)),
+        );
+        let audit_sink: Arc<dyn domain_audit::AuditSink> =
+            Arc::new(app_operations::WebhookAuditSink::new(
+                audit_contract.sink.clone(),
+                Arc::clone(&webhook_service),
+            ));
         let auth = Arc::new(
             AuthService::new(AuthPorts {
                 users: users.clone(),
@@ -506,19 +513,20 @@ impl Harness {
                 settings: auth_settings,
                 cipher: Arc::new(FakeCipher),
                 clock: Arc::clone(&clock),
-                activity: activity_service.clone(),
+                audit: audit_sink.clone(),
             })
             .with_notifier(notifications.clone()),
         );
         let access = Arc::new(AccessService::new(
             roles.clone(),
             users.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
         ));
         let session_service = Arc::new(app_auth::SessionService::new(
             sessions.clone(),
             Arc::clone(&clock),
             leaf_kernel::policy::SessionPolicy::default(),
+            audit_sink.clone(),
         ));
         let node_service = Arc::new(NodeService::new(
             nodes.clone(),
@@ -530,8 +538,8 @@ impl Harness {
                 cipher: Arc::new(FakeCipher),
                 panel_url: "https://panel.example.com".to_owned(),
             },
+            audit_sink.clone(),
         ));
-        let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
         let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
             Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
         let transfer_batches =
@@ -543,7 +551,7 @@ impl Harness {
             transfer_repo.clone(),
             transfer_batches.clone(),
             gateway.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
             backup_records.clone(),
             Arc::clone(&clock),
             jobs.clone(),
@@ -561,7 +569,7 @@ impl Harness {
                 database_port.clone(),
                 servers.clone(),
                 Arc::new(FakeCipher),
-                activity_service.clone(),
+                audit_sink.clone(),
             )
             .with_archive_store(archives.clone()),
         );
@@ -577,9 +585,8 @@ impl Harness {
                 Arc::new(InMemoryVpsPlanRepository::default()),
                 Arc::new(InMemoryVolumeRepository::default()),
                 Arc::new(InMemoryVpcRepository::default()),
-                audit_logs.clone(),
                 Arc::new(InMemoryPassthroughDeviceRepository::default()),
-                activity_service.clone(),
+                audit_sink.clone(),
                 backup_records.clone(),
                 restores.clone(),
                 databases.clone(),
@@ -601,7 +608,7 @@ impl Harness {
                 revoker.clone(),
                 access_events.clone(),
                 rate_limiter.clone(),
-                activity_service.clone(),
+                audit_sink.clone(),
             )
             .with_clock(Arc::clone(&clock))
             .with_extension_points(Arc::clone(&extensions))
@@ -637,8 +644,8 @@ impl Harness {
                 Arc::new(InMemoryNetworkOperationsRepository::default()),
                 servers.clone(),
                 gateway.clone(),
-                audit_logs.clone(),
                 Arc::new(InMemoryVpsPlanRepository::default()),
+                audit_sink.clone(),
             )
             .with_template_mailer(notifications.clone()),
         );
@@ -662,11 +669,11 @@ impl Harness {
                 servers.clone(),
                 jobs.clone(),
                 tasks.clone(),
+                audit_sink.clone(),
                 backup_hosts.clone(),
                 backup_settings.clone(),
                 gateway.clone(),
                 Arc::new(FakeCipher),
-                activity_service.clone(),
                 transfer_signer.clone(),
                 Arc::clone(&clock),
                 Arc::new(InMemoryPendingUploadRepository::default()),
@@ -684,7 +691,7 @@ impl Harness {
                 Arc::new(InMemoryScheduleRepository::default()),
                 servers.clone(),
                 jobs.clone(),
-                activity_service.clone(),
+                audit_sink.clone(),
                 Arc::clone(&clock),
             )
             .with_task_types(task_types),
@@ -692,9 +699,9 @@ impl Harness {
         let operations = Arc::new(
             OperationsService::new(
                 tasks.clone(),
-                audit_logs.clone(),
                 Arc::new(InMemoryMonitoringRepository::default()),
                 servers.clone(),
+                audit_sink.clone(),
             )
             .with_template_mailer(notifications.clone()),
         );
@@ -723,6 +730,7 @@ impl Harness {
             Arc::new(InMemoryHighAvailabilityRepository::default()),
             servers.clone(),
             gateway.clone(),
+            audit_sink.clone(),
         ));
         let dns = Arc::new(DnsService::new(
             Arc::new(InMemoryDnsServerRepository::default()),
@@ -745,7 +753,7 @@ impl Harness {
             gateway.clone(),
             tasks.clone(),
             jobs.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
         ));
         let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
         let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());
@@ -764,7 +772,7 @@ impl Harness {
             templates,
             isos: isos.clone(),
             ip_pools,
-            logs: audit_logs,
+            audit: audit_sink.clone(),
             settings: panel_settings,
             email_templates,
             servers: servers.clone(),
@@ -779,6 +787,14 @@ impl Harness {
             Arc::clone(&clock),
             Arc::new(HarnessResources),
             Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
+            audit_sink.clone(),
+        ));
+        let audit_service = Arc::new(app_audit::AuditService::new(
+            audit_contract.repository.clone(),
+            audit_sink.clone(),
+            audit_contract.unit_of_work.clone(),
+            organization_repo.clone(),
+            Arc::clone(&clock),
         ));
         let settings = Arc::new(
             SettingsService::new(settings_repository.clone())
@@ -798,7 +814,7 @@ impl Harness {
             organization_repo,
             Arc::clone(&clock),
             Arc::new(app_api_keys::Sha256SecretHasher),
-            activity_service.clone(),
+            audit_sink.clone(),
         ));
 
         let egg_repo = Arc::new(InMemoryEggRepository::default());
@@ -820,16 +836,6 @@ impl Harness {
             Arc::new(JsonEggDocumentImporter),
         ));
 
-        let webhook_dispatcher = Arc::new(RecordingWebhookDispatcher::default());
-        let webhook_service = Arc::new(
-            app_operations::WebhookService::new(
-                Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
-                Arc::clone(&clock),
-                webhook_dispatcher.clone(),
-            )
-            .with_extension_points(Arc::clone(&extensions)),
-        );
-        activity_service.set_webhooks(webhook_service.clone());
         let mount_repo = Arc::new(domain_mounts::fakes::InMemoryMountRepository::default());
         let mounts = Arc::new(app_mounts::MountService::new(mount_repo.clone()));
         let configuration = Arc::new(
@@ -846,7 +852,7 @@ impl Harness {
             server_service.clone(),
             egg_repo.clone(),
             egg_variables.clone(),
-            activity_service.clone(),
+            audit_sink.clone(),
             configuration.clone(),
         ));
         let installer_marker = Arc::new(InMemoryInstallationMarker::default());
@@ -915,7 +921,8 @@ impl Harness {
                 schedules,
                 databases,
                 operations,
-                activity: activity_service,
+                audit: audit_service,
+                activity_hide_admin: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 webhooks: webhook_service,
                 clustering,
                 platform,
@@ -984,7 +991,7 @@ impl Harness {
             clock,
             fixed_clock,
             transfer_batches,
-            activities,
+            audit: audit_contract,
             archive_transport,
             backup_hosts,
             backup_settings,
@@ -1067,17 +1074,22 @@ impl Harness {
     ///
     /// Panics when no such event was recorded.
     pub async fn activity_access_token(&self, event: &str) -> Option<leaf_kernel::id::ApiKeyId> {
-        let records = self
-            .state
-            .activity
-            .list(&domain_operations::ActivityFilter::default())
-            .await
-            .expect("lists activity");
-        records
-            .iter()
-            .find(|record| record.event() == event)
+        let event: domain_audit::AuditEvent = event.parse().expect("known event");
+        let page = domain_audit::AuditRepository::query_activity(
+            self.audit.repository.as_ref(),
+            &domain_audit::ActivityQuery {
+                event: Some(event),
+                ..domain_audit::ActivityQuery::default()
+            },
+            &domain_audit::ActivityScope::Global,
+        )
+        .await
+        .expect("lists activity");
+        page.entries()
+            .first()
             .expect("activity recorded")
-            .access_token()
+            .actor()
+            .and_then(domain_audit::Actor::token_id)
     }
 }
 

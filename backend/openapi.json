@@ -7717,15 +7717,174 @@
     "/api/v1/logs": {
       "get": {
         "tags": [],
-        "summary": "`GET /logs`: audit log entries.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator.",
+        "summary": "`GET /logs`: the global administrator audit feed.",
+        "description": "# Errors\n\nReturns `403` without `log list` and `422` for invalid filters.",
         "operationId": "listAuditLogs",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter by category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "description": "Filter by event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Filter by outcome.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "description": "Filter by acting user id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "query",
+            "description": "Filter by API token id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Filter by organization id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "description": "Filter by server id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Filter by node id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "description": "Filter by subject type.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Filter by subject id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only entries at or after this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only entries at or before this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Return entries with a sequence strictly below this cursor.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The maximum number of entries to return.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageOf_AuditLogView"
+                  "$ref": "#/components/schemas/AuditListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/logs/integrity": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /logs/integrity`: verify the hash chain.",
+        "description": "# Errors\n\nReturns `403` without `log list`.",
+        "operationId": "auditLogIntegrity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditIntegrityView"
                 }
               }
             }
@@ -7737,28 +7896,31 @@
             "description": "refused"
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/logs/{id}": {
+      "get": {
         "tags": [],
-        "summary": "`DELETE /logs`: prune entries older than a cutoff.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator and `422` for an invalid instant.",
-        "operationId": "pruneAuditLogs",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PruneLogs"
-              }
+        "summary": "`GET /logs/{id}`: one audit entry.",
+        "description": "# Errors\n\nReturns `403` without `log view`, `404` outside the caller's scope, and\n`422` for a malformed id.",
+        "operationId": "getAuditLog",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PruneResult"
+                  "$ref": "#/components/schemas/AuditEntryView"
                 }
               }
             }
@@ -7768,6 +7930,165 @@
           },
           "403": {
             "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/me/audit-logs": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /me/audit-logs`: the caller's own activity feed.",
+        "description": "# Errors\n\nReturns `422` for invalid filters.",
+        "operationId": "listMyAuditLogs",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter by category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "description": "Filter by event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Filter by outcome.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "description": "Filter by acting user id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "query",
+            "description": "Filter by API token id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Filter by organization id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "description": "Filter by server id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Filter by node id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "description": "Filter by subject type.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Filter by subject id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only entries at or after this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only entries at or before this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Return entries with a sequence strictly below this cursor.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The maximum number of entries to return.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
           },
           "422": {
             "description": "validation"
@@ -11090,6 +11411,174 @@
           },
           "403": {
             "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{id}/audit-logs": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /organizations/{id}/audit-logs`: one organization's audit log.",
+        "description": "# Errors\n\nReturns `404` for a non-member or a token confined to another\norganization, and `422` for invalid filters.",
+        "operationId": "listOrganizationAuditLogs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organization id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter by category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "description": "Filter by event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Filter by outcome.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "description": "Filter by acting user id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "query",
+            "description": "Filter by API token id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Filter by organization id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "description": "Filter by server id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Filter by node id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "description": "Filter by subject type.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Filter by subject id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only entries at or after this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only entries at or before this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Return entries with a sequence strictly below this cursor.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The maximum number of entries to return.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
           }
         }
       }
@@ -26703,66 +27192,332 @@
           }
         }
       },
-      "AuditLogView": {
+      "AuditActorView": {
         "type": "object",
-        "description": "One audit log entry as the API renders it.",
+        "description": "One actor as the API renders it.",
         "required": [
-          "id",
           "kind",
-          "action",
-          "parameters",
-          "result",
-          "success",
-          "at"
+          "label"
         ],
         "properties": {
-          "action": {
-            "type": "string",
-            "description": "The action name."
-          },
-          "actor_id": {
+          "auth_method": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The actor, when a user performed it."
-          },
-          "address": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The client address, when recorded."
-          },
-          "at": {
-            "type": "string",
-            "description": "When recorded."
+            "description": "The authentication method."
           },
           "id": {
-            "type": "string",
-            "description": "The entry id."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The actor identifier, when the kind has one."
           },
           "kind": {
             "type": "string",
-            "description": "The log category."
+            "description": "The actor kind: user, `api_token`, system, agent, or anonymous."
           },
-          "parameters": {
-            "description": "The parameters."
-          },
-          "result": {
+          "label": {
             "type": "string",
-            "description": "The outcome text."
+            "description": "The display label captured at the time of the action."
           },
-          "subject": {
+          "role": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The subject."
+            "description": "The role or rule the actor acted under."
           },
-          "success": {
+          "token_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The API token used, when the action came through one."
+          }
+        }
+      },
+      "AuditChangeView": {
+        "type": "object",
+        "description": "One changed field as the API renders it.",
+        "required": [
+          "field",
+          "redacted"
+        ],
+        "properties": {
+          "current": {
+            "description": "The new value, omitted for a secret field."
+          },
+          "field": {
+            "type": "string",
+            "description": "The field name."
+          },
+          "previous": {
+            "description": "The previous value, omitted for a secret field."
+          },
+          "redacted": {
             "type": "boolean",
-            "description": "Whether the action succeeded."
+            "description": "Whether the values were omitted because the field is secret."
+          }
+        }
+      },
+      "AuditEntryView": {
+        "type": "object",
+        "description": "One audit entry as the API renders it.",
+        "required": [
+          "id",
+          "event_id",
+          "sequence",
+          "occurred_at",
+          "recorded_at",
+          "category",
+          "event",
+          "outcome",
+          "actor",
+          "subjects",
+          "source",
+          "correlation_id",
+          "changes",
+          "properties",
+          "hash"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/AuditActorView",
+            "description": "The actor context."
+          },
+          "category": {
+            "type": "string",
+            "description": "The event category."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditChangeView"
+            },
+            "description": "The changed fields."
+          },
+          "correlation_id": {
+            "type": "string",
+            "description": "The correlation identifier."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event name."
+          },
+          "event_id": {
+            "type": "string",
+            "description": "The idempotency key."
+          },
+          "hash": {
+            "type": "string",
+            "description": "The entry hash as hex."
+          },
+          "id": {
+            "type": "string",
+            "description": "The entry identifier."
+          },
+          "intent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The intent identifier, when this entry is an intent or outcome."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client address, when visible and recorded."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node context."
+          },
+          "occurred_at": {
+            "type": "string",
+            "description": "When the audited operation occurred."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organization context."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "The outcome."
+          },
+          "prev_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previous entry hash as hex."
+          },
+          "properties": {
+            "description": "The redacted, bounded properties."
+          },
+          "recorded_at": {
+            "type": "string",
+            "description": "When the entry was recorded."
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The chain sequence.",
+            "minimum": 0
+          },
+          "server_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server context."
+          },
+          "source": {
+            "type": "string",
+            "description": "The entry source."
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditSubjectView"
+            },
+            "description": "The affected subjects."
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client user agent, when visible and recorded."
+          }
+        }
+      },
+      "AuditIntegrityView": {
+        "type": "object",
+        "description": "The hash-chain integrity report.",
+        "required": [
+          "valid",
+          "checked"
+        ],
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries were checked.",
+            "minimum": 0
+          },
+          "first_broken_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier of the first broken entry, when available."
+          },
+          "first_broken_sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The sequence of the first broken entry, when invalid.",
+            "minimum": 0
+          },
+          "head_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hash of the chain head as hex."
+          },
+          "head_sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The sequence of the chain head.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the chain is invalid."
+          },
+          "valid": {
+            "type": "boolean",
+            "description": "Whether the chain verified without a break."
+          }
+        }
+      },
+      "AuditListResponse": {
+        "type": "object",
+        "description": "A cursor-paginated audit list.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryView"
+            },
+            "description": "The entries, newest first."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/AuditMeta",
+            "description": "The cursor metadata."
+          }
+        }
+      },
+      "AuditMeta": {
+        "type": "object",
+        "description": "The cursor metadata of an audit list.",
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The cursor for the next page, when more entries exist.",
+            "minimum": 0
+          }
+        }
+      },
+      "AuditSubjectView": {
+        "type": "object",
+        "description": "One subject as the API renders it.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The subject identifier."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The subject type."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display label."
           }
         }
       },
@@ -35860,87 +36615,6 @@
           }
         }
       },
-      "PageOf_AuditLogView": {
-        "type": "object",
-        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
-        "required": [
-          "data",
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "One audit log entry as the API renders it.",
-              "required": [
-                "id",
-                "kind",
-                "action",
-                "parameters",
-                "result",
-                "success",
-                "at"
-              ],
-              "properties": {
-                "action": {
-                  "type": "string",
-                  "description": "The action name."
-                },
-                "actor_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The actor, when a user performed it."
-                },
-                "address": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The client address, when recorded."
-                },
-                "at": {
-                  "type": "string",
-                  "description": "When recorded."
-                },
-                "id": {
-                  "type": "string",
-                  "description": "The entry id."
-                },
-                "kind": {
-                  "type": "string",
-                  "description": "The log category."
-                },
-                "parameters": {
-                  "description": "The parameters."
-                },
-                "result": {
-                  "type": "string",
-                  "description": "The outcome text."
-                },
-                "subject": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The subject."
-                },
-                "success": {
-                  "type": "boolean",
-                  "description": "Whether the action succeeded."
-                }
-              }
-            },
-            "description": "The items on this page."
-          },
-          "meta": {
-            "$ref": "#/components/schemas/PageMeta",
-            "description": "Where this page sits in the whole."
-          }
-        }
-      },
       "PageOf_BackupHostSchemaView": {
         "type": "object",
         "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
@@ -42624,34 +43298,6 @@
               "type": "string"
             },
             "description": "The scopes requested."
-          }
-        }
-      },
-      "PruneLogs": {
-        "type": "object",
-        "description": "What an administrator posts to prune logs.",
-        "required": [
-          "before"
-        ],
-        "properties": {
-          "before": {
-            "type": "string",
-            "description": "Entries older than this instant are removed."
-          }
-        }
-      },
-      "PruneResult": {
-        "type": "object",
-        "description": "The number of entries removed.",
-        "required": [
-          "removed"
-        ],
-        "properties": {
-          "removed": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The number of entries removed.",
-            "minimum": 0
           }
         }
       },

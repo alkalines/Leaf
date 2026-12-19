@@ -33,73 +33,70 @@ services:
       postgres:
         condition: service_healthy
 
-  # The backend dev stack: one container (docker/stack-init.sh) that applies
-  # the migrations, creates the development certificates when missing, then
-  # runs the mock agent, the panel API and the job worker under one supervisor
-  # loop. Started with `just dev-up`; the profile keeps a bare `docker compose
-  # up` from starting it. The API is published on host loopback for the Vite
-  # dev server to proxy to, and the agent stays on the compose network, where
-  # the panel dials it at `agent:7171`.
+  # The panel runtime image: leaf-api, leaf-agent, leaf-worker and db-migration
+  # compiled inside docker/images.Dockerfile (target `panel`). The dev stack
+  # runs one binary per service; the image has no shell and no Rust toolchain.
   panel:
+    image: leaf-panel:dev
     build:
       context: .
-      dockerfile: docker/backend.Dockerfile
+      dockerfile: docker/images.Dockerfile
+      target: panel
     profiles: ["dev"]
-    working_dir: /workspace/backend
-    command: bash /workspace/docker/stack-init.sh
     environment:
       DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
       API_BIND: 0.0.0.0:8080
       API_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
-      API_PKI_DIR: /workspace/backend/data/pki
+      API_PKI_DIR: /data/pki
       API_SESSION_COOKIE_SECURE: "false"
       API_STATS_INTERVAL_MS: "200"
-      AGENT_BIND: 0.0.0.0:7171
-      AGENT_NODE_ID: agent
-      AGENT_PKI_DIR: /workspace/backend/data/pki
-      AGENT_PROVIDER: mock
-      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
-      WORKER_PKI_DIR: /workspace/backend/data/pki
-      WORKER_HEARTBEAT_SECONDS: "5"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
-      - .:/workspace
-      - cargo-cache:/cargo
+      - ./data/pki:/data/pki
     depends_on:
       postgres:
         condition: service_healthy
-    healthcheck:
-      # The image ships no HTTP client, so the probe is bash's /dev/tcp.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
-      # The first boot compiles the workspace before the API listens; the
-      # start period covers a warm build and the retries a cold one.
-      start_period: 600s
-      interval: 5s
-      timeout: 3s
-      retries: 240
-  # One-off Wings build with a warm Go cache. Proves the fork compiles and
-  # leaves the binary in the wings-out volume, which the node service mounts.
-  wings-build:
-    image: golang:1.27.4-bookworm
-    working_dir: /src
-    command: go build -o /out/wings ./wings.go
+
+  # The mock agent the panel provisions on. It shares the panel image and the
+  # PKI directory; the panel reaches it at `agent:7171` on the compose network.
+  agent:
+    image: leaf-panel:dev
+    profiles: ["dev"]
+    command: ["/usr/local/bin/leaf-agent"]
+    environment:
+      AGENT_BIND: 0.0.0.0:7171
+      AGENT_NODE_ID: agent
+      AGENT_PKI_DIR: /data/pki
+      AGENT_PROVIDER: mock
     volumes:
-      - ./node/wings:/src
-      - go-build-cache:/root/.cache/go-build
-      - go-mod-cache:/go/pkg/mod
-      - wings-out:/out
+      - ./data/pki:/data/pki
+
+  # The job worker: provisioning, deletion, power actions and the node heartbeat.
+  worker:
+    image: leaf-panel:dev
+    profiles: ["dev"]
+    command: ["/usr/local/bin/leaf-worker"]
+    environment:
+      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      WORKER_PKI_DIR: /data/pki
+      WORKER_HEARTBEAT_SECONDS: "5"
+    volumes:
+      - ./data/pki:/data/pki
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # The node runtime: Incus, a nested Docker daemon for Wings, and the
-  # real-provider agent. Privileged with the host's cgroup tree and
-  # /lib/modules, because Incus manages cgroups itself — host coupling, not a
-  # security boundary. docker/node.Dockerfile boots systemd as PID 1 and its
-  # node-init unit does the bring-up, including the /dev/kvm node when the
-  # host kernel has it. Profile `node`, started with `just node-up`.
+  # real-provider agent and Wings binaries compiled into the image. Privileged
+  # with the host's cgroup tree and /lib/modules, because Incus manages cgroups
+  # itself — host coupling, not a security boundary. docker/node-init.sh boots
+  # the runtime on every boot. Profile `node`, started with `just node-up`.
   node:
     build:
       context: .
-      dockerfile: docker/node.Dockerfile
+      dockerfile: docker/images.Dockerfile
+      target: node
     privileged: true
     profiles: ["node"]
     # cgroupns=host is the privileged/systemd arrangement: the container sees
@@ -110,16 +107,12 @@ services:
     ports:
       - "127.0.0.1:17171:7171"
     volumes:
-      - .:/workspace
+      - ./data/pki:/data/pki
       - incus-state:/var/lib/incus
-      - wings-out:/usr/local/bin/wings-src
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
       - /lib/modules:/lib/modules:ro
 
 volumes:
   pgdata:
   cargo-cache:
-  go-build-cache:
-  go-mod-cache:
-  wings-out:
   incus-state:

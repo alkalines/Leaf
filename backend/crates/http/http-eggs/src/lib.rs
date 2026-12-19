@@ -697,24 +697,19 @@ pub async fn create_egg(
         .get_egg(created.id())
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:egg.create",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "egg": egg.id().to_string(),
-                    "name": egg.name(),
-                    "identifier": egg.identifier(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminEggCreated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        Vec::new(),
+        serde_json::json!({
+            "egg": egg.id().to_string(),
+            "name": egg.name(),
+            "identifier": egg.identifier(),
+        }),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(egg_view(&egg))))
 }
 
@@ -773,18 +768,21 @@ pub async fn update_egg(
         .update_egg(id, egg_changes(request)?)
         .await
         .map_err(ApiError::from)?;
-    state
-        .activity
-        .record_admin_change(
-            actor.user_id,
-            actor.access_token,
-            "admin:egg.update",
-            app_operations::ActivitySubject::user(actor.user_id),
-            &egg_audit_json(&before),
-            &egg_audit_json(&egg),
+    let changes = domain_audit::field_changes(&egg_audit_json(&before), &egg_audit_json(&egg));
+    if !changes.is_empty() {
+        http_core::record_admin_audit(
+            &state,
+            &actor,
+            domain_audit::AuditEvent::AdminEggUpdated,
+            domain_audit::AuditSubject::user(actor.user_id, None),
+            changes,
+            serde_json::json!({
+                "egg": egg.id().to_string(),
+                "name": egg.name(),
+            }),
         )
-        .await
-        .map_err(ApiError::from)?;
+        .await?;
+    }
     Ok(Json(egg_view(&egg)))
 }
 
@@ -810,23 +808,18 @@ pub async fn delete_egg(
     let id = parse_egg_id(&id)?;
     let egg = state.eggs.get_egg(id).await.map_err(ApiError::from)?;
     state.eggs.delete_egg(id).await.map_err(ApiError::from)?;
-    state
-        .activity
-        .record(
-            actor.attach_token(
-                app_operations::ActivityDraft::new(
-                    "admin:egg.delete",
-                    vec![app_operations::ActivitySubject::user(actor.user_id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "egg": id.to_string(),
-                    "name": egg.name(),
-                })),
-            ),
-        )
-        .await
-        .map_err(ApiError::from)?;
+    http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminEggDeleted,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        Vec::new(),
+        serde_json::json!({
+            "egg": id.to_string(),
+            "name": egg.name(),
+        }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

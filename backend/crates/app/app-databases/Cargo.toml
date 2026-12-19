@@ -7,11 +7,13 @@ publish.workspace = true
 
 [dependencies]
 domain-databases.workspace = true
+domain-audit.workspace = true
 domain-servers.workspace = true
 app-operations.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+jiff.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 rand.workspace = true

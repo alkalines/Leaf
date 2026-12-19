@@ -34,6 +34,7 @@ The merged specs, by capability:
 | `console` | The console WebSocket and the in-browser terminal |
 | `http-api` | Error format, pagination, authorization, rate limit, OpenAPI |
 | `agent-protocol` | The gRPC contract between panel and agent, over mTLS |
+| `audit-logs` | Immutable hash-chained audit ledger, organization/admin/account audit views, and Pelican activity compatibility |
 
 ## Out of scope
 

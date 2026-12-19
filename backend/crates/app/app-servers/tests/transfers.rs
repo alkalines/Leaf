@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app_operations::ActivityService;
 use app_servers::Actor;
 use app_servers::transfer::{BatchRequest, TransferRequest, TransferService};
 use domain_backups::{Backup, BackupId, BackupRepository as _, BackupServerId, BackupType};
@@ -32,6 +31,7 @@ fn admin() -> Actor {
         allowed_nodes: None,
         server_access: None,
         access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     }
 }
 
@@ -124,10 +124,7 @@ async fn fixture() -> Fixture {
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
     ));
     let clock_dyn: Arc<dyn leaf_kernel::clock::Clock> = clock.clone();
-    let activity = Arc::new(ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-        Arc::clone(&clock_dyn),
-    ));
+    let activity = domain_audit::fakes::in_memory_contract().sink;
     let service = TransferService::new(
         servers.clone(),
         nodes.clone(),
@@ -163,10 +160,7 @@ fn service_over(fixture: &Fixture) -> TransferService {
         fixture.transfers.clone(),
         fixture.batches.clone(),
         fixture.gateway.clone(),
-        Arc::new(ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            fixture.clock.clone(),
-        )),
+        domain_audit::fakes::in_memory_contract().sink,
         fixture.backups.clone(),
         Arc::clone(&clock),
         Arc::new(domain_servers::fakes::FakeJobQueue::default()),

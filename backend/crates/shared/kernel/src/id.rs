@@ -120,6 +120,16 @@ identifier! {
     ScheduleId,
     /// Identifier of one task in a server schedule.
     ScheduleTaskId,
+    /// Identifier of an audit ledger entry.
+    AuditEntryId,
+    /// Identifier of the idempotency key of an audit entry.
+    AuditEventId,
+    /// Identifier grouping related audit entries.
+    CorrelationId,
+    /// Identifier linking an audit intent to its outcome.
+    IntentId,
+    /// Identifier of an operational activity entry.
+    ActivityEntryId,
 }
 
 #[cfg(test)]

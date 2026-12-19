@@ -20,7 +20,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
 use crate::ratelimit::{RateLimitAction, RateLimitRequest, RateLimitSubject, RateLimiter};
-use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
+use domain_audit::{ActivityDraft, AuditEvent, AuditSink, AuditSubject};
 use rand::distr::{Alphanumeric, SampleString};
 
 use crate::actor::Actor;
@@ -81,7 +81,7 @@ pub struct SubuserService {
     revoker: Arc<dyn SftpRevoker>,
     events: Arc<dyn AccessEvents>,
     rate_limiter: Arc<RateLimiter>,
-    activity: Arc<dyn ActivitySink>,
+    audit: Arc<dyn AuditSink>,
     notifier: Option<Arc<dyn Notifier>>,
     extension_points: Option<Arc<ExtensionPointRegistry>>,
     clock: Arc<dyn Clock>,
@@ -103,7 +103,7 @@ impl SubuserService {
         revoker: Arc<dyn SftpRevoker>,
         events: Arc<dyn AccessEvents>,
         rate_limiter: Arc<RateLimiter>,
-        activity: Arc<dyn ActivitySink>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             subusers,
@@ -113,7 +113,7 @@ impl SubuserService {
             revoker,
             events,
             rate_limiter,
-            activity,
+            audit,
             notifier: None,
             extension_points: None,
             clock: Arc::new(SystemClock),
@@ -366,7 +366,7 @@ impl SubuserService {
             .await?;
         self.record_activity(
             actor,
-            "server:subuser.create",
+            AuditEvent::ServerSubuserCreate,
             server.id(),
             user.id(),
             serde_json::Value::Null,
@@ -441,7 +441,7 @@ impl SubuserService {
             .await?;
         self.record_activity(
             actor,
-            "server:subuser.update",
+            AuditEvent::ServerSubuserUpdate,
             server.id(),
             user_id,
             serde_json::json!({ "permissions": subuser.permissions().names() }),
@@ -496,7 +496,7 @@ impl SubuserService {
             .await?;
         self.record_activity(
             actor,
-            "server:subuser.delete",
+            AuditEvent::ServerSubuserDelete,
             server.id(),
             user_id,
             serde_json::json!({ "permissions": previous }),
@@ -535,25 +535,19 @@ impl SubuserService {
     async fn record_activity(
         &self,
         actor: &Actor,
-        event: &str,
+        event: AuditEvent,
         server: ServerId,
         user: UserId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    event,
-                    vec![
-                        app_operations::ActivitySubject::server(server),
-                        app_operations::ActivitySubject::user(user),
-                    ],
-                )
-                .with_actor(actor.user_id())
-                .with_optional_access_token(actor.access_token())
-                .with_properties(properties),
-            )
-            .await
+        let context = actor.audit_context();
+        let draft = context
+            .activity(event, Timestamp::now())
+            .with_server(server)
+            .with_subject(AuditSubject::server(server, None))
+            .with_subject(AuditSubject::user(user, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     async fn create_regular_account(&self, email: Email) -> Result<User, DomainError> {
@@ -707,20 +701,24 @@ impl SubuserService {
             .as_deref()
             .and_then(|text| text.parse::<IpAddr>().ok())
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        self.activity
-            .record(
-                ActivityDraft::new(
-                    "server:sftp.deny",
-                    vec![ActivitySubject::server(server.id())],
-                )
-                .with_actor(user.id())
-                .with_ip(ip)
-                .with_properties(serde_json::json!({
-                    "reason": reason,
-                    "user": username,
-                })),
-            )
-            .await?;
+        let draft = ActivityDraft::new(
+            AuditEvent::ServerSftpDenied,
+            Some(domain_audit::Actor::user(
+                user.id(),
+                user.email().as_str().to_owned(),
+                None,
+                domain_audit::AuthMethod::Session,
+            )),
+            Timestamp::now(),
+        )
+        .with_ip(Some(ip.to_string()))
+        .with_server(server.id())
+        .with_subject(AuditSubject::server(server.id(), None))
+        .with_properties(serde_json::json!({
+            "reason": reason,
+            "user": username,
+        }));
+        self.audit.append_activity(&draft).await?;
         Ok(())
     }
 

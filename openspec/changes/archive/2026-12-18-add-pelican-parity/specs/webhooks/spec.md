@@ -30,7 +30,7 @@ An administrator SHALL create, view, update, and delete webhook configurations c
 - **THEN** the response is 422
 
 ### Requirement: Event and type catalogs
-The panel SHALL expose the registered webhook types and the events allowed for a given scope, so administrators can choose valid events without hardcoding them. Each type SHALL be able to provide a payload template and its own delivery behavior, and an extension may register another webhook type.
+The panel SHALL expose the registered webhook types and the events allowed for a given scope, so administrators can choose valid events without hardcoding them. Event names SHALL come from the shared closed event catalog: a global scope accepts every event and a server scope accepts only `server:` events. Each type SHALL be able to provide a payload template and its own delivery behavior, and an extension may register another webhook type.
 
 #### Scenario: Events listed for scope
 - **WHEN** an administrator requests the event catalog for the server scope
@@ -75,7 +75,7 @@ Server-scoped webhooks SHALL receive events named `server:<area>.<action>`, incl
 - **THEN** the webhook receives that event
 
 #### Scenario: Global webhook watches activity
-- **WHEN** a global webhook watches the activity logged event
+- **WHEN** a global webhook watches the `system.activity_logged` event
 - **THEN** it receives server activity events
 
 ### Requirement: Test delivery and history

@@ -219,7 +219,7 @@ pub async fn install_hub_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.hub.install",
+        domain_audit::AuditEvent::AdminExtensionHubInstalled,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
@@ -266,7 +266,7 @@ pub async fn update_hub_extension(
     crate::record_activity(
         &state,
         &actor,
-        "admin:extension.hub.update",
+        domain_audit::AuditEvent::AdminExtensionHubUpdated,
         &extension.id,
         serde_json::json!({
             "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),

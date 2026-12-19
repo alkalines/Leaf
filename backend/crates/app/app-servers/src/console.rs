@@ -2,12 +2,14 @@
 //! a VNC session, and the session history.
 
 use domain_access::ServerPermission;
+use domain_audit::{AuditEvent, AuditOutcome, FieldChange};
 use domain_nodes::VncSessionInfo;
 use domain_servers::{ConsoleSession, Server, ServerKind, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
+use serde_json::json;
 
-use crate::service::{Actor, ServerService};
+use crate::service::{Actor, ServerService, server_audit_draft};
 
 impl ServerService {
     /// Set the server's VNC keymap, validated against the node-supported list.
@@ -23,8 +25,10 @@ impl ServerService {
         id: ServerId,
         keymap: String,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor.clone(), id).await?;
+        let context = actor.audit.clone();
         actor.require_full_access()?;
+        let mut server = self.get(actor, id).await?;
+        let previous = server.vnc_keymap().to_owned();
         let supported = self.gateway().vnc_keymaps(server.node_id()).await?;
         if !supported.iter().any(|candidate| candidate == &keymap) {
             return Err(DomainError::validation(
@@ -34,13 +38,21 @@ impl ServerService {
         }
         server.set_vnc_keymap(keymap)?;
         self.servers.update(&server).await?;
-        self.record_activity(
-            &actor,
-            "server:vnc.keymap",
-            id,
-            serde_json::json!({ "keymap": server.vnc_keymap() }),
-        )
-        .await?;
+        if let Some(change) = FieldChange::diff(
+            "vnc_keymap",
+            Some(json!(previous)),
+            Some(json!(server.vnc_keymap())),
+        ) {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                jiff::Timestamp::now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(vec![change]);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -63,8 +75,9 @@ impl ServerService {
         if password.trim().is_empty() {
             return Err(DomainError::validation("password", "blank"));
         }
-        let mut server = self.get(actor.clone(), id).await?;
+        let context = actor.audit.clone();
         actor.require_full_access()?;
+        let mut server = self.get(actor, id).await?;
         if let Some(provider_id) = server.provider_id().map(str::to_owned) {
             self.gateway()
                 .set_vnc_password(server.node_id(), &provider_id, &password)
@@ -73,8 +86,16 @@ impl ServerService {
         let ciphertext = self.cipher.encrypt(&password)?;
         server.set_vnc_password_ciphertext(Some(ciphertext));
         self.servers.update(&server).await?;
-        self.record_activity(&actor, "server:vnc.password", id, serde_json::json!({}))
-            .await?;
+        let change = FieldChange::new("vnc_password", None, None)?;
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerUpdated,
+            jiff::Timestamp::now(),
+            &server,
+            AuditOutcome::Success,
+        )
+        .with_changes(vec![change]);
+        self.audit.append(&draft).await?;
         Ok(server)
     }
 

@@ -19,8 +19,8 @@ use domain_firewall::{
     ServerFirewallRepository,
 };
 use domain_operations::{
-    Alert, AlertId, AuditLogEntry, AuditLogFilter, AuditLogRepository, MonitoringRepository,
-    MonitoringSample, Task, TaskFilter, TaskId, TaskRepository, TaskStatus, TaskSubject,
+    Alert, AlertId, MonitoringRepository, MonitoringSample, Task, TaskFilter, TaskId,
+    TaskRepository, TaskStatus, TaskSubject,
 };
 use domain_platform::{
     ApiCredential, ApiCredentialId, ApiCredentialRepository, BaremetalId, BaremetalRepository,
@@ -553,60 +553,6 @@ impl TaskRepository for PgTaskRepository {
         queued.retain(|task| task.subject() == subject && task.status() == TaskStatus::Queued);
         queued.sort_by_key(Task::created_at);
         Ok(queued.into_iter().next())
-    }
-}
-
-/// `audit_logs` behind `AuditLogRepository`.
-#[derive(Debug, Clone)]
-pub struct PgAuditLogRepository {
-    connection: DatabaseConnection,
-}
-
-impl PgAuditLogRepository {
-    /// Wrap an open connection.
-    #[must_use]
-    pub fn new(connection: DatabaseConnection) -> Self {
-        Self { connection }
-    }
-}
-
-#[async_trait]
-impl AuditLogRepository for PgAuditLogRepository {
-    async fn append(&self, entry: &AuditLogEntry) -> Result<(), DomainError> {
-        db_entities::parity::audit_log::ActiveModel {
-            id: Set(entry.id().as_uuid()),
-            kind: Set(entry.kind().as_str().to_owned()),
-            actor: Set(entry.actor().map(|actor| actor.as_uuid())),
-            at: Set(to_db_timestamp(entry.at())),
-            payload: Set(encode(entry)?),
-        }
-        .insert(&self.connection)
-        .await
-        .map_err(crate::error::from_db_err)?;
-        Ok(())
-    }
-
-    async fn list(&self, filter: &AuditLogFilter) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let rows = db_entities::parity::audit_log::Entity::find()
-            .all(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        let mut entries: Vec<AuditLogEntry> = rows
-            .into_iter()
-            .map(|row| decode(&row.payload))
-            .collect::<Result<_, _>>()?;
-        entries.retain(|entry| filter.matches(entry));
-        entries.sort_by_key(AuditLogEntry::at);
-        Ok(entries)
-    }
-
-    async fn prune_before(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError> {
-        let deleted = db_entities::parity::audit_log::Entity::delete_many()
-            .filter(db_entities::parity::audit_log::Column::At.lt(to_db_timestamp(cutoff)))
-            .exec(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        Ok(deleted.rows_affected)
     }
 }
 

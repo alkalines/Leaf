@@ -11,6 +11,7 @@ domain-extensions.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
 domain-platform.workspace = true
+domain-audit.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -28,6 +29,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 app-notifications.workspace = true
 domain-notifications = { workspace = true, features = ["fakes"] }
