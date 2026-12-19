@@ -5,16 +5,18 @@ pub mod dns;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use app_networking::NewIpPool;
+use app_networking::{
+    NewIpPool, NewIpv6Subnet, UpdateIpPool as UpdatePoolSettings, UpdateIpv6Subnet,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_networking::{
-    BandwidthRecord, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId, NatGateway,
-    Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup, SecurityGroupId, SecurityRule,
-    ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
+    BandwidthRecord, IpAddressId, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId,
+    NatGateway, NodeGroupId, Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup,
+    SecurityGroupId, SecurityRule, ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
 };
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
@@ -42,8 +44,8 @@ pub struct IpPoolView {
     pub dns_servers: Vec<String>,
     /// Associated node ids.
     pub nodes: Vec<String>,
-    /// Associated server group ids.
-    pub server_groups: Vec<String>,
+    /// Associated node group ids.
+    pub node_groups: Vec<String>,
     /// Whether reverse DNS is enabled.
     pub reverse_dns: bool,
     /// Number of addresses in the pool.
@@ -82,9 +84,28 @@ pub struct CreateIpPool {
     /// Node ids the pool serves.
     #[serde(default)]
     pub nodes: Vec<String>,
-    /// Server group ids associated with the pool.
+    /// Node group ids whose member nodes the pool serves.
     #[serde(default)]
-    pub server_groups: Vec<String>,
+    pub node_groups: Vec<String>,
+    /// Initial addresses added to the pool as free.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+}
+
+/// What an administrator posts to update an IP pool's editable settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateIpPool {
+    /// The pool name.
+    pub name: String,
+    /// DNS servers handed to servers in the pool; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the pool serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the pool serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
 }
 
 /// What an administrator posts to add an address to a pool.
@@ -124,23 +145,61 @@ pub struct SetPtr {
 pub struct Ipv6SubnetView {
     /// The subnet id.
     pub id: String,
+    /// The subnet name.
+    pub name: String,
     /// The subnet CIDR.
     pub cidr: String,
     /// The gateway.
     pub gateway: String,
+    /// The netmask derived from the prefix.
+    pub netmask: String,
+    /// DNS servers.
+    pub dns_servers: Vec<String>,
+    /// Associated node ids.
+    pub nodes: Vec<String>,
+    /// Associated node group ids.
+    pub node_groups: Vec<String>,
     /// Allocated address count.
     pub allocated: usize,
+    /// Allocated addresses.
+    pub addresses: Vec<String>,
 }
 
 /// What an administrator posts to create an IPv6 subnet.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateIpv6 {
+    /// The subnet name.
+    pub name: String,
     /// The subnet CIDR.
     pub cidr: String,
     /// The gateway address.
     pub gateway: String,
+    /// DNS servers handed to servers in the subnet; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the subnet serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the subnet serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
 }
 
+/// What an administrator posts to update an IPv6 subnet's editable settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateIpv6 {
+    /// The subnet name.
+    pub name: String,
+    /// DNS servers handed to servers in the subnet; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the subnet serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the subnet serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
+}
 /// One VPC as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct VpcView {
@@ -479,43 +538,87 @@ pub async fn create_pool(
         .gateway
         .parse()
         .map_err(|_| ApiError::from(DomainError::validation("gateway", "not an ipv4 address")))?;
-    let mut dns_servers = Vec::with_capacity(request.dns_servers.len());
-    for value in request.dns_servers {
-        let address: IpAddr = value.parse().map_err(|_| {
-            ApiError::from(DomainError::validation("dns_servers", "not an ip address"))
-        })?;
-        dns_servers.push(address);
-    }
-    let mut nodes = Vec::with_capacity(request.nodes.len());
-    for value in request.nodes {
-        let node: NodeId = value
-            .parse()
-            .map_err(|_| ApiError::from(DomainError::validation("nodes", "not a node id")))?;
-        nodes.push(node);
-    }
-    let mut server_groups = Vec::with_capacity(request.server_groups.len());
-    for value in request.server_groups {
-        let group: ServerGroupId = value.parse().map_err(|_| {
-            ApiError::from(DomainError::validation(
-                "server_groups",
-                "not a server group id",
-            ))
-        })?;
-        server_groups.push(group);
-    }
     let pool = state
         .networking
         .create_pool(NewIpPool {
             name: request.name,
             cidr: request.cidr,
             gateway,
-            dns_servers,
-            nodes,
-            server_groups,
+            dns_servers: parse_dns_servers(request.dns_servers)?,
+            nodes: parse_nodes(request.nodes)?,
+            node_groups: parse_node_groups(request.node_groups)?,
+            addresses: parse_addresses(request.addresses)?,
         })
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(pool_view(&pool))))
+}
+
+/// `PUT /ip-pools/{id}`: update an IP pool's editable settings.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    put,
+    path = "/api/v1/ip-pools/{id}",
+    operation_id = "updateIpPool",
+    request_body = UpdateIpPool,
+    params(("id" = String, description = "The pool id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_pool(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateIpPool>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let pool = state
+        .networking
+        .update_pool(
+            id,
+            UpdatePoolSettings {
+                name: request.name,
+                dns_servers: parse_dns_servers(request.dns_servers)?,
+                nodes: parse_nodes(request.nodes)?,
+                node_groups: parse_node_groups(request.node_groups)?,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
+}
+
+/// `DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool or
+/// address, and `409` when the address is assigned to a server.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/ip-pools/{id}/addresses/{address_id}",
+    operation_id = "removePoolAddress",
+    params(("id" = String, description = "The pool id"), ("address_id" = String, description = "The address id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+)]
+pub async fn remove_address(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, address_id)): Path<(String, String)>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let address: IpAddressId = address_id.parse().map_err(ApiError::from)?;
+    let pool = state
+        .networking
+        .remove_address(id, address)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
 }
 
 /// `POST /ip-pools/{id}/addresses`: add an address to a pool.
@@ -852,10 +955,55 @@ pub async fn create_ipv6(
         .map_err(|_| ApiError::from(DomainError::validation("gateway", "not an ipv6 address")))?;
     let subnet = state
         .networking
-        .create_ipv6(request.cidr, gateway)
+        .create_ipv6(NewIpv6Subnet {
+            name: request.name,
+            cidr: request.cidr,
+            gateway,
+            dns_servers: parse_dns_servers(request.dns_servers)?,
+            nodes: parse_nodes(request.nodes)?,
+            node_groups: parse_node_groups(request.node_groups)?,
+        })
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(ipv6_view(&subnet))))
+}
+
+/// `PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown subnet, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    put,
+    path = "/api/v1/ipv6-subnets/{id}",
+    operation_id = "updateIpv6Subnet",
+    request_body = UpdateIpv6,
+    params(("id" = String, description = "The subnet id")),
+    responses((status = 200, body = Ipv6SubnetView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_ipv6(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateIpv6>,
+) -> Result<Json<Ipv6SubnetView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
+    let subnet = state
+        .networking
+        .update_ipv6(
+            id,
+            UpdateIpv6Subnet {
+                name: request.name,
+                dns_servers: parse_dns_servers(request.dns_servers)?,
+                nodes: parse_nodes(request.nodes)?,
+                node_groups: parse_node_groups(request.node_groups)?,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(ipv6_view(&subnet)))
 }
 
 /// `POST /ipv6-subnets/{id}/allocate`: allocate an address.
@@ -1594,6 +1742,53 @@ fn parse_server(id: &str) -> Result<ServerId, ApiError> {
         .map_err(|_| ApiError::bad_request("malformed server id"))
 }
 
+fn parse_dns_servers(values: Vec<String>) -> Result<Vec<IpAddr>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation("dns_servers", "not an ip address"))
+            })
+        })
+        .collect()
+}
+
+fn parse_nodes(values: Vec<String>) -> Result<Vec<NodeId>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| ApiError::from(DomainError::validation("nodes", "not a node id")))
+        })
+        .collect()
+}
+
+fn parse_node_groups(values: Vec<String>) -> Result<Vec<NodeGroupId>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation(
+                    "node_groups",
+                    "not a node group id",
+                ))
+            })
+        })
+        .collect()
+}
+
+fn parse_addresses(values: Vec<String>) -> Result<Vec<Ipv4Addr>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation("addresses", "not an ipv4 address"))
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn pool_view(pool: &IpPool) -> IpPoolView {
     IpPoolView {
         id: pool.id().to_string(),
@@ -1603,11 +1798,7 @@ pub(crate) fn pool_view(pool: &IpPool) -> IpPoolView {
         netmask: pool.netmask().to_string(),
         dns_servers: pool.dns_servers().iter().map(ToString::to_string).collect(),
         nodes: pool.nodes().iter().map(ToString::to_string).collect(),
-        server_groups: pool
-            .server_groups()
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
+        node_groups: pool.node_groups().iter().map(ToString::to_string).collect(),
         reverse_dns: pool.reverse_dns_enabled(),
         address_count: pool.addresses().len(),
     }
@@ -1647,9 +1838,23 @@ fn ip_log_view(entry: &IpLogEntry) -> IpLogView {
 fn ipv6_view(subnet: &Ipv6Subnet) -> Ipv6SubnetView {
     Ipv6SubnetView {
         id: subnet.id().to_string(),
+        name: subnet.name().to_owned(),
         cidr: format!("{}/{}", subnet.cidr().network(), subnet.cidr().prefix()),
         gateway: subnet.gateway().to_string(),
+        netmask: subnet.netmask().to_string(),
+        dns_servers: subnet
+            .dns_servers()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        nodes: subnet.nodes().iter().map(ToString::to_string).collect(),
+        node_groups: subnet
+            .node_groups()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         allocated: subnet.allocated().len(),
+        addresses: subnet.allocated().iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -1742,9 +1947,14 @@ const _: fn(IpAddr) = |_| {};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/ip-pools", route_get(list_pools).post(create_pool))
+        .route("/api/v1/ip-pools/{id}", route_put(update_pool))
         .route(
             "/api/v1/ip-pools/{id}/addresses",
             route_get(list_addresses).post(add_address),
+        )
+        .route(
+            "/api/v1/ip-pools/{id}/addresses/{address_id}",
+            axum::routing::delete(remove_address),
         )
         .route(
             "/api/v1/ip-pools/{id}/addresses/range",
@@ -1758,6 +1968,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/ipv6-subnets",
             route_get(list_ipv6).post(create_ipv6),
         )
+        .route("/api/v1/ipv6-subnets/{id}", route_put(update_ipv6))
         .route(
             "/api/v1/ipv6-subnets/{id}/allocate",
             route_post(allocate_ipv6),
@@ -1823,6 +2034,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
         paths(
             list_pools,
             create_pool,
+            update_pool,
+            remove_address,
             add_address,
             add_address_range,
             list_addresses,
@@ -1832,6 +2045,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             server_ip_log,
             list_ipv6,
             create_ipv6,
+            update_ipv6,
             allocate_ipv6,
             list_vpcs,
             create_vpc,
@@ -1879,6 +2093,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             SetPtr,
             Ipv6SubnetView,
             CreateIpv6,
+            UpdateIpPool,
+            UpdateIpv6,
             VpcView,
             VpcSubnetView,
             CreateVpc,

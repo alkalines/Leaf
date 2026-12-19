@@ -4,24 +4,27 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use app_networking::{NetworkingService, NewIpPool};
+use app_networking::{NetworkingService, NewIpPool, NewIpv6Subnet, UpdateIpPool, UpdateIpv6Subnet};
 use app_notifications::NotificationService;
 use domain_audit::{
     AuditContract, AuditEntry, AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType,
 };
-use domain_networking::ServerGroupId;
 use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
+use domain_networking::{NodeGroupId as NetworkingNodeGroupId, ServerGroupId};
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
-use domain_platform::ports::{InMemoryEmailTemplateRepository, InMemoryVpsPlanRepository};
+use domain_platform::ports::{
+    InMemoryEmailTemplateRepository, InMemoryNodeGroupRepository, InMemoryVpsPlanRepository,
+};
 use domain_platform::{
-    EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _, PlanFeatures,
-    PlanResources, VpsPlan, VpsPlanId, VpsPlanRepository as _,
+    EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _, NodeGroup,
+    NodeGroupId, NodeGroupRepository as _, PlanFeatures, PlanResources, VpsPlan, VpsPlanId,
+    VpsPlanRepository as _,
 };
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::spec::ServerSpec;
@@ -43,11 +46,13 @@ struct Fixture {
     service: NetworkingService,
     contract: AuditContract,
     servers: Arc<InMemoryServerRepository>,
+    node_groups: Arc<InMemoryNodeGroupRepository>,
 }
 
 fn fixture() -> Fixture {
     let contract = domain_audit::fakes::in_memory_contract();
     let servers = Arc::new(InMemoryServerRepository::default());
+    let node_groups = Arc::new(InMemoryNodeGroupRepository::default());
     let service = NetworkingService::new(
         Arc::new(InMemoryIpPoolRepository::default()),
         Arc::new(InMemoryIpv6SubnetRepository::default()),
@@ -57,12 +62,14 @@ fn fixture() -> Fixture {
         servers.clone(),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         Arc::new(InMemoryVpsPlanRepository::default()),
+        node_groups.clone(),
         contract.sink.clone(),
     );
     Fixture {
         service,
         contract,
         servers,
+        node_groups,
     }
 }
 
@@ -111,6 +118,7 @@ async fn a_plan_without_the_vpc_feature_refuses_the_attach() {
         servers.clone(),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         plans.clone(),
+        Arc::new(InMemoryNodeGroupRepository::default()),
         domain_audit::fakes::in_memory_contract().sink,
     );
     let owner = UserId::new();
@@ -183,7 +191,8 @@ async fn allocating_and_releasing_an_ip_records_actor_subject_and_changes() {
             gateway: Ipv4Addr::new(10, 0, 0, 1),
             dns_servers: Vec::new(),
             nodes: Vec::new(),
-            server_groups: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
         })
         .await
         .expect("pool");
@@ -274,7 +283,8 @@ async fn updating_ptr_records_previous_and_new_and_unchanged_ptr_records_nothing
             gateway: Ipv4Addr::new(10, 0, 0, 1),
             dns_servers: Vec::new(),
             nodes: Vec::new(),
-            server_groups: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
         })
         .await
         .expect("pool");
@@ -453,6 +463,7 @@ async fn bandwidth_overuse_renders_the_edited_template_with_variables() {
         servers,
         Arc::new(FakeNodeGateway::answering_for(node)),
         Arc::new(InMemoryVpsPlanRepository::default()),
+        Arc::new(InMemoryNodeGroupRepository::default()),
         domain_audit::fakes::in_memory_contract().sink,
     )
     .with_template_mailer(notifications);
@@ -475,10 +486,10 @@ async fn bandwidth_overuse_renders_the_edited_template_with_variables() {
 }
 
 #[tokio::test]
-async fn creating_a_pool_stores_dns_servers_nodes_and_server_groups() {
+async fn creating_a_pool_stores_dns_servers_nodes_node_groups_and_addresses() {
     let fixture = fixture();
     let node = NodeId::new();
-    let group = ServerGroupId::new();
+    let group = NetworkingNodeGroupId::new();
     let dns_servers: Vec<IpAddr> = vec![
         "1.1.1.1".parse().expect("dns"),
         "2606:4700:4700::1111".parse().expect("dns"),
@@ -492,14 +503,21 @@ async fn creating_a_pool_stores_dns_servers_nodes_and_server_groups() {
             gateway: Ipv4Addr::new(10, 0, 0, 1),
             dns_servers: dns_servers.clone(),
             nodes: vec![node],
-            server_groups: vec![group],
+            node_groups: vec![group],
+            addresses: vec![Ipv4Addr::new(10, 0, 0, 10), Ipv4Addr::new(10, 0, 0, 11)],
         })
         .await
         .expect("pool");
 
     assert_eq!(pool.dns_servers(), dns_servers.as_slice());
     assert!(pool.nodes().contains(&node));
-    assert!(pool.server_groups().contains(&group));
+    assert!(pool.node_groups().contains(&group));
+    assert_eq!(pool.addresses().len(), 2);
+    assert!(
+        pool.addresses()
+            .iter()
+            .all(domain_networking::PoolIp::is_free)
+    );
 }
 
 #[tokio::test]
@@ -517,7 +535,8 @@ async fn creating_a_pool_rejects_more_than_two_dns_servers() {
                 "9.9.9.9".parse().expect("dns"),
             ],
             nodes: Vec::new(),
-            server_groups: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
         })
         .await
         .expect_err("three dns servers");
@@ -537,7 +556,8 @@ async fn adding_an_address_range_fills_missing_addresses_and_enforces_the_cap() 
             gateway: Ipv4Addr::new(10, 0, 0, 1),
             dns_servers: Vec::new(),
             nodes: Vec::new(),
-            server_groups: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
         })
         .await
         .expect("pool");
@@ -577,7 +597,8 @@ async fn adding_an_address_range_fills_missing_addresses_and_enforces_the_cap() 
             gateway: Ipv4Addr::new(10, 10, 0, 1),
             dns_servers: Vec::new(),
             nodes: Vec::new(),
-            server_groups: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
         })
         .await
         .expect("big pool");
@@ -591,4 +612,228 @@ async fn adding_an_address_range_fills_missing_addresses_and_enforces_the_cap() 
         .await
         .expect_err("over the cap");
     assert!(matches!(over, DomainError::Validation { field, .. } if field == "range"));
+}
+
+#[tokio::test]
+async fn updating_a_pool_changes_settings_but_keeps_network_and_addresses() {
+    let fixture = fixture();
+    let pool = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: vec![Ipv4Addr::new(10, 0, 0, 10)],
+        })
+        .await
+        .expect("pool");
+    let node = NodeId::new();
+    let group = NetworkingNodeGroupId::new();
+
+    let updated = fixture
+        .service
+        .update_pool(
+            pool.id(),
+            UpdateIpPool {
+                name: "renamed".to_owned(),
+                dns_servers: vec!["1.1.1.1".parse().expect("dns")],
+                nodes: vec![node],
+                node_groups: vec![group],
+            },
+        )
+        .await
+        .expect("updated");
+
+    assert_eq!(updated.name(), "renamed");
+    assert_eq!(updated.cidr(), pool.cidr());
+    assert_eq!(updated.gateway(), pool.gateway());
+    assert_eq!(
+        updated.dns_servers(),
+        ["1.1.1.1".parse::<IpAddr>().expect("dns")]
+    );
+    assert!(updated.nodes().contains(&node));
+    assert!(updated.node_groups().contains(&group));
+    assert_eq!(updated.addresses().len(), 1);
+
+    let error = fixture
+        .service
+        .update_pool(
+            pool.id(),
+            UpdateIpPool {
+                name: "renamed".to_owned(),
+                dns_servers: vec![
+                    "1.1.1.1".parse().expect("dns"),
+                    "8.8.8.8".parse().expect("dns"),
+                    "9.9.9.9".parse().expect("dns"),
+                ],
+                nodes: Vec::new(),
+                node_groups: Vec::new(),
+            },
+        )
+        .await
+        .expect_err("three dns servers");
+    assert!(matches!(error, DomainError::Validation { field, .. } if field == "dns_servers"));
+}
+
+#[tokio::test]
+async fn removing_a_free_address_works_and_an_assigned_address_is_refused() {
+    let fixture = fixture();
+    let pool = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: vec![Ipv4Addr::new(10, 0, 0, 10), Ipv4Addr::new(10, 0, 0, 11)],
+        })
+        .await
+        .expect("pool");
+    let assigned = pool.addresses()[0].id();
+    let free = pool.addresses()[1].id();
+    let server = server(ServerOwner::User(UserId::new()));
+    fixture.servers.create(&server).await.expect("server");
+    fixture
+        .service
+        .allocate(pool.id(), server.id(), None::<UserId>, at(10))
+        .await
+        .expect("allocated");
+
+    let updated = fixture
+        .service
+        .remove_address(pool.id(), free)
+        .await
+        .expect("free address removed");
+    assert_eq!(updated.addresses().len(), 1);
+    assert_eq!(updated.addresses()[0].id(), assigned);
+
+    let error = fixture
+        .service
+        .remove_address(pool.id(), assigned)
+        .await
+        .expect_err("assigned address refused");
+    assert!(matches!(error, DomainError::Conflict(_)));
+}
+
+#[tokio::test]
+async fn node_group_associations_serve_their_member_nodes() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let mut group = NodeGroup::new(NodeGroupId::new(), "eu-west".to_owned()).expect("group");
+    group.add_node(node);
+    fixture
+        .node_groups
+        .create(&group)
+        .await
+        .expect("group stored");
+    let networking_group = NetworkingNodeGroupId::from_uuid(group.id().as_uuid());
+
+    let pool = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            node_groups: vec![networking_group],
+            addresses: vec![Ipv4Addr::new(10, 0, 0, 10)],
+        })
+        .await
+        .expect("pool");
+    let subnet = fixture
+        .service
+        .create_ipv6(NewIpv6Subnet {
+            name: "public-v6".to_owned(),
+            cidr: "2001:db8:1::/64".to_owned(),
+            gateway: "2001:db8:1::1".parse().expect("gateway"),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            node_groups: vec![networking_group],
+        })
+        .await
+        .expect("subnet");
+
+    let pools = fixture
+        .service
+        .pools_on(node)
+        .await
+        .expect("pools for node");
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0].id(), pool.id());
+    let subnets = fixture
+        .service
+        .subnets_on(node)
+        .await
+        .expect("subnets for node");
+    assert_eq!(subnets.len(), 1);
+    assert_eq!(subnets[0].id(), subnet.id());
+}
+
+#[tokio::test]
+async fn ipv6_subnets_store_and_update_nameservers_and_scope() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let group = NetworkingNodeGroupId::new();
+    let dns: Vec<IpAddr> = vec!["2606:4700:4700::1111".parse().expect("dns")];
+
+    let subnet = fixture
+        .service
+        .create_ipv6(NewIpv6Subnet {
+            name: "public-v6".to_owned(),
+            cidr: "2001:db8:1::/64".to_owned(),
+            gateway: "2001:db8:1::1".parse().expect("gateway"),
+            dns_servers: dns.clone(),
+            nodes: vec![node],
+            node_groups: vec![group],
+        })
+        .await
+        .expect("subnet");
+    assert_eq!(subnet.name(), "public-v6");
+    assert_eq!(subnet.dns_servers(), dns.as_slice());
+    assert!(subnet.nodes().contains(&node));
+    assert!(subnet.node_groups().contains(&group));
+
+    let replacement = NetworkingNodeGroupId::new();
+    let updated = fixture
+        .service
+        .update_ipv6(
+            subnet.id(),
+            UpdateIpv6Subnet {
+                name: "renamed-v6".to_owned(),
+                dns_servers: Vec::new(),
+                nodes: Vec::new(),
+                node_groups: vec![replacement],
+            },
+        )
+        .await
+        .expect("updated");
+    assert_eq!(updated.name(), "renamed-v6");
+    assert_eq!(updated.dns_servers().len(), 0);
+    assert_eq!(updated.nodes().len(), 0);
+    assert!(updated.node_groups().contains(&replacement));
+    assert_eq!(updated.cidr(), subnet.cidr());
+
+    let too_many = fixture
+        .service
+        .create_ipv6(NewIpv6Subnet {
+            name: "broken".to_owned(),
+            cidr: "2001:db8:2::/64".to_owned(),
+            gateway: "2001:db8:2::1".parse().expect("gateway"),
+            dns_servers: vec![
+                "1.1.1.1".parse().expect("dns"),
+                "8.8.8.8".parse().expect("dns"),
+                "9.9.9.9".parse().expect("dns"),
+            ],
+            nodes: Vec::new(),
+            node_groups: Vec::new(),
+        })
+        .await
+        .expect_err("three dns servers");
+    assert!(matches!(too_many, DomainError::Validation { field, .. } if field == "dns_servers"));
 }

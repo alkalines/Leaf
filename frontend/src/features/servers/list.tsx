@@ -4,12 +4,10 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { ExternalLink, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import {
-  attachVpcServer,
   createServer,
   listIsos,
   listPlacement,
   listTemplates,
-  listVpcs,
   listVpsPlans,
   type ServerView,
 } from "@/client"
@@ -117,7 +115,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [isoId, setIsoId] = useState("")
   const [planId, setPlanId] = useState("")
   const [ipv6, setIpv6] = useState("no")
-  const [vpcId, setVpcId] = useState("")
   const organizations = useOrganizations()
 
   // The placement read is open to any session and carries no node address, so a
@@ -179,19 +176,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
     },
   })
 
-  const vpcs = useQuery({
-    queryKey: keys.resource("vpcs"),
-    queryFn: async () => {
-      try {
-        const { data } = await listVpcs({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch {
-        return []
-      }
-    },
-  })
-
   const create = useMutation({
     mutationFn: async () => {
       const { data } = await createServer({
@@ -213,14 +197,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
         throwOnError: true,
       })
 
-      if (vpcId !== "" && data !== undefined) {
-        await attachVpcServer({
-          path: { id: vpcId },
-          body: { server_id: data.id },
-          throwOnError: true,
-        })
-      }
-
       return data
     },
     onSuccess: () => {
@@ -232,7 +208,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
       setIsoId("")
       setPlanId("")
       setIpv6("no")
-      setVpcId("")
       void queryClient.invalidateQueries({ queryKey: keys.servers })
     },
   })
@@ -361,17 +336,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 {(plans.data ?? []).map((plan) => (
                   <SelectOption key={plan.id} value={plan.id}>
                     {plan.name}
-                  </SelectOption>
-                ))}
-              </SelectInput>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="vpc">VPC</Label>
-              <SelectInput id="vpc" value={vpcId} onChange={setVpcId}>
-                <SelectOption value="">None</SelectOption>
-                {(vpcs.data ?? []).map((vpc) => (
-                  <SelectOption key={vpc.id} value={vpc.id}>
-                    {vpc.name}
                   </SelectOption>
                 ))}
               </SelectInput>

@@ -4,6 +4,17 @@ import type * as React from "react"
 import { useState } from "react"
 import { Surface } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+} from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -67,6 +78,8 @@ export function Field({
   type = "text",
   required = false,
   placeholder,
+  readOnly = false,
+  disabled = false,
 }: {
   id: string
   label: string
@@ -75,6 +88,8 @@ export function Field({
   type?: string
   required?: boolean
   placeholder?: string
+  readOnly?: boolean
+  disabled?: boolean
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -84,6 +99,8 @@ export function Field({
         type={type}
         required={required}
         placeholder={placeholder}
+        readOnly={readOnly}
+        disabled={disabled}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -218,5 +235,75 @@ export function SelectOption({
     <SelectItem value={value === "" ? EMPTY_CHOICE : value} {...props}>
       {children}
     </SelectItem>
+  )
+}
+
+/// A multiple-selection combobox with chips over string values.
+///
+/// Labels resolve from `options`; a selected value missing from the option
+/// list still renders its raw id so a stale association stays visible.
+export function MultiCombobox({
+  id,
+  label,
+  options,
+  value,
+  onChange,
+  placeholder = "Select…",
+  emptyText = "No options found.",
+}: {
+  id: string
+  label: string
+  options: { value: string; label: string }[]
+  value: string[]
+  onChange: (value: string[]) => void
+  placeholder?: string
+  emptyText?: string
+}) {
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  const labels = new Map(options.map((option) => [option.value, option.label]))
+  const items = options.map((option) => option.value)
+
+  return (
+    <div
+      className="flex flex-col gap-1.5"
+      ref={(element) => {
+        if (element === null) {
+          return
+        }
+        const sheet = element.closest<HTMLElement>(
+          '[data-slot="sheet-content"]',
+        )
+        if (sheet !== container) {
+          setContainer(sheet)
+        }
+      }}
+    >
+      <Label htmlFor={id}>{label}</Label>
+      <Combobox
+        items={items}
+        multiple
+        value={value}
+        onValueChange={(next) => onChange(next)}
+      >
+        <ComboboxChips>
+          <ComboboxValue>
+            {value.map((item) => (
+              <ComboboxChip key={item}>{labels.get(item) ?? item}</ComboboxChip>
+            ))}
+          </ComboboxValue>
+          <ComboboxChipsInput id={id} placeholder={placeholder} />
+        </ComboboxChips>
+        <ComboboxContent container={container ?? undefined}>
+          <ComboboxEmpty>{emptyText}</ComboboxEmpty>
+          <ComboboxList>
+            {(item: string) => (
+              <ComboboxItem key={item} value={item}>
+                {labels.get(item) ?? item}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </div>
   )
 }

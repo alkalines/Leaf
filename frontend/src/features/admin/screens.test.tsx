@@ -5,15 +5,19 @@ import type {
   AuditEntryView,
   BrandingView,
   InvitationView,
+  IpPoolView,
+  Ipv6SubnetView,
   IsoView,
   MediaGroupView,
   MemberView,
+  NodeGroupView,
   NodeView,
   OrganizationView,
   PageOfApiKeyView,
   PageOfDeviceSessionView,
   PanelSettingsResponse,
   PermissionCatalogView,
+  PoolIpView,
   ProviderView,
   PublicBrandingView,
   RoleView,
@@ -1755,89 +1759,377 @@ describe("the admin placeholders", () => {
     ).toBeInTheDocument()
     expect(screen.getByText("To be constructed")).toBeInTheDocument()
   })
+
+  it("renders the Firewalls placeholder over a blurred inert table", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+
+    renderApp("/admin/firewall")
+
+    expect(
+      await screen.findByRole("heading", { name: "Firewalls" }),
+    ).toBeInTheDocument()
+    const blurred = document.querySelector('[data-slot="table-placeholder"]')
+    expect(blurred).not.toBeNull()
+    expect(blurred?.querySelector("table")).not.toBeNull()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Firewall plans" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Add plan" }),
+    ).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) =>
+        new URL(call.url).pathname.startsWith("/api/v1/firewall/plans"),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe("the admin storage screen", () => {
+  const pool = {
+    id: "pool-1",
+    name: "fast-pool",
+    kind: "file",
+    path: "/var/lib/leaf/pools/fast",
+    nodes: [],
+    used_bytes: 1024,
+    total_bytes: 4096,
+  }
+  const storageServer = {
+    id: "storage-server-1",
+    name: "nas-01",
+    kind: "nfs",
+    address: "10.0.0.10",
+    nodes: [],
+    has_credentials: true,
+  }
+  const volume = {
+    id: "volume-1",
+    name: "data-disk",
+    pool_id: "pool-1",
+    size_gb: 20,
+    format: "raw",
+    server_id: null,
+  }
+  const orphan = {
+    id: "orphan-1",
+    name: "stale-disk",
+    node_id: "node-1",
+    pool_id: "pool-1",
+    size_gb: 5,
+    format: "qcow2",
+  }
+
+  function mockStorageReads() {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/storage/pools", () => json(page([pool])))
+    panel.on("GET /api/v1/storage/servers", () => json(page([storageServer])))
+    panel.on("GET /api/v1/volumes", () => json(page([volume])))
+    panel.on("GET /api/v1/storage/orphans", () => json(page([orphan])))
+    panel.on("GET /api/v1/mounts", () => json(page([])))
+  }
+
+  it("lists pools, storage servers, volumes, and orphaned disks in one table", async () => {
+    mockStorageReads()
+
+    renderApp("/admin/storage")
+
+    expect(
+      await screen.findByRole("heading", { name: "Storage" }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole("heading", { name: "Storages" }),
+    ).toBeInTheDocument()
+    for (const title of [
+      "Storage pools",
+      "Storage servers",
+      "Volumes",
+      "Orphaned disks",
+    ]) {
+      expect(
+        screen.queryByRole("heading", { name: title }),
+      ).not.toBeInTheDocument()
+    }
+    expect(await screen.findByText("fast-pool")).toBeInTheDocument()
+    expect(screen.getByText("nas-01")).toBeInTheDocument()
+    expect(screen.getByText("data-disk")).toBeInTheDocument()
+    expect(screen.getByText("stale-disk")).toBeInTheDocument()
+    expect(screen.getByText("Pool")).toBeInTheDocument()
+    expect(screen.getByText("Storage server")).toBeInTheDocument()
+    expect(screen.getByText("Volume")).toBeInTheDocument()
+    expect(screen.getByText("Orphaned disk")).toBeInTheDocument()
+  })
+
+  it("runs row actions by row type", async () => {
+    mockStorageReads()
+    panel.on(
+      "DELETE /api/v1/storage/pools/pool-1",
+      () => new Response(null, { status: 204 }),
+    )
+    panel.on(
+      "DELETE /api/v1/storage/orphans/orphan-1",
+      () => new Response(null, { status: 204 }),
+    )
+
+    renderApp("/admin/storage")
+
+    await screen.findByText("fast-pool")
+    expect(
+      await screen.findByRole("heading", { name: "Storages" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Actions for nas-01" }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for fast-pool" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
+    const poolConfirm = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(poolConfirm).getByRole("button", { name: "Delete" }),
+    )
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "DELETE" &&
+          call.url.endsWith("/api/v1/storage/pools/pool-1"),
+      ),
+    ).toBe(true)
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for stale-disk" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }))
+    const orphanConfirm = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(orphanConfirm).getByRole("button", { name: "Remove" }),
+    )
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "DELETE" &&
+          new URL(call.url).pathname === "/api/v1/storage/orphans/orphan-1",
+      ),
+    ).toBe(true)
+  })
+
+  it("requests and offers only the resource kinds the caller may read", async () => {
+    const volumeOnly = {
+      ...plain,
+      permissions: ["volume list"],
+    } satisfies UserView
+    panel.on("GET /api/v1/users/me", () => json(volumeOnly))
+    panel.on("GET /api/v1/volumes", () => json(page([volume])))
+
+    renderApp("/admin/storage")
+
+    expect(await screen.findByText("data-disk")).toBeInTheDocument()
+    expect(
+      await screen.findByRole("heading", { name: "Storages" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Add volume" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Add pool" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Add storage server" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Mounts" }),
+    ).not.toBeInTheDocument()
+    for (const path of [
+      "/api/v1/storage/pools",
+      "/api/v1/storage/servers",
+      "/api/v1/storage/orphans",
+      "/api/v1/mounts",
+    ]) {
+      expect(
+        panel.calls.some((call) => new URL(call.url).pathname === path),
+      ).toBe(false)
+    }
+  })
+
+  it("renders only mounts for a mount-only administrator", async () => {
+    const mountOnly = {
+      ...plain,
+      permissions: ["mount list"],
+    } satisfies UserView
+    panel.on("GET /api/v1/users/me", () => json(mountOnly))
+    panel.on("GET /api/v1/mounts", () => json(page([])))
+
+    renderApp("/admin/storage")
+
+    expect(
+      await screen.findByRole("heading", { name: "Mounts" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Storages" }),
+    ).not.toBeInTheDocument()
+    for (const path of [
+      "/api/v1/storage/pools",
+      "/api/v1/storage/servers",
+      "/api/v1/storage/orphans",
+      "/api/v1/volumes",
+    ]) {
+      expect(
+        panel.calls.some((call) => new URL(call.url).pathname === path),
+      ).toBe(false)
+    }
+  })
 })
 
 describe("the admin network screen", () => {
-  it("creates an IP group with nameservers and a range", async () => {
-    let createBody: Record<string, unknown> | undefined
-    let rangeBody: Record<string, unknown> | undefined
+  const pool = {
+    id: "pool-1",
+    name: "public",
+    cidr: "203.0.113.0/28",
+    gateway: "203.0.113.1",
+    netmask: "255.255.255.240",
+    dns_servers: ["1.1.1.1"],
+    nodes: [node.id],
+    node_groups: ["group-1"],
+    reverse_dns: false,
+    address_count: 3,
+  } satisfies IpPoolView
+  const subnet = {
+    id: "subnet-1",
+    name: "public-v6",
+    cidr: "2001:db8:1::/64",
+    gateway: "2001:db8:1::1",
+    netmask: "ffff:ffff:ffff:ffff::",
+    dns_servers: ["2606:4700:4700::1111"],
+    nodes: [node.id],
+    node_groups: ["group-1"],
+    allocated: 1,
+    addresses: ["2001:db8:1::2"],
+  } satisfies Ipv6SubnetView
+  const nodeGroup = {
+    id: "group-1",
+    name: "eu-west",
+    nodes: [node.id],
+  } satisfies NodeGroupView
+  const poolAddresses = [
+    {
+      id: "address-1",
+      address: "203.0.113.2",
+      state: "free",
+      primary: false,
+      server_id: null,
+    },
+    {
+      id: "address-2",
+      address: "203.0.113.3",
+      state: "assigned",
+      primary: true,
+      server_id: "server-1",
+    },
+  ] satisfies PoolIpView[]
 
+  function mockNetworkReads(pools: IpPoolView[] = [pool]) {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/ip-pools", () => json(page([])))
-    panel.on("GET /api/v1/ipv6-subnets", () => json(page([])))
-    panel.on("GET /api/v1/vpcs", () => json(page([])))
-    panel.on("GET /api/v1/security-groups", () => json(page([])))
-    panel.on("GET /api/v1/dns-servers", () => json(page([])))
-    panel.on("GET /api/v1/dns-zones", () => json(page([])))
-    panel.on("GET /api/v1/dns-plans", () => json(page([])))
-    panel.on("GET /api/v1/domain-forwardings", () => json(page([])))
-    panel.on("POST /api/v1/ip-pools", async (request) => {
-      createBody = (await request.json()) as Record<string, unknown>
+    panel.on("GET /api/v1/ip-pools", () => json(page(pools)))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([subnet])))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/node-groups", () => json(page([nodeGroup])))
+  }
 
-      return json(
-        {
-          id: "pool-1",
-          name: "public",
-          cidr: "203.0.113.0/28",
-          gateway: "203.0.113.1",
-          netmask: "255.255.255.240",
-          dns_servers: ["1.1.1.1"],
-          nodes: ["node-1"],
-          server_groups: [],
-          reverse_dns: false,
-          address_count: 0,
-        },
-        201,
-      )
-    })
-    panel.on(
-      "POST /api/v1/ip-pools/pool-1/addresses/range",
-      async (request) => {
-        rangeBody = (await request.json()) as Record<string, unknown>
-
-        return json({
-          id: "pool-1",
-          name: "public",
-          cidr: "203.0.113.0/28",
-          gateway: "203.0.113.1",
-          netmask: "255.255.255.240",
-          dns_servers: ["1.1.1.1"],
-          nodes: ["node-1"],
-          server_groups: [],
-          reverse_dns: false,
-          address_count: 3,
-        })
-      },
-    )
+  it("lists IP groups and IPv6 subnets with the shared field set", async () => {
+    mockNetworkReads()
 
     renderApp("/admin/network")
 
     expect(
       await screen.findByRole("heading", { name: "Network" }),
     ).toBeInTheDocument()
+    for (const title of [
+      "VPCs",
+      "Security groups",
+      "DNS servers",
+      "DNS plans",
+      "Zones",
+      "Domain forwarding",
+    ]) {
+      expect(
+        screen.queryByRole("heading", { name: title }),
+      ).not.toBeInTheDocument()
+    }
+    expect(
+      screen.queryByRole("columnheader", { name: "Server groups" }),
+    ).not.toBeInTheDocument()
+    expect((await screen.findAllByText("eu-west")).length).toBeGreaterThan(0)
+    expect(screen.getByText("public")).toBeInTheDocument()
+    expect(screen.getByText("255.255.255.240")).toBeInTheDocument()
+    expect(screen.getAllByText("agent").length).toBeGreaterThan(0)
+    expect(screen.getByText("public-v6")).toBeInTheDocument()
+    expect(screen.getByText("ffff:ffff:ffff:ffff::")).toBeInTheDocument()
+    expect(screen.getByText("2606:4700:4700::1111")).toBeInTheDocument()
+    for (const path of [
+      "/api/v1/vpcs",
+      "/api/v1/security-groups",
+      "/api/v1/dns-servers",
+      "/api/v1/dns-zones",
+      "/api/v1/dns-plans",
+      "/api/v1/domain-forwardings",
+    ]) {
+      expect(
+        panel.calls.some((call) => new URL(call.url).pathname === path),
+      ).toBe(false)
+    }
+  })
+
+  it("creates an IP group with combobox selections and staged addresses", async () => {
+    let createBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/ip-pools", () => json(page([])))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([])))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/node-groups", () => json(page([nodeGroup])))
+    panel.on("POST /api/v1/ip-pools", async (request) => {
+      createBody = (await request.json()) as Record<string, unknown>
+
+      return json(pool, 201)
+    })
+
+    renderApp("/admin/network")
+
+    await screen.findByRole("heading", { name: "IP Groups" })
     await userEvent.click(screen.getByRole("button", { name: "Add IP group" }))
     const dialog = await screen.findByRole("dialog")
-    const nameInput = document.getElementById("pool-name")
-    if (!(nameInput instanceof HTMLInputElement)) {
-      throw new Error("missing pool name input")
-    }
-    await userEvent.type(nameInput, "public")
+    expect(
+      within(dialog).queryByLabelText("Server group IDs (comma-separated)"),
+    ).not.toBeInTheDocument()
+
+    await userEvent.type(within(dialog).getByLabelText("Name"), "public")
     await userEvent.type(
       within(dialog).getByLabelText("Network (CIDR)"),
       "203.0.113.0/28",
     )
     await userEvent.type(
-      document.getElementById("pool-gateway") as HTMLInputElement,
+      within(dialog).getByLabelText("Gateway"),
       "203.0.113.1",
     )
     await userEvent.type(
       within(dialog).getByLabelText("Nameserver 1"),
       "1.1.1.1",
     )
-    await userEvent.type(
-      within(dialog).getByLabelText("Node IDs (comma-separated)"),
-      "node-1",
+
+    const nodesInput = within(dialog).getByLabelText("Nodes")
+    await userEvent.click(nodesInput)
+    await userEvent.click(await screen.findByRole("option", { name: "agent" }))
+    const groupsInput = within(dialog).getByLabelText("Node groups")
+    await userEvent.click(groupsInput)
+    await userEvent.click(
+      await screen.findByRole("option", { name: "eu-west" }),
     )
+    await userEvent.click(within(dialog).getByText("Add IP group"))
+    expect(within(dialog).getAllByText("agent").length).toBeGreaterThan(0)
+    expect(within(dialog).getAllByText("eu-west").length).toBeGreaterThan(0)
+
     await userEvent.type(
       within(dialog).getByLabelText("First IP"),
       "203.0.113.2",
@@ -1846,6 +2138,26 @@ describe("the admin network screen", () => {
       within(dialog).getByLabelText("Last IP"),
       "203.0.113.4",
     )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add range" }),
+    )
+    for (const address of ["203.0.113.2", "203.0.113.3", "203.0.113.4"]) {
+      expect(within(dialog).getByText(address)).toBeInTheDocument()
+    }
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Remove 203.0.113.3" }),
+    )
+    expect(within(dialog).queryByText("203.0.113.3")).not.toBeInTheDocument()
+
+    await userEvent.type(
+      within(dialog).getByLabelText("IP address"),
+      "203.0.113.5",
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add IP" }),
+    )
+    expect(within(dialog).getByText("203.0.113.5")).toBeInTheDocument()
+
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Create IP group" }),
     )
@@ -1858,13 +2170,208 @@ describe("the admin network screen", () => {
       cidr: "203.0.113.0/28",
       gateway: "203.0.113.1",
       dns_servers: ["1.1.1.1"],
-      nodes: ["node-1"],
+      nodes: [node.id],
+      node_groups: ["group-1"],
+      addresses: ["203.0.113.2", "203.0.113.4", "203.0.113.5"],
     })
+    expect(createBody).not.toHaveProperty("server_groups")
+  })
+
+  it("edits an IP group and manages its live addresses", async () => {
+    let updateBody: Record<string, unknown> | undefined
+    let rangeBody: Record<string, unknown> | undefined
+    let addressBody: Record<string, unknown> | undefined
+
+    mockNetworkReads()
+    panel.on("GET /api/v1/ip-pools/pool-1/addresses", () =>
+      json(page(poolAddresses)),
+    )
+    panel.on("PUT /api/v1/ip-pools/pool-1", async (request) => {
+      updateBody = (await request.json()) as Record<string, unknown>
+
+      return json(pool)
+    })
+    panel.on("DELETE /api/v1/ip-pools/pool-1/addresses/address-1", () =>
+      json(pool),
+    )
+    panel.on(
+      "POST /api/v1/ip-pools/pool-1/addresses/range",
+      async (request) => {
+        rangeBody = (await request.json()) as Record<string, unknown>
+
+        return json(pool)
+      },
+    )
+    panel.on("POST /api/v1/ip-pools/pool-1/addresses", async (request) => {
+      addressBody = (await request.json()) as Record<string, unknown>
+
+      return json(pool)
+    })
+
+    renderApp("/admin/network")
+
+    await screen.findByText("public")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for public" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(await within(dialog).findByText("203.0.113.2")).toBeInTheDocument()
+    expect(within(dialog).getByText("assigned")).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("button", { name: "Remove 203.0.113.2" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: "Remove 203.0.113.3" }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Remove 203.0.113.2" }),
+    )
     await waitFor(() => {
-      expect(rangeBody).toEqual({
-        first: "203.0.113.2",
-        last: "203.0.113.4",
-      })
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "DELETE" &&
+            new URL(call.url).pathname ===
+              "/api/v1/ip-pools/pool-1/addresses/address-1",
+        ),
+      ).toBe(true)
+    })
+
+    await userEvent.type(
+      within(dialog).getByLabelText("First IP"),
+      "203.0.113.6",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Last IP"),
+      "203.0.113.7",
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add range" }),
+    )
+    await waitFor(() => {
+      expect(rangeBody).toEqual({ first: "203.0.113.6", last: "203.0.113.7" })
+    })
+
+    await userEvent.type(
+      within(dialog).getByLabelText("IP address"),
+      "203.0.113.8",
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add IP" }),
+    )
+    await waitFor(() => {
+      expect(addressBody).toEqual({ address: "203.0.113.8" })
+    })
+
+    const nameInput = within(dialog).getByLabelText("Name")
+    await userEvent.clear(nameInput)
+    await userEvent.type(nameInput, "renamed")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+    await waitFor(() => {
+      expect(updateBody).toBeDefined()
+    })
+    expect(updateBody).toEqual({
+      name: "renamed",
+      dns_servers: ["1.1.1.1"],
+      nodes: [node.id],
+      node_groups: ["group-1"],
+    })
+  })
+
+  it("creates an IPv6 subnet with nameservers and combobox scope", async () => {
+    let createBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/ip-pools", () => json(page([])))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([])))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/node-groups", () => json(page([nodeGroup])))
+    panel.on("POST /api/v1/ipv6-subnets", async (request) => {
+      createBody = (await request.json()) as Record<string, unknown>
+
+      return json(subnet, 201)
+    })
+
+    renderApp("/admin/network")
+
+    await screen.findByRole("heading", { name: "IPv6 subnets" })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add IPv6 subnet" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.type(within(dialog).getByLabelText("Name"), "public-v6")
+    await userEvent.type(
+      within(dialog).getByLabelText("Network (CIDR)"),
+      "2001:db8:1::/64",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Gateway"),
+      "2001:db8:1::1",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Nameserver 1"),
+      "2606:4700:4700::1111",
+    )
+    await userEvent.click(within(dialog).getByLabelText("Nodes"))
+    await userEvent.click(await screen.findByRole("option", { name: "agent" }))
+    await userEvent.click(within(dialog).getByLabelText("Node groups"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "eu-west" }),
+    )
+    await userEvent.click(within(dialog).getByText("Add IPv6 subnet"))
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Create IPv6 subnet" }),
+    )
+
+    await waitFor(() => {
+      expect(createBody).toBeDefined()
+    })
+    expect(createBody).toEqual({
+      name: "public-v6",
+      cidr: "2001:db8:1::/64",
+      gateway: "2001:db8:1::1",
+      dns_servers: ["2606:4700:4700::1111"],
+      nodes: [node.id],
+      node_groups: ["group-1"],
+    })
+  })
+
+  it("shows allocated addresses read-only when editing an IPv6 subnet", async () => {
+    let updateBody: Record<string, unknown> | undefined
+
+    mockNetworkReads()
+    panel.on("PUT /api/v1/ipv6-subnets/subnet-1", async (request) => {
+      updateBody = (await request.json()) as Record<string, unknown>
+
+      return json(subnet)
+    })
+
+    renderApp("/admin/network")
+
+    await screen.findByText("public-v6")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for public-v6" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("2001:db8:1::2")).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: /^Remove 2001/ }),
+    ).not.toBeInTheDocument()
+    const nameInput = within(dialog).getByLabelText("Name")
+    await userEvent.clear(nameInput)
+    await userEvent.type(nameInput, "renamed-v6")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+    await waitFor(() => {
+      expect(updateBody).toBeDefined()
+    })
+    expect(updateBody).toEqual({
+      name: "renamed-v6",
+      dns_servers: ["2606:4700:4700::1111"],
+      nodes: [node.id],
+      node_groups: ["group-1"],
     })
   })
 })

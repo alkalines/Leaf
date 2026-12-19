@@ -202,3 +202,19 @@
 - [x] 31.4 Remove the Extensions screen, route, Settings entry, and dead hub/management/settings components and tests, redirect `/admin/extensions` to Panel Settings, and have a subagent record the future Extensions capability in `add-agent-access`.
 - [x] 31.5 Record the admin Webhooks leftovers in the `add-server-notifications` change.
 - [x] 31.6 Update the interface, admin-console, and audit-logs delta specs, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 32. Storage, Network, and Firewalls cleanup
+
+- [x] 32.1 Write red frontend tests for the unified Storages table: one table combining storage pools, storage servers, volumes, and orphaned disks with Type badges, per-type row actions, permission scoping (volume-only and mount-only callers), and no separate resource tables; verify they fail first.
+- [x] 32.2 Rebuild the admin Storage screen as one Storages `ResourceTable` merging the four endpoints with `filterItems` paging and per-type actions, keeping the Mounts section below; verify the storage tests pass.
+- [x] 32.3 Write red frontend tests for the Network cleanup and Firewalls placeholder: only IP Groups, pool addresses, and IPv6 subnets render and request, no DNS, VPC, security-group, or PTR surfaces or requests, the server create dialog has no VPC field, and `/admin/firewall` shows the to-be-constructed empty state over a blurred inert table with no API calls; verify they fail first.
+- [x] 32.4 Remove the DNS sections, VPCs, security groups, PTR action, and server-create VPC selector, delete `components/admin/dns-sections.tsx`, drop `dns list` from the Network nav permission, and rebuild the Firewalls screen as the to-be-constructed placeholder; verify the tests pass.
+- [x] 32.5 Update the delta specs, design, and agent docs, create the `add-domain-name-server-records` and `add-node-firewall` OpenSpec changes, and run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`; report backend checks as blocked when Docker is unreachable.
+
+## 33. IP group and IPv6 subnet forms
+
+- [x] 33.1 Write red backend tests: domain pool and IPv6 subnet settings (node groups replace server groups, rename, scope replacement, serde defaults), service tests (create with addresses, update pool, remove free vs assigned address, node-group-aware pool and IPv6 selection, IPv6 settings and update), and router tests (node groups in IP pool payloads, `PUT /api/v1/ip-pools/{id}`, `DELETE /api/v1/ip-pools/{id}/addresses/{address_id}`, IPv6 create/update with nameservers, nodes, node groups, netmask, and allocated addresses); verify they fail first.
+- [x] 33.2 Implement the backend changes: `NodeGroupId` and node groups on `IpPool`, settings setters, create-with-addresses, pool update and address removal service and HTTP routes, IPv6 subnet fields and update route, node-group-aware pool and subnet resolution in `NetworkingService`, and wiring of the node group repository at every composition root; verify the backend tests pass.
+- [x] 33.3 Regenerate `backend/openapi.json` and the frontend TypeScript client, and add the shadcn Base UI combobox primitive plus the admin `MultiCombobox` form field.
+- [x] 33.4 Write red frontend tests: node and node-group multiple comboboxes with chips and no server group field, IP group sheet staging range and manual addresses with per-row removal, edit sheet live addresses with remove for free addresses only, IPv6 subnet form parity fields and read-only allocated addresses, and updated table columns; verify they fail first.
+- [x] 33.5 Rebuild the admin Network screen and its IP group and IPv6 subnet sheets, then run the frontend tests, `bun run lint`, `bun run build`, backend checks where the toolchain is reachable, and `openspec validate --all --strict`.

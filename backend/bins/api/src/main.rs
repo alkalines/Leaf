@@ -826,6 +826,7 @@ async fn build_state(
             servers.clone(),
             gateway.clone(),
             Arc::new(PgVpsPlanRepository::new(connection.clone())),
+            Arc::new(PgNodeGroupRepository::new(connection.clone())),
             audit_sink.clone(),
         )
         .with_template_mailer(notifications.clone()),

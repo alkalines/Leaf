@@ -34,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -41,9 +42,16 @@ import {
   SelectOption,
   useAction,
 } from "@/features/admin/kit"
-import { fetchPage } from "@/features/admin/query"
+import {
+  fetchAllPages,
+  fetchPage,
+  filterItems,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
+import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
@@ -87,6 +95,118 @@ const emptyVolumeDraft: VolumeDraft = {
   format: "raw",
 }
 
+type StorageKind = "Pool" | "Storage server" | "Volume" | "Orphaned disk"
+
+/// One row of the unified Storages table. Exactly one source view is set, and
+/// the row's kind decides which actions the table offers.
+type StorageRow = {
+  id: string
+  name: string
+  kind: StorageKind
+  location: string
+  size: string
+  format: string
+  pool?: PoolView
+  volume?: VolumeView
+  orphan?: OrphanView
+}
+
+type StorageScope = {
+  storage: boolean
+  volumes: boolean
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  return bytes == null ? "unknown" : `${bytes} bytes`
+}
+
+/// Read the storage resources the caller may see and return them as one
+/// client-paged table. Each source endpoint keeps its own permission check.
+async function fetchStoragesPage(
+  scope: StorageScope,
+  request: PageRequest,
+): Promise<Page<StorageRow>> {
+  try {
+    const [pools, servers, volumes, orphans] = await Promise.all([
+      scope.storage
+        ? fetchAllPages<PoolView>("/api/v1/storage/pools", { perPage: 100 })
+        : Promise.resolve<PoolView[]>([]),
+      scope.storage
+        ? fetchAllPages<StorageServerView>("/api/v1/storage/servers", {
+            perPage: 100,
+          })
+        : Promise.resolve<StorageServerView[]>([]),
+      scope.volumes
+        ? fetchAllPages<VolumeView>("/api/v1/volumes", { perPage: 100 })
+        : Promise.resolve<VolumeView[]>([]),
+      scope.storage
+        ? fetchAllPages<OrphanView>("/api/v1/storage/orphans", {
+            perPage: 100,
+          })
+        : Promise.resolve<OrphanView[]>([]),
+    ])
+    const rows: StorageRow[] = [
+      ...pools.map((pool) => ({
+        id: `pool-${pool.id}`,
+        name: pool.name,
+        kind: "Pool" as const,
+        location: pool.path,
+        size: `${formatBytes(pool.used_bytes)} / ${formatBytes(pool.total_bytes)}`,
+        format: pool.kind,
+        pool,
+      })),
+      ...servers.map((server) => ({
+        id: `storage-server-${server.id}`,
+        name: server.name,
+        kind: "Storage server" as const,
+        location: server.address,
+        size: "—",
+        format: server.kind,
+      })),
+      ...volumes.map((volume) => ({
+        id: `volume-${volume.id}`,
+        name: volume.name,
+        kind: "Volume" as const,
+        location: volume.pool_id,
+        size: `${volume.size_gb} GB`,
+        format: volume.format,
+        volume,
+      })),
+      ...orphans.map((orphan) => ({
+        id: `orphan-${orphan.id}`,
+        name: orphan.name,
+        kind: "Orphaned disk" as const,
+        location: `${orphan.node_id} / ${orphan.pool_id}`,
+        size: `${orphan.size_gb} GB`,
+        format: orphan.format,
+        orphan,
+      })),
+    ]
+    const filtered = filterItems(rows, request.filter)
+    const term = request.search?.trim().toLowerCase() ?? ""
+    const matching =
+      term === ""
+        ? filtered
+        : filtered.filter((row) =>
+            [row.name, row.kind, row.location, row.size, row.format].some(
+              (value) => value.toLowerCase().includes(term),
+            ),
+          )
+    const start = (request.page - 1) * request.perPage
+
+    return {
+      data: matching.slice(start, start + request.perPage),
+      meta: {
+        page: request.page,
+        per_page: request.perPage,
+        total: matching.length,
+      },
+    }
+  } catch (error) {
+    throw toApiError(error)
+  }
+}
+
 function StorageScreen() {
   const account = useSession().data
   const canStorage = account ? hasPermission(account, "storage list") : false
@@ -97,6 +217,7 @@ function StorageScreen() {
     ? hasPermission(account, "mount list") ||
       hasPermission(account, "mount view")
     : false
+  const scope: StorageScope = { storage: canStorage, volumes: canVolumes }
   const invalidate = [
     ["storage", "pools"],
     ["storage", "servers"],
@@ -206,7 +327,7 @@ function StorageScreen() {
   })
   const pools = poolOptions.data?.data ?? []
 
-  const poolColumns = useMemo<ColumnDef<DataGridFeatures, PoolView>[]>(
+  const columns = useMemo<ColumnDef<DataGridFeatures, StorageRow>[]>(
     () => [
       {
         accessorKey: "name",
@@ -225,209 +346,29 @@ function StorageScreen() {
       {
         id: "kind",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
+          <DataGridColumnHeader title="Type" column={column} visibility />
         ),
-        cell: ({ row }) => row.original.kind,
+        cell: ({ row }) => <Badge variant="outline">{row.original.kind}</Badge>,
         enableSorting: false,
         enableHiding: true,
         enableResizing: false,
       },
       {
-        id: "path",
+        id: "location",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Path" column={column} visibility />
+          <DataGridColumnHeader title="Location" column={column} visibility />
         ),
-        cell: ({ row }) => row.original.path,
+        cell: ({ row }) => row.original.location,
         enableSorting: false,
         enableHiding: true,
         enableResizing: false,
       },
       {
-        id: "used",
+        id: "size",
         header: ({ column }) => (
-          <DataGridColumnHeader title="Used" column={column} visibility />
+          <DataGridColumnHeader title="Size" column={column} visibility />
         ),
-        cell: ({ row }) =>
-          row.original.used_bytes == null ? "unknown" : row.original.used_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "total",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Total" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.total_bytes == null
-            ? "unknown"
-            : row.original.total_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
-    [],
-  )
-
-  const serverColumns = useMemo<
-    ColumnDef<DataGridFeatures, StorageServerView>[]
-  >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.address,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "credentials",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Credentials"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => (row.original.has_credentials ? "stored" : "none"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
-    [],
-  )
-
-  const volumeColumns = useMemo<ColumnDef<DataGridFeatures, VolumeView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "pool",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Pool" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.pool_id,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_gb",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size GB" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_gb,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "format",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Format" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.format,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "server",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Server" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.server_id ?? "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
-    [],
-  )
-
-  const orphanColumns = useMemo<ColumnDef<DataGridFeatures, OrphanView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "node",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Node" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.node_id,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "pool",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Pool" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.pool_id,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_gb",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size GB" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_gb,
+        cell: ({ row }) => row.original.size,
         enableSorting: false,
         enableHiding: true,
         enableResizing: false,
@@ -445,6 +386,76 @@ function StorageScreen() {
     ],
     [],
   )
+
+  const storageActions = (row: StorageRow): RowAction[] => {
+    if (row.pool) {
+      const pool = row.pool
+
+      return [
+        {
+          label: "Delete",
+          icon: Trash2,
+          destructive: true,
+          onSelect: () => setDeletingPool(pool),
+        },
+      ]
+    }
+
+    if (row.orphan) {
+      const orphan = row.orphan
+
+      return [
+        {
+          label: "Remove",
+          icon: Trash2,
+          destructive: true,
+          onSelect: () => setRemovingOrphan(orphan),
+        },
+      ]
+    }
+
+    const volume = row.volume
+    if (!volume) {
+      return []
+    }
+
+    const actions: RowAction[] = []
+    if (volume.server_id) {
+      actions.push({
+        label: "Detach",
+        icon: Unlink,
+        disabled: detach.isPending,
+        onSelect: () => detach.mutate(volume.id),
+      })
+    } else {
+      actions.push({
+        label: "Attach",
+        icon: Link2,
+        disabled: attach.isPending,
+        onSelect: () => {
+          setAttachServer("")
+          setAttaching(volume)
+        },
+      })
+    }
+    actions.push({
+      label: "Resize",
+      icon: Scaling,
+      disabled: resize.isPending,
+      onSelect: () => {
+        setResizeSize("")
+        setResizing(volume)
+      },
+    })
+    actions.push({
+      label: "Delete",
+      icon: Trash2,
+      destructive: true,
+      onSelect: () => setDeletingVolume(volume),
+    })
+
+    return actions
+  }
 
   const failure =
     createPool.error ??
@@ -457,6 +468,41 @@ function StorageScreen() {
     resize.error ??
     removeOrphan.error
 
+  const headerActions = [
+    ...(canStorage
+      ? [
+          {
+            label: "Add pool",
+            icon: Plus,
+            onClick: () => {
+              setPoolDraft(emptyPoolDraft)
+              setCreatingPool(true)
+            },
+          },
+          {
+            label: "Add storage server",
+            icon: Plus,
+            onClick: () => {
+              setServerDraft(emptyServerDraft)
+              setCreatingServer(true)
+            },
+          },
+        ]
+      : []),
+    ...(canVolumes
+      ? [
+          {
+            label: "Add volume",
+            icon: Plus,
+            onClick: () => {
+              setVolumeDraft(emptyVolumeDraft)
+              setCreatingVolume(true)
+            },
+          },
+        ]
+      : []),
+  ]
+
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
@@ -465,167 +511,34 @@ function StorageScreen() {
       />
       <ErrorAlert error={failure} />
 
-      {canStorage ? (
+      {canStorage || canVolumes ? (
         <ResourceTable
-          title="Storage pools"
-          columns={poolColumns}
-          getRowId={(pool) => pool.id}
-          getRowLabel={(pool) => pool.name}
-          queryKey={["storage", "pools"]}
-          query={(request) =>
-            fetchPage<PoolView>("/api/v1/storage/pools", request)
-          }
-          searchPlaceholder="Search pools…"
+          title="Storages"
+          description="Storage pools, storage servers, volumes, and orphaned disks."
+          columns={columns}
+          getRowId={(row) => row.id}
+          getRowLabel={(row) => row.name}
+          queryKey={["storage", "storages", scope.storage, scope.volumes]}
+          query={(request) => fetchStoragesPage(scope, request)}
+          searchPlaceholder="Search storage…"
           filters={[
             { key: "name", label: "Name", type: "text" },
-            { key: "kind", label: "Kind", type: "text" },
-            { key: "path", label: "Path", type: "text" },
-            { key: "used_bytes", label: "Used", type: "text" },
-            { key: "total_bytes", label: "Total", type: "text" },
-          ]}
-          rowActions={(pool) => [
             {
-              label: "Delete",
-              icon: Trash2,
-              destructive: true,
-              onSelect: () => setDeletingPool(pool),
+              key: "kind",
+              label: "Type",
+              type: "select",
+              options: [
+                { value: "Pool", label: "Pool" },
+                { value: "Storage server", label: "Storage server" },
+                { value: "Volume", label: "Volume" },
+                { value: "Orphaned disk", label: "Orphaned disk" },
+              ],
             },
-          ]}
-          actions={[
-            {
-              label: "Add pool",
-              icon: Plus,
-              onClick: () => {
-                setPoolDraft(emptyPoolDraft)
-                setCreatingPool(true)
-              },
-            },
-          ]}
-        />
-      ) : null}
-
-      {canStorage ? (
-        <ResourceTable
-          title="Storage servers"
-          columns={serverColumns}
-          getRowId={(server) => server.id}
-          queryKey={["storage", "servers"]}
-          query={(request) =>
-            fetchPage<StorageServerView>("/api/v1/storage/servers", request)
-          }
-          searchPlaceholder="Search storage servers…"
-          filters={[
-            { key: "name", label: "Name", type: "text" },
-            { key: "kind", label: "Kind", type: "text" },
-            { key: "address", label: "Address", type: "text" },
-            { key: "has_credentials", label: "Credentials", type: "text" },
-          ]}
-          showRowActions={false}
-          actions={[
-            {
-              label: "Add storage server",
-              icon: Plus,
-              onClick: () => {
-                setServerDraft(emptyServerDraft)
-                setCreatingServer(true)
-              },
-            },
-          ]}
-        />
-      ) : null}
-
-      {canVolumes ? (
-        <ResourceTable
-          title="Volumes"
-          columns={volumeColumns}
-          getRowId={(volume) => volume.id}
-          getRowLabel={(volume) => volume.name}
-          queryKey={["storage", "volumes"]}
-          query={(request) => fetchPage<VolumeView>("/api/v1/volumes", request)}
-          searchPlaceholder="Search volumes…"
-          filters={[
-            { key: "name", label: "Name", type: "text" },
-            { key: "pool_id", label: "Pool", type: "text" },
-            { key: "size_gb", label: "Size GB", type: "text" },
-            { key: "format", label: "Format", type: "text" },
-            { key: "server_id", label: "Server", type: "text" },
-          ]}
-          rowActions={(volume) => {
-            const actions: RowAction[] = []
-            if (volume.server_id) {
-              actions.push({
-                label: "Detach",
-                icon: Unlink,
-                disabled: detach.isPending,
-                onSelect: () => detach.mutate(volume.id),
-              })
-            } else {
-              actions.push({
-                label: "Attach",
-                icon: Link2,
-                disabled: attach.isPending,
-                onSelect: () => {
-                  setAttachServer("")
-                  setAttaching(volume)
-                },
-              })
-            }
-            actions.push({
-              label: "Resize",
-              icon: Scaling,
-              disabled: resize.isPending,
-              onSelect: () => {
-                setResizeSize("")
-                setResizing(volume)
-              },
-            })
-            actions.push({
-              label: "Delete",
-              icon: Trash2,
-              destructive: true,
-              onSelect: () => setDeletingVolume(volume),
-            })
-            return actions
-          }}
-          actions={[
-            {
-              label: "Add volume",
-              icon: Plus,
-              onClick: () => {
-                setVolumeDraft(emptyVolumeDraft)
-                setCreatingVolume(true)
-              },
-            },
-          ]}
-        />
-      ) : null}
-
-      {canStorage ? (
-        <ResourceTable
-          title="Orphaned disks"
-          columns={orphanColumns}
-          getRowId={(orphan) => orphan.id}
-          getRowLabel={(orphan) => orphan.name}
-          queryKey={["storage", "orphans"]}
-          query={(request) =>
-            fetchPage<OrphanView>("/api/v1/storage/orphans", request)
-          }
-          searchPlaceholder="Search orphaned disks…"
-          filters={[
-            { key: "name", label: "Name", type: "text" },
-            { key: "node_id", label: "Node", type: "text" },
-            { key: "pool_id", label: "Pool", type: "text" },
-            { key: "size_gb", label: "Size GB", type: "text" },
+            { key: "location", label: "Location", type: "text" },
             { key: "format", label: "Format", type: "text" },
           ]}
-          rowActions={(orphan) => [
-            {
-              label: "Remove",
-              icon: Trash2,
-              destructive: true,
-              onSelect: () => setRemovingOrphan(orphan),
-            },
-          ]}
+          rowActions={storageActions}
+          actions={headerActions}
         />
       ) : null}
 

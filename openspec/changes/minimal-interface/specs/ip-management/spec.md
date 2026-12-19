@@ -30,20 +30,58 @@ An administrator SHALL add addresses to an IP group by entering a first IP and a
 - **THEN** the address appears as free in the group
 
 ### Requirement: Per-location IP group selection
-An IP group SHALL carry the gateway, netmask, and nameservers used by servers allocated from it and SHALL be associated with nodes or regions. Server creation SHALL select the group matching the server's node or region so each location receives its own gateway, netmask, and DNS servers.
+An IP group and an IPv6 subnet SHALL carry the gateway, netmask, and nameservers used by servers allocated from them and SHALL be associated with nodes and node groups. Server creation SHALL select the group or subnet matching the server's node directly or through a node group that contains the node, so each location receives its own gateway, netmask, and DNS servers.
 
 #### Scenario: Server receives local group settings
 - **WHEN** a server is created on a node associated with an IP group
 - **THEN** the server receives that group's gateway, netmask, and nameservers
 
+#### Scenario: Node group association serves its member nodes
+- **WHEN** a server is created on a node that is a member of a node group associated with an IP group
+- **THEN** the server is allocated from that group
+
 #### Scenario: Moving a server uses the destination group
 - **WHEN** a server moves to a node associated with another IP group
 - **THEN** the server is reallocated from the destination node's group
 
+### Requirement: IP group settings and address management
+An administrator SHALL edit an IP group's name, DNS nameservers, nodes, and node groups through `PUT /api/v1/ip-pools/{id}` without changing its network or gateway. An administrator SHALL create an IP group with initial addresses in the same request and SHALL remove a free address through `DELETE /api/v1/ip-pools/{id}/addresses/{address_id}`, while removing an address assigned to a server returns 409.
+
+#### Scenario: Update group settings
+- **WHEN** an administrator renames an IP group and replaces its nodes and node groups
+- **THEN** the response carries the new settings and keeps the group's network, gateway, and addresses
+
+#### Scenario: Create group with addresses
+- **WHEN** an administrator creates an IP group with a staged address list
+- **THEN** the group is created with those addresses as free
+
+#### Scenario: Remove a free address
+- **WHEN** an administrator removes a free address from an IP group
+- **THEN** the address disappears from the group and the pool address count drops
+
+#### Scenario: Remove an assigned address is refused
+- **WHEN** an administrator removes an address assigned to a server
+- **THEN** the response is 409
+
+### Requirement: IPv6 subnet settings
+An administrator SHALL manage IPv6 subnets with a name, network CIDR, gateway, netmask derived from the CIDR, at most two DNS nameservers, associated nodes, and associated node groups. The subnet SHALL expose its allocated addresses, and an administrator SHALL update its name, DNS nameservers, nodes, and node groups through `PUT /api/v1/ipv6-subnets/{id}` without changing its network or gateway.
+
+#### Scenario: Create IPv6 subnet with nameservers and scope
+- **WHEN** an administrator creates an IPv6 subnet with nameservers, nodes, and node groups
+- **THEN** the subnet stores those associations and reports its netmask and allocated addresses
+
+#### Scenario: Update IPv6 subnet settings
+- **WHEN** an administrator renames an IPv6 subnet and replaces its nodes and node groups
+- **THEN** the response carries the new settings and keeps the subnet's network, gateway, and allocations
+
+#### Scenario: IPv6 subnet rejects more than two nameservers
+- **WHEN** an administrator submits more than two DNS nameservers
+- **THEN** the response is 422
+
 ## MODIFIED Requirements
 
 ### Requirement: IPv4 IP pools
-An administrator SHALL manage IP pools (surfaced as IP groups) with a name, network, gateway, netmask, DNS servers, optional NAT, routing, internal, VLAN, MTU, and associated nodes and server groups. The panel SHALL list pool IPs with their status (free, assigned, locked, reserved) and SHALL allow adding, editing, and removing individual IPs.
+An administrator SHALL manage IP pools (surfaced as IP groups) with a name, network, gateway, netmask, DNS servers, optional NAT, routing, internal, VLAN, MTU, and associated nodes and node groups. The panel SHALL list pool IPs with their status (free, assigned, locked, reserved) and SHALL allow adding, editing, and removing individual IPs.
 
 #### Scenario: Create IP pool
 - **WHEN** an administrator adds an IP pool with a subnet and gateway

@@ -6,7 +6,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_networking::{
-    IpPoolId, Ipv6SubnetId, PeeringId, SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
+    IpPoolId, Ipv6SubnetId, NodeGroupId, PeeringId, SecurityGroupId, ServerGroupId, VpcId,
+    VpcSubnetId,
 };
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
@@ -339,6 +340,7 @@ async fn ipv6_subnets_validate_and_allocate() {
         &fixture.admin,
         "/api/v1/ipv6-subnets",
         Some(serde_json::json!({
+            "name": "default-v6",
             "cidr": "2001:db8::/64",
             "gateway": "2001:db8::1"
         })),
@@ -356,6 +358,7 @@ async fn ipv6_subnets_validate_and_allocate() {
         &fixture.admin,
         "/api/v1/ipv6-subnets",
         Some(serde_json::json!({
+            "name": "outside-v6",
             "cidr": "2001:db8::/64",
             "gateway": "2001:db9::1"
         })),
@@ -1101,11 +1104,11 @@ async fn a_list_permission_reads_ip_pools_but_cannot_create_them() {
 }
 
 #[tokio::test]
-async fn creating_a_pool_accepts_dns_servers_nodes_and_server_groups() {
+async fn creating_a_pool_accepts_dns_servers_nodes_node_groups_and_addresses() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let node = NodeId::new().to_string();
-    let group = ServerGroupId::new().to_string();
+    let group = NodeGroupId::new().to_string();
 
     let created = call(
         &app,
@@ -1118,7 +1121,8 @@ async fn creating_a_pool_accepts_dns_servers_nodes_and_server_groups() {
             "gateway": "203.0.113.1",
             "dns_servers": ["1.1.1.1", "2606:4700:4700::1111"],
             "nodes": [node],
-            "server_groups": [group]
+            "node_groups": [group],
+            "addresses": ["203.0.113.2", "203.0.113.3"]
         })),
     )
     .await;
@@ -1127,7 +1131,9 @@ async fn creating_a_pool_accepts_dns_servers_nodes_and_server_groups() {
     assert_eq!(pool["dns_servers"][0], "1.1.1.1");
     assert_eq!(pool["dns_servers"][1], "2606:4700:4700::1111");
     assert_eq!(pool["nodes"][0], node.as_str());
-    assert_eq!(pool["server_groups"][0], group.as_str());
+    assert_eq!(pool["node_groups"][0], group.as_str());
+    assert_eq!(pool["address_count"], 2);
+    assert!(pool.get("server_groups").is_none());
 
     let bad_node = call(
         &app,
@@ -1143,6 +1149,21 @@ async fn creating_a_pool_accepts_dns_servers_nodes_and_server_groups() {
     )
     .await;
     assert_eq!(bad_node.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_group = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "broken",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1",
+            "node_groups": ["not-a-group"]
+        })),
+    )
+    .await;
+    assert_eq!(bad_group.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let too_many_dns = call(
         &app,
@@ -1294,4 +1315,226 @@ async fn ip_pool_address_ranges_reject_inverted_outside_and_oversized_ranges() {
     )
     .await;
     assert_eq!(over_cap.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the pool update and address removal scenario covers settings, free removal, allocation, and conflict"
+)]
+async fn updating_a_pool_and_removing_addresses() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "public",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1",
+            "addresses": ["203.0.113.2", "203.0.113.3"]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool = json(created).await;
+    let id = pool["id"].as_str().expect("an id");
+    let addresses = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/ip-pools/{id}/addresses?sort=address"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let rows = addresses["data"].as_array().expect("addresses");
+    let free_id = rows[0]["id"].as_str().expect("free id");
+    let assigned_id = rows[1]["id"].as_str().expect("assigned id");
+    let assigned_address = rows[1]["address"].as_str().expect("assigned address");
+
+    let group = NodeGroupId::new().to_string();
+    let node = NodeId::new().to_string();
+    let updated = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{id}"),
+        Some(serde_json::json!({
+            "name": "renamed",
+            "dns_servers": ["1.1.1.1"],
+            "nodes": [node],
+            "node_groups": [group]
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = json(updated).await;
+    assert_eq!(updated["name"], "renamed");
+    assert_eq!(updated["cidr"], "203.0.113.0/28");
+    assert_eq!(updated["gateway"], "203.0.113.1");
+    assert_eq!(updated["dns_servers"][0], "1.1.1.1");
+    assert_eq!(updated["nodes"][0], node.as_str());
+    assert_eq!(updated["node_groups"][0], group.as_str());
+    assert_eq!(updated["address_count"], 2);
+
+    let removed = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{id}/addresses/{free_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_eq!(json(removed).await["address_count"], 1);
+
+    let record = server(fixture.owner_id, fixture.node, "pooled");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let allocated = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{id}/allocate"),
+        Some(serde_json::json!({ "server_id": record.id().to_string() })),
+    )
+    .await;
+    assert_eq!(allocated.status(), StatusCode::OK);
+    assert_eq!(json(allocated).await["address"], assigned_address);
+
+    let refused = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{id}/addresses/{assigned_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    let missing = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!(
+            "/api/v1/ip-pools/{id}/addresses/{}",
+            domain_networking::IpAddressId::new()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ipv6_subnets_store_nameservers_scope_and_allocated_addresses() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let node = NodeId::new().to_string();
+    let group = NodeGroupId::new().to_string();
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ipv6-subnets",
+        Some(serde_json::json!({
+            "name": "public-v6",
+            "cidr": "2001:db8:1::/64",
+            "gateway": "2001:db8:1::1",
+            "dns_servers": ["2606:4700:4700::1111"],
+            "nodes": [node],
+            "node_groups": [group]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let subnet = json(created).await;
+    assert_eq!(subnet["name"], "public-v6");
+    assert_eq!(subnet["cidr"], "2001:db8:1::/64");
+    assert_eq!(subnet["netmask"], "ffff:ffff:ffff:ffff::");
+    assert_eq!(subnet["dns_servers"][0], "2606:4700:4700::1111");
+    assert_eq!(subnet["nodes"][0], node.as_str());
+    assert_eq!(subnet["node_groups"][0], group.as_str());
+    assert_eq!(subnet["allocated"], 0);
+    assert_eq!(subnet["addresses"].as_array().expect("addresses").len(), 0);
+    let id = subnet["id"].as_str().expect("an id");
+
+    let allocated = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/ipv6-subnets/{id}/allocate"),
+        None,
+    )
+    .await;
+    assert_eq!(allocated.status(), StatusCode::OK);
+    let address = json(allocated).await;
+    let address = address.as_str().expect("an address");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/ipv6-subnets", None).await).await;
+    let subnet = &listed["data"][0];
+    assert_eq!(subnet["allocated"], 1);
+    assert_eq!(subnet["addresses"][0], address);
+
+    let replacement = NodeGroupId::new().to_string();
+    let updated = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/ipv6-subnets/{id}"),
+        Some(serde_json::json!({
+            "name": "renamed-v6",
+            "dns_servers": [],
+            "nodes": [],
+            "node_groups": [replacement]
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = json(updated).await;
+    assert_eq!(updated["name"], "renamed-v6");
+    assert_eq!(updated["cidr"], "2001:db8:1::/64");
+    assert_eq!(updated["gateway"], "2001:db8:1::1");
+    assert_eq!(updated["dns_servers"].as_array().expect("dns").len(), 0);
+    assert_eq!(updated["node_groups"][0], replacement.as_str());
+    assert_eq!(updated["allocated"], 1);
+
+    let too_many = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ipv6-subnets",
+        Some(serde_json::json!({
+            "name": "broken",
+            "cidr": "2001:db8:2::/64",
+            "gateway": "2001:db8:2::1",
+            "dns_servers": ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+        })),
+    )
+    .await;
+    assert_eq!(too_many.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let blank_name = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ipv6-subnets",
+        Some(serde_json::json!({
+            "name": " ",
+            "cidr": "2001:db8:2::/64",
+            "gateway": "2001:db8:2::1"
+        })),
+    )
+    .await;
+    assert_eq!(blank_name.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

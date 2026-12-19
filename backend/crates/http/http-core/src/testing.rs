@@ -645,6 +645,7 @@ impl Harness {
                 servers.clone(),
                 gateway.clone(),
                 Arc::new(InMemoryVpsPlanRepository::default()),
+                Arc::new(InMemoryNodeGroupRepository::default()),
                 audit_sink.clone(),
             )
             .with_template_mailer(notifications.clone()),

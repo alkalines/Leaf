@@ -147,7 +147,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     key: "network",
     label: "Network",
     to: "/admin/network",
-    permissions: ["network list", "ip-pool list", "dns list"],
+    permissions: ["network list", "ip-pool list"],
   },
   {
     key: "firewall",

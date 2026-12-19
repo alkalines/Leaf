@@ -91,6 +91,8 @@ identifier! {
     PeeringId,
     /// Identifier of an IP log entry.
     IpLogId,
+    /// Identifier of a node group.
+    NodeGroupId,
     /// Identifier of a server group.
     ServerGroupId,
     /// Identifier of a `PowerDNS` server.
@@ -250,6 +252,11 @@ impl Ipv6Cidr {
         self.prefix
     }
 
+    /// The netmask for the prefix.
+    #[must_use]
+    pub fn netmask(&self) -> Ipv6Addr {
+        mask_v6(self.prefix)
+    }
     /// Whether an address lies inside the CIDR.
     #[must_use]
     pub fn contains(&self, address: Ipv6Addr) -> bool {

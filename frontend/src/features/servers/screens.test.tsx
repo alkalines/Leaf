@@ -120,6 +120,10 @@ describe("the server list", () => {
       ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
+    expect(screen.queryByLabelText("VPC")).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => new URL(call.url).pathname === "/api/v1/vpcs"),
+    ).toBe(false)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
     // The interface never guesses the state: both values it shows came from the

@@ -1284,6 +1284,9 @@ import type {
   RemovePasskeyData,
   RemovePasskeyErrors,
   RemovePasskeyResponses,
+  RemovePoolAddressData,
+  RemovePoolAddressErrors,
+  RemovePoolAddressResponses,
   RemoveServerData,
   RemoveServerErrors,
   RemoveServerFirewallData,
@@ -1629,6 +1632,12 @@ import type {
   UpdateHubExtensionData,
   UpdateHubExtensionErrors,
   UpdateHubExtensionResponses,
+  UpdateIpPoolData,
+  UpdateIpPoolErrors,
+  UpdateIpPoolResponses,
+  UpdateIpv6SubnetData,
+  UpdateIpv6SubnetErrors,
+  UpdateIpv6SubnetResponses,
   UpdateMeData,
   UpdateMediaGroupData,
   UpdateMediaGroupErrors,
@@ -5315,6 +5324,30 @@ export const createIpPool = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `PUT /ip-pools/{id}`: update an IP pool's editable settings.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, and
+ * `422` for invalid fields.
+ */
+export const updateIpPool = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateIpPoolData, ThrowOnError>,
+): RequestResult<UpdateIpPoolResponses, UpdateIpPoolErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    UpdateIpPoolResponses,
+    UpdateIpPoolErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /ip-pools/{id}/addresses`: list addresses in a pool.
  *
  * # Errors
@@ -5385,6 +5418,27 @@ export const addPoolAddressRange = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool or
+ * address, and `409` when the address is assigned to a server.
+ */
+export const removePoolAddress = <ThrowOnError extends boolean = false>(
+  options: Options<RemovePoolAddressData, ThrowOnError>,
+): RequestResult<
+  RemovePoolAddressResponses,
+  RemovePoolAddressErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemovePoolAddressResponses,
+    RemovePoolAddressErrors,
+    ThrowOnError
+  >({ url: "/api/v1/ip-pools/{id}/addresses/{address_id}", ...options });
 
 /**
  * `POST /ip-pools/{id}/allocate`: allocate an address to a server.
@@ -5474,6 +5528,34 @@ export const createIpv6Subnet = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: "/api/v1/ipv6-subnets",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown subnet, and
+ * `422` for invalid fields.
+ */
+export const updateIpv6Subnet = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateIpv6SubnetData, ThrowOnError>,
+): RequestResult<
+  UpdateIpv6SubnetResponses,
+  UpdateIpv6SubnetErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    UpdateIpv6SubnetResponses,
+    UpdateIpv6SubnetErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ipv6-subnets/{id}",
     ...options,
     headers: {
       "Content-Type": "application/json",

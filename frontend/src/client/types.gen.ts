@@ -2610,6 +2610,10 @@ export type CreateImportSource = {
  */
 export type CreateIpPool = {
   /**
+   * Initial addresses added to the pool as free.
+   */
+  addresses?: Array<string>;
+  /**
    * The subnet in CIDR notation.
    */
   cidr: string;
@@ -2626,13 +2630,13 @@ export type CreateIpPool = {
    */
   name: string;
   /**
+   * Node group ids whose member nodes the pool serves.
+   */
+  node_groups?: Array<string>;
+  /**
    * Node ids the pool serves.
    */
   nodes?: Array<string>;
-  /**
-   * Server group ids associated with the pool.
-   */
-  server_groups?: Array<string>;
 };
 
 /**
@@ -2644,9 +2648,25 @@ export type CreateIpv6 = {
    */
   cidr: string;
   /**
+   * DNS servers handed to servers in the subnet; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
    * The gateway address.
    */
   gateway: string;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the subnet serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the subnet serves.
+   */
+  nodes?: Array<string>;
 };
 
 /**
@@ -5452,6 +5472,10 @@ export type IpPoolView = {
    */
   netmask: string;
   /**
+   * Associated node group ids.
+   */
+  node_groups: Array<string>;
+  /**
    * Associated node ids.
    */
   nodes: Array<string>;
@@ -5459,16 +5483,16 @@ export type IpPoolView = {
    * Whether reverse DNS is enabled.
    */
   reverse_dns: boolean;
-  /**
-   * Associated server group ids.
-   */
-  server_groups: Array<string>;
 };
 
 /**
  * One IPv6 subnet as the API renders it.
  */
 export type Ipv6SubnetView = {
+  /**
+   * Allocated addresses.
+   */
+  addresses: Array<string>;
   /**
    * Allocated address count.
    */
@@ -5478,6 +5502,10 @@ export type Ipv6SubnetView = {
    */
   cidr: string;
   /**
+   * DNS servers.
+   */
+  dns_servers: Array<string>;
+  /**
    * The gateway.
    */
   gateway: string;
@@ -5485,6 +5513,22 @@ export type Ipv6SubnetView = {
    * The subnet id.
    */
   id: string;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * The netmask derived from the prefix.
+   */
+  netmask: string;
+  /**
+   * Associated node group ids.
+   */
+  node_groups: Array<string>;
+  /**
+   * Associated node ids.
+   */
+  nodes: Array<string>;
 };
 
 /**
@@ -8948,6 +8992,10 @@ export type PageOfIpPoolView = {
      */
     netmask: string;
     /**
+     * Associated node group ids.
+     */
+    node_groups: Array<string>;
+    /**
      * Associated node ids.
      */
     nodes: Array<string>;
@@ -8955,10 +9003,6 @@ export type PageOfIpPoolView = {
      * Whether reverse DNS is enabled.
      */
     reverse_dns: boolean;
-    /**
-     * Associated server group ids.
-     */
-    server_groups: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -8979,6 +9023,10 @@ export type PageOfIpv6SubnetView = {
    */
   data: Array<{
     /**
+     * Allocated addresses.
+     */
+    addresses: Array<string>;
+    /**
      * Allocated address count.
      */
     allocated: number;
@@ -8987,6 +9035,10 @@ export type PageOfIpv6SubnetView = {
      */
     cidr: string;
     /**
+     * DNS servers.
+     */
+    dns_servers: Array<string>;
+    /**
      * The gateway.
      */
     gateway: string;
@@ -8994,6 +9046,22 @@ export type PageOfIpv6SubnetView = {
      * The subnet id.
      */
     id: string;
+    /**
+     * The subnet name.
+     */
+    name: string;
+    /**
+     * The netmask derived from the prefix.
+     */
+    netmask: string;
+    /**
+     * Associated node group ids.
+     */
+    node_groups: Array<string>;
+    /**
+     * Associated node ids.
+     */
+    nodes: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -14968,6 +15036,50 @@ export type UpdateEggRequest = {
    * A new semantic version.
    */
   version?: string | null;
+};
+
+/**
+ * What an administrator posts to update an IP pool's editable settings.
+ */
+export type UpdateIpPool = {
+  /**
+   * DNS servers handed to servers in the pool; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
+   * The pool name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the pool serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the pool serves.
+   */
+  nodes?: Array<string>;
+};
+
+/**
+ * What an administrator posts to update an IPv6 subnet's editable settings.
+ */
+export type UpdateIpv6 = {
+  /**
+   * DNS servers handed to servers in the subnet; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the subnet serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the subnet serves.
+   */
+  nodes?: Array<string>;
 };
 
 /**
@@ -22008,6 +22120,44 @@ export type CreateIpPoolResponses = {
 export type CreateIpPoolResponse =
   CreateIpPoolResponses[keyof CreateIpPoolResponses];
 
+export type UpdateIpPoolData = {
+  body: UpdateIpPool;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}";
+};
+
+export type UpdateIpPoolErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateIpPoolResponses = {
+  200: IpPoolView;
+};
+
+export type UpdateIpPoolResponse =
+  UpdateIpPoolResponses[keyof UpdateIpPoolResponses];
+
 export type ListPoolAddressesData = {
   body?: never;
   path: {
@@ -22155,6 +22305,48 @@ export type AddPoolAddressRangeResponses = {
 export type AddPoolAddressRangeResponse =
   AddPoolAddressRangeResponses[keyof AddPoolAddressRangeResponses];
 
+export type RemovePoolAddressData = {
+  body?: never;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+    /**
+     * The address id
+     */
+    address_id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}/addresses/{address_id}";
+};
+
+export type RemovePoolAddressErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type RemovePoolAddressResponses = {
+  200: IpPoolView;
+};
+
+export type RemovePoolAddressResponse =
+  RemovePoolAddressResponses[keyof RemovePoolAddressResponses];
+
 export type AllocateIpData = {
   body: AllocateRequest;
   path: {
@@ -22295,6 +22487,44 @@ export type CreateIpv6SubnetResponses = {
 
 export type CreateIpv6SubnetResponse =
   CreateIpv6SubnetResponses[keyof CreateIpv6SubnetResponses];
+
+export type UpdateIpv6SubnetData = {
+  body: UpdateIpv6;
+  path: {
+    /**
+     * The subnet id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ipv6-subnets/{id}";
+};
+
+export type UpdateIpv6SubnetErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateIpv6SubnetResponses = {
+  200: Ipv6SubnetView;
+};
+
+export type UpdateIpv6SubnetResponse =
+  UpdateIpv6SubnetResponses[keyof UpdateIpv6SubnetResponses];
 
 export type AllocateIpv6Data = {
   body?: never;

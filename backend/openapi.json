@@ -7972,6 +7972,58 @@
         }
       }
     },
+    "/api/v1/ip-pools/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /ip-pools/{id}`: update an IP pool's editable settings.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool, and\n`422` for invalid fields.",
+        "operationId": "updateIpPool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIpPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/ip-pools/{id}/addresses": {
       "get": {
         "tags": [],
@@ -8192,6 +8244,57 @@
         }
       }
     },
+    "/api/v1/ip-pools/{id}/addresses/{address_id}": {
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool or\naddress, and `409` when the address is assigned to a server.",
+        "operationId": "removePoolAddress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "address_id",
+            "in": "path",
+            "description": "The address id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          }
+        }
+      }
+    },
     "/api/v1/ip-pools/{id}/allocate": {
       "post": {
         "tags": [],
@@ -8389,6 +8492,58 @@
           },
           "403": {
             "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/ipv6-subnets/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown subnet, and\n`422` for invalid fields.",
+        "operationId": "updateIpv6Subnet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The subnet id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIpv6"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ipv6SubnetView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
           },
           "422": {
             "description": "validation"
@@ -33113,6 +33268,13 @@
           "gateway"
         ],
         "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Initial addresses added to the pool as free."
+          },
           "cidr": {
             "type": "string",
             "description": "The subnet in CIDR notation."
@@ -33132,19 +33294,19 @@
             "type": "string",
             "description": "The pool name."
           },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the pool serves."
+          },
           "nodes": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Node ids the pool serves."
-          },
-          "server_groups": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Server group ids associated with the pool."
           }
         }
       },
@@ -33152,6 +33314,7 @@
         "type": "object",
         "description": "What an administrator posts to create an IPv6 subnet.",
         "required": [
+          "name",
           "cidr",
           "gateway"
         ],
@@ -33160,9 +33323,34 @@
             "type": "string",
             "description": "The subnet CIDR."
           },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the subnet; at most two."
+          },
           "gateway": {
             "type": "string",
             "description": "The gateway address."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the subnet serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the subnet serves."
           }
         }
       },
@@ -37135,7 +37323,7 @@
           "netmask",
           "dns_servers",
           "nodes",
-          "server_groups",
+          "node_groups",
           "reverse_dns",
           "address_count"
         ],
@@ -37172,6 +37360,13 @@
             "type": "string",
             "description": "The netmask."
           },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node group ids."
+          },
           "nodes": {
             "type": "array",
             "items": {
@@ -37182,13 +37377,6 @@
           "reverse_dns": {
             "type": "boolean",
             "description": "Whether reverse DNS is enabled."
-          },
-          "server_groups": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Associated server group ids."
           }
         }
       },
@@ -37197,11 +37385,24 @@
         "description": "One IPv6 subnet as the API renders it.",
         "required": [
           "id",
+          "name",
           "cidr",
           "gateway",
-          "allocated"
+          "netmask",
+          "dns_servers",
+          "nodes",
+          "node_groups",
+          "allocated",
+          "addresses"
         ],
         "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allocated addresses."
+          },
           "allocated": {
             "type": "integer",
             "description": "Allocated address count.",
@@ -37211,6 +37412,13 @@
             "type": "string",
             "description": "The subnet CIDR."
           },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers."
+          },
           "gateway": {
             "type": "string",
             "description": "The gateway."
@@ -37218,6 +37426,28 @@
           "id": {
             "type": "string",
             "description": "The subnet id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "netmask": {
+            "type": "string",
+            "description": "The netmask derived from the prefix."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node group ids."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node ids."
           }
         }
       },
@@ -42178,7 +42408,7 @@
                 "netmask",
                 "dns_servers",
                 "nodes",
-                "server_groups",
+                "node_groups",
                 "reverse_dns",
                 "address_count"
               ],
@@ -42215,6 +42445,13 @@
                   "type": "string",
                   "description": "The netmask."
                 },
+                "node_groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node group ids."
+                },
                 "nodes": {
                   "type": "array",
                   "items": {
@@ -42225,13 +42462,6 @@
                 "reverse_dns": {
                   "type": "boolean",
                   "description": "Whether reverse DNS is enabled."
-                },
-                "server_groups": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Associated server group ids."
                 }
               }
             },
@@ -42258,11 +42488,24 @@
               "description": "One IPv6 subnet as the API renders it.",
               "required": [
                 "id",
+                "name",
                 "cidr",
                 "gateway",
-                "allocated"
+                "netmask",
+                "dns_servers",
+                "nodes",
+                "node_groups",
+                "allocated",
+                "addresses"
               ],
               "properties": {
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Allocated addresses."
+                },
                 "allocated": {
                   "type": "integer",
                   "description": "Allocated address count.",
@@ -42272,6 +42515,13 @@
                   "type": "string",
                   "description": "The subnet CIDR."
                 },
+                "dns_servers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "DNS servers."
+                },
                 "gateway": {
                   "type": "string",
                   "description": "The gateway."
@@ -42279,6 +42529,28 @@
                 "id": {
                   "type": "string",
                   "description": "The subnet id."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The subnet name."
+                },
+                "netmask": {
+                  "type": "string",
+                  "description": "The netmask derived from the prefix."
+                },
+                "node_groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node group ids."
+                },
+                "nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node ids."
                 }
               }
             },
@@ -50962,6 +51234,74 @@
               "null"
             ],
             "description": "A new semantic version."
+          }
+        }
+      },
+      "UpdateIpPool": {
+        "type": "object",
+        "description": "What an administrator posts to update an IP pool's editable settings.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the pool; at most two."
+          },
+          "name": {
+            "type": "string",
+            "description": "The pool name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the pool serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the pool serves."
+          }
+        }
+      },
+      "UpdateIpv6": {
+        "type": "object",
+        "description": "What an administrator posts to update an IPv6 subnet's editable settings.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the subnet; at most two."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the subnet serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the subnet serves."
           }
         }
       },

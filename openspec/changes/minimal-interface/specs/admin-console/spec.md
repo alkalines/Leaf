@@ -42,14 +42,26 @@ The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, Ba
 
 #### Scenario: DNS is not a separate section
 - **WHEN** an administrator opens the Infrastructure category
-- **THEN** no DNS section appears and DNS management is reached from Network
+- **THEN** no DNS section appears, and DNS management is not offered in the administration interface
 
-### Requirement: Storage screen includes mounts
-The admin Storage screen SHALL list storage pools, storage servers, volumes, orphaned disks, and mounts as stacked ResourceTables without page-level tabs, gate each section by its permission, and manage mounts with create, association, read-only toggle, and delete actions. `/admin/mounts` SHALL redirect to `/admin/storage`.
+### Requirement: Unified Storage screen
+The admin Storage screen SHALL list storage pools, storage servers, volumes, and orphaned disks as rows of one `Storages` ResourceTable with a Type column and per-type row actions, show a Mounts section below it, gate each resource kind by its permission, and manage mounts with create, association, read-only toggle, and delete actions. `/admin/mounts` SHALL redirect to `/admin/storage`.
 
-#### Scenario: Storage lists mounts with its resources
+#### Scenario: One Storages table combines storage resources
+- **WHEN** an administrator with storage and volume permissions opens Storage
+- **THEN** one Storages table lists the storage pools, storage servers, volumes, and orphaned disks with a Type column, and no separate Storage pools, Storage servers, Volumes, or Orphaned disks tables render
+
+#### Scenario: Row actions follow the row type
+- **WHEN** an administrator opens the row actions of a pool, a volume, or an orphaned disk
+- **THEN** the pool offers Delete, the volume offers Attach or Detach, Resize, and Delete, the orphaned disk offers Remove, and the storage server offers no row actions
+
+#### Scenario: Storage resources follow permissions
+- **WHEN** an administrator holds only volume permissions and opens Storage
+- **THEN** the Storages table requests only volumes, offers Add volume, and does not request pools, storage servers, or orphaned disks
+
+#### Scenario: Mounts render below Storages
 - **WHEN** an administrator with storage and mount permissions opens Storage
-- **THEN** Storage pools, Storage servers, Volumes, Orphaned disks, and Mounts appear as stacked sections without a tab bar
+- **THEN** the Mounts section appears below the Storages table
 
 #### Scenario: Mounts are managed from Storage
 - **WHEN** an administrator with mount permissions chooses Create mount in Storage
@@ -57,7 +69,7 @@ The admin Storage screen SHALL list storage pools, storage servers, volumes, orp
 
 #### Scenario: Mounts follow permissions
 - **WHEN** an administrator holds only mount permissions and opens Storage
-- **THEN** the Mounts section renders and the storage sections that require storage permissions are not requested
+- **THEN** the Mounts section renders and the Storages table makes no storage requests
 
 #### Scenario: Old Mounts path redirects
 - **WHEN** an administrator opens `/admin/mounts`
@@ -242,19 +254,52 @@ Container Settings SHALL render a to-be-constructed empty state owned by the Pel
 - **THEN** a to-be-constructed empty state appears without API calls or controls
 
 ### Requirement: Network management screen
-The admin Network screen SHALL manage IP groups, IPv6 subnets, VPCs, security groups, and DNS servers, zones, plans, and domain forwarding as stacked sections without page-level tabs. IP groups SHALL support gateway, netmask, nameservers, node or region scope, and range or manual address entry as defined by the IP management specification. DNS SHALL NOT be a separate administration section.
+The admin Network screen SHALL manage IP groups and IPv6 subnets as stacked `ResourceTable` sections without page-level tabs. Both SHALL carry name, network CIDR, gateway, netmask derived from the CIDR, at most two DNS nameservers, associated nodes, and associated node groups. Nodes and node groups SHALL use multiple-selection comboboxes with chips instead of typed ids, and IP groups SHALL NOT carry server group associations.
 
 #### Scenario: Network sections are visible
 - **WHEN** an administrator opens Network
-- **THEN** IP groups, IPv6 subnets, VPCs, security groups, and DNS sections appear without a tab bar
+- **THEN** IP Groups and IPv6 subnets appear without a tab bar, and no VPCs, security groups, or DNS sections appear
 
-#### Scenario: Manage IP group
-- **WHEN** an administrator creates an IP group and adds an IP range
-- **THEN** the group appears with its gateway, netmask, nameservers, and the missing addresses from the range
+#### Scenario: IP group form selects nodes and node groups with comboboxes
+- **WHEN** an administrator opens Add IP group
+- **THEN** nodes and node groups are multiple-selection comboboxes with chips, no server group field renders, and the request carries node and node group ids
 
-#### Scenario: DNS management lives under Network
+#### Scenario: IPv6 subnet form has the same fields
+- **WHEN** an administrator opens Add IPv6 subnet
+- **THEN** name, CIDR, gateway, nameservers, nodes, and node groups are offered with the same comboboxes, and the IPv6 table shows netmask, nameservers, nodes, and node groups
+
+#### Scenario: Removed network features are not requested
 - **WHEN** an administrator opens Network
-- **THEN** DNS servers, zones, plans, and domain forwarding are reachable from the same screen
+- **THEN** the screen makes no requests to DNS, VPC, security-group, or reverse DNS endpoints
+
+#### Scenario: Old DNS path redirects
+- **WHEN** an administrator opens `/admin/dns`
+- **THEN** the interface redirects to `/admin/network`
+
+### Requirement: IP group sheet address table
+The Add and Edit IP group sheet SHALL include an addresses table inside the sheet. IP range and manual IP entry SHALL add addresses to that table, each free address SHALL be removable individually, and the table SHALL show each address's state and holder. Creating a group SHALL submit its staged addresses; editing a group SHALL update its settings and manage its live addresses.
+
+#### Scenario: IP group sheet stages range and manual addresses
+- **WHEN** an administrator enters an IP range and a manual IP in Add IP group
+- **THEN** the sheet addresses table lists every address, removing a row removes that address, and Create submits the remaining addresses with the group
+
+#### Scenario: IP group sheet manages live addresses
+- **WHEN** an administrator opens Edit on an IP group
+- **THEN** the sheet addresses table lists each address with its state and holder, Add range and Add IP call the pool address endpoints, and only free addresses offer Remove
+
+### Requirement: IPv6 subnet sheet
+The Add and Edit IPv6 subnet sheet SHALL carry the same fields as an IP group and SHALL show the subnet's allocated addresses read-only.
+
+#### Scenario: IPv6 subnet sheet shows allocated addresses
+- **WHEN** an administrator opens Edit on an IPv6 subnet
+- **THEN** the sheet shows the subnet's allocated addresses read-only
+
+### Requirement: Node firewalls placeholder
+The admin Firewalls screen SHALL render a to-be-constructed empty state over a blurred inert table for node host firewall management, SHALL make no API calls, and SHALL expose no firewall-plan controls. Node firewall management is planned in the `add-node-firewall` change.
+
+#### Scenario: Firewalls screen is a placeholder
+- **WHEN** an administrator opens Firewalls
+- **THEN** a to-be-constructed empty state appears over a blurred table, no firewall-plan controls or actions render, and no API requests are made
 
 ### Requirement: Monitoring placeholder screen
 The admin Monitoring screen SHALL show node and fleet health, resource utilization, and alerts once the detailed monitoring capability is integrated, and SHALL show a to-be-constructed empty state with no API calls or controls until then.

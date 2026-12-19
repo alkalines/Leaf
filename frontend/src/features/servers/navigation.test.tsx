@@ -1048,7 +1048,6 @@ describe("the server settings page", () => {
     panel.on("GET /api/v1/templates", () => json(page([])))
     panel.on("GET /api/v1/isos", () => json(page([])))
     panel.on("GET /api/v1/vps-plans", () => json(page([])))
-    panel.on("GET /api/v1/vpcs", () => json(page([])))
 
     renderApp(`/servers/${container.id}/settings`)
 
