@@ -55,6 +55,48 @@ impl SecretCipher for ReverseCipher {
     }
 }
 
+/// A [`crate::archive::BackupArchiveStore`] that keeps archives in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryArchiveStore {
+    archives: Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+impl InMemoryArchiveStore {
+    /// Every archive location written so far, in order.
+    #[must_use]
+    pub fn locations(&self) -> Vec<String> {
+        self.archives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(location, _)| location.clone())
+            .collect()
+    }
+
+    /// The bytes written at `location`.
+    #[must_use]
+    pub fn archive(&self, location: &str) -> Option<Vec<u8>> {
+        self.archives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(stored, _)| stored == location)
+            .map(|(_, bytes)| bytes.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::archive::BackupArchiveStore for InMemoryArchiveStore {
+    async fn store(&self, name: &str, bytes: &[u8]) -> Result<String, DomainError> {
+        let location = format!("/var/lib/leaf/backups/{name}");
+        self.archives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((location.clone(), bytes.to_vec()));
+        Ok(location)
+    }
+}
+
 /// A [`Mailer`] that records every delivered message, and can be told to fail.
 #[derive(Debug, Default)]
 pub struct RecordingMailer {

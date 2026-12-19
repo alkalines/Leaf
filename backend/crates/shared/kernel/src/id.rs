@@ -108,6 +108,18 @@ identifier! {
     IdentityProviderId,
     /// Identifier of a registered passkey.
     PasskeyId,
+    /// Identifier of a server node transfer.
+    TransferId,
+    /// Identifier of a batch transfer.
+    TransferBatchId,
+    /// Identifier of an egg template.
+    EggId,
+    /// Identifier of an egg variable.
+    EggVariableId,
+    /// Identifier of a server schedule.
+    ScheduleId,
+    /// Identifier of one task in a server schedule.
+    ScheduleTaskId,
     /// Identifier of an audit ledger entry.
     AuditEntryId,
     /// Identifier of the idempotency key of an audit entry.

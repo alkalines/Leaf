@@ -13,6 +13,10 @@ pub struct InstanceStats {
     pub memory_limit_mb: u64,
     /// Disk in use, in gigabytes.
     pub disk_used_gb: u64,
+    /// Bytes received by the instance.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the instance.
+    pub tx_bytes: u64,
 }
 
 /// One reading of a node's resource usage.
@@ -28,4 +32,21 @@ pub struct NodeStats {
     pub disk_used_gb: u64,
     /// Total disk, in gigabytes.
     pub disk_total_gb: u64,
+    /// Bytes received by the node's network interfaces.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the node's network interfaces.
+    pub tx_bytes: u64,
+    /// Storage pool capacities reported by the node.
+    pub storage_pools: Vec<StoragePoolUsage>,
+}
+
+/// One storage pool capacity reported by the node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoragePoolUsage {
+    /// The pool name.
+    pub name: String,
+    /// Total capacity in bytes.
+    pub total_bytes: u64,
+    /// Used capacity in bytes.
+    pub used_bytes: u64,
 }

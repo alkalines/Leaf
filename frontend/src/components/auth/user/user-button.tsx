@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useLogout, useSession } from "@/features/sessions/hooks"
+import { useLanguage } from "@/lib/i18n"
 import { UserAvatar } from "./user-avatar"
 import { UserView } from "./user-view"
 
@@ -48,6 +49,9 @@ export function UserButton({
   const logout = useLogout()
   const session = useSession()
   const account = session.data
+  const { t, locale, languages } = useLanguage()
+  const currentLanguage =
+    languages.find((language) => language.code === locale)?.label ?? locale
   const [menuOpen, setMenuOpen] = useState(false)
 
   async function signOut() {
@@ -61,7 +65,7 @@ export function UserButton({
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger
-        aria-label="Account menu"
+        aria-label={t("account.menu.label")}
         className={cn(
           buttonVariants({ variant: "ghost", size: "icon" }),
           "rounded-full",
@@ -85,25 +89,25 @@ export function UserButton({
         <DropdownMenuItem asChild>
           <Link to="/settings/account" onClick={() => setMenuOpen(false)}>
             <User2 className="text-muted-foreground" />
-            Account
+            {t("account.menu.account")}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to="/settings/security" onClick={() => setMenuOpen(false)}>
             <Shield className="text-muted-foreground" />
-            Security
+            {t("account.menu.security")}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to="/settings/appearance" onClick={() => setMenuOpen(false)}>
             <Palette className="text-muted-foreground" />
-            Appearance
+            {t("account.menu.appearance")}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to="/settings/organizations" onClick={() => setMenuOpen(false)}>
             <Briefcase className="text-muted-foreground" />
-            Organizations
+            {t("account.menu.organizations")}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -114,7 +118,7 @@ export function UserButton({
               <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
                 <LayoutDashboard className="size-3.5" />
               </span>
-              <span>Admin dashboard</span>
+              <span>{t("account.menu.admin")}</span>
               <span
                 aria-hidden="true"
                 className="ml-auto text-xs text-muted-foreground"
@@ -127,15 +131,15 @@ export function UserButton({
         <DropdownMenuItem asChild>
           <Link to="/settings/security" onClick={() => setMenuOpen(false)}>
             <KeyRound className="text-muted-foreground" />
-            API keys
+            {t("account.menu.apiKeys")}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to="/settings/account" onClick={() => setMenuOpen(false)}>
             <Globe className="text-muted-foreground" />
-            <span>Language</span>
+            <span>{t("account.menu.language")}</span>
             <span className="ml-auto text-xs text-muted-foreground">
-              {account?.language ?? "en-US"}
+              {currentLanguage}
             </span>
           </Link>
         </DropdownMenuItem>
@@ -146,7 +150,7 @@ export function UserButton({
           onClick={() => void signOut()}
         >
           <LogOut className="text-muted-foreground" />
-          Sign out
+          {t("account.menu.signOut")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

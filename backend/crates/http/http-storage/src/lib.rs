@@ -12,10 +12,13 @@ use domain_storage::{
     OrphanedDisk, OrphanedDiskId, PoolId, PoolKind, RaidArray, ServerDisk, SmartReport,
     StoragePool, StorageServer, StorageServerKind, Volume, VolumeId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One storage pool as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -147,6 +150,41 @@ pub struct ServerDiskView {
     pub size_gb: u64,
     /// The disk format.
     pub format: String,
+}
+/// The filters, sort, and page of server volume lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VolumeListQuery {
+    /// Only volumes whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only volumes whose format contains this text, ignoring case.
+    pub format: Option<String>,
+    /// Sort key: `name`, `size_gb`, `pool_id`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of server disk lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ServerDiskListQuery {
+    /// Only disks whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only disks whose format contains this text, ignoring case.
+    pub format: Option<String>,
+    /// Sort key: `name`, `pool_id`, or `size_gb`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// One orphaned disk as the API renders it.
@@ -549,26 +587,49 @@ pub async fn detach_volume(
     get,
     path = "/api/v1/servers/{id}/volumes",
     operation_id = "listServerVolumes",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<VolumeView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), VolumeListQuery),
+    responses((status = 200, body = http_core::PageOf<VolumeView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn server_volumes(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<VolumeView>>, ApiError> {
+    Query(query): Query<VolumeListQuery>,
+) -> Result<Json<Page<VolumeView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
+    let name = text_filter(query.name.as_deref());
+    let format = text_filter(query.format.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "size_gb", "pool_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let volumes = state
         .storage
         .server_volumes(server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(volumes.iter().map(volume_view).collect()))
+    let mut views: Vec<VolumeView> = volumes
+        .iter()
+        .map(volume_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.format, format.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "size_gb" => format!("{:010}", view.size_gb),
+        "pool_id" => view.pool_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /servers/{id}/disks`: disks attached to a server.
@@ -580,21 +641,47 @@ pub async fn server_volumes(
     get,
     path = "/api/v1/servers/{id}/disks",
     operation_id = "listServerDisks",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ServerDiskView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(("id" = String, description = "The server id"), ServerDiskListQuery),
+    responses((status = 200, body = http_core::PageOf<ServerDiskView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn server_disks(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ServerDiskView>>, ApiError> {
+    Query(query): Query<ServerDiskListQuery>,
+) -> Result<Json<Page<ServerDiskView>>, ApiError> {
     actor.require(Permission::StorageView)?;
+    let name = text_filter(query.name.as_deref());
+    let format = text_filter(query.format.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "pool_id", "size_gb"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let disks = state
         .storage
         .server_disks(parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(disks.iter().map(server_disk_view).collect()))
+    let mut views: Vec<ServerDiskView> = disks
+        .iter()
+        .map(server_disk_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.format, format.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "pool_id" => view.pool_id.clone(),
+        "size_gb" => format!("{:010}", view.size_gb),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /storage/orphans`: orphaned disks.
@@ -747,31 +834,6 @@ pub async fn refresh_health(
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn server_actor(
-    state: &AppState,
-    user: &CurrentUser,
-) -> Result<app_servers::Actor, ApiError> {
-    let organizations = state
-        .organizations
-        .memberships_of_user(user.id)
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect();
-    Ok(app_servers::Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
-        organizations,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user.id)
-            .await
-            .map_err(ApiError::from)?,
-        audit: domain_audit::AuditContext::user(user.id),
-    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

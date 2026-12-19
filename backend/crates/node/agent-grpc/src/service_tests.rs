@@ -8,18 +8,163 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{NodeAgentService, NodeIdentity, StreamTiming};
-use agent_core::{InstanceKind, InstanceSpec, MockProvider, ProviderRegistry};
+use crate::{NodeAgentService, NodeIdentity, NodeSystemSource, StreamTiming};
+use agent_core::{
+    ExternalId, InstanceKind, InstanceSpec, MockProvider, NodeDiagnostics, NodeSystemInfo,
+    ProviderRegistry, TransferVerifier,
+};
 use futures::StreamExt;
+use leaf_kernel::id::ServerId;
+use leaf_kernel::transfer::{InstanceTransferGrant, TransferAction, TransferGrant};
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_server::NodeAgent;
 
 use crate::mapping::{kind_to_proto, state_to_proto};
 
+const TRANSFER_KEY: &[u8] = b"test-transfer-secret";
+const UPLOAD_LIMIT_BYTES: u64 = 1024;
+
+fn transfer_verifier() -> Arc<TransferVerifier> {
+    Arc::new(TransferVerifier::system(
+        TRANSFER_KEY.to_vec(),
+        UPLOAD_LIMIT_BYTES,
+    ))
+}
+
+fn transfer_token(instance: &str, path: &str, action: TransferAction, expires_at: i64) -> String {
+    TransferGrant::new(
+        ServerId::new(),
+        instance.to_owned(),
+        path.to_owned(),
+        action,
+        expires_at,
+    )
+    .expect("a valid grant")
+    .mint(TRANSFER_KEY)
+    .expect("minted")
+}
+
+fn instance_transfer_token(
+    instance: &str,
+    source_node: &str,
+    target_node: &str,
+    allocations: &[&str],
+    expires_at: i64,
+) -> String {
+    InstanceTransferGrant::new(
+        ServerId::new(),
+        instance.to_owned(),
+        source_node.to_owned(),
+        target_node.to_owned(),
+        allocations
+            .iter()
+            .map(|allocation| (*allocation).to_owned())
+            .collect(),
+        expires_at,
+    )
+    .expect("a valid transfer grant")
+    .mint(TRANSFER_KEY)
+    .expect("minted")
+}
+
+async fn transfer_archive<S>(stream: &mut S) -> Vec<u8>
+where
+    S: futures::Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Unpin,
+{
+    let mut archive = None;
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::transfer_progress::Event::Completed(completed) => {
+                archive = Some(completed.archive);
+            }
+            v1::transfer_progress::Event::Failed(failed) => {
+                panic!("transfer failed: {}", failed.error);
+            }
+            v1::transfer_progress::Event::Step(_) => {}
+        }
+    }
+    archive.expect("the stream ends in completion")
+}
+
+async fn transfer_failure<S>(stream: &mut S) -> String
+where
+    S: futures::Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Unpin,
+{
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::transfer_progress::Event::Failed(failed) => return failed.error,
+            v1::transfer_progress::Event::Completed(_) => {
+                panic!("the transfer succeeded unexpectedly");
+            }
+            v1::transfer_progress::Event::Step(_) => {}
+        }
+    }
+    panic!("the stream ended without a failure");
+}
+
+fn live_expiry() -> i64 {
+    jiff::Timestamp::now().as_second() + 300
+}
+
+#[derive(Debug, Clone)]
+struct TestSystem {
+    info: NodeSystemInfo,
+    addresses: Vec<String>,
+    diagnostics: NodeDiagnostics,
+}
+
+impl Default for TestSystem {
+    fn default() -> Self {
+        Self {
+            info: NodeSystemInfo {
+                hostname: "node-1.example.com".to_owned(),
+                os: "Linux".to_owned(),
+                kernel: "6.8.0".to_owned(),
+                architecture: "x86_64".to_owned(),
+                cpu_model: "Test CPU".to_owned(),
+                cpu_cores: 4,
+                memory_total_mb: 8_192,
+                disk_total_gb: 200,
+            },
+            addresses: vec!["10.0.0.5".to_owned(), "203.0.113.5".to_owned()],
+            diagnostics: NodeDiagnostics {
+                log_lines: vec![
+                    "agent started".to_owned(),
+                    "signed_url_secret=super-secret".to_owned(),
+                ],
+                endpoints: [
+                    ("grpc_bind".to_owned(), "0.0.0.0:7171".to_owned()),
+                    ("signed_url_secret".to_owned(), "top-secret".to_owned()),
+                ]
+                .into_iter()
+                .collect(),
+            },
+        }
+    }
+}
+
+impl NodeSystemSource for TestSystem {
+    fn system_info(&self) -> NodeSystemInfo {
+        self.info.clone()
+    }
+
+    fn addresses(&self) -> Vec<String> {
+        self.addresses.clone()
+    }
+
+    fn diagnostics(&self) -> NodeDiagnostics {
+        self.diagnostics.clone()
+    }
+}
+
 fn service_with(provider: MockProvider) -> NodeAgentService {
+    service_over(Arc::new(provider))
+}
+
+fn service_over(provider: Arc<MockProvider>) -> NodeAgentService {
     let mut registry = ProviderRegistry::new();
     registry
-        .register_with_capabilities(Arc::new(provider))
+        .register_with_capabilities(provider)
         .expect("a free kind");
 
     NodeAgentService::new(
@@ -36,8 +181,18 @@ fn service_with(provider: MockProvider) -> NodeAgentService {
             memory_total_mb: 8_000,
             disk_used_gb: 40,
             disk_total_gb: 200,
+            rx_bytes: 1_024,
+            tx_bytes: 2_048,
+            storage_pools: vec![agent_core::StoragePoolUsage {
+                name: "default".to_owned(),
+                total_bytes: 100_000,
+                used_bytes: 40_000,
+            }],
         }),
+        Arc::new(TestSystem::default()),
     )
+    .with_transfer_verifier(transfer_verifier())
+    .with_upload_limit_bytes(UPLOAD_LIMIT_BYTES)
     .with_timing(StreamTiming {
         interval: Duration::from_millis(5),
     })
@@ -57,13 +212,19 @@ fn create_request(kind: InstanceKind) -> v1::CreateInstanceRequest {
             disk_gb: 5,
             image: "alpine".to_owned(),
             extras: std::collections::HashMap::new(),
+            template_id: String::new(),
+            iso_id: String::new(),
         }),
     }
 }
 
 async fn created_id(service: &NodeAgentService, kind: InstanceKind) -> String {
+    created_id_for(service, create_request(kind)).await
+}
+
+async fn created_id_for(service: &NodeAgentService, request: v1::CreateInstanceRequest) -> String {
     let mut stream = service
-        .create_instance(tonic::Request::new(create_request(kind)))
+        .create_instance(tonic::Request::new(request))
         .await
         .expect("the mock serves the kind")
         .into_inner();
@@ -122,7 +283,58 @@ async fn node_stats_stream_repeats_readings() {
         .expect("no error");
 
     assert_eq!(first.memory_total_mb, 8_000);
+    assert_eq!(first.rx_bytes, 1_024);
+    assert_eq!(first.tx_bytes, 2_048);
+    assert_eq!(first.storage_pools.len(), 1);
+    assert_eq!(first.storage_pools[0].name, "default");
     assert_eq!(second.memory_used_mb, 2_000);
+}
+
+#[tokio::test]
+async fn node_system_info_reports_host_facts() {
+    let response = service()
+        .get_node_system_info(tonic::Request::new(v1::NodeSystemInfoRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.hostname, "node-1.example.com");
+    assert_eq!(response.os, "Linux");
+    assert_eq!(response.kernel, "6.8.0");
+    assert_eq!(response.architecture, "x86_64");
+    assert_eq!(response.cpu_model, "Test CPU");
+    assert_eq!(response.cpu_cores, 4);
+    assert_eq!(response.memory_total_mb, 8_192);
+    assert_eq!(response.disk_total_gb, 200);
+}
+
+#[tokio::test]
+async fn list_addresses_returns_the_hosts_ip_addresses() {
+    let response = service()
+        .list_addresses(tonic::Request::new(v1::ListAddressesRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.ip_addresses, ["10.0.0.5", "203.0.113.5"]);
+}
+
+#[tokio::test]
+async fn diagnostics_are_redacted_before_leaving_the_agent() {
+    let response = service()
+        .collect_diagnostics(tonic::Request::new(v1::CollectDiagnosticsRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.log_lines[0], "agent started");
+    assert!(
+        !response.log_lines[1].contains("super-secret"),
+        "{}",
+        response.log_lines[1]
+    );
+    assert_eq!(response.endpoints["grpc_bind"], "0.0.0.0:7171");
+    assert_eq!(response.endpoints["signed_url_secret"], "[redacted]");
 }
 
 #[tokio::test]
@@ -191,6 +403,8 @@ async fn instance_stats_stream_repeats_readings_for_a_created_instance() {
 
     assert_eq!(first.provider_id, provider_id);
     assert_eq!(first.memory_limit_mb, 512);
+    assert_eq!(first.rx_bytes, 1_024);
+    assert_eq!(first.tx_bytes, 2_048);
     assert_eq!(second.disk_used_gb, 2);
 }
 
@@ -392,6 +606,24 @@ async fn every_kind_the_mock_serves_creates() {
 }
 
 #[tokio::test]
+async fn template_and_iso_selections_reach_the_provider_spec() {
+    let provider = Arc::new(MockProvider::every_kind());
+    let service = service_over(provider.clone());
+    let mut request = create_request(InstanceKind::Container);
+    let spec = request.spec.as_mut().expect("a spec");
+    spec.template_id = "template-1".to_owned();
+    spec.iso_id = "iso-1".to_owned();
+
+    let provider_id = created_id_for(&service, request).await;
+    let stored = provider
+        .spec_of(&ExternalId::new(provider_id))
+        .expect("the provider kept the instance");
+
+    assert_eq!(stored.template_id(), Some("template-1"));
+    assert_eq!(stored.iso_id(), Some("iso-1"));
+}
+
+#[tokio::test]
 async fn a_spec_with_an_unknown_kind_is_refused() {
     let service = service();
     let mut request = create_request(InstanceKind::Container);
@@ -542,7 +774,11 @@ async fn an_unsupported_operation_is_unimplemented() {
             memory_total_mb: 0,
             disk_used_gb: 0,
             disk_total_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            storage_pools: Vec::new(),
         }),
+        Arc::new(TestSystem::default()),
     );
     let id = created_id(&service, InstanceKind::Vm).await;
 
@@ -576,6 +812,730 @@ async fn open_vnc_returns_a_session_with_keymap() {
     assert!(session.port > 0);
 }
 
+#[tokio::test]
+async fn cancel_transfer_discards_an_active_transfer_and_rejects_unknown_instances() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+
+    service
+        .cancel_transfer(tonic::Request::new(v1::CancelTransferRequest {
+            provider_id: id,
+        }))
+        .await
+        .expect("the mock cancels an active transfer");
+
+    let status = service
+        .cancel_transfer(tonic::Request::new(v1::CancelTransferRequest {
+            provider_id: "mock-missing".to_owned(),
+        }))
+        .await
+        .expect_err("an unknown instance cannot be cancelled");
+
+    assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn files_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+
+    service
+        .create_directory(tonic::Request::new(v1::CreateDirectoryRequest {
+            provider_id: id.clone(),
+            path: "/dir".to_owned(),
+        }))
+        .await
+        .expect("the mock creates a directory");
+
+    let written = service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/dir/motd.txt".to_owned(),
+            content: b"hello".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file")
+        .into_inner();
+    let entry = written.entry.expect("a written entry");
+    assert_eq!(entry.path, "/dir/motd.txt");
+    assert_eq!(entry.kind, v1::FileKind::File as i32);
+    assert_eq!(entry.size_bytes, 5);
+
+    let read = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/dir/motd.txt".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect("the mock reads the file")
+        .into_inner();
+    assert_eq!(read.content, b"hello");
+
+    let listed = service
+        .list_files(tonic::Request::new(v1::ListFilesRequest {
+            provider_id: id.clone(),
+            path: "/dir".to_owned(),
+        }))
+        .await
+        .expect("the mock lists the directory")
+        .into_inner();
+    assert_eq!(listed.entries.len(), 1);
+    assert_eq!(listed.entries[0].name, "motd.txt");
+
+    let found = service
+        .search_files(tonic::Request::new(v1::SearchFilesRequest {
+            provider_id: id.clone(),
+            path: "/".to_owned(),
+            pattern: "motd".to_owned(),
+        }))
+        .await
+        .expect("the mock searches")
+        .into_inner();
+    assert_eq!(found.entries.len(), 1);
+
+    service
+        .rename_file(tonic::Request::new(v1::RenameFileRequest {
+            provider_id: id.clone(),
+            source: "/dir/motd.txt".to_owned(),
+            destination: "/dir/renamed.txt".to_owned(),
+        }))
+        .await
+        .expect("the mock renames the file");
+    service
+        .copy_file(tonic::Request::new(v1::CopyFileRequest {
+            provider_id: id.clone(),
+            source: "/dir/renamed.txt".to_owned(),
+            destination: "/dir/copied.txt".to_owned(),
+        }))
+        .await
+        .expect("the mock copies the file");
+}
+#[tokio::test]
+async fn regular_upload_is_capped_by_the_node_upload_limit() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let too_big = vec![b'x'; usize::try_from(UPLOAD_LIMIT_BYTES).expect("fits") + 1];
+
+    let status = service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/big.txt".to_owned(),
+            content: too_big,
+        }))
+        .await
+        .expect_err("the node upload limit refuses the file");
+
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+}
+
+#[tokio::test]
+async fn node_config_upload_limit_caps_regular_uploads() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .update_node_config(tonic::Request::new(v1::UpdateNodeConfigRequest {
+            node_id: "node-1".to_owned(),
+            upload_size_bytes: 4,
+            ..v1::UpdateNodeConfigRequest::default()
+        }))
+        .await
+        .expect("the agent accepts the configuration");
+
+    let status = service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/small.txt".to_owned(),
+            content: b"12345".to_vec(),
+        }))
+        .await
+        .expect_err("the pushed limit refuses the file");
+
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+}
+
+#[tokio::test]
+async fn chmod_and_archive_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .create_directory(tonic::Request::new(v1::CreateDirectoryRequest {
+            provider_id: id.clone(),
+            path: "/dir".to_owned(),
+        }))
+        .await
+        .expect("the mock creates a directory");
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/dir/copied.txt".to_owned(),
+            content: b"hello".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+
+    let chmodded = service
+        .chmod_file(tonic::Request::new(v1::ChmodFileRequest {
+            provider_id: id.clone(),
+            path: "/dir/copied.txt".to_owned(),
+            permissions: "600".to_owned(),
+        }))
+        .await
+        .expect("the mock changes the mode")
+        .into_inner();
+    assert_eq!(chmodded.entry.expect("an entry").permissions, "600");
+
+    service
+        .compress_files(tonic::Request::new(v1::CompressFilesRequest {
+            provider_id: id.clone(),
+            destination: "/bundle.tar.gz".to_owned(),
+            sources: vec!["/dir/copied.txt".to_owned()],
+            format: "tar.gz".to_owned(),
+        }))
+        .await
+        .expect("the mock compresses the file");
+    service
+        .create_directory(tonic::Request::new(v1::CreateDirectoryRequest {
+            provider_id: id.clone(),
+            path: "/out".to_owned(),
+        }))
+        .await
+        .expect("the mock creates the destination");
+    let extracted = service
+        .decompress_file(tonic::Request::new(v1::DecompressFileRequest {
+            provider_id: id.clone(),
+            source: "/bundle.tar.gz".to_owned(),
+            destination: "/out".to_owned(),
+        }))
+        .await
+        .expect("the mock decompresses the archive")
+        .into_inner();
+    assert_eq!(extracted.entries.len(), 1);
+    assert_eq!(extracted.entries[0].path, "/out/copied.txt");
+}
+
+#[tokio::test]
+async fn delete_pull_and_transfer_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .create_directory(tonic::Request::new(v1::CreateDirectoryRequest {
+            provider_id: id.clone(),
+            path: "/dir".to_owned(),
+        }))
+        .await
+        .expect("the mock creates a directory");
+    for name in ["a.log", "b.log", "keep.txt"] {
+        service
+            .write_file(tonic::Request::new(v1::WriteFileRequest {
+                provider_id: id.clone(),
+                path: format!("/dir/{name}"),
+                content: name.as_bytes().to_vec(),
+            }))
+            .await
+            .expect("the mock writes a file");
+    }
+
+    let deleted = service
+        .delete_files(tonic::Request::new(v1::DeleteFilesRequest {
+            provider_id: id.clone(),
+            paths: vec!["/dir/*.log".to_owned()],
+        }))
+        .await
+        .expect("the mock deletes the wildcard")
+        .into_inner();
+    assert_eq!(deleted.deleted.len(), 2);
+
+    let pulled = service
+        .pull_file(tonic::Request::new(v1::PullFileRequest {
+            provider_id: id.clone(),
+            url: "https://example.test/file.bin".to_owned(),
+            directory: "/".to_owned(),
+            filename: "pulled.bin".to_owned(),
+            header: String::new(),
+        }))
+        .await
+        .expect("the mock pulls the URL")
+        .into_inner();
+    assert_eq!(pulled.entry.expect("an entry").path, "/pulled.bin");
+
+    let upload_token = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: upload_token,
+            content: b"signed".to_vec(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect("the mock accepts the upload");
+    let download_token =
+        transfer_token(&id, "/upload.txt", TransferAction::Download, live_expiry());
+    let downloaded = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: download_token,
+        }))
+        .await
+        .expect("the mock downloads the upload")
+        .into_inner();
+    assert_eq!(downloaded.content, b"signed");
+}
+
+#[tokio::test]
+async fn signed_transfer_tokens_are_verified_before_touching_files() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            content: b"world".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+
+    let download = transfer_token(&id, "/world.txt", TransferAction::Download, live_expiry());
+    let downloaded = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: download.clone(),
+        }))
+        .await
+        .expect("a live download token downloads the file")
+        .into_inner();
+    assert_eq!(downloaded.content, b"world");
+
+    let expired = transfer_token(&id, "/world.txt", TransferAction::Download, 0);
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: expired,
+        }))
+        .await
+        .expect_err("an expired token is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: upload.clone(),
+        }))
+        .await
+        .expect_err("an upload token cannot download");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let status = service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: download.clone(),
+            content: b"body".to_vec(),
+            max_bytes: 0,
+        }))
+        .await
+        .expect_err("a download token cannot upload");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+}
+
+#[tokio::test]
+async fn signed_transfer_tokens_are_scoped_and_capped_by_the_node_limit() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            content: b"world".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+    let download = transfer_token(&id, "/world.txt", TransferAction::Download, live_expiry());
+
+    let other_instance = transfer_token(
+        "another-instance",
+        "/world.txt",
+        TransferAction::Download,
+        live_expiry(),
+    );
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: other_instance,
+        }))
+        .await
+        .expect_err("a token for another instance is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_path = transfer_token(&id, "/other.txt", TransferAction::Download, live_expiry());
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: other_path,
+        }))
+        .await
+        .expect_err("a token for another path is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let mut altered = download.into_bytes();
+    let last = altered.last_mut().expect("a non-empty token");
+    *last = if *last == b'A' { b'B' } else { b'A' };
+    let altered = String::from_utf8(altered).expect("ascii");
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: altered,
+        }))
+        .await
+        .expect_err("an altered token is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let big = transfer_token(&id, "/big.bin", TransferAction::Upload, live_expiry());
+    let status = service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/big.bin".to_owned(),
+            token: big,
+            content: vec![b'x'; usize::try_from(UPLOAD_LIMIT_BYTES + 1).expect("fits")],
+            max_bytes: 0,
+        }))
+        .await
+        .expect_err("an upload above the node limit is refused");
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+
+    let status = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/big.bin".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect_err("the refused upload stored nothing");
+    assert_eq!(status.code(), tonic::Code::NotFound);
+
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: upload,
+            content: b"ok".to_vec(),
+            max_bytes: 0,
+        }))
+        .await
+        .expect("a live upload token within the limit stores the file");
+}
+
+#[tokio::test]
+async fn file_failures_map_to_distinct_statuses() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/large.txt".to_owned(),
+            content: b"0123456789".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+
+    let status = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/../escape".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect_err("traversal is refused");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+
+    let status = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/missing.txt".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect_err("a missing file is refused");
+    assert_eq!(status.code(), tonic::Code::NotFound);
+
+    let status = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/large.txt".to_owned(),
+            max_bytes: 4,
+        }))
+        .await
+        .expect_err("a file above the edit limit is refused");
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+
+    let status = service
+        .create_directory(tonic::Request::new(v1::CreateDirectoryRequest {
+            provider_id: id.clone(),
+            path: "/large.txt".to_owned(),
+        }))
+        .await
+        .expect_err("an existing entry is refused");
+    assert_eq!(status.code(), tonic::Code::AlreadyExists);
+
+    let status = service
+        .chmod_file(tonic::Request::new(v1::ChmodFileRequest {
+            provider_id: id.clone(),
+            path: "/large.txt".to_owned(),
+            permissions: "999".to_owned(),
+        }))
+        .await
+        .expect_err("a malformed mode is refused");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/large.txt".to_owned(),
+            token: String::new(),
+        }))
+        .await
+        .expect_err("a download needs a token");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    let status = service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: upload,
+            content: b"0123456789".to_vec(),
+            max_bytes: 4,
+        }))
+        .await
+        .expect_err("an oversized upload is refused");
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+}
+
+#[tokio::test]
+async fn backups_stream_completion_and_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let store = v1::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: String::new(),
+    };
+
+    let mut stream = service
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: vec!["*.log".to_owned()],
+            include_configuration: true,
+            configuration: b"{}".to_vec(),
+            store: Some(store.clone()),
+        }))
+        .await
+        .expect("the mock starts the backup")
+        .into_inner();
+
+    let mut steps = 0;
+    let mut completed = None;
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::backup_progress::Event::Step(_) => steps += 1,
+            v1::backup_progress::Event::Completed(done) => completed = Some(done),
+            v1::backup_progress::Event::Failed(failure) => {
+                panic!("backup failed: {}", failure.error);
+            }
+        }
+    }
+    assert!(steps > 0);
+    let done = completed.expect("a completed event");
+    assert_eq!(done.backup_id, "backup-1");
+    assert_eq!(done.status, v1::BackupStatus::Successful as i32);
+    assert!(done.size_bytes > 0);
+    assert_ne!(done.checksum, "");
+    assert_ne!(done.location, "");
+
+    let stored = v1::BackupStore {
+        location: done.location.clone(),
+        ..store
+    };
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: String::new(),
+            truncate: true,
+            backup_id: "backup-1".to_owned(),
+            store: Some(stored.clone()),
+            url: String::new(),
+        }))
+        .await
+        .expect("the mock restores the backup");
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: "/backups/archive.tar.gz".to_owned(),
+            truncate: false,
+            backup_id: String::new(),
+            store: None,
+            url: String::new(),
+        }))
+        .await
+        .expect("an archive-only restore uses the lifecycle provider");
+
+    service
+        .delete_backup(tonic::Request::new(v1::DeleteBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            store: Some(stored.clone()),
+        }))
+        .await
+        .expect("the mock deletes the backup");
+    let status = service
+        .delete_backup(tonic::Request::new(v1::DeleteBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            store: Some(stored),
+        }))
+        .await
+        .expect_err("a deleted backup is gone");
+    assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn direct_key_and_url_restores_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let store = v1::BackupStore {
+        schema: "s3".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: "keys/a.tar.gz".to_owned(),
+    };
+
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: String::new(),
+            truncate: true,
+            backup_id: String::new(),
+            store: Some(store),
+            url: String::new(),
+        }))
+        .await
+        .expect("a direct store key restore uses the backup provider");
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: String::new(),
+            truncate: false,
+            backup_id: String::new(),
+            store: None,
+            url: "https://example.com/a.tar.gz".to_owned(),
+        }))
+        .await
+        .expect("a URL restore uses the backup provider");
+}
+
+#[tokio::test]
+async fn invalid_backup_requests_and_unsupported_providers_are_reported() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+
+    let status = service
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: Vec::new(),
+            store: None,
+        }))
+        .await
+        .err()
+        .expect("a backup needs a store");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+
+    let status = service
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: Vec::new(),
+            store: Some(v1::BackupStore {
+                schema: " ".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: String::new(),
+            }),
+        }))
+        .await
+        .err()
+        .expect("a backup store needs a schema");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+
+    let mut registry = ProviderRegistry::new();
+    registry
+        .register(Arc::new(MockProvider::every_kind()))
+        .expect("a free kind");
+    let plain = NodeAgentService::new(
+        Arc::new(registry),
+        NodeIdentity {
+            node_id: "node-1".to_owned(),
+            software_versions: BTreeMap::new(),
+        },
+        Arc::new(|| agent_core::NodeStats {
+            cpu_percent: 0.0,
+            memory_used_mb: 0,
+            memory_total_mb: 0,
+            disk_used_gb: 0,
+            disk_total_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            storage_pools: Vec::new(),
+        }),
+        Arc::new(TestSystem::default()),
+    );
+    let plain_id = created_id(&plain, InstanceKind::Container).await;
+
+    let status = plain
+        .list_files(tonic::Request::new(v1::ListFilesRequest {
+            provider_id: plain_id.clone(),
+            path: "/".to_owned(),
+        }))
+        .await
+        .expect_err("a plain provider does not serve files");
+    assert_eq!(status.code(), tonic::Code::Unimplemented);
+
+    let status = plain
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: plain_id,
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: Vec::new(),
+            store: Some(v1::BackupStore {
+                schema: "node_local".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: String::new(),
+            }),
+        }))
+        .await
+        .err()
+        .expect("a plain provider does not serve backups");
+    assert_eq!(status.code(), tonic::Code::Unimplemented);
+}
+
 /// The spec the tests create with, for a caller that wants the same defaults.
 #[allow(dead_code)]
 fn default_spec() -> InstanceSpec {
@@ -588,4 +1548,396 @@ fn default_spec() -> InstanceSpec {
         std::collections::BTreeMap::new(),
     )
     .expect("a valid spec")
+}
+
+#[tokio::test]
+async fn update_node_config_stores_the_pushed_configuration() {
+    let service = service();
+    let request = v1::UpdateNodeConfigRequest {
+        node_id: "node-1".to_owned(),
+        name: "node-a".to_owned(),
+        hostname: "10.0.0.5".to_owned(),
+        port: 7171,
+        scheme: "https".to_owned(),
+        behind_proxy: false,
+        daemon_listen_port: 8080,
+        daemon_connect_port: 8080,
+        daemon_sftp_port: 2022,
+        sftp_alias: "play.example.com".to_owned(),
+        base_directory: "/srv/leaf".to_owned(),
+        upload_size_bytes: 1024,
+        public: true,
+        description: "EU node".to_owned(),
+        tags: vec!["eu".to_owned(), "web".to_owned()],
+    };
+
+    service
+        .update_node_config(tonic::Request::new(request.clone()))
+        .await
+        .expect("the agent accepts the configuration");
+
+    assert_eq!(service.node_config(), Some(request));
+}
+
+#[tokio::test]
+async fn update_node_config_requires_a_node_id() {
+    let status = service()
+        .update_node_config(tonic::Request::new(v1::UpdateNodeConfigRequest {
+            node_id: String::new(),
+            ..v1::UpdateNodeConfigRequest::default()
+        }))
+        .await
+        .expect_err("a blank node id is refused");
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn transfer_exports_from_one_node_and_imports_on_another() {
+    let source = service();
+    let target = service();
+    let id = created_id(&source, InstanceKind::Container).await;
+    source
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/data.txt".to_owned(),
+            content: b"payload".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+    let credential = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], live_expiry());
+
+    let mut export = source
+        .export_instance(tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: credential.clone(),
+        }))
+        .await
+        .expect("the mock exports")
+        .into_inner();
+    let archive = transfer_archive(&mut export).await;
+    assert_ne!(archive, Vec::<u8>::new());
+
+    let mut import = target
+        .import_instance(tonic::Request::new(v1::ImportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential,
+            archive,
+        }))
+        .await
+        .expect("the mock imports")
+        .into_inner();
+    assert_eq!(transfer_archive(&mut import).await, Vec::<u8>::new());
+
+    let state = target
+        .get_instance_state(tonic::Request::new(v1::GetInstanceStateRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the imported instance exists")
+        .into_inner();
+    assert_eq!(
+        state.state,
+        state_to_proto(agent_core::InstanceState::Running) as i32
+    );
+    let read = target
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id,
+            path: "/data.txt".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect("the file moved with the instance")
+        .into_inner();
+    assert_eq!(read.content, b"payload");
+}
+
+#[tokio::test]
+async fn export_failures_report_the_reason() {
+    let service = service_with(MockProvider::every_kind().with_export_failure("disk full"));
+    let id = created_id(&service, InstanceKind::Container).await;
+    let credential = instance_transfer_token(&id, "node-a", "node-b", &[], live_expiry());
+
+    let mut export = service
+        .export_instance(tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id,
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec![],
+            credential,
+        }))
+        .await
+        .expect("the export starts")
+        .into_inner();
+
+    let failure = transfer_failure(&mut export).await;
+    assert!(failure.contains("disk full"), "{failure}");
+}
+
+#[tokio::test]
+async fn transfer_credentials_must_be_live_and_scoped() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let export_request = |credential: String| {
+        tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential,
+        })
+    };
+
+    let expired = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], 0);
+    let Err(status) = service.export_instance(export_request(expired)).await else {
+        panic!("an expired credential is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_instance = instance_transfer_token(
+        "mock-other",
+        "node-a",
+        "node-b",
+        &["alloc-1"],
+        live_expiry(),
+    );
+    let Err(status) = service
+        .export_instance(export_request(other_instance))
+        .await
+    else {
+        panic!("a credential for another instance is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_target =
+        instance_transfer_token(&id, "node-a", "node-c", &["alloc-1"], live_expiry());
+    let Err(status) = service.export_instance(export_request(other_target)).await else {
+        panic!("a credential for another target node is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_allocations =
+        instance_transfer_token(&id, "node-a", "node-b", &["alloc-2"], live_expiry());
+    let Err(status) = service
+        .export_instance(export_request(other_allocations))
+        .await
+    else {
+        panic!("a credential for other allocations is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let expired_import = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], 0);
+    let Err(status) = service
+        .import_instance(tonic::Request::new(v1::ImportInstanceRequest {
+            provider_id: id,
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: expired_import,
+            archive: Vec::new(),
+        }))
+        .await
+    else {
+        panic!("an expired import credential is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+}
+fn config_request(provider_id: &str, memory_mb: u64) -> v1::UpdateInstanceConfigRequest {
+    v1::UpdateInstanceConfigRequest {
+        provider_id: provider_id.to_owned(),
+        cores: 2,
+        memory_mb,
+        disk_gb: 10,
+        image: "alpine".to_owned(),
+        environment: [("SERVER_MEMORY".to_owned(), memory_mb.to_string())]
+            .into_iter()
+            .collect(),
+        startup: "java -jar server.jar".to_owned(),
+        allocations: vec![v1::InstanceAllocation {
+            id: "allocation-1".to_owned(),
+            ip: "10.0.0.5".to_owned(),
+            port: 25565,
+            primary: true,
+        }],
+        mounts: vec![v1::InstanceMount {
+            source: "/srv/data".to_owned(),
+            target: "/data".to_owned(),
+            read_only: false,
+        }],
+        process_configuration: r#"{"startup":{"done":["Done"]}}"#.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn configuration_update_applies_memory_limit_and_is_idempotent() {
+    let mock = Arc::new(MockProvider::every_kind());
+    let service = service_over(mock.clone());
+    let id = created_id(&service, InstanceKind::Container).await;
+    let request = config_request(&id, 2048);
+
+    service
+        .update_instance_config(tonic::Request::new(request.clone()))
+        .await
+        .expect("the agent applies the configuration");
+
+    let mut stream = service
+        .stream_instance_stats(tonic::Request::new(v1::InstanceStatsRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the stats stream opens")
+        .into_inner();
+    let reading = stream.next().await.expect("a reading").expect("no error");
+    assert_eq!(reading.memory_limit_mb, 2048);
+
+    service
+        .update_instance_config(tonic::Request::new(request))
+        .await
+        .expect("re-applying the same configuration succeeds");
+    let external = agent_core::provider::ExternalId::new(id);
+    assert_eq!(
+        mock.config_applications(&external),
+        1,
+        "the second application does not change the instance further"
+    );
+    let stored = mock.configuration_of(&external).expect("the configuration");
+    assert_eq!(stored.startup, "java -jar server.jar");
+    assert_eq!(stored.environment["SERVER_MEMORY"], "2048");
+    assert_eq!(stored.allocations[0].port, 25565);
+    assert_eq!(stored.mounts[0].source, "/srv/data");
+    assert!(stored.process_configuration.contains("Done"));
+}
+
+#[tokio::test]
+async fn invalid_configuration_is_rejected() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let request = config_request(&id, 0);
+
+    let status = service
+        .update_instance_config(tonic::Request::new(request))
+        .await
+        .expect_err("zero memory is invalid");
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn install_script_runs_and_install_logs_are_returned() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Game).await;
+
+    let mut stream = service
+        .run_install_script(tonic::Request::new(v1::RunInstallScriptRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the agent starts the install")
+        .into_inner();
+    let mut steps = 0;
+    let mut succeeded = false;
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::provision_progress::Event::Step(_) => steps += 1,
+            v1::provision_progress::Event::Success(_) => succeeded = true,
+            v1::provision_progress::Event::Failure(failure) => {
+                panic!("the install failed: {}", failure.error);
+            }
+        }
+    }
+    assert!(steps > 0, "the install reports progress");
+    assert!(succeeded, "the stream ends in success");
+
+    let logs = service
+        .get_install_logs(tonic::Request::new(v1::GetInstallLogsRequest {
+            provider_id: id,
+        }))
+        .await
+        .expect("the agent returns the install logs")
+        .into_inner();
+    assert!(logs.logs.contains("install script ran"), "{}", logs.logs);
+}
+
+#[tokio::test]
+async fn suspension_reaches_the_provider() {
+    let mock = Arc::new(MockProvider::every_kind());
+    let service = service_over(mock.clone());
+    let id = created_id(&service, InstanceKind::Game).await;
+    let external = agent_core::provider::ExternalId::new(id.clone());
+
+    service
+        .set_instance_suspended(tonic::Request::new(v1::SetInstanceSuspendedRequest {
+            provider_id: id.clone(),
+            suspended: true,
+        }))
+        .await
+        .expect("the agent suspends the instance");
+    assert!(mock.is_suspended(&external));
+
+    service
+        .set_instance_suspended(tonic::Request::new(v1::SetInstanceSuspendedRequest {
+            provider_id: id,
+            suspended: false,
+        }))
+        .await
+        .expect("the agent clears the suspension");
+    assert!(!mock.is_suspended(&external));
+}
+
+#[tokio::test]
+async fn backup_download_returns_the_stored_archive() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let store = v1::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: String::new(),
+    };
+    let mut stream = service
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: Vec::new(),
+            store: Some(store),
+        }))
+        .await
+        .expect("the mock starts the backup")
+        .into_inner();
+    let mut location = None;
+    while let Some(message) = stream.next().await {
+        if let v1::backup_progress::Event::Completed(done) =
+            message.expect("progress").event.expect("an event")
+        {
+            location = Some(done.location);
+        }
+    }
+    let stored = v1::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: location.expect("a completed backup"),
+    };
+
+    let response = service
+        .download_backup(tonic::Request::new(v1::DownloadBackupRequest {
+            provider_id: id,
+            backup_id: "backup-1".to_owned(),
+            store: Some(stored),
+        }))
+        .await
+        .expect("the agent downloads the archive")
+        .into_inner();
+    assert!(
+        response.content.starts_with(b"mock-backup:"),
+        "{:?}",
+        response.content
+    );
 }

@@ -1,8 +1,9 @@
-//! Operations: tasks, bulk operations, monitoring samples, and alerts.
+//! Operations: tasks, bulk operations, monitoring samples, alerts, and webhooks.
 
 pub mod monitoring;
 pub mod ports;
 pub mod task;
+pub mod webhook;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -13,7 +14,10 @@ pub use monitoring::{
 pub use ports::{MonitoringRepository, TaskRepository};
 pub use task::{
     AlertId, BulkAction, BulkOperationReport, MonitoringSampleId, Task, TaskFilter, TaskId,
-    TaskStatus, TaskSubject, TaskType,
+    TaskStatus, TaskSubject, TaskType, WebhookDeliveryId, WebhookId,
+};
+pub use webhook::{
+    NewWebhook, Webhook, WebhookDelivery, WebhookRepository, endpoint_host, event_catalog,
 };
 
 #[cfg(feature = "fakes")]

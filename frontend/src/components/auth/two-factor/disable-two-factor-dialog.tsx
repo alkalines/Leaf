@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { errorMessage, useDisableTwoFactor } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type DisableTwoFactorDialogProps = {
   open: boolean
@@ -27,6 +28,7 @@ export function DisableTwoFactorDialog({
   open,
   onOpenChange,
 }: DisableTwoFactorDialogProps) {
+  const { t } = useTranslation()
   const disable = useDisableTwoFactor()
   const [code, setCode] = useState("")
 
@@ -40,7 +42,7 @@ export function DisableTwoFactorDialog({
     try {
       await disable.mutateAsync(code.trim())
       setCode("")
-      toast.success("Two-factor authentication disabled.")
+      toast.success(t("auth.twoFactor.disabledToast"))
       handleOpenChange(false)
     } catch (error) {
       toast.error(errorMessage(error))
@@ -56,15 +58,15 @@ export function DisableTwoFactorDialog({
               <ShieldAlert />
             </AlertDialogMedia>
             <AlertDialogTitle>
-              Disable two-factor authentication
+              {t("auth.twoFactor.disableTitle")}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Enter a code from your authenticator app to turn two-factor off.
+              {t("auth.twoFactor.disableDesc")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Field>
             <FieldLabel htmlFor="disable-two-factor-code">
-              Authentication code
+              {t("auth.twoFactor.authCode")}
             </FieldLabel>
             <Input
               id="disable-two-factor-code"
@@ -79,7 +81,7 @@ export function DisableTwoFactorDialog({
           <AlertDialogFooter>
             <AlertDialogCancel asChild>
               <Button type="button" variant="outline">
-                Cancel
+                {t("common.cancel")}
               </Button>
             </AlertDialogCancel>
             <Button
@@ -87,7 +89,7 @@ export function DisableTwoFactorDialog({
               variant="destructive"
               disabled={disable.isPending}
             >
-              Disable
+              {t("auth.twoFactor.disableSubmit")}
             </Button>
           </AlertDialogFooter>
         </form>

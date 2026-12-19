@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use app_access::{AccessService, ClientFeatures, SubuserService};
 use app_auth::{
     AuthPorts, AuthService, CaptchaVerifier, EmailChangeLog, InMemoryEmailChangeLog, Mailer,
@@ -13,15 +15,21 @@ use app_auth::{
 };
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
+use app_databases::DatabaseService;
 use app_dns::{DnsService, LocalDnsBackend};
+use app_eggs::{EggCatalogService, EggService, JsonEggDocumentImporter};
 use app_firewall::FirewallService;
+use app_installer::{InstallerPorts, InstallerService};
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_notifications::NotificationService;
 use app_operations::OperationsService;
+use app_ops::health::{HealthPorts, HealthService};
+use app_ops::logs::{LogPorts, LogService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
-use app_servers::ServerService;
+use app_servers::{ScheduleService, ServerService};
 use app_settings::SettingsService;
 use app_sso::fakes::{
     FakeOAuthClient, FakeOidcClient, FakeSessionIssuer, FakeWebauthnEngine, FixedSecretKey,
@@ -34,9 +42,23 @@ use domain_access::fakes::{
 };
 use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
-    InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+    FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
+    InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository, RecordingBackupArchiveTransport,
 };
+use domain_databases::fakes::{
+    FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
+};
+use domain_eggs::fakes::{
+    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUpdateSource,
+    InMemoryEggUsage, InMemoryEggVariableRepository,
+};
+use domain_extensions::ExtensionPointRegistry;
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
+use domain_installer::fakes::{
+    FakeDatabaseProvisioner, FakeRequirementsProbe, InMemoryEggCatalog, InMemoryInstallationMarker,
+    RecordingEnvironmentWriter,
+};
 use domain_media::fakes::{
     InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
     InMemoryTemplateRepository,
@@ -46,8 +68,13 @@ use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
-use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
+use domain_notifications::fakes::{
+    InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
+};
 use domain_operations::fakes::{InMemoryMonitoringRepository, InMemoryTaskRepository};
+use domain_ops::HealthConfig;
+use domain_ops::fakes::{FakeHealthProbe, FakePanelLogUploader, InMemoryPanelLogStore};
 use domain_platform::ports::{
     InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
     InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
@@ -55,7 +82,7 @@ use domain_platform::ports::{
     InMemoryPanelSettingsRepository, InMemoryPassthroughDeviceRepository, InMemoryRecipeRepository,
     InMemoryServerGroupRepository, InMemoryUserPlanRepository, InMemoryVpsPlanRepository,
 };
-use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
+use domain_servers::fakes::{FakeJobQueue, InMemoryScheduleRepository, InMemoryServerRepository};
 use domain_sessions::fakes::InMemorySessionRepository;
 use domain_storage::fakes::{
     InMemoryDiskRepository, InMemoryPoolRepository, InMemoryStorageServerRepository,
@@ -68,10 +95,82 @@ use domain_users::fakes::{
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::{FixedClock, ReverseCipher as FakeCipher};
+use leaf_kernel::fakes::{FixedClock, InMemoryArchiveStore, ReverseCipher as FakeCipher};
 use tower_sessions::MemoryStore;
 
 use crate::AppState;
+
+/// One recorded webhook attempt: endpoint, headers, and body.
+type RecordedAttempt = (String, std::collections::BTreeMap<String, String>, Vec<u8>);
+
+/// A webhook dispatcher that records every attempt and wakes waiting tests.
+#[derive(Debug, Default)]
+pub struct RecordingWebhookDispatcher {
+    attempts: std::sync::Mutex<Vec<RecordedAttempt>>,
+    notify: tokio::sync::Notify,
+}
+
+impl RecordingWebhookDispatcher {
+    /// How many attempts have been sent.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the attempt log mutex is poisoned.
+    #[must_use]
+    pub fn attempts(&self) -> usize {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .len()
+    }
+
+    /// The endpoints attempted so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the attempt log mutex is poisoned.
+    #[must_use]
+    pub fn endpoints(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .iter()
+            .map(|(endpoint, _, _)| endpoint.clone())
+            .collect()
+    }
+
+    /// Wait until at least `count` attempts have been sent.
+    pub async fn wait_for_attempts(&self, count: usize) {
+        loop {
+            let notified = self.notify.notified();
+            if self.attempts() >= count {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl app_operations::WebhookDispatcher for RecordingWebhookDispatcher {
+    async fn send(
+        &self,
+        endpoint: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> app_operations::SendOutcome {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .push((endpoint.to_owned(), headers.clone(), body));
+        self.notify.notify_waiters();
+        app_operations::SendOutcome {
+            status: Some(204),
+            success: true,
+            error: None,
+        }
+    }
+}
 
 /// A hasher that stores the password verbatim.
 ///
@@ -152,8 +251,9 @@ impl RecordingMailer {
     }
 }
 
+#[async_trait]
 impl Mailer for RecordingMailer {
-    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -161,7 +261,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -169,7 +269,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+    async fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -186,6 +286,7 @@ fn test_sso(
     users: Arc<InMemoryUserRepository>,
     organization_repo: Arc<domain_organizations::fakes::InMemoryOrganizationRepository>,
     clock: Arc<dyn Clock>,
+    extensions: Arc<ExtensionPointRegistry>,
 ) -> SsoService {
     SsoService::new(SsoPorts {
         users,
@@ -205,6 +306,7 @@ fn test_sso(
         web: Arc::new(FakeWebauthnEngine),
         challenges: Arc::new(InMemoryChallengeStore::default()),
     })
+    .with_extension_points(extensions)
 }
 
 /// An `OrganizationResources` that never reports owned servers.
@@ -224,10 +326,14 @@ impl app_organizations::OrganizationResources for HarnessResources {
 pub struct Harness {
     /// The state every router is built over.
     pub state: AppState,
+    /// The tasks every service records.
+    pub tasks: Arc<InMemoryTaskRepository>,
     /// The accounts, so a test can assert what the API stored.
     pub users: Arc<InMemoryUserRepository>,
     /// The roles.
     pub roles: Arc<InMemoryRoleRepository>,
+    /// The health probe fake behind the health service.
+    pub health_probe: Arc<FakeHealthProbe>,
     /// The device sessions.
     pub sessions: Arc<InMemorySessionRepository>,
     /// The nodes.
@@ -236,6 +342,14 @@ pub struct Harness {
     pub servers: Arc<InMemoryServerRepository>,
     /// The jobs the services enqueued.
     pub jobs: Arc<FakeJobQueue>,
+    /// The database hosts.
+    pub database_hosts: Arc<InMemoryDatabaseHostRepository>,
+    /// The server databases.
+    pub server_databases: Arc<InMemoryServerDatabaseRepository>,
+    /// The fake remote database host.
+    pub database_port: Arc<FakeDatabaseHost>,
+    /// The backup archive store behind the services.
+    pub archives: Arc<InMemoryArchiveStore>,
     /// The node the fake gateway answers for, once a test registers one.
     pub gateway: Arc<FakeNodeGateway>,
     /// The session store, shared with the middleware.
@@ -264,6 +378,55 @@ pub struct Harness {
     pub mailer: Arc<leaf_kernel::fakes::RecordingMailer>,
     /// The auth mailer's log.
     pub mail: Arc<RecordingMailer>,
+    /// The eggs.
+    pub eggs: Arc<InMemoryEggRepository>,
+    /// The egg variables.
+    pub egg_variables: Arc<InMemoryEggVariableRepository>,
+    /// The egg server-usage counts.
+    pub egg_usage: Arc<InMemoryEggUsage>,
+    /// The egg update source fake.
+    pub egg_updates: Arc<InMemoryEggUpdateSource>,
+    /// Notification delivery and per-server preferences.
+    pub notifications: Arc<NotificationService>,
+    /// The stored per-server notification preferences.
+    pub notification_preferences: Arc<InMemoryNotificationPreferenceRepository>,
+    /// The installation mail notification settings.
+    pub notification_settings: Arc<InMemoryNotificationSettings>,
+    /// The installer's installation marker.
+    pub installer_marker: Arc<InMemoryInstallationMarker>,
+    /// The installer's requirement checks.
+    pub installer_requirements: Arc<FakeRequirementsProbe>,
+    /// The installer's database provisioner.
+    pub installer_database: Arc<FakeDatabaseProvisioner>,
+    /// The installer's environment writer.
+    pub installer_environment: Arc<RecordingEnvironmentWriter>,
+    /// The installer's egg catalog.
+    pub installer_eggs: Arc<InMemoryEggCatalog>,
+    /// The egg catalog source.
+    pub catalog_source: Arc<FakeEggCatalogSource>,
+    /// The egg catalog cache.
+    pub catalog_cache: Arc<InMemoryEggCatalogCache>,
+    /// The backup records the service stores.
+    pub backup_records: Arc<InMemoryBackupRepository>,
+    /// The audit contract the services append to.
+    pub audit: domain_audit::AuditContract,
+    /// The S3 multipart transport fake behind the backup service.
+    pub archive_transport: Arc<RecordingBackupArchiveTransport>,
+    /// The backup hosts the service stores.
+    pub backup_hosts: Arc<InMemoryBackupHostRepository>,
+    /// The backup settings the service reads.
+    pub backup_settings: Arc<InMemoryBackupSettingsRepository>,
+    pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
+    /// The restore lifecycle records the service stores.
+    pub restores: Arc<InMemoryRestoreRepository>,
+    /// The transfer batches the service stores.
+    pub transfer_batches: Arc<domain_servers::fakes::InMemoryTransferBatchRepository>,
+    /// The panel log files behind the log service.
+    pub panel_logs: Arc<InMemoryPanelLogStore>,
+    /// The support endpoint fake behind the log service.
+    pub log_uploader: Arc<FakePanelLogUploader>,
+    /// The webhook dispatcher behind the service.
+    pub webhook_dispatcher: Arc<RecordingWebhookDispatcher>,
 }
 
 impl Harness {
@@ -288,10 +451,29 @@ impl Harness {
         let nodes = Arc::new(InMemoryNodeRepository::default());
         let servers = Arc::new(InMemoryServerRepository::default());
         let jobs = Arc::new(FakeJobQueue::default());
+        let tasks = Arc::new(InMemoryTaskRepository::default());
         let gateway = Arc::new(FakeNodeGateway::answering_for(known_node));
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
+        let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+            b"test-transfer-secret".to_vec(),
+            Arc::clone(&clock),
+            900,
+        ));
+        let extensions = Arc::new(ExtensionPointRegistry::new());
         let mail = Arc::new(RecordingMailer::default());
+        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
+        let email_templates = Arc::new(InMemoryEmailTemplateRepository::default());
+        let notification_preferences =
+            Arc::new(InMemoryNotificationPreferenceRepository::default());
+        let notification_settings = Arc::new(InMemoryNotificationSettings::default());
+        let notifications = Arc::new(NotificationService::new(
+            users.clone(),
+            notification_preferences.clone(),
+            notification_settings.clone(),
+            mailer.clone(),
+            email_templates.clone(),
+        ));
         let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
         let tokens = Arc::new(InMemoryTokenRepository::default());
         let captcha: Arc<dyn CaptchaVerifier> = Arc::new(app_auth::NoCaptcha);
@@ -300,25 +482,41 @@ impl Harness {
         let subusers = Arc::new(InMemorySubuserRepository::default());
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
-        let audit_contract = domain_audit::fakes::in_memory_contract();
-        let audit_sink = audit_contract.sink.clone();
 
-        let auth = Arc::new(AuthService::new(AuthPorts {
-            users: users.clone(),
-            tokens,
-            sessions: sessions.clone(),
-            email_changes,
-            hasher: Arc::new(PlainHasher),
-            totp: Arc::new(CountingTotp),
-            secrets: Arc::new(CountingSecrets),
-            mailer: mail.clone(),
-            captcha,
-            directory: directory.clone(),
-            settings: auth_settings,
-            cipher: Arc::new(FakeCipher),
-            clock: Arc::clone(&clock),
-            audit: audit_sink.clone(),
-        }));
+        let audit_contract = domain_audit::fakes::in_memory_contract();
+        let webhook_dispatcher = Arc::new(RecordingWebhookDispatcher::default());
+        let webhook_service = Arc::new(
+            app_operations::WebhookService::new(
+                Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
+                Arc::clone(&clock),
+                webhook_dispatcher.clone(),
+            )
+            .with_extension_points(Arc::clone(&extensions)),
+        );
+        let audit_sink: Arc<dyn domain_audit::AuditSink> =
+            Arc::new(app_operations::WebhookAuditSink::new(
+                audit_contract.sink.clone(),
+                Arc::clone(&webhook_service),
+            ));
+        let auth = Arc::new(
+            AuthService::new(AuthPorts {
+                users: users.clone(),
+                tokens,
+                sessions: sessions.clone(),
+                email_changes,
+                hasher: Arc::new(PlainHasher),
+                totp: Arc::new(CountingTotp),
+                secrets: Arc::new(CountingSecrets),
+                mailer: mail.clone(),
+                captcha,
+                directory: directory.clone(),
+                settings: auth_settings,
+                cipher: Arc::new(FakeCipher),
+                clock: Arc::clone(&clock),
+                audit: audit_sink.clone(),
+            })
+            .with_notifier(notifications.clone()),
+        );
         let access = Arc::new(AccessService::new(
             roles.clone(),
             users.clone(),
@@ -335,30 +533,87 @@ impl Harness {
             servers.clone(),
             gateway.clone(),
             Arc::clone(&clock),
+            app_nodes::NodeDeploymentPorts {
+                authority: Arc::new(FakeNodeCertificateAuthority::new()),
+                cipher: Arc::new(FakeCipher),
+                panel_url: "https://panel.example.com".to_owned(),
+            },
             audit_sink.clone(),
         ));
-        let server_service = Arc::new(ServerService::new(
+        let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
+            Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
+        let transfer_batches =
+            Arc::new(domain_servers::fakes::InMemoryTransferBatchRepository::default());
+        let backup_records = Arc::new(InMemoryBackupRepository::default());
+        let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
             servers.clone(),
             nodes.clone(),
-            jobs.clone(),
+            transfer_repo.clone(),
+            transfer_batches.clone(),
             gateway.clone(),
-            Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
-            Arc::new(FakeCipher),
-            Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
-            Arc::new(InMemoryVpsPlanRepository::default()),
-            Arc::new(InMemoryVolumeRepository::default()),
-            Arc::new(InMemoryVpcRepository::default()),
-            Arc::new(InMemoryPassthroughDeviceRepository::default()),
             audit_sink.clone(),
+            backup_records.clone(),
+            Arc::clone(&clock),
+            jobs.clone(),
+            transfer_signer.clone(),
         ));
-        let subuser_service = Arc::new(SubuserService::new(
-            subusers.clone(),
-            users.clone(),
-            servers.clone(),
-            Arc::new(PlainHasher),
-            revoker.clone(),
-            access_events.clone(),
+        let restores = Arc::new(InMemoryRestoreRepository::default());
+        let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
+        let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
+        let database_port = Arc::new(FakeDatabaseHost::default());
+        let archives = Arc::new(InMemoryArchiveStore::default());
+        let databases = Arc::new(
+            DatabaseService::new(
+                database_hosts.clone(),
+                server_databases.clone(),
+                database_port.clone(),
+                servers.clone(),
+                Arc::new(FakeCipher),
+                audit_sink.clone(),
+            )
+            .with_archive_store(archives.clone()),
+        );
+        let server_service = Arc::new(
+            ServerService::new(
+                servers.clone(),
+                nodes.clone(),
+                jobs.clone(),
+                gateway.clone(),
+                Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+                Arc::new(FakeCipher),
+                Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+                Arc::new(InMemoryVpsPlanRepository::default()),
+                Arc::new(InMemoryVolumeRepository::default()),
+                Arc::new(InMemoryVpcRepository::default()),
+                Arc::new(InMemoryPassthroughDeviceRepository::default()),
+                audit_sink.clone(),
+                backup_records.clone(),
+                restores.clone(),
+                databases.clone(),
+                tasks.clone(),
+            )
+            .with_clock(Arc::clone(&clock))
+            .with_template_mailer(notifications.clone()),
+        );
+        let rate_limiter = Arc::new(app_access::RateLimiter::new(
+            app_access::RateLimitPolicies::default(),
+            Arc::clone(&clock),
         ));
+        let subuser_service = Arc::new(
+            SubuserService::new(
+                subusers.clone(),
+                users.clone(),
+                servers.clone(),
+                Arc::new(PlainHasher),
+                revoker.clone(),
+                access_events.clone(),
+                rate_limiter.clone(),
+                audit_sink.clone(),
+            )
+            .with_clock(Arc::clone(&clock))
+            .with_extension_points(Arc::clone(&extensions))
+            .with_notifier(notifications.clone()),
+        );
         let templates = Arc::new(InMemoryTemplateRepository::default());
         let isos = Arc::new(InMemoryIsoRepository::default());
         let media = Arc::new(MediaService::new(
@@ -368,7 +623,7 @@ impl Harness {
             Arc::new(InMemoryDistributionRepository::default()),
             gateway.clone(),
             nodes.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
+            tasks.clone(),
         ));
         let storage = Arc::new(StorageService::new(
             Arc::new(InMemoryPoolRepository::default()),
@@ -377,40 +632,79 @@ impl Harness {
             Arc::new(InMemoryDiskRepository::default()),
             gateway.clone(),
             servers.clone(),
+            tasks.clone(),
         ));
         let ip_pools = Arc::new(InMemoryIpPoolRepository::default());
-        let networking = Arc::new(NetworkingService::new(
-            ip_pools.clone(),
-            Arc::new(InMemoryIpv6SubnetRepository::default()),
-            Arc::new(InMemoryVpcRepository::default()),
-            Arc::new(InMemorySecurityGroupRepository::default()),
-            Arc::new(InMemoryNetworkOperationsRepository::default()),
-            servers.clone(),
-            gateway.clone(),
-            Arc::new(InMemoryVpsPlanRepository::default()),
-            audit_sink.clone(),
-        ));
+        let networking = Arc::new(
+            NetworkingService::new(
+                ip_pools.clone(),
+                Arc::new(InMemoryIpv6SubnetRepository::default()),
+                Arc::new(InMemoryVpcRepository::default()),
+                Arc::new(InMemorySecurityGroupRepository::default()),
+                Arc::new(InMemoryNetworkOperationsRepository::default()),
+                servers.clone(),
+                gateway.clone(),
+                Arc::new(InMemoryVpsPlanRepository::default()),
+                audit_sink.clone(),
+            )
+            .with_template_mailer(notifications.clone()),
+        );
         let firewall = Arc::new(FirewallService::new(
             Arc::new(InMemoryFirewallPlanRepository::default()),
             Arc::new(InMemoryServerFirewallRepository::default()),
             servers.clone(),
             gateway.clone(),
         ));
-        let backups = Arc::new(BackupService::new(
-            Arc::new(InMemoryBackupServerRepository::default()),
-            Arc::new(InMemoryBackupPlanRepository::default()),
-            Arc::new(InMemoryBackupRepository::default()),
-            servers.clone(),
-            jobs.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
-            audit_sink.clone(),
-        ));
-        let operations = Arc::new(OperationsService::new(
-            Arc::new(InMemoryTaskRepository::default()),
-            Arc::new(InMemoryMonitoringRepository::default()),
-            servers.clone(),
-            audit_sink.clone(),
-        ));
+        let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
+        let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
+        let settings_repository =
+            Arc::new(domain_settings::fakes::InMemorySettingsRepository::default());
+        let archive_transport = Arc::new(RecordingBackupArchiveTransport::default());
+        let backups = Arc::new(
+            BackupService::new(
+                Arc::new(InMemoryBackupServerRepository::default()),
+                Arc::new(InMemoryBackupPlanRepository::default()),
+                backup_records.clone(),
+                restores.clone(),
+                servers.clone(),
+                jobs.clone(),
+                tasks.clone(),
+                audit_sink.clone(),
+                backup_hosts.clone(),
+                backup_settings.clone(),
+                gateway.clone(),
+                Arc::new(FakeCipher),
+                transfer_signer.clone(),
+                Arc::clone(&clock),
+                Arc::new(InMemoryPendingUploadRepository::default()),
+            )
+            .with_archive_transport(archive_transport.clone())
+            .with_notifier(notifications.clone())
+            .with_extension_points(Arc::clone(&extensions))
+            .with_host_resolver(Arc::new(FakeHostResolver::default()))
+            .with_panel_settings(settings_repository.clone()),
+        );
+        let task_types =
+            app_servers::TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&extensions));
+        let schedules = Arc::new(
+            ScheduleService::new(
+                Arc::new(InMemoryScheduleRepository::default()),
+                servers.clone(),
+                jobs.clone(),
+                audit_sink.clone(),
+                Arc::clone(&clock),
+            )
+            .with_task_types(task_types),
+        );
+        let operations = Arc::new(
+            OperationsService::new(
+                tasks.clone(),
+                Arc::new(InMemoryMonitoringRepository::default()),
+                servers.clone(),
+                audit_sink.clone(),
+            )
+            .with_template_mailer(notifications.clone()),
+        );
         let clustering = Arc::new(ClusteringService::new(
             Arc::new(InMemoryNodeGroupRepository::default()),
             Arc::new(InMemoryServerGroupRepository::default()),
@@ -419,7 +713,6 @@ impl Harness {
             gateway.clone(),
         ));
         let panel_settings = Arc::new(InMemoryPanelSettingsRepository::default());
-        let email_templates = Arc::new(InMemoryEmailTemplateRepository::default());
         let platform = Arc::new(PlatformService::new(
             Arc::new(InMemoryVpsPlanRepository::default()),
             Arc::new(InMemoryUserPlanRepository::default()),
@@ -451,7 +744,6 @@ impl Harness {
         ));
         let tools = Arc::new(ToolsService::new(
             Arc::new(domain_platform::tools_ports::InMemoryContainerStore::default()),
-            Arc::new(domain_platform::tools_ports::InMemoryFileStore::default()),
             Arc::new(domain_platform::tools_ports::InMemorySftpCredentialStore::default()),
             Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
             Arc::new(domain_platform::tools_ports::InMemoryVirtAiStore::default()),
@@ -459,18 +751,19 @@ impl Harness {
             Arc::new(FakeCipher),
             Arc::clone(&clock),
             gateway.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
+            tasks.clone(),
             jobs.clone(),
+            audit_sink.clone(),
         ));
         let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
         let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());
         let host = Arc::new(domain_platform::host_ports::FakePanelHost::default());
-        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
         let panel = Arc::new(PanelService::new(PanelPorts {
             host: host.clone(),
             updates: updates.clone(),
             certificates: Arc::new(domain_platform::host_ports::FakeCertificateIssuer),
             database: database.clone(),
+            archives: archives.clone(),
             cipher: Arc::new(FakeCipher),
             clock: Arc::clone(&clock),
             mailer: mailer.clone(),
@@ -484,16 +777,10 @@ impl Harness {
             email_templates,
             servers: servers.clone(),
             update_key: "test-update-key".to_owned(),
+            mail_overrides: std::collections::BTreeMap::new(),
         }));
         let organization_repo =
             Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default());
-        let audit = Arc::new(app_audit::AuditService::new(
-            audit_contract.repository.clone(),
-            audit_sink.clone(),
-            audit_contract.unit_of_work.clone(),
-            organization_repo.clone(),
-            Arc::clone(&clock),
-        ));
         let organizations = Arc::new(OrganizationService::new(
             organization_repo.clone(),
             users.clone(),
@@ -502,13 +789,22 @@ impl Harness {
             Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
             audit_sink.clone(),
         ));
-        let settings = Arc::new(SettingsService::new(Arc::new(
-            domain_settings::fakes::InMemorySettingsRepository::default(),
-        )));
+        let audit_service = Arc::new(app_audit::AuditService::new(
+            audit_contract.repository.clone(),
+            audit_sink.clone(),
+            audit_contract.unit_of_work.clone(),
+            organization_repo.clone(),
+            Arc::clone(&clock),
+        ));
+        let settings = Arc::new(
+            SettingsService::new(settings_repository.clone())
+                .with_extension_points(Arc::clone(&extensions)),
+        );
         let sso = Arc::new(test_sso(
             users.clone(),
             organization_repo.clone(),
             Arc::clone(&clock),
+            Arc::clone(&extensions),
         ));
 
         let api_keys = Arc::new(app_api_keys::ApiKeyService::new(
@@ -521,27 +817,125 @@ impl Harness {
             audit_sink.clone(),
         ));
 
+        let egg_repo = Arc::new(InMemoryEggRepository::default());
+        let egg_variables = Arc::new(InMemoryEggVariableRepository::default());
+        let egg_usage = Arc::new(InMemoryEggUsage::default());
+        let egg_updates = Arc::new(InMemoryEggUpdateSource::default());
+        let egg_service = Arc::new(EggService::new(
+            egg_repo.clone(),
+            egg_variables.clone(),
+            egg_usage.clone(),
+            egg_updates.clone(),
+        ));
+        let catalog_source = Arc::new(FakeEggCatalogSource::default());
+        let catalog_cache = Arc::new(InMemoryEggCatalogCache::default());
+        let egg_catalog = Arc::new(EggCatalogService::new(
+            egg_service.clone(),
+            catalog_source.clone(),
+            catalog_cache.clone(),
+            Arc::new(JsonEggDocumentImporter),
+        ));
+
+        let mount_repo = Arc::new(domain_mounts::fakes::InMemoryMountRepository::default());
+        let mounts = Arc::new(app_mounts::MountService::new(mount_repo.clone()));
+        let configuration = Arc::new(
+            app_servers::ConfigurationService::new(
+                server_service.clone(),
+                egg_repo.clone(),
+                egg_variables.clone(),
+                mounts.clone(),
+            )
+            .with_extension_points(&extensions)
+            .expect("extension egg features register"),
+        );
+        let startup_service = Arc::new(app_servers::StartupService::new(
+            server_service.clone(),
+            egg_repo.clone(),
+            egg_variables.clone(),
+            audit_sink.clone(),
+            configuration.clone(),
+        ));
+        let installer_marker = Arc::new(InMemoryInstallationMarker::default());
+        let installer_requirements = Arc::new(FakeRequirementsProbe::default());
+        let installer_database = Arc::new(FakeDatabaseProvisioner::default());
+        let installer_environment = Arc::new(RecordingEnvironmentWriter::default());
+        let installer_eggs = Arc::new(InMemoryEggCatalog::default());
+        let installer = Arc::new(InstallerService::new(
+            InstallerPorts {
+                marker: installer_marker.clone(),
+                requirements: installer_requirements.clone(),
+                database: installer_database.clone(),
+                environment: installer_environment.clone(),
+                eggs: installer_eggs.clone(),
+                auth: auth.clone(),
+                access: access.clone(),
+            },
+            false,
+        ));
+        let health_probe = Arc::new(FakeHealthProbe::healthy(fixed_clock.now()));
+        let health = Arc::new(HealthService::new(HealthPorts {
+            probe: health_probe.clone(),
+            nodes: nodes.clone(),
+            gateway: gateway.clone(),
+            roles: roles.clone(),
+            clock: clock.clone(),
+            config: HealthConfig {
+                environment: "production".to_owned(),
+                debug: false,
+                encryption_key_present: true,
+                panel_version: "0.1.0".to_owned(),
+                minimum_node_version: "1.0.0".to_owned(),
+                minimum_runtime_version: "1.0.0".to_owned(),
+                required_extensions: vec!["postgres".to_owned()],
+                scheduler_window_seconds: 300,
+                disk_free_percent_threshold: 5,
+            },
+        }));
+        let panel_logs = Arc::new(InMemoryPanelLogStore::default());
+        let log_uploader = Arc::new(FakePanelLogUploader::default());
+        let logs = Arc::new(LogService::new(LogPorts {
+            store: panel_logs.clone(),
+            uploader: log_uploader.clone(),
+        }));
         Self {
             state: AppState {
                 auth,
                 session_service,
+                health,
+                logs,
+                health_secret: None,
                 tools,
                 panel,
+                notifications: notifications.clone(),
                 nodes: node_service,
                 servers: server_service,
+                startup: startup_service,
+                configuration,
                 subusers: subuser_service,
                 media,
                 storage,
                 networking,
+                mounts,
                 firewall,
                 backups,
+                schedules,
+                databases,
                 operations,
-                audit,
+                audit: audit_service,
+                activity_hide_admin: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                webhooks: webhook_service,
                 clustering,
                 platform,
                 dns,
                 cipher: Arc::new(FakeCipher),
                 features: ClientFeatures::default(),
+                editable_descriptions: true,
+                transfers: transfer_service,
+                transfer_repo,
+                eggs: egg_service,
+                egg_catalog,
+                rate_limiter,
+                transfer_signer: transfer_signer.clone(),
                 access,
                 organizations,
                 settings,
@@ -550,15 +944,25 @@ impl Harness {
                 two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement::None,
                 api_keys: Some(api_keys),
                 clock: clock.clone(),
+                installer,
+                extensions,
+                extension_service: Arc::new(app_extensions::ExtensionService::new(Arc::new(
+                    StubExtensionHost,
+                ))),
             },
             users,
             roles,
             sessions,
+            health_probe,
             nodes,
             servers,
             jobs,
             gateway,
+            tasks,
             isos,
+            database_hosts,
+            server_databases,
+            database_port,
             subusers,
             revoker,
             access_events,
@@ -566,11 +970,37 @@ impl Harness {
             updates,
             host,
             database,
+            archives,
+            eggs: egg_repo,
+            egg_variables,
+            egg_usage,
+            catalog_source,
+            catalog_cache,
+            egg_updates,
             mailer,
             mail,
+            notifications,
+            notification_preferences,
+            notification_settings,
+            installer_marker,
+            installer_requirements,
+            installer_database,
+            installer_environment,
+            installer_eggs,
             store: MemoryStore::default(),
             clock,
             fixed_clock,
+            transfer_batches,
+            audit: audit_contract,
+            archive_transport,
+            backup_hosts,
+            backup_settings,
+            mounts: mount_repo,
+            restores,
+            backup_records,
+            panel_logs,
+            log_uploader,
+            webhook_dispatcher,
         }
     }
 
@@ -607,5 +1037,183 @@ impl Harness {
             .assign(user_id, role.id())
             .await
             .expect("assigns");
+    }
+
+    /// Issue an API key for `user_id` holding `permissions`, returning the key
+    /// id and its plaintext secret.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the key service refuses the request.
+    pub async fn issue_api_key(
+        &self,
+        user_id: leaf_kernel::id::UserId,
+        permissions: &[Permission],
+    ) -> (leaf_kernel::id::ApiKeyId, String) {
+        let (key, secret) = self
+            .state
+            .api_keys
+            .as_ref()
+            .expect("api keys enabled")
+            .create(
+                user_id,
+                domain_api_keys::KeyOwner::User(user_id),
+                "automation",
+                permissions.iter().copied().collect(),
+                None,
+                Vec::new(),
+            )
+            .await
+            .expect("key created");
+        (key.id(), secret)
+    }
+
+    /// The access token recorded on the activity event named `event`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no such event was recorded.
+    pub async fn activity_access_token(&self, event: &str) -> Option<leaf_kernel::id::ApiKeyId> {
+        let event: domain_audit::AuditEvent = event.parse().expect("known event");
+        let page = domain_audit::AuditRepository::query_activity(
+            self.audit.repository.as_ref(),
+            &domain_audit::ActivityQuery {
+                event: Some(event),
+                ..domain_audit::ActivityQuery::default()
+            },
+            &domain_audit::ActivityScope::Global,
+        )
+        .await
+        .expect("lists activity");
+        page.entries()
+            .first()
+            .expect("activity recorded")
+            .actor()
+            .and_then(domain_audit::Actor::token_id)
+    }
+}
+
+/// An extension host with no installed extensions, for router tests that do
+/// not exercise extension management.
+struct StubExtensionHost;
+
+#[async_trait::async_trait]
+impl domain_extensions::ExtensionHostPort for StubExtensionHost {
+    fn list(
+        &self,
+        _category: Option<domain_extensions::ExtensionCategory>,
+    ) -> Result<Vec<domain_extensions::ExtensionSummary>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    fn get(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn import_archive(
+        &self,
+        _archive: Vec<u8>,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn install_from_url(
+        &self,
+        _url: &str,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::unavailable("extension host"))
+    }
+
+    fn enable(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn disable(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn update(
+        &self,
+        _id: &str,
+        _archive: Vec<u8>,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn check_updates(&self) -> Result<Vec<domain_extensions::ExtensionSummary>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    async fn check_update(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn update_from_source(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn uninstall(&self, _id: &str) -> Result<(), DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn reorder(&self, _ids: &[String]) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    fn settings_form(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSettingsForm, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn save_settings(
+        &self,
+        _id: &str,
+        _values: std::collections::BTreeMap<String, String>,
+    ) -> Result<domain_extensions::ExtensionSettingsForm, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn browse_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _query: &domain_extensions::HubQuery,
+    ) -> Result<Vec<domain_extensions::HubExtension>, DomainError> {
+        Err(DomainError::unavailable("extension hub"))
+    }
+
+    async fn install_from_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn update_from_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn apply_settings(
+        &self,
+        _safe_mode: bool,
+        _development_mode: bool,
+        _import_size_limit_bytes: u64,
+    ) -> Result<(), DomainError> {
+        Ok(())
     }
 }

@@ -9,6 +9,7 @@ use crate::role::Role;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PermissionSet {
     permissions: BTreeSet<Permission>,
+    extension_permissions: BTreeSet<String>,
     root: bool,
 }
 
@@ -32,6 +33,8 @@ impl PermissionSet {
                 set.root = true;
             }
             set.permissions.extend(role.permissions().iter().copied());
+            set.extension_permissions
+                .extend(role.extension_permissions().iter().cloned());
         }
 
         set
@@ -49,11 +52,24 @@ impl PermissionSet {
         self.root || self.permissions.contains(&permission)
     }
 
+    /// Whether the account holds the extension-registered permission `name`,
+    /// directly or by Root Admin.
+    #[must_use]
+    pub fn allows_extension(&self, name: &str) -> bool {
+        self.root || self.extension_permissions.contains(name)
+    }
+
+    /// The extension-registered permissions explicitly held.
+    #[must_use]
+    pub fn extension_permissions(&self) -> &BTreeSet<String> {
+        &self.extension_permissions
+    }
+
     /// Whether the account administers the installation: it holds at least one
     /// permission, or is a Root Admin.
     #[must_use]
     pub fn is_admin(&self) -> bool {
-        self.root || !self.permissions.is_empty()
+        self.root || !self.permissions.is_empty() || !self.extension_permissions.is_empty()
     }
 
     /// The permissions explicitly held, for the API's effective-permission
@@ -66,6 +82,19 @@ impl PermissionSet {
     #[must_use]
     pub fn to_vec(&self) -> Vec<Permission> {
         self.permissions.iter().copied().collect()
+    }
+
+    /// Every permission name the account holds: core first, then extension
+    /// names.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .permissions
+            .iter()
+            .map(|permission| permission.as_str().to_owned())
+            .collect();
+        names.extend(self.extension_permissions.iter().cloned());
+        names
     }
 }
 
@@ -119,5 +148,24 @@ mod tests {
 
         assert!(!set.allows(Permission::NodeList));
         assert!(!set.is_admin());
+    }
+
+    #[test]
+    fn extension_permissions_combine_into_the_effective_set() {
+        let role = Role::new(
+            RoleId::new(),
+            "Auditors",
+            BTreeSet::from([Permission::NodeList]),
+            None,
+        )
+        .expect("valid")
+        .with_extension_permissions(BTreeSet::from(["audit view".to_owned()]));
+
+        let set = PermissionSet::from_roles(&[role]);
+
+        assert!(set.allows_extension("audit view"));
+        assert!(!set.allows_extension("audit delete"));
+        assert!(set.is_admin());
+        assert!(set.names().contains(&"audit view".to_owned()));
     }
 }

@@ -6,13 +6,16 @@
 //! create. Everything the crate does provide (the socket, the base path) is used
 //! as-is, so the client stays encapsulated in this module.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use incus_client::apis::configuration::Configuration;
 use incus_client::unix_socket::unix_socket_configuration;
 use serde_json::{Value, json};
 
 use crate::api::{
-    IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusStatus, IncusTransport,
+    IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation, IncusStatus,
+    IncusTransport,
 };
 
 /// Incus' API version prefix.
@@ -285,6 +288,57 @@ impl IncusTransport for UnixSocketTransport {
         let method = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|error| IncusError::Transport(format!("bad method {method}: {error}")))?;
         self.send_text(method, path).await
+    }
+
+    async fn file_request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<Vec<u8>>,
+    ) -> Result<IncusFileResponse, IncusError> {
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|error| IncusError::Transport(format!("bad method {method}: {error}")))?;
+        let url = format!("{}{API}{path}", self.configuration.base_path);
+        let mut request = self.configuration.client.request(method, &url);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))?;
+        let status = response.status();
+
+        if !status.is_success() {
+            let detail = response.text().await.unwrap_or_default();
+
+            return Err(IncusError::Refused {
+                status: status.as_u16(),
+                detail,
+            });
+        }
+
+        let headers: BTreeMap<String, String> = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.as_str().to_owned(), value.to_owned()))
+            })
+            .collect();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))?
+            .to_vec();
+
+        Ok(IncusFileResponse { headers, body })
     }
 }
 

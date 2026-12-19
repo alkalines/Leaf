@@ -9,9 +9,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Post-install recipes.
 export function RecipesSettings() {
+  const { t } = useTranslation()
   const recipes = useList(["platform", "recipes"], async () => {
     const { data } = await listRecipes({ throwOnError: true })
 
@@ -38,30 +40,30 @@ export function RecipesSettings() {
 
   return (
     <Section
-      title="Recipes"
+      title={t("admin.platform.recipes")}
       error={recipes.error ?? createRecipeAction.error ?? removeRecipe.error}
     >
       <FormRow
-        submit="Create recipe"
+        submit={t("admin.platform.createRecipe")}
         pending={createRecipeAction.isPending}
         onSubmit={() => createRecipeAction.mutate(undefined)}
       >
         <Field
           id="recipe-name"
-          label="Name"
+          label={t("common.name")}
           value={recipeName}
           onChange={setRecipeName}
           required
         />
         <Field
           id="recipe-description"
-          label="Description"
+          label={t("common.description")}
           value={recipeDescription}
           onChange={setRecipeDescription}
         />
         <Field
           id="recipe-script"
-          label="Script"
+          label={t("admin.platform.script")}
           value={recipeScript}
           onChange={setRecipeScript}
           required
@@ -71,8 +73,8 @@ export function RecipesSettings() {
         rows={recipes.data ?? []}
         rowKey={(row) => row.id}
         columns={[
-          { header: "Name", render: (row) => row.name },
-          { header: "Description", render: (row) => row.description },
+          { header: t("common.name"), render: (row) => row.name },
+          { header: t("common.description"), render: (row) => row.description },
           {
             header: "",
             render: (row) => (
@@ -82,7 +84,7 @@ export function RecipesSettings() {
                 disabled={removeRecipe.isPending}
                 onClick={() => removeRecipe.mutate(row.id)}
               >
-                Delete
+                {t("common.delete")}
               </Button>
             ),
           },

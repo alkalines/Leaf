@@ -26,6 +26,10 @@ fn spec() -> ServerSpec {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the e2e flow exercises provisioning through the service and worker"
+)]
 async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let node_id = NodeId::new();
     let nodes = Arc::new(InMemoryNodeRepository::default());
@@ -48,7 +52,30 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         .await
         .expect("stored");
 
-    let audit_sink = domain_audit::fakes::in_memory_contract().sink;
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        25565,
+    );
+    servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
+
+    let audit = domain_audit::fakes::in_memory_contract();
+    let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
+    let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
+    let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
+        Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        audit.sink.clone(),
+    ));
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -61,26 +88,36 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        audit_sink.clone(),
+        audit.sink.clone(),
+        backups.clone(),
+        restores.clone(),
+        databases.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
         gateway.clone(),
-        Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
+        backups,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
-        audit_sink,
+        restores,
+        hosts,
+        destinations,
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        audit.sink.clone(),
+        databases.clone(),
     );
 
-    let user_id = UserId::new();
     let owner = Actor {
-        user_id,
+        user_id: UserId::new(),
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
-        audit: domain_audit::AuditContext::user(user_id),
+        server_access: None,
+        access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let created = service
@@ -91,12 +128,19 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                hostname: None,
+                organization_id: None,
                 template_id: None,
                 iso_id: None,
                 plan_id: None,
                 reinstall_limit: 0,
+                resource_limits: domain_servers::ResourceLimits::default(),
+                feature_limits: domain_servers::FeatureLimits::default(),
                 bandwidth_gb: 0,
                 ipv6: false,
+                egg_id: None,
+                startup: None,
+                egg_variables: std::collections::BTreeMap::new(),
             },
         )
         .await
@@ -129,6 +173,10 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the e2e flow exercises deletion through the service and worker"
+)]
 async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_record() {
     let node_id = NodeId::new();
     let nodes = Arc::new(InMemoryNodeRepository::default());
@@ -151,7 +199,30 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         .await
         .expect("stored");
 
-    let audit_sink = domain_audit::fakes::in_memory_contract().sink;
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        25565,
+    );
+    servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
+
+    let audit = domain_audit::fakes::in_memory_contract();
+    let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
+    let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
+    let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
+        Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        audit.sink.clone(),
+    ));
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -164,26 +235,36 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        audit_sink.clone(),
+        audit.sink.clone(),
+        backups.clone(),
+        restores.clone(),
+        databases.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
         gateway.clone(),
-        Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
+        backups,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
-        audit_sink,
+        restores,
+        hosts,
+        destinations,
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        audit.sink.clone(),
+        databases.clone(),
     );
 
-    let user_id = UserId::new();
     let owner = Actor {
-        user_id,
+        user_id: UserId::new(),
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
-        audit: domain_audit::AuditContext::user(user_id),
+        server_access: None,
+        access_token: None,
+        audit: domain_audit::AuditContext::user(UserId::new()),
     };
 
     let created = service
@@ -194,12 +275,19 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                hostname: None,
+                organization_id: None,
                 template_id: None,
                 iso_id: None,
                 plan_id: None,
                 reinstall_limit: 0,
+                resource_limits: domain_servers::ResourceLimits::default(),
+                feature_limits: domain_servers::FeatureLimits::default(),
                 bandwidth_gb: 0,
                 ipv6: false,
+                egg_id: None,
+                startup: None,
+                egg_variables: std::collections::BTreeMap::new(),
             },
         )
         .await

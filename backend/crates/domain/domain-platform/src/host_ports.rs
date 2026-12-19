@@ -45,6 +45,8 @@ pub struct ServiceState {
 pub struct UpdateManifest {
     /// The target version.
     pub version: String,
+    /// SHA-256 hex digest of the package bytes.
+    pub checksum: String,
     /// HMAC signature over version and payload, hex encoded.
     pub signature: String,
     /// The package bytes.
@@ -52,12 +54,15 @@ pub struct UpdateManifest {
 }
 
 impl UpdateManifest {
-    /// Sign an update package with `key`, producing its hex HMAC-SHA256.
+    /// Sign an update package with `key`, producing its hex HMAC-SHA256 and
+    /// SHA-256 checksum.
     #[must_use]
     pub fn sign(version: String, payload: Vec<u8>, key: &str) -> Self {
+        let checksum = crate::updater::sha256_hex(&payload);
         let signature = compute_signature(&version, &payload, key);
         Self {
             version,
+            checksum,
             signature,
             payload,
         }
@@ -76,6 +81,23 @@ impl UpdateManifest {
             Err(DomainError::validation(
                 "signature",
                 "the update package signature does not verify",
+            ))
+        }
+    }
+
+    /// Verify the package bytes against the manifest checksum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the checksum does not match.
+    pub fn verify_checksum(&self) -> Result<(), DomainError> {
+        let expected = crate::updater::sha256_hex(&self.payload);
+        if constant_time_eq(&expected, &self.checksum) {
+            Ok(())
+        } else {
+            Err(DomainError::validation(
+                "checksum",
+                "the update archive checksum does not match",
             ))
         }
     }
@@ -120,6 +142,15 @@ pub struct IssuedCertificate {
     pub self_signed: bool,
 }
 
+/// The host resources an update preflight needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateReadiness {
+    /// Whether the tools the update flow invokes are installed.
+    pub tools_available: bool,
+    /// Free disk space in gigabytes on the update volume.
+    pub free_disk_gb: u64,
+}
+
 /// The panel host adapter: information, services, and versions.
 pub trait PanelHost: Send + Sync {
     /// Read the host information.
@@ -156,6 +187,44 @@ pub trait PanelHost: Send + Sync {
     fn schedule_restart(&self) -> Result<(), DomainError> {
         Err(DomainError::unsupported("schedule restart"))
     }
+
+    /// The tools and free disk space the update preflight checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    fn update_readiness(&self) -> Result<UpdateReadiness, DomainError>;
+
+    /// Install the release's dependencies before replacement.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    fn install_dependencies(&self, version: &str) -> Result<(), DomainError>;
+
+    /// Enabled extensions whose declared compatibility excludes `target_version`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    fn incompatible_enabled_extensions(
+        &self,
+        target_version: &str,
+    ) -> Result<Vec<String>, DomainError>;
+
+    /// Persist the database backup taken before replacement.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    fn store_update_backup(&self, version: &str, backup: &[u8]) -> Result<(), DomainError>;
+
+    /// Restore the previous version after a failed update.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    fn rollback(&self, version: &str) -> Result<(), DomainError>;
 }
 
 /// The update source: where new package manifests come from.
@@ -210,6 +279,16 @@ pub trait DatabaseMaintenance: Send + Sync {
     ///
     /// Returns the adapter's failure.
     async fn repair(&self) -> Result<String, DomainError>;
+
+    /// Whether the database backup tool is installed on this host.
+    fn backup_tool_available(&self) -> bool;
+
+    /// Apply the panel database migrations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's failure.
+    async fn migrate(&self) -> Result<(), DomainError>;
 }
 
 /// In-memory host adapter for tests.
@@ -219,6 +298,14 @@ pub struct FakePanelHost {
     info: Mutex<HostInfo>,
     applied: Mutex<Option<(String, Vec<u8>)>>,
     restart_scheduled: Mutex<bool>,
+    readiness: Mutex<UpdateReadiness>,
+    installed_dependencies: Mutex<Vec<String>>,
+    incompatible_extensions: Mutex<Vec<(String, String)>>,
+    backups: Mutex<Vec<(String, Vec<u8>)>>,
+    rolled_back: Mutex<Vec<String>>,
+    fail_dependencies: Mutex<bool>,
+    fail_apply: Mutex<bool>,
+    fail_rollback: Mutex<bool>,
 }
 
 #[cfg(feature = "fakes")]
@@ -227,6 +314,17 @@ impl Default for FakePanelHost {
         Self {
             applied: Mutex::new(None),
             restart_scheduled: Mutex::new(false),
+            readiness: Mutex::new(UpdateReadiness {
+                tools_available: true,
+                free_disk_gb: 100,
+            }),
+            installed_dependencies: Mutex::new(Vec::new()),
+            incompatible_extensions: Mutex::new(Vec::new()),
+            backups: Mutex::new(Vec::new()),
+            rolled_back: Mutex::new(Vec::new()),
+            fail_dependencies: Mutex::new(false),
+            fail_apply: Mutex::new(false),
+            fail_rollback: Mutex::new(false),
             info: Mutex::new(HostInfo {
                 os: "Linux 6.8".to_owned(),
                 cpu_model: "Fake CPU".to_owned(),
@@ -268,6 +366,78 @@ impl FakePanelHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Configure the tools and free disk space the preflight sees.
+    pub fn set_update_readiness(&self, tools_available: bool, free_disk_gb: u64) {
+        *self
+            .readiness
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = UpdateReadiness {
+            tools_available,
+            free_disk_gb,
+        };
+    }
+
+    /// Declare an enabled extension incompatible with a target version.
+    pub fn mark_extension_incompatible(&self, extension: &str, target_version: &str) {
+        self.incompatible_extensions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((extension.to_owned(), target_version.to_owned()));
+    }
+
+    /// Make dependency installation fail.
+    pub fn set_fail_install_dependencies(&self, fail: bool) {
+        *self
+            .fail_dependencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fail;
+    }
+
+    /// Make the replacement handoff fail.
+    pub fn set_fail_apply(&self, fail: bool) {
+        *self
+            .fail_apply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fail;
+    }
+
+    /// Make rollback fail.
+    pub fn set_fail_rollback(&self, fail: bool) {
+        *self
+            .fail_rollback
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fail;
+    }
+
+    /// The versions whose dependencies the host installed.
+    #[must_use]
+    pub fn installed_dependencies(&self) -> Vec<String> {
+        self.installed_dependencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The stored backup for a version, when one was taken.
+    #[must_use]
+    pub fn stored_backup(&self, version: &str) -> Option<Vec<u8>> {
+        self.backups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(stored, _)| stored == version)
+            .map(|(_, bytes)| bytes.clone())
+    }
+
+    /// The versions the host rolled back.
+    #[must_use]
+    pub fn rolled_back(&self) -> Vec<String> {
+        self.rolled_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 #[cfg(feature = "fakes")]
@@ -281,6 +451,13 @@ impl PanelHost for FakePanelHost {
     }
 
     fn apply_update(&self, version: &str, payload: &[u8]) -> Result<(), DomainError> {
+        if *self
+            .fail_apply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Err(DomainError::unavailable("replacement"));
+        }
         *self.applied.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((version.to_owned(), payload.to_vec()));
         Ok(())
@@ -291,6 +468,66 @@ impl PanelHost for FakePanelHost {
             .restart_scheduled
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = true;
+        Ok(())
+    }
+
+    fn update_readiness(&self) -> Result<UpdateReadiness, DomainError> {
+        Ok(self
+            .readiness
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn install_dependencies(&self, version: &str) -> Result<(), DomainError> {
+        if *self
+            .fail_dependencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Err(DomainError::unavailable("dependency installation"));
+        }
+        self.installed_dependencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(version.to_owned());
+        Ok(())
+    }
+
+    fn incompatible_enabled_extensions(
+        &self,
+        target_version: &str,
+    ) -> Result<Vec<String>, DomainError> {
+        Ok(self
+            .incompatible_extensions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, version)| version == target_version)
+            .map(|(extension, _)| extension.clone())
+            .collect())
+    }
+
+    fn store_update_backup(&self, version: &str, backup: &[u8]) -> Result<(), DomainError> {
+        self.backups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((version.to_owned(), backup.to_vec()));
+        Ok(())
+    }
+
+    fn rollback(&self, version: &str) -> Result<(), DomainError> {
+        if *self
+            .fail_rollback
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Err(DomainError::unavailable("rollback"));
+        }
+        self.rolled_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(version.to_owned());
         Ok(())
     }
 }
@@ -361,10 +598,28 @@ impl CertificateIssuer for FakeCertificateIssuer {
 
 /// In-memory database maintenance adapter for tests.
 #[cfg(feature = "fakes")]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeDatabaseMaintenance {
     backup: Mutex<Vec<u8>>,
     restored: Mutex<Option<Vec<u8>>>,
+    backup_tool_available: Mutex<bool>,
+    migrated: Mutex<bool>,
+    fail_migrate: Mutex<bool>,
+    backups_taken: Mutex<u32>,
+}
+
+#[cfg(feature = "fakes")]
+impl Default for FakeDatabaseMaintenance {
+    fn default() -> Self {
+        Self {
+            backup: Mutex::new(Vec::new()),
+            restored: Mutex::new(None),
+            backup_tool_available: Mutex::new(true),
+            migrated: Mutex::new(false),
+            fail_migrate: Mutex::new(false),
+            backups_taken: Mutex::new(0),
+        }
+    }
 }
 
 #[cfg(feature = "fakes")]
@@ -381,12 +636,47 @@ impl FakeDatabaseMaintenance {
     pub fn set_backup(&self, bytes: Vec<u8>) {
         *self.backup.lock().unwrap_or_else(PoisonError::into_inner) = bytes;
     }
+
+    /// Whether the backup tool is reported as installed.
+    pub fn set_backup_tool_available(&self, available: bool) {
+        *self
+            .backup_tool_available
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = available;
+    }
+
+    /// Make the migration step fail.
+    pub fn set_fail_migrate(&self, fail: bool) {
+        *self
+            .fail_migrate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fail;
+    }
+
+    /// Whether the migration step ran.
+    #[must_use]
+    pub fn migrated(&self) -> bool {
+        *self.migrated.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many backups were taken.
+    #[must_use]
+    pub fn backups_taken(&self) -> u32 {
+        *self
+            .backups_taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(feature = "fakes")]
 #[async_trait]
 impl DatabaseMaintenance for FakeDatabaseMaintenance {
     async fn backup(&self) -> Result<Vec<u8>, DomainError> {
+        *self
+            .backups_taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
         Ok(self
             .backup
             .lock()
@@ -401,6 +691,25 @@ impl DatabaseMaintenance for FakeDatabaseMaintenance {
 
     async fn repair(&self) -> Result<String, DomainError> {
         Ok("repair completed".to_owned())
+    }
+
+    fn backup_tool_available(&self) -> bool {
+        *self
+            .backup_tool_available
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn migrate(&self) -> Result<(), DomainError> {
+        if *self
+            .fail_migrate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Err(DomainError::unavailable("migration"));
+        }
+        *self.migrated.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        Ok(())
     }
 }
 

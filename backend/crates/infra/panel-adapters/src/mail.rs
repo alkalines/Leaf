@@ -1,5 +1,6 @@
 //! Outgoing mail through SMTP or the local sendmail binary.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use domain_platform::{EmailSettings, MailTransport, PanelSettingsRepository};
@@ -19,13 +20,25 @@ use lettre::transport::smtp::client::{Tls, TlsParameters};
 pub struct SmtpMailer {
     settings: Arc<dyn PanelSettingsRepository>,
     cipher: Arc<dyn SecretCipher>,
+    overrides: BTreeMap<String, String>,
 }
 
 impl SmtpMailer {
     /// Build the mailer over the settings repository and the secret cipher.
     #[must_use]
     pub fn new(settings: Arc<dyn PanelSettingsRepository>, cipher: Arc<dyn SecretCipher>) -> Self {
-        Self { settings, cipher }
+        Self {
+            settings,
+            cipher,
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// Apply process-environment overrides for `mail.*` settings.
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: BTreeMap<String, String>) -> Self {
+        self.overrides = overrides;
+        self
     }
 
     fn message(settings: &EmailSettings, mail: &OutgoingMail) -> Result<Message, DomainError> {
@@ -78,11 +91,12 @@ impl SmtpMailer {
 #[async_trait::async_trait]
 impl Mailer for SmtpMailer {
     async fn send(&self, mail: &OutgoingMail) -> Result<(), DomainError> {
-        let settings = self
+        let stored = self
             .settings
             .load_email_settings()
             .await?
             .ok_or_else(|| DomainError::not_found("email settings"))?;
+        let settings = stored.apply_overrides(&self.overrides)?;
         let message = Self::message(&settings, mail)?;
         match settings.transport() {
             MailTransport::Local => match AsyncSendmailTransport::<Tokio1Executor>::new()

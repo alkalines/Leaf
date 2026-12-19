@@ -55,6 +55,8 @@ export function serverStatusTone(status: string): BadgeVariant {
       return "default"
     case "error":
       return "destructive"
+    case "suspended":
+      return "destructive"
     case "provisioning":
     case "deleting":
       return "secondary"
@@ -72,6 +74,22 @@ export function nodeStatusTone(status: string): BadgeVariant {
       return "secondary"
     case "offline":
       return "destructive"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for an extension's lifecycle state.
+export function extensionStatusTone(status: string): BadgeVariant {
+  switch (status) {
+    case "enabled":
+      return "default"
+    case "errored":
+    case "crashed":
+    case "incompatible":
+      return "destructive"
+    case "disabled":
+      return "secondary"
     default:
       return "outline"
   }

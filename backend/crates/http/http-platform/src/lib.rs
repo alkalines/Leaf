@@ -20,12 +20,134 @@ use domain_platform::{
     PassthroughDevice, PassthroughDeviceId, PlanFeatures, PlanResources, Recipe, RecipeId,
     ServerGroup, ServerGroupId, UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+/// The filters, sort, and page of API credential lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CredentialListQuery {
+    /// Only credentials in this scope: `admin` or `end_user`.
+    pub scope: Option<String>,
+    /// Only credentials whose memo contains this text, ignoring case.
+    pub memo: Option<String>,
+    /// Sort key: `memo`, `scope`, `key_id`, or `id`; defaults to `memo`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of notice lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NoticeListQuery {
+    /// Only notices whose title contains this text, ignoring case.
+    pub title: Option<String>,
+    /// Only active (`true`) or inactive (`false`) notices.
+    pub active: Option<bool>,
+    /// Sort key: `title` or `id`; defaults to `title`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of email template lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EmailTemplateListQuery {
+    /// Only templates of this kind.
+    pub kind: Option<String>,
+    /// Sort key: `kind` or `id`; defaults to `kind`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of import source lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ImportSourceListQuery {
+    /// Only sources of this platform.
+    pub platform: Option<String>,
+    /// Only sources whose address contains this text, ignoring case.
+    pub address: Option<String>,
+    /// Sort key: `platform`, `address`, or `id`; defaults to `platform`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of passthrough device lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PassthroughListQuery {
+    /// Only devices of this kind: `gpu`, `usb`, or `other`.
+    pub kind: Option<String>,
+    /// Only devices whose vendor id contains this text.
+    pub vendor_id: Option<String>,
+    /// Sort key: `kind`, `vendor_id`, `node_id`, or `id`; defaults to `kind`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of node group lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NodeGroupListQuery {
+    /// Only groups whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of server group lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ServerGroupListQuery {
+    /// Only groups whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 // --- Plans ------------------------------------------------------------------
 
@@ -229,11 +351,30 @@ pub struct NoticeView {
     pub body: String,
     /// Whether the notice is active.
     pub active: bool,
+    /// `all`, `admins`, or `users`.
+    pub audience: String,
+    /// Target account ids for `users`.
+    pub users: Vec<String>,
 }
 
 /// What an administrator posts to create a notice.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateNotice {
+    /// The title.
+    pub title: String,
+    /// The body.
+    pub body: String,
+    /// `all`, `admins`, or `users`.
+    #[serde(default = "default_all")]
+    pub audience: String,
+    /// Target account ids for `users`.
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+/// What an administrator sends to edit a notice.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateNotice {
     /// The title.
     pub title: String,
     /// The body.
@@ -289,6 +430,8 @@ pub struct EmailSettingsView {
     pub has_password: bool,
     /// The sender address.
     pub from_address: String,
+    /// Mail setting keys locked by the process environment.
+    pub locked_fields: Vec<String>,
 }
 
 /// What an administrator posts to save mail settings.
@@ -809,18 +952,50 @@ pub async fn create_user_plan(
     get,
     path = "/api/v1/api-credentials",
     operation_id = "listApiCredentials",
-    responses((status = 200, body = Vec<CredentialView>), (status = 401, description = "no session"))
+    params(CredentialListQuery),
+    responses((status = 200, body = http_core::PageOf<CredentialView>), (status = 401, description = "no session"))
 )]
 pub async fn list_credentials(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<CredentialView>>, ApiError> {
+    Query(query): Query<CredentialListQuery>,
+) -> Result<Json<Page<CredentialView>>, ApiError> {
+    let scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let memo = text_filter(query.memo.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "memo",
+        &["memo", "scope", "key_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let credentials = state
         .platform
         .list_credentials(actor.user_id)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(credentials.iter().map(credential_view).collect()))
+    let mut views: Vec<CredentialView> = credentials
+        .iter()
+        .map(credential_view)
+        .filter(|view| scope.is_none_or(|scope| view.scope == scope))
+        .filter(|view| text_matches(&view.memo, memo.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "scope" => view.scope.clone(),
+        "key_id" => view.key_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.memo.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /api-credentials`: create an API credential pair.
@@ -840,6 +1015,9 @@ pub async fn create_credential(
     State(state): State<AppState>,
     Json(request): Json<CreateCredential>,
 ) -> Result<(StatusCode, Json<CreatedCredentialView>), ApiError> {
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let scope = match request.scope.as_str() {
         "admin" => {
             actor.require(Permission::ApiCredentialCreate)?;
@@ -970,18 +1148,39 @@ pub async fn revoke_credential(
     get,
     path = "/api/v1/notices",
     operation_id = "listNotices",
-    responses((status = 200, body = Vec<NoticeView>), (status = 401, description = "no session"))
+    params(NoticeListQuery),
+    responses((status = 200, body = http_core::PageOf<NoticeView>), (status = 401, description = "no session"))
 )]
 pub async fn list_notices(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<NoticeView>>, ApiError> {
+    Query(query): Query<NoticeListQuery>,
+) -> Result<Json<Page<NoticeView>>, ApiError> {
+    let title = text_filter(query.title.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "title", &["title", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let notices = state
         .platform
         .notices_for(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(notices.iter().map(notice_view).collect()))
+    let mut views: Vec<NoticeView> = notices
+        .iter()
+        .map(notice_view)
+        .filter(|view| text_matches(&view.title, title.as_deref()))
+        .filter(|view| query.active.is_none_or(|active| view.active == active))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.title.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /notices`: create a notice.
@@ -1002,31 +1201,44 @@ pub async fn create_notice(
     Json(request): Json<CreateNotice>,
 ) -> Result<(StatusCode, Json<NoticeView>), ApiError> {
     actor.require(Permission::NoticeCreate)?;
-    let audience = match request.audience.as_str() {
-        "all" => NoticeAudience::All,
-        "admins" => NoticeAudience::Admins,
-        "users" => NoticeAudience::Users(
-            request
-                .users
-                .iter()
-                .map(|text| {
-                    text.parse::<UserId>()
-                        .map_err(|_| ApiError::bad_request("malformed user id"))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        other => {
-            return Err(
-                DomainError::validation("audience", format!("unknown audience `{other}`")).into(),
-            );
-        }
-    };
+    let audience = parse_notice_audience(&request.audience, &request.users)?;
     let notice = state
         .platform
         .create_notice(request.title, request.body, audience)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(notice_view(&notice))))
+}
+
+/// `PATCH /notices/{id}`: edit a notice's title, body, and audience.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown notice, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/notices/{id}",
+    operation_id = "updateNotice",
+    request_body = UpdateNotice,
+    params(("id" = String, description = "The notice id")),
+    responses((status = 200, body = NoticeView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_notice(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateNotice>,
+) -> Result<Json<NoticeView>, ApiError> {
+    actor.require(Permission::NoticeUpdate)?;
+    let id: NoticeId = id.parse().map_err(ApiError::from)?;
+    let audience = parse_notice_audience(&request.audience, &request.users)?;
+    let notice = state
+        .platform
+        .update_notice(id, request.title, request.body, audience)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(notice_view(&notice)))
 }
 
 /// `POST /notices/{id}/dismiss`: dismiss a notice for the caller.
@@ -1091,19 +1303,39 @@ pub async fn delete_notice(
     get,
     path = "/api/v1/email/templates",
     operation_id = "listEmailTemplates",
-    responses((status = 200, body = Vec<EmailTemplateView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(EmailTemplateListQuery),
+    responses((status = 200, body = http_core::PageOf<EmailTemplateView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_email_templates(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<EmailTemplateView>>, ApiError> {
+    Query(query): Query<EmailTemplateListQuery>,
+) -> Result<Json<Page<EmailTemplateView>>, ApiError> {
     actor.require(Permission::EmailList)?;
+    let kind = text_filter(query.kind.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "kind", &["kind", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let templates = state
         .platform
         .list_email_templates()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(templates.iter().map(email_template_view).collect()))
+    let mut views: Vec<EmailTemplateView> = templates
+        .iter()
+        .map(email_template_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.kind.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /email/templates`: create an email template.
@@ -1149,14 +1381,17 @@ pub async fn get_email_settings(
     State(state): State<AppState>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
     actor.require(Permission::EmailView)?;
-    let settings = state
+    let stored = state
         .platform
         .email_settings()
         .await
         .map_err(ApiError::from)?;
-    let settings =
-        settings.ok_or_else(|| ApiError::from(DomainError::not_found("email settings")))?;
-    Ok(Json(email_settings_view(&settings)))
+    let stored = stored.ok_or_else(|| ApiError::from(DomainError::not_found("email settings")))?;
+    let settings = stored
+        .apply_overrides(&state.settings.environment().mail_overrides())
+        .map_err(ApiError::from)?;
+    let locked_fields = locked_mail_fields(&state);
+    Ok(Json(email_settings_view(&settings, locked_fields)))
 }
 
 /// `PUT /email/settings`: save the mail settings.
@@ -1164,6 +1399,10 @@ pub async fn get_email_settings(
 /// # Errors
 ///
 /// Returns `403` for a non-administrator and `422` for invalid fields.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the handler validates locks, builds the settings, saves, and audits in one flow"
+)]
 #[utoipa::path(
     put,
     path = "/api/v1/email/settings",
@@ -1177,6 +1416,9 @@ pub async fn save_email_settings(
     Json(request): Json<SaveEmailSettings>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
     actor.require(Permission::EmailUpdate)?;
+    if state.settings.demo_mode() || state.settings.read_only() {
+        return Err(ApiError::forbidden());
+    }
     let transport = match request.transport.as_str() {
         "smtp" => domain_platform::MailTransport::Smtp,
         "local" => domain_platform::MailTransport::Local,
@@ -1188,6 +1430,54 @@ pub async fn save_email_settings(
             .into());
         }
     };
+    let locked = locked_mail_fields(&state);
+    let overrides = state.settings.environment().mail_overrides();
+    let stored = state
+        .platform
+        .email_settings()
+        .await
+        .map_err(ApiError::from)?;
+    let before = stored
+        .as_ref()
+        .map_or_else(|| serde_json::json!({}), mail_audit_json);
+
+    let transport_name = match transport {
+        domain_platform::MailTransport::Smtp => "smtp",
+        domain_platform::MailTransport::Local => "local",
+    };
+    if let Some(locked) = overrides.get("mail.transport")
+        && locked.trim() != transport_name
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.host")
+        && locked.trim() != request.host.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.port")
+        && locked.trim() != request.port.to_string()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.username")
+        && locked.trim() != request.username.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.from_address")
+        && locked.trim() != request.from_address.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    let password_supplied = request
+        .password_ciphertext
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if password_supplied && locked.iter().any(|key| key == "mail.password") {
+        return Err(ApiError::forbidden());
+    }
+
     let mut settings = EmailSettings::new(
         transport,
         request.host,
@@ -1204,13 +1494,10 @@ pub async fn save_email_settings(
             state.cipher.encrypt(&password).map_err(ApiError::from)?,
         ));
     } else {
-        let existing = state
-            .platform
-            .email_settings()
-            .await
-            .map_err(ApiError::from)?;
         settings.set_password(
-            existing.and_then(|settings| settings.password_ciphertext().map(str::to_owned)),
+            stored
+                .as_ref()
+                .and_then(|settings| settings.password_ciphertext().map(str::to_owned)),
         );
     }
     state
@@ -1218,7 +1505,17 @@ pub async fn save_email_settings(
         .save_email_settings(actor.audit(), &settings)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(email_settings_view(&settings)))
+    let after = mail_audit_json(&settings);
+    let _ = http_core::record_admin_audit(
+        &state,
+        &actor,
+        domain_audit::AuditEvent::AdminSettingsUpdated,
+        domain_audit::AuditSubject::user(actor.user_id, None),
+        domain_audit::field_changes(&before, &after),
+        serde_json::json!({}),
+    )
+    .await;
+    Ok(Json(email_settings_view(&settings, locked)))
 }
 
 /// `GET /recipes`: every recipe.
@@ -1342,14 +1639,14 @@ pub async fn register_hook(
     get,
     path = "/api/v1/hooks",
     operation_id = "listHooks",
-    params(("point" = String, Query, description = "The hook point")),
-    responses((status = 200, body = Vec<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(HookQuery),
+    responses((status = 200, body = http_core::PageOf<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_hooks(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<HookQuery>,
-) -> Result<Json<Vec<HookView>>, ApiError> {
+) -> Result<Json<Page<HookView>>, ApiError> {
     actor.require(Permission::RecipeList)?;
     let point = query
         .point
@@ -1357,19 +1654,53 @@ pub async fn list_hooks(
         .ok_or_else(|| ApiError::from(DomainError::validation("point", "missing")))?
         .parse::<HookPoint>()
         .map_err(ApiError::from)?;
+    let extension = text_filter(query.extension.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "priority",
+        &["priority", "extension", "point"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let hooks = state
         .platform
         .hooks_at(point)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(hooks.iter().map(hook_view).collect()))
+    let mut views: Vec<HookView> = hooks
+        .iter()
+        .map(hook_view)
+        .filter(|view| text_matches(&view.extension, extension.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "extension" => view.extension.clone(),
+        "point" => view.point.clone(),
+        _ => format!("{:012}", view.priority),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// The hook list query.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct HookQuery {
     /// The hook point.
     pub point: Option<String>,
+    /// Only hooks whose extension contains this text, ignoring case.
+    pub extension: Option<String>,
+    /// Sort key: `priority`, `extension`, or `point`; defaults to `priority`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `DELETE /hooks/{point}/{extension}`: unregister a hook.
@@ -1461,19 +1792,46 @@ pub async fn save_setting(
     get,
     path = "/api/v1/imports",
     operation_id = "listImportSources",
-    responses((status = 200, body = Vec<ImportSourceView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(ImportSourceListQuery),
+    responses((status = 200, body = http_core::PageOf<ImportSourceView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_import_sources(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ImportSourceView>>, ApiError> {
+    Query(query): Query<ImportSourceListQuery>,
+) -> Result<Json<Page<ImportSourceView>>, ApiError> {
     actor.require(Permission::ImportList)?;
+    let platform = text_filter(query.platform.as_deref());
+    let address = text_filter(query.address.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "platform",
+        &["platform", "address", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let sources = state
         .platform
         .list_import_sources()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(sources.iter().map(import_source_view).collect()))
+    let mut views: Vec<ImportSourceView> = sources
+        .iter()
+        .map(import_source_view)
+        .filter(|view| text_matches(&view.platform, platform.as_deref()))
+        .filter(|view| text_matches(&view.address, address.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "address" => view.address.clone(),
+        "id" => view.id.clone(),
+        _ => view.platform.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /imports`: register an import source.
@@ -1784,19 +2142,47 @@ pub async fn report_lb_stats(
     get,
     path = "/api/v1/passthrough",
     operation_id = "listPassthroughDevices",
-    responses((status = 200, body = Vec<PassthroughView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(PassthroughListQuery),
+    responses((status = 200, body = http_core::PageOf<PassthroughView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_passthrough(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PassthroughView>>, ApiError> {
+    Query(query): Query<PassthroughListQuery>,
+) -> Result<Json<Page<PassthroughView>>, ApiError> {
     actor.require(Permission::PassthroughList)?;
+    let kind = text_filter(query.kind.as_deref());
+    let vendor = text_filter(query.vendor_id.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "kind",
+        &["kind", "vendor_id", "node_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let devices = state
         .platform
         .list_passthrough()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(devices.iter().map(passthrough_view).collect()))
+    let mut views: Vec<PassthroughView> = devices
+        .iter()
+        .map(passthrough_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .filter(|view| text_matches(&view.vendor_id, vendor.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "vendor_id" => view.vendor_id.clone(),
+        "node_id" => view.node_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.kind.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /nodes/{id}/passthrough/refresh`: refresh devices reported by a node.
@@ -1873,19 +2259,39 @@ pub async fn attach_passthrough(
     get,
     path = "/api/v1/node-groups",
     operation_id = "listNodeGroups",
-    responses((status = 200, body = Vec<NodeGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(NodeGroupListQuery),
+    responses((status = 200, body = http_core::PageOf<NodeGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_node_groups(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<NodeGroupView>>, ApiError> {
+    Query(query): Query<NodeGroupListQuery>,
+) -> Result<Json<Page<NodeGroupView>>, ApiError> {
     actor.require(Permission::ClusteringList)?;
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let groups = state
         .clustering
         .list_node_groups()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(groups.iter().map(node_group_view).collect()))
+    let mut views: Vec<NodeGroupView> = groups
+        .iter()
+        .map(node_group_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /node-groups`: create a node group.
@@ -1983,19 +2389,39 @@ pub async fn delete_node_group(
     get,
     path = "/api/v1/server-groups",
     operation_id = "listServerGroups",
-    responses((status = 200, body = Vec<ServerGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(ServerGroupListQuery),
+    responses((status = 200, body = http_core::PageOf<ServerGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_server_groups(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ServerGroupView>>, ApiError> {
+    Query(query): Query<ServerGroupListQuery>,
+) -> Result<Json<Page<ServerGroupView>>, ApiError> {
     actor.require(Permission::ClusteringList)?;
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let groups = state
         .clustering
         .list_server_groups()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(groups.iter().map(server_group_view).collect()))
+    let mut views: Vec<ServerGroupView> = groups
+        .iter()
+        .map(server_group_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /server-groups`: create a server group.
@@ -2129,13 +2555,14 @@ pub async fn set_ha(
     responses((status = 200, body = HaView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn get_ha(
-    _user: CurrentUser,
+    user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<HaView>, ApiError> {
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let _ = user.server_access(&state, server).await?;
     let record = state
         .platform
         .ha_for(server)
@@ -2155,6 +2582,8 @@ pub struct PanelOperationsView {
     pub maintenance: bool,
     /// Whether a panel update is running.
     pub update_running: bool,
+    /// Whether the dashboard shows update controls.
+    pub update_entry_enabled: bool,
 }
 
 /// What an administrator posts to toggle maintenance mode.
@@ -2195,6 +2624,10 @@ pub async fn panel_operations(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2224,6 +2657,10 @@ pub async fn set_maintenance(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2253,6 +2690,10 @@ pub async fn set_update_running(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2317,12 +2758,38 @@ fn credential_view(credential: &ApiCredential) -> CredentialView {
     }
 }
 
+fn parse_notice_audience(audience: &str, users: &[String]) -> Result<NoticeAudience, ApiError> {
+    match audience {
+        "all" => Ok(NoticeAudience::All),
+        "admins" => Ok(NoticeAudience::Admins),
+        "users" => Ok(NoticeAudience::Users(
+            users
+                .iter()
+                .map(|text| {
+                    text.parse::<UserId>()
+                        .map_err(|_| ApiError::bad_request("malformed user id"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        other => {
+            Err(DomainError::validation("audience", format!("unknown audience `{other}`")).into())
+        }
+    }
+}
+
 fn notice_view(notice: &Notice) -> NoticeView {
+    let (audience, users) = match notice.audience() {
+        NoticeAudience::All => ("all", Vec::new()),
+        NoticeAudience::Admins => ("admins", Vec::new()),
+        NoticeAudience::Users(users) => ("users", users.iter().map(ToString::to_string).collect()),
+    };
     NoticeView {
         id: notice.id().to_string(),
         title: notice.title().to_owned(),
         body: notice.body().to_owned(),
         active: notice.is_active(),
+        audience: audience.to_owned(),
+        users,
     }
 }
 
@@ -2335,7 +2802,7 @@ pub(crate) fn email_template_view(template: &EmailTemplate) -> EmailTemplateView
     }
 }
 
-fn email_settings_view(settings: &EmailSettings) -> EmailSettingsView {
+fn email_settings_view(settings: &EmailSettings, locked_fields: Vec<String>) -> EmailSettingsView {
     EmailSettingsView {
         transport: match settings.transport() {
             domain_platform::MailTransport::Smtp => "smtp",
@@ -2347,7 +2814,36 @@ fn email_settings_view(settings: &EmailSettings) -> EmailSettingsView {
         username: settings.username().to_owned(),
         has_password: settings.has_password(),
         from_address: settings.from_address().to_owned(),
+        locked_fields,
     }
+}
+
+/// The mail setting keys locked by the process environment.
+fn locked_mail_fields(state: &AppState) -> Vec<String> {
+    state
+        .settings
+        .environment()
+        .overrides()
+        .keys()
+        .filter(|key| key.starts_with("mail."))
+        .cloned()
+        .collect()
+}
+
+/// The audit representation of mail settings, with the password key marked
+/// so the activity log redacts both old and new values.
+fn mail_audit_json(settings: &EmailSettings) -> serde_json::Value {
+    serde_json::json!({
+        "mail.transport": match settings.transport() {
+            domain_platform::MailTransport::Smtp => "smtp",
+            domain_platform::MailTransport::Local => "local",
+        },
+        "mail.host": settings.host(),
+        "mail.port": settings.port(),
+        "mail.username": settings.username(),
+        "mail.password": settings.password_ciphertext(),
+        "mail.from_address": settings.from_address(),
+    })
 }
 
 fn recipe_view(recipe: &Recipe) -> RecipeView {
@@ -2548,7 +3044,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/notices",
             route_get(list_notices).post(create_notice),
         )
-        .route("/api/v1/notices/{id}", delete(delete_notice))
+        .route(
+            "/api/v1/notices/{id}",
+            axum::routing::patch(update_notice).delete(delete_notice),
+        )
         .route("/api/v1/notices/{id}/dismiss", route_post(dismiss_notice))
         .route(
             "/api/v1/email/templates",
@@ -2650,6 +3149,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             revoke_credential,
             list_notices,
             create_notice,
+            update_notice,
             dismiss_notice,
             delete_notice,
             list_email_templates,
@@ -2696,6 +3196,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::restart_services,
             panel::check_update,
             panel::apply_update,
+            panel::update_status,
             panel::get_certificate,
             panel::install_certificate,
             panel::issue_certificate,
@@ -2731,16 +3232,26 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::set_restart_policy,
             tools::open_terminal,
             tools::list_files,
+            tools::search_files,
+            tools::create_directory,
+            tools::copy_file,
+            tools::compress_files,
+            tools::decompress_file,
+            tools::pull_file,
             tools::download_file,
             tools::upload_file,
             tools::rename_file,
             tools::chmod_file,
             tools::delete_file,
+            tools::create_signed_url,
+            tools::download_signed_file,
+            tools::upload_signed_file,
             tools::generate_sftp_credentials,
             tools::authenticate_sftp,
             tools::list_installers,
             tools::install_application,
-            tools::list_applications
+            tools::list_applications,
+            tools::terminal_socket
         ),
         components(schemas(
             ResourcesView,
@@ -2795,6 +3306,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::HostInfoView,
             panel::UpdateView,
             panel::UpdateAppliedView,
+            panel::UpdateStatusView,
+            panel::UpdateStepView,
             panel::CertificateView,
             panel::InstallCertificate,
             panel::IssueCertificate,
@@ -2811,6 +3324,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::SendMail,
             panel::MailSentView,
             panel::EditTemplate,
+            panel::PanelDatabaseBackupView,
             panel::RestoreDatabase,
             tools::VirtAiSettingsView,
             tools::SaveVirtAi,
@@ -2825,10 +3339,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::OpenTerminal,
             tools::TerminalSessionView,
             tools::FileEntryView,
+            tools::DirectoryRequest,
+            tools::CopyFile,
+            tools::CompressFiles,
+            tools::DecompressFile,
+            tools::PullFile,
             tools::DownloadedFileView,
             tools::UploadFile,
             tools::RenameFile,
             tools::ChmodFile,
+            tools::SignedUrlRequest,
+            tools::SignedUrlView,
             tools::SftpCredentialView,
             tools::SftpLogin,
             tools::InstallerView,

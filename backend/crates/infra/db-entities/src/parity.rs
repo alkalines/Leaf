@@ -468,3 +468,13 @@ parity_entity!(
     "installed_applications",
     {}
 );
+
+parity_entity!(
+    /// `server_notification_preferences`.
+    notification_preference,
+    "server_notification_preferences",
+    {
+        pub user_id: Uuid,
+        pub server_id: Uuid,
+    }
+);

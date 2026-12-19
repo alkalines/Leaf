@@ -1,6 +1,9 @@
 //! `OperationsService`: tasks, cancellation, bulk operations, and monitoring
 //! with CPU-threshold auto-suspension.
 
+pub mod webhooks;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use domain_audit::{
@@ -11,16 +14,22 @@ use domain_operations::{
     CpuAutoSuspendPolicy, MonitoringRepository, MonitoringSample, MonitoringSampleId, Task,
     TaskFilter, TaskId, TaskRepository, TaskSubject, TaskType,
 };
+use domain_platform::{EmailTemplateKind, TemplateMailer};
 use domain_servers::{Server, ServerOwner, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde_json::json;
+pub use webhooks::{
+    DisabledDispatcher, HttpWebhookDispatcher, SendOutcome, WebhookAuditSink, WebhookDispatcher,
+    WebhookService, WebhookType,
+};
 
 /// Task and monitoring use cases.
 pub struct OperationsService {
     tasks: Arc<dyn TaskRepository>,
     monitoring: Arc<dyn MonitoringRepository>,
     servers: Arc<dyn ServerRepository>,
+    template_mailer: Option<Arc<dyn TemplateMailer>>,
     audit: Arc<dyn AuditSink>,
 }
 
@@ -37,8 +46,84 @@ impl OperationsService {
             tasks,
             monitoring,
             servers,
+            template_mailer: None,
             audit,
         }
+    }
+
+    /// Attach the mailer that renders and sends operational system messages.
+    #[must_use]
+    pub fn with_template_mailer(mut self, mailer: Arc<dyn TemplateMailer>) -> Self {
+        self.template_mailer = Some(mailer);
+        self
+    }
+
+    async fn send_server_template(
+        &self,
+        server: &Server,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    ) {
+        let Some(mailer) = &self.template_mailer else {
+            return;
+        };
+        let ServerOwner::User(owner) = server.owner() else {
+            return;
+        };
+        mailer.send_template(owner, kind, variables).await;
+    }
+
+    async fn send_cpu_template(&self, server: &Server, kind: EmailTemplateKind, value: f64) {
+        let mut variables = BTreeMap::new();
+        variables.insert(
+            "hostname".to_owned(),
+            server
+                .hostname()
+                .unwrap_or_else(|| server.name())
+                .to_owned(),
+        );
+        variables.insert("usage".to_owned(), format!("{value}%"));
+        self.send_server_template(server, kind, variables).await;
+    }
+
+    async fn send_task_failure(&self, task: &Task) {
+        let Some(mailer) = &self.template_mailer else {
+            return;
+        };
+        let recipient = match task.actor() {
+            Some(actor) => Some(actor),
+            None => match task.subject() {
+                TaskSubject::Server(server_id) => match self.servers.find_by_id(server_id).await {
+                    Ok(Some(server)) => match server.owner() {
+                        ServerOwner::User(owner) => Some(owner),
+                        ServerOwner::Organization(_) => None,
+                    },
+                    Ok(None) => None,
+                    Err(error) => {
+                        tracing::warn!(
+                            task = %task.id(),
+                            error = %error,
+                            "could not read the server owner for a task failure email"
+                        );
+                        None
+                    }
+                },
+                _ => None,
+            },
+        };
+        let Some(recipient) = recipient else {
+            return;
+        };
+        let mut variables = BTreeMap::new();
+        variables.insert("name".to_owned(), task.task_type().as_str().to_owned());
+        variables.insert("status".to_owned(), task.status().as_str().to_owned());
+        variables.insert(
+            "error".to_owned(),
+            task.error().unwrap_or_default().to_owned(),
+        );
+        mailer
+            .send_template(recipient, EmailTemplateKind::TaskFailure, variables)
+            .await;
     }
 
     /// Queue a task.
@@ -138,6 +223,7 @@ impl OperationsService {
         let mut task = self.task(id).await?;
         task.fail(reason, now)?;
         self.tasks.update(&task).await?;
+        self.send_task_failure(&task).await;
         Ok(task)
     }
 
@@ -306,62 +392,78 @@ impl OperationsService {
                 sustained_minutes,
                 value >= f64::from(policy.threshold_percent()),
             );
-            if outcome == AutoSuspendOutcome::Suspend
-                && let Some(mut record) = self.servers.find_by_id(server).await?
-                && record.status() == ServerStatus::Running
-            {
-                record.suspend()?;
-                self.servers.update(&record).await?;
-                let alert = Alert::raise(
-                    AlertId::new(),
-                    AlertKind::CpuAutoSuspend,
-                    AlertSeverity::Critical,
-                    None,
-                    Some(server),
-                    format!(
-                        "CPU above {}% for {} minutes; server suspended",
-                        policy.threshold_percent(),
-                        sustained_minutes
-                    ),
-                    now,
-                );
-                self.monitoring.save_alert(&alert).await?;
-                let context = AuditContext::system("monitoring", Some("cpu_auto_suspend"));
-                let decision = server_audit_draft(
-                    &context,
-                    AuditEvent::SystemCpuAutoSuspend,
-                    now,
-                    &record,
-                    AuditOutcome::Success,
-                )
-                .with_properties(json!({
-                    "threshold_percent": policy.threshold_percent(),
-                    "window_minutes": policy.window_minutes(),
-                    "sustained_minutes": sustained_minutes,
-                    "sample_value": value,
-                    "metric": metric,
-                }));
-                self.audit.append(&decision).await?;
-                let transition = server_audit_draft(
-                    &context,
-                    AuditEvent::ServerStatusChanged,
-                    now,
-                    &record,
-                    AuditOutcome::Success,
-                )
-                .with_changes(vec![FieldChange::new(
-                    "status",
-                    Some(json!("running")),
-                    Some(json!("suspended")),
-                )?])
-                .with_properties(json!({
-                    "previous_status": "running",
-                    "status": "suspended",
-                    "cause": "cpu_auto_suspend",
-                    "threshold_percent": policy.threshold_percent(),
-                    "sample_value": value,
-                }));
-                self.audit.append(&transition).await?;
+            match outcome {
+                AutoSuspendOutcome::Warn => {
+                    if let Some(record) = self.servers.find_by_id(server).await? {
+                        self.send_cpu_template(
+                            &record,
+                            EmailTemplateKind::AutoSuspendWarning,
+                            value,
+                        )
+                        .await;
+                    }
+                }
+                AutoSuspendOutcome::Suspend => {
+                    if let Some(mut record) = self.servers.find_by_id(server).await?
+                        && record.status() == ServerStatus::Running
+                    {
+                        record.suspend()?;
+                        self.servers.update(&record).await?;
+                        let alert = Alert::raise(
+                            AlertId::new(),
+                            AlertKind::CpuAutoSuspend,
+                            AlertSeverity::Critical,
+                            None,
+                            Some(server),
+                            format!(
+                                "CPU above {}% for {} minutes; server suspended",
+                                policy.threshold_percent(),
+                                sustained_minutes
+                            ),
+                            now,
+                        );
+                        self.monitoring.save_alert(&alert).await?;
+                        self.send_cpu_template(&record, EmailTemplateKind::AutoSuspended, value)
+                            .await;
+                        let context = AuditContext::system("monitoring", Some("cpu_auto_suspend"));
+                        let decision = server_audit_draft(
+                            &context,
+                            AuditEvent::SystemCpuAutoSuspend,
+                            now,
+                            &record,
+                            AuditOutcome::Success,
+                        )
+                        .with_properties(json!({
+                            "threshold_percent": policy.threshold_percent(),
+                            "window_minutes": policy.window_minutes(),
+                            "sustained_minutes": sustained_minutes,
+                            "sample_value": value,
+                            "metric": metric,
+                        }));
+                        self.audit.append(&decision).await?;
+                        let transition = server_audit_draft(
+                            &context,
+                            AuditEvent::ServerStatusChanged,
+                            now,
+                            &record,
+                            AuditOutcome::Success,
+                        )
+                        .with_changes(vec![FieldChange::new(
+                            "status",
+                            Some(json!("running")),
+                            Some(json!("suspended")),
+                        )?])
+                        .with_properties(json!({
+                            "previous_status": "running",
+                            "status": "suspended",
+                            "cause": "cpu_auto_suspend",
+                            "threshold_percent": policy.threshold_percent(),
+                            "sample_value": value,
+                        }));
+                        self.audit.append(&transition).await?;
+                    }
+                }
+                AutoSuspendOutcome::Nothing | AutoSuspendOutcome::AlertOnly => {}
             }
         }
         Ok(sample)

@@ -13,18 +13,33 @@ anyhow.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+app-extensions.workspace = true
 app-nodes.workspace = true
+app-settings.workspace = true
+app-platform.workspace = true
+domain-platform.workspace = true
+app-notifications.workspace = true
 domain-backups.workspace = true
+domain-settings.workspace = true
 domain-operations.workspace = true
+app-backups.workspace = true
+app-operations.workspace = true
 domain-audit.workspace = true
 domain-organizations.workspace = true
 app-audit.workspace = true
 app-servers.workspace = true
+app-mounts.workspace = true
+app-databases.workspace = true
+domain-extensions.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-notifications.workspace = true
 persistence.workspace = true
 agent-client.workspace = true
 jobs.workspace = true
+crypto.workspace = true
+panel-adapters.workspace = true
+plugin-host.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
 apalis.workspace = true
@@ -32,4 +47,12 @@ apalis-postgres.workspace = true
 sea-orm.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+semver.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
+
+[dev-dependencies]
+domain-settings = { workspace = true, features = ["fakes"] }
+domain-operations = { workspace = true, features = ["fakes"] }
+leaf-kernel = { workspace = true, features = ["fakes"] }
+serde_json.workspace = true
+jiff.workspace = true

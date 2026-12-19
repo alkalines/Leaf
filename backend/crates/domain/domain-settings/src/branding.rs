@@ -181,7 +181,7 @@ impl Branding {
     /// The configured avatar provider.
     #[must_use]
     pub fn avatar_provider(&self) -> crate::avatar::AvatarProviderSetting {
-        self.avatar_provider
+        self.avatar_provider.clone()
     }
 
     /// Change the site name.

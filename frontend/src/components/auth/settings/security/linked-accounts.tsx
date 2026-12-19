@@ -20,6 +20,7 @@ import {
   useLinkIdentity,
   useUnlinkIdentity,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type LinkedAccountsProps = {
   className?: string
@@ -27,6 +28,7 @@ export type LinkedAccountsProps = {
 
 /// Linked external identities and a form to link another one.
 export function LinkedAccounts({ className }: LinkedAccountsProps) {
+  const { t } = useTranslation()
   const identities = useLinkedIdentities()
   const link = useLinkIdentity()
   const unlink = useUnlinkIdentity()
@@ -47,7 +49,7 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
       setProviderId("")
       setSubject("")
       setEmail("")
-      toast.success("Identity linked.")
+      toast.success(t("auth.security.identityLinked"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -56,7 +58,7 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
   async function remove(target: string) {
     try {
       await unlink.mutateAsync(target)
-      toast.success("Identity unlinked.")
+      toast.success(t("auth.security.identityUnlinked"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -64,12 +66,14 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Linked accounts</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.security.linkedAccounts")}
+      </h2>
       <Card className={cn(className)}>
         <CardContent className="flex flex-col gap-4">
           {list.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No linked identities.
+              {t("auth.security.noIdentities")}
             </p>
           ) : (
             <div className="flex flex-col gap-2">
@@ -93,7 +97,7 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
                       onClick={() => void remove(identity.subject)}
                     >
                       <Unlink className="size-4" />
-                      Unlink
+                      {t("auth.security.unlink")}
                     </Button>
                   </ItemActions>
                 </Item>
@@ -103,7 +107,9 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
 
           <form onSubmit={submit} className="flex flex-col gap-3 border-t pt-4">
             <Field>
-              <FieldLabel htmlFor="link-provider">Provider</FieldLabel>
+              <FieldLabel htmlFor="link-provider">
+                {t("auth.security.provider")}
+              </FieldLabel>
               <Input
                 id="link-provider"
                 value={providerId}
@@ -113,7 +119,9 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="link-subject">Subject</FieldLabel>
+              <FieldLabel htmlFor="link-subject">
+                {t("auth.security.subject")}
+              </FieldLabel>
               <Input
                 id="link-subject"
                 value={subject}
@@ -122,7 +130,9 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="link-email">Email (optional)</FieldLabel>
+              <FieldLabel htmlFor="link-email">
+                {t("auth.security.emailOptional")}
+              </FieldLabel>
               <Input
                 id="link-email"
                 type="email"
@@ -131,7 +141,7 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
               />
             </Field>
             <Button type="submit" size="sm" disabled={link.isPending}>
-              Link identity
+              {t("auth.security.linkIdentity")}
             </Button>
           </form>
         </CardContent>

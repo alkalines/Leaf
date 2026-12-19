@@ -4,22 +4,30 @@
 //! providers make and records every request, so the contract suites prove the
 //! provider's mapping without a live socket.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use agent_core::backups::{
+    BackupProvider, BackupStatus, BackupStore, CreateBackupRequest, DeleteBackupRequest,
+    DownloadBackupRequest, RecordingBackupSink, RestoreBackupRequest, STORE_NODE_LOCAL,
+    run_backup_contract,
+};
 use agent_core::console::{ConsoleProvider, run_console_contract};
+use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
     LifecycleProvider, MigrateDiskRequest, MigrateRequest, run_lifecycle_contract,
 };
 use agent_core::media::run_media_contract;
 use agent_core::network::run_network_contract;
 use agent_core::passthrough::run_passthrough_contract;
-use agent_core::provider::{ExternalId, RecordingSink};
+use agent_core::provider::{ExternalId, InstanceProvider, RecordingSink};
 use agent_core::storage::run_storage_contract;
+use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use provider_incus::{
-    IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
-    IncusStatus, IncusTransport,
+    IncusApi, IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
+    IncusProvider, IncusStatus, IncusTransport,
 };
 /// One request the fake recorded: method, path, and optional JSON body.
 type Recorded = (String, String, Option<serde_json::Value>);
@@ -29,6 +37,10 @@ type Recorded = (String, String, Option<serde_json::Value>);
 struct FakeIncus {
     requests: Arc<Mutex<Vec<Recorded>>>,
     instance: Arc<Mutex<serde_json::Value>>,
+    backups: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+    missing_instances: Arc<Mutex<Vec<String>>>,
+    export_started: Option<Arc<tokio::sync::Notify>>,
+    export_release: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Default for FakeIncus {
@@ -38,6 +50,10 @@ impl Default for FakeIncus {
             instance: Arc::new(Mutex::new(serde_json::json!({
                 "metadata": { "status": "Running", "config": {} },
             }))),
+            backups: Arc::default(),
+            missing_instances: Arc::default(),
+            export_started: None,
+            export_release: None,
         }
     }
 }
@@ -56,9 +72,135 @@ impl FakeIncus {
         self
     }
 
+    fn with_missing_instance(self, name: &str) -> Self {
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .push(name.to_owned());
+        self
+    }
+
     fn recorded(&self) -> Vec<Recorded> {
         self.requests.lock().expect("not poisoned").clone()
     }
+
+    fn instance_missing(&self, path: &str) -> bool {
+        let Some(rest) = path.strip_prefix("/instances/") else {
+            return false;
+        };
+        let instance = rest.split(['/', '?']).next().unwrap_or_default();
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .any(|missing| missing == instance)
+    }
+
+    fn has_backup(&self, instance: &str, backup: &str) -> bool {
+        self.backups
+            .lock()
+            .expect("not poisoned")
+            .get(instance)
+            .is_some_and(|names| names.iter().any(|name| name == backup))
+    }
+
+    fn add_backup(&self, instance: &str, backup: &str) -> bool {
+        let mut backups = self.backups.lock().expect("not poisoned");
+        let names = backups.entry(instance.to_owned()).or_default();
+        if names.iter().any(|name| name == backup) {
+            return false;
+        }
+        names.push(backup.to_owned());
+        true
+    }
+
+    fn remove_backup(&self, instance: &str, backup: &str) -> bool {
+        let mut backups = self.backups.lock().expect("not poisoned");
+        let Some(names) = backups.get_mut(instance) else {
+            return false;
+        };
+        let before = names.len();
+        names.retain(|name| name != backup);
+        names.len() != before
+    }
+
+    fn backup_request(
+        &self,
+        method: &str,
+        path: &str,
+        instance: &str,
+        backup: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Option<Result<serde_json::Value, IncusError>> {
+        let refused = |status: u16, detail: &str| {
+            Some(Err(IncusError::Refused {
+                status,
+                detail: detail.to_owned(),
+            }))
+        };
+        match (method, backup) {
+            ("POST", None) => {
+                let name = body
+                    .and_then(|body| body.get("name"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if !self.add_backup(instance, name) {
+                    return refused(409, "the backup already exists");
+                }
+                Some(Ok(serde_json::json!({
+                    "operation": "/1.0/operations/op-backup",
+                })))
+            }
+            ("GET", None) => {
+                let names = self
+                    .backups
+                    .lock()
+                    .expect("not poisoned")
+                    .get(instance)
+                    .cloned()
+                    .unwrap_or_default();
+                let metadata: Vec<serde_json::Value> = names
+                    .into_iter()
+                    .map(|name| serde_json::json!({ "name": name, "instance_only": true }))
+                    .collect();
+                Some(Ok(serde_json::json!({ "metadata": metadata })))
+            }
+            ("POST", Some(backup)) if path.ends_with("?action=restore") => {
+                if !self.has_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({
+                    "operation": "/1.0/operations/op-restore",
+                })))
+            }
+            ("DELETE", Some(backup)) => {
+                if !self.remove_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({ "metadata": {} })))
+            }
+            ("GET", Some(backup)) => {
+                if !self.has_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({
+                    "metadata": { "name": backup, "instance_only": true },
+                })))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Split `/instances/{instance}/backups[/{backup}...]` into its parts.
+fn backup_path(path: &str) -> Option<(&str, Option<&str>)> {
+    let rest = path.strip_prefix("/instances/")?;
+    let (instance, tail) = rest.split_once("/backups")?;
+    let backup = tail
+        .strip_prefix('/')
+        .and_then(|tail| tail.split(['/', '?']).next())
+        .filter(|backup| !backup.is_empty());
+    Some((instance, backup))
 }
 
 #[async_trait]
@@ -99,7 +241,18 @@ impl IncusTransport for FakeIncus {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, IncusError> {
-        self.record(method, path, body);
+        self.record(method, path, body.clone());
+        if self.instance_missing(path) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
+        if let Some((instance, backup)) = backup_path(path)
+            && let Some(answer) = self.backup_request(method, path, instance, backup, body.as_ref())
+        {
+            return answer;
+        }
         match (method, path) {
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
                 "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
@@ -170,6 +323,56 @@ impl IncusTransport for FakeIncus {
             Err(IncusError::Refused {
                 status: 404,
                 detail: "no such log".to_owned(),
+            })
+        }
+    }
+
+    async fn file_request(
+        &self,
+        method: &str,
+        path: &str,
+        _headers: &[(String, String)],
+        _body: Option<Vec<u8>>,
+    ) -> Result<IncusFileResponse, IncusError> {
+        self.record(method, path, None);
+        if self.instance_missing(path) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
+        if method == "GET" && path.ends_with("/export") {
+            let Some((instance, Some(backup))) = backup_path(path) else {
+                return Err(IncusError::Refused {
+                    status: 404,
+                    detail: "no such backup".to_owned(),
+                });
+            };
+            if !self.has_backup(instance, backup) {
+                return Err(IncusError::Refused {
+                    status: 404,
+                    detail: "no such backup".to_owned(),
+                });
+            }
+            if let Some(started) = &self.export_started {
+                started.notify_one();
+            }
+            if let Some(release) = &self.export_release {
+                release.notified().await;
+            }
+            Ok(IncusFileResponse {
+                headers: BTreeMap::new(),
+                body: b"archive-bytes".to_vec(),
+            })
+        } else if method == "POST" && path == "/instances" {
+            Ok(IncusFileResponse {
+                headers: BTreeMap::new(),
+                body: br#"{"operation":"/1.0/operations/op-import"}"#.to_vec(),
+            })
+        } else {
+            Err(IncusError::Refused {
+                status: 404,
+                detail: "no such file".to_owned(),
             })
         }
     }
@@ -631,4 +834,286 @@ async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
         "{:?}",
         fake.recorded()
     );
+}
+
+#[tokio::test]
+async fn transfer_exports_a_backup_archive_and_imports_it() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let archive = provider
+        .export_instance(
+            &ExternalId::new("abc"),
+            ExportRequest {
+                target_node: "node-b".to_owned(),
+                allocations: vec!["alloc-1".to_owned()],
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the instance exports");
+    assert_eq!(archive, b"archive-bytes");
+
+    provider
+        .import_instance(
+            &ExternalId::new("abc"),
+            ImportRequest {
+                source_node: "node-a".to_owned(),
+                target_node: "node-b".to_owned(),
+                allocations: vec!["alloc-1".to_owned()],
+            },
+            &archive,
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the archive imports");
+
+    let recorded = fake.recorded();
+    assert!(recorded.iter().any(|(method, path, body)| {
+        method == "POST"
+            && path == "/instances/leaf-abc/backups"
+            && body.as_ref().is_some_and(|body| {
+                body["instance_only"] == serde_json::json!(true)
+                    && body["optimized_storage"] == serde_json::json!(false)
+            })
+    }));
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "GET" && path.ends_with("/export")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded.iter().any(|(method, path, _)| method == "DELETE"
+            && path.starts_with("/instances/leaf-abc/backups/")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "POST" && path == "/instances"),
+        "{recorded:?}"
+    );
+}
+
+#[tokio::test]
+async fn configuration_update_applies_every_part_of_the_configuration() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": {
+            "status": "Running",
+            "config": {},
+            "devices": { "leaf-mount-9": { "type": "disk", "path": "/old" } },
+        },
+    }));
+    let provider = provider_with(fake.clone());
+    provider
+        .update_config(
+            &ExternalId::new("abc"),
+            agent_core::lifecycle::InstanceConfiguration {
+                cores: 2,
+                memory_mb: 2048,
+                disk_gb: 20,
+                image: "images:alpine/3.22".to_owned(),
+                environment: BTreeMap::from([("SERVER_MEMORY".to_owned(), "2048".to_owned())]),
+                startup: "java -jar server.jar".to_owned(),
+                allocations: vec![agent_core::lifecycle::InstanceAllocation {
+                    id: "allocation-1".to_owned(),
+                    ip: "10.0.0.5".to_owned(),
+                    port: 25565,
+                    primary: true,
+                }],
+                mounts: vec![agent_core::lifecycle::InstanceMount {
+                    source: "/srv/data".to_owned(),
+                    target: "/data".to_owned(),
+                    read_only: true,
+                }],
+                process_configuration:
+                    r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"}}"#
+                        .to_owned(),
+            },
+        )
+        .await
+        .expect("the configuration applies");
+
+    let recorded = fake.recorded();
+    let (_, path, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "PATCH" && path == "/instances/leaf-abc")
+        .expect("the instance is patched");
+    assert_eq!(path, "/instances/leaf-abc");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["config"]["limits.cpu"], "2");
+    assert_eq!(body["config"]["limits.memory"], "2048MiB");
+    assert_eq!(body["config"]["environment.SERVER_MEMORY"], "2048");
+    assert_eq!(body["config"]["user.leaf.image"], "images:alpine/3.22");
+    assert_eq!(body["config"]["user.leaf.startup"], "java -jar server.jar");
+    assert!(
+        body["config"]["user.leaf.process_configuration"]
+            .as_str()
+            .is_some_and(|value| value.contains("Done"))
+    );
+    let allocations: serde_json::Value = serde_json::from_str(
+        body["config"]["user.leaf.allocations"]
+            .as_str()
+            .expect("allocations are JSON text"),
+    )
+    .expect("allocations parse");
+    assert_eq!(allocations[0]["port"], 25565);
+    assert_eq!(allocations[0]["primary"], true);
+    assert_eq!(body["devices"]["root"]["size"], "20GiB");
+    assert_eq!(body["devices"]["leaf-mount-0"]["source"], "/srv/data");
+    assert_eq!(body["devices"]["leaf-mount-0"]["path"], "/data");
+    assert_eq!(body["devices"]["leaf-mount-0"]["readonly"], true);
+    assert_eq!(body["devices"]["leaf-mount-9"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn cancel_transfer_stops_an_active_export_and_discards_its_backup() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let fake = FakeIncus {
+        export_started: Some(started.clone()),
+        export_release: Some(release.clone()),
+        ..FakeIncus::default()
+    };
+    let provider = provider_with(fake.clone());
+    let exporting = Clone::clone(&provider);
+    let export = tokio::spawn(async move {
+        exporting
+            .export_instance(
+                &ExternalId::new("abc"),
+                ExportRequest {
+                    target_node: "node-b".to_owned(),
+                    allocations: Vec::new(),
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the export reached the backup download");
+
+    provider
+        .cancel_transfer(&ExternalId::new("abc"))
+        .await
+        .expect("the active transfer cancels");
+    release.notify_one();
+    let result = export.await.expect("the export task joins");
+    assert!(
+        matches!(result, Err(DomainError::Conflict(_))),
+        "the cancelled export reports a conflict: {result:?}"
+    );
+
+    let recorded = fake.recorded();
+    assert!(
+        recorded.iter().any(|(method, path, _)| {
+            method == "DELETE" && path.starts_with("/instances/leaf-abc/backups/")
+        }),
+        "the temporary backup is discarded: {recorded:?}"
+    );
+    provider
+        .cancel_transfer(&ExternalId::new("abc"))
+        .await
+        .expect("cancelling an idle instance is a no-op");
+}
+
+#[tokio::test]
+async fn the_backup_contract_holds_over_the_fake_transport() {
+    let fake = FakeIncus::default().with_missing_instance("leaf-missing");
+    let provider = provider_with(fake);
+    run_backup_contract(
+        move || {
+            let instance: Arc<dyn InstanceProvider> = Arc::new(Clone::clone(&provider));
+            let backups: Arc<dyn BackupProvider> = Arc::new(Clone::clone(&provider));
+            (instance, backups)
+        },
+        InstanceKind::Container,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn backups_create_export_restore_and_delete_through_incus() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    let id = ExternalId::new("abc");
+    let store = BackupStore::new(STORE_NODE_LOCAL, BTreeMap::new(), "").expect("a store");
+
+    let archive = provider
+        .create_backup(
+            &id,
+            CreateBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                name: "nightly".to_owned(),
+                ignored_files: Vec::new(),
+                include_configuration: false,
+                configuration: Vec::new(),
+                store,
+            },
+            Box::new(RecordingBackupSink::default()),
+        )
+        .await
+        .expect("the backup is created");
+    assert_eq!(archive.status, BackupStatus::Successful);
+    assert_eq!(archive.size_bytes, 13);
+    assert_eq!(archive.location, "leaf-abc/leaf-backup-backup-1");
+    assert_eq!(archive.checksum.len(), 64);
+
+    let stored = BackupStore::new(STORE_NODE_LOCAL, BTreeMap::new(), archive.location.clone())
+        .expect("the store location");
+    let downloaded = provider
+        .download_backup(
+            &id,
+            DownloadBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store: stored.clone(),
+            },
+        )
+        .await
+        .expect("the archive downloads");
+    assert_eq!(downloaded, b"archive-bytes");
+
+    BackupProvider::restore_backup(
+        &provider,
+        &id,
+        RestoreBackupRequest {
+            backup_id: "backup-1".to_owned(),
+            store: stored.clone(),
+            truncate: true,
+        },
+    )
+    .await
+    .expect("the backup restores");
+
+    provider
+        .delete_backup(
+            &id,
+            DeleteBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store: stored,
+            },
+        )
+        .await
+        .expect("the backup deletes");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/instances/leaf-abc/backups")
+        .expect("the backup is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["name"], "leaf-backup-backup-1");
+    assert_eq!(body["instance_only"], true);
+    assert_eq!(body["optimized_storage"], false);
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "GET" && path == "/instances/leaf-abc/backups/leaf-backup-backup-1/export"
+    }));
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "POST"
+            && path == "/instances/leaf-abc/backups/leaf-backup-backup-1?action=restore"
+    }));
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == "/instances/leaf-abc/backups/leaf-backup-backup-1"
+    }));
 }

@@ -120,6 +120,8 @@ impl InstanceProvider for FakeProvider {
             memory_used_mb: spec.memory_mb() / 2,
             memory_limit_mb: spec.memory_mb(),
             disk_used_gb: spec.disk_gb() / 2,
+            rx_bytes: 0,
+            tx_bytes: 0,
         })
     }
 
@@ -155,6 +157,8 @@ impl crate::storage::StorageProvider for FakeProvider {}
 impl crate::lifecycle::LifecycleProvider for FakeProvider {}
 impl crate::network::NetworkProvider for FakeProvider {}
 impl crate::console::ConsoleProvider for FakeProvider {}
+impl crate::files::FileProvider for FakeProvider {}
+impl crate::backups::BackupProvider for FakeProvider {}
 impl crate::passthrough::PassthroughProvider for FakeProvider {}
 
 /// A provider built from one shared handle, for tests that need to inspect it

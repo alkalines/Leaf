@@ -4,7 +4,9 @@
 //! one provider serves both. Incus reports what actually happened, and the
 //! provider asks it rather than tracking state of its own.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use agent_core::kind::InstanceKind;
 use agent_core::provider::{
@@ -19,16 +21,43 @@ use leaf_kernel::error::DomainError;
 use tokio::sync::mpsc;
 
 use crate::api::{IncusApi, IncusCreate, IncusError, IncusKind, IncusStatus};
+use crate::files::{HttpFetcher, UrlFetcher};
 
 /// The prefix every instance this panel creates carries, so a node's own
 /// instances are never mistaken for the panel's.
 const PREFIX: &str = "leaf-";
+
+/// One transfer the provider is running for an instance.
+#[derive(Clone)]
+pub(crate) struct ActiveTransfer {
+    /// What the transfer is doing and what state it has staged.
+    pub(crate) kind: TransferKind,
+    /// Set when the panel asks for cancellation.
+    pub(crate) cancelled: Arc<AtomicBool>,
+}
+
+/// The staged state of one active transfer.
+#[derive(Clone)]
+pub(crate) enum TransferKind {
+    /// An export with its temporary backup name.
+    Export {
+        /// The temporary backup name.
+        backup: String,
+    },
+    /// An import with its Incus operation, once Incus reported it.
+    Import {
+        /// The operation id to cancel, once Incus reported it.
+        operation: Option<String>,
+    },
+}
 
 /// The provider that hosts containers and virtual machines on Incus.
 #[derive(Clone)]
 pub struct IncusProvider {
     api: Arc<IncusApi>,
     vnc_host: String,
+    fetcher: Arc<dyn UrlFetcher>,
+    transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
 }
 
 impl IncusProvider {
@@ -39,7 +68,23 @@ impl IncusProvider {
         Self {
             api,
             vnc_host: "127.0.0.1".to_owned(),
+            fetcher: Arc::new(HttpFetcher),
+            transfers: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    /// The active transfer state for an instance, when one is running.
+    pub(crate) fn transfers(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ActiveTransfer>> {
+        self.transfers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Replace the HTTP client used to pull remote files into an instance.
+    #[must_use]
+    pub fn with_url_fetcher(mut self, fetcher: Arc<dyn UrlFetcher>) -> Self {
+        self.fetcher = fetcher;
+        self
     }
 
     /// Advertise `host` as the VNC websocket host the panel connects to.
@@ -52,6 +97,11 @@ impl IncusProvider {
     /// The VNC websocket host the panel connects to.
     pub(crate) fn vnc_host(&self) -> &str {
         &self.vnc_host
+    }
+
+    /// The HTTP client used to pull remote files into an instance.
+    pub(crate) fn fetcher(&self) -> &Arc<dyn UrlFetcher> {
+        &self.fetcher
     }
 
     /// Start a stopped instance so exec-based guest changes can run.
@@ -250,6 +300,8 @@ impl InstanceProvider for IncusProvider {
                 _ => 0,
             },
             disk_used_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
         })
     }
 

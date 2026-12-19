@@ -32,6 +32,9 @@ export const DEFAULT_BRANDING: PublicBrandingView = {
   dark_enabled: true,
   forced_theme: null,
   attribution: { ...DEFAULT_ATTRIBUTION },
+  default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
 }
 
 /// Shared query key so the root loader and the provider read one cache entry.
@@ -167,6 +170,11 @@ export function useBranding(): BrandingContextValue {
   }
 
   return value
+}
+
+/// Read the active branding when a provider is present, otherwise `undefined`.
+export function useOptionalBranding(): BrandingContextValue | undefined {
+  return useContext(BrandingContext)
 }
 
 export type BrandmarkProps = {

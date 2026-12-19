@@ -26,6 +26,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
@@ -36,6 +37,7 @@ const userId = (user: UserView) => user.id
 
 export function AdminUsersScreen() {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const session = useSession()
   const account = session.data
   const canUpdate = account ? hasPermission(account, "user update") : false
@@ -80,7 +82,7 @@ export function AdminUsersScreen() {
       await sendUserPasswordReset({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
-      toast.success("Password reset link sent.")
+      toast.success(t("admin.users.resetSent"))
     },
   })
 
@@ -90,7 +92,7 @@ export function AdminUsersScreen() {
     },
     onSuccess: () => {
       setDeleting(null)
-      toast.success("Account removed.")
+      toast.success(t("admin.users.removed"))
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
@@ -105,7 +107,11 @@ export function AdminUsersScreen() {
       accessorKey: "email",
       id: "account",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Account" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.account")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex items-center gap-2.5">
@@ -128,12 +134,18 @@ export function AdminUsersScreen() {
     {
       id: "roles",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Roles" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.roles")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex flex-wrap gap-1">
           {row.original.roles.length === 0 ? (
-            <span className="text-xs text-muted-foreground">No roles</span>
+            <span className="text-xs text-muted-foreground">
+              {t("admin.users.noRoles")}
+            </span>
           ) : (
             row.original.roles.map((role) => (
               <Badge key={role} variant="secondary">
@@ -150,9 +162,16 @@ export function AdminUsersScreen() {
     {
       id: "two_factor",
       header: ({ column }) => (
-        <DataGridColumnHeader title="2FA" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("admin.users.twoFactor")}
+          column={column}
+          visibility
+        />
       ),
-      cell: ({ row }) => (row.original.two_factor_active ? "on" : "off"),
+      cell: ({ row }) =>
+        row.original.two_factor_active
+          ? t("admin.users.on")
+          : t("admin.users.off"),
       enableSorting: false,
       enableHiding: true,
       enableResizing: false,
@@ -160,17 +179,21 @@ export function AdminUsersScreen() {
     {
       id: "status",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Status" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.status")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex flex-wrap gap-1">
           {row.original.is_admin ? (
-            <Badge variant="default">administrator</Badge>
+            <Badge variant="default">{t("admin.users.administrator")}</Badge>
           ) : (
-            <Badge variant="outline">user</Badge>
+            <Badge variant="outline">{t("admin.users.user")}</Badge>
           )}
           {row.original.externally_managed ? (
-            <Badge variant="secondary">locked</Badge>
+            <Badge variant="secondary">{t("admin.users.locked")}</Badge>
           ) : null}
         </div>
       ),
@@ -208,14 +231,14 @@ export function AdminUsersScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="Users"
-        description="Accounts, roles, access, and account status."
+        title={t("admin.users.title")}
+        description={t("admin.users.description")}
       />
       <ErrorAlert error={failure} />
 
       <DataGridCard
-        title="Accounts"
-        description="Every account in the installation."
+        title={t("admin.users.accounts")}
+        description={t("admin.users.accountsDesc")}
         columns={columns}
         data={users.data ?? []}
         getRowId={userId}
@@ -237,13 +260,17 @@ export function AdminUsersScreen() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete account</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t("admin.users.deleteAccount")}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Delete {deleting?.email}? This cannot be undone.
+              {t("admin.users.deleteAccountDesc", {
+                email: deleting?.email ?? "",
+              })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={remove.isPending}
@@ -251,7 +278,7 @@ export function AdminUsersScreen() {
                 if (deleting) remove.mutate(deleting.id)
               }}
             >
-              Delete
+              {t("common.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

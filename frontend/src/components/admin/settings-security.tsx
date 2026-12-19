@@ -21,9 +21,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// LDAP authentication settings.
 export function LdapSettingsTab() {
+  const { t } = useTranslation()
   const ldap = useList(["admin-settings", "ldap"], async () => {
     const { data } = await getLdapSettings({ throwOnError: true })
 
@@ -68,15 +70,23 @@ export function LdapSettingsTab() {
   }, invalidate)
 
   return (
-    <Section title="LDAP authentication" error={ldap.error ?? saveLdap.error}>
+    <Section
+      title={t("admin.security.ldap")}
+      error={ldap.error ?? saveLdap.error}
+    >
       {settings ? (
         <p className="text-sm text-muted-foreground">
-          {settings.enabled ? "Enabled" : "Disabled"} for {settings.server}:
-          {settings.port}
+          {t("admin.security.ldapStatus", {
+            state: settings.enabled
+              ? t("common.enabled")
+              : t("common.disabled"),
+            server: settings.server,
+            port: settings.port,
+          })}
         </p>
       ) : null}
       <FormRow
-        submit="Save LDAP"
+        submit={t("admin.security.saveLdap")}
         pending={saveLdap.isPending}
         onSubmit={() => saveLdap.mutate(undefined)}
       >
@@ -89,17 +99,17 @@ export function LdapSettingsTab() {
             checked={enabled}
             onCheckedChange={setEnabled}
           />
-          Enabled
+          {t("common.enabled")}
         </label>
         <Field
           id="ldap-server"
-          label="Server"
+          label={t("admin.security.server")}
           value={server}
           onChange={setServer}
         />
         <Field
           id="ldap-port"
-          label="Port"
+          label={t("common.port")}
           type="number"
           value={port}
           onChange={setPort}
@@ -107,26 +117,26 @@ export function LdapSettingsTab() {
         />
         <Field
           id="ldap-bind-dn"
-          label="Bind DN"
+          label={t("admin.security.bindDn")}
           value={bindDn}
           onChange={setBindDn}
         />
         <Field
           id="ldap-bind-password"
-          label="Bind password"
+          label={t("admin.security.bindPassword")}
           type="password"
           value={bindPassword}
           onChange={setBindPassword}
         />
         <Field
           id="ldap-search-base"
-          label="User search base"
+          label={t("admin.security.searchBase")}
           value={searchBase}
           onChange={setSearchBase}
         />
         <label htmlFor="ldap-tls" className="flex items-center gap-2 text-sm">
           <Switch id="ldap-tls" checked={useTls} onCheckedChange={setUseTls} />
-          Use TLS
+          {t("admin.security.useTls")}
         </label>
       </FormRow>
     </Section>
@@ -135,6 +145,7 @@ export function LdapSettingsTab() {
 
 /// Login throttling policy.
 export function LoginThrottleSettingsTab() {
+  const { t } = useTranslation()
   const throttle = useList(["admin-settings", "throttle"], async () => {
     const { data } = await getLoginThrottle({ throwOnError: true })
 
@@ -166,22 +177,25 @@ export function LoginThrottleSettingsTab() {
 
   return (
     <Section
-      title="Login throttling"
+      title={t("admin.security.loginThrottling")}
       error={throttle.error ?? saveThrottle.error}
     >
       {current ? (
         <p className="text-sm text-muted-foreground">
-          Current: {current.max_attempts} attempts, {current.ban_seconds}s ban
+          {t("admin.security.throttleStatus", {
+            attempts: current.max_attempts,
+            seconds: current.ban_seconds,
+          })}
         </p>
       ) : null}
       <FormRow
-        submit="Save throttle"
+        submit={t("admin.security.saveThrottle")}
         pending={saveThrottle.isPending}
         onSubmit={() => saveThrottle.mutate(undefined)}
       >
         <Field
           id="throttle-max"
-          label="Max attempts"
+          label={t("admin.security.maxAttempts")}
           type="number"
           value={maxAttempts}
           onChange={setMaxAttempts}
@@ -189,7 +203,7 @@ export function LoginThrottleSettingsTab() {
         />
         <Field
           id="throttle-ban"
-          label="Ban seconds"
+          label={t("admin.security.banSeconds")}
           type="number"
           value={banSeconds}
           onChange={setBanSeconds}
@@ -202,6 +216,7 @@ export function LoginThrottleSettingsTab() {
 
 /// Support access grants for the panel.
 export function SupportAccessSettingsTab() {
+  const { t } = useTranslation()
   const support = useList(["admin-settings", "support"], async () => {
     const { data } = await getSupportAccess({ throwOnError: true })
 
@@ -222,15 +237,18 @@ export function SupportAccessSettingsTab() {
 
   return (
     <Section
-      title="Support access"
+      title={t("admin.security.supportAccess")}
       error={support.error ?? grantSupport.error ?? revokeSupport.error}
     >
       {record ? (
         <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Badge variant={record.active ? "default" : "outline"}>
-            {record.active ? "Active" : "Inactive"}
+            {record.active
+              ? t("admin.security.active")
+              : t("admin.security.inactive")}
           </Badge>
-          {record.revoked ? "revoked · " : ""}expires {record.expires_at}
+          {record.revoked ? t("admin.security.revoked") : ""}
+          {t("admin.security.expires", { time: record.expires_at })}
         </p>
       ) : null}
       {record?.token ? (
@@ -239,12 +257,12 @@ export function SupportAccessSettingsTab() {
         </p>
       ) : null}
       <FormRow
-        submit="Grant access"
+        submit={t("admin.security.grant")}
         pending={grantSupport.isPending}
         onSubmit={() => grantSupport.mutate(undefined)}
       >
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="support-hours">Hours</Label>
+          <Label htmlFor="support-hours">{t("admin.security.hours")}</Label>
           <Input
             id="support-hours"
             type="number"
@@ -260,7 +278,7 @@ export function SupportAccessSettingsTab() {
         disabled={revokeSupport.isPending}
         onClick={() => revokeSupport.mutate(undefined)}
       >
-        Revoke access
+        {t("admin.security.revoke")}
       </Button>
     </Section>
   )

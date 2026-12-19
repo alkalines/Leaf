@@ -1,18 +1,35 @@
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
-import { useEffect, useRef, useState } from "react"
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import "@xterm/xterm/css/xterm.css"
-import { openServerVncSession } from "@/client"
+import {
+  listServerCommandHistory,
+  openServerVncSession,
+  sendServerCommand,
+} from "@/client"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { connect, socketUrl } from "@/lib/socket"
+import { consolePreferences } from "./console-preferences"
 
 /// The browser console attached to a server.
 ///
 /// A container or a game server gets the xterm console over the panel's
-/// websocket. A VM gets the noVNC client attached to the panel's VNC websocket
-/// proxy, which opens the node session with the server's stored keymap and
-/// password. The socket is the panel's, and the panel relays it to the agent,
-/// so the browser never reaches a node.
+/// websocket, plus a command input that submits through the panel's command
+/// endpoint and recalls the server's recent commands with the arrow keys. A VM
+/// gets the noVNC client attached to the panel's VNC websocket proxy, which
+/// opens the node session with the server's stored keymap and password. The
+/// socket is the panel's, and the panel relays it to the agent, so the browser
+/// never reaches a node.
 export function Console({
   serverId,
   kind,
@@ -22,25 +39,42 @@ export function Console({
   kind: string
   running: boolean
 }) {
+  const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
   const [vncError, setVncError] = useState<string | null>(null)
+  const [socketError, setSocketError] = useState<string | null>(null)
+  const [command, setCommand] = useState("")
+  const [commandError, setCommandError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const history = useRef<string[]>([])
+  const historyIndex = useRef<number | null>(null)
+  const historyLoad = useRef<Promise<void> | null>(null)
+  const historyServer = useRef(serverId)
+  const session = useSession()
+  const { rows, fontSize } = consolePreferences(session.data?.customization)
 
   useEffect(() => {
-    if (kind === "vm" || !running || !host.current) {
+    if (kind === "vm" || !running || !host.current || session.isPending) {
       return
     }
 
+    let disposed = false
     const term = new Terminal({
       convertEol: true,
-      fontSize: 13,
+      rows,
+      fontSize,
       theme: { background: "#0b0b0b" },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(host.current)
     fit.fit()
+    if (rows !== undefined) {
+      term.resize(term.cols, rows)
+    }
     terminal.current = term
+    setSocketError(null)
 
     const socket = connect({
       url: socketUrl(`/api/v1/servers/${serverId}/console`),
@@ -52,22 +86,53 @@ export function Console({
 
         term.write(data)
       },
+      onOpen: () => {
+        if (!disposed) {
+          setSocketError(null)
+        }
+      },
+      onClose: () => {
+        if (!disposed) {
+          setSocketError(t("servers.console.closed"))
+        }
+      },
     })
 
     const typed = term.onData((input) => {
       socket.send(input)
     })
 
-    const resize = () => fit.fit()
+    const resize = () => {
+      fit.fit()
+      if (rows !== undefined) {
+        term.resize(term.cols, rows)
+      }
+    }
     window.addEventListener("resize", resize)
 
     return () => {
+      disposed = true
       window.removeEventListener("resize", resize)
       typed.dispose()
       socket.close()
       term.dispose()
       terminal.current = null
     }
+  }, [serverId, kind, running, session.isPending, rows, fontSize, t])
+
+  // A different server or a restart starts with an empty command line and
+  // history, so a command from one server never leaks into another.
+  useEffect(() => {
+    if (kind === "vm" || !running) {
+      return
+    }
+
+    historyServer.current = serverId
+    history.current = []
+    historyIndex.current = null
+    historyLoad.current = null
+    setCommand("")
+    setCommandError(null)
   }, [serverId, kind, running])
 
   // A VM's console is the noVNC client over the panel's VNC websocket proxy.
@@ -120,11 +185,103 @@ export function Console({
     }
   }, [serverId, kind, running])
 
+  async function loadHistory(): Promise<void> {
+    const id = serverId
+    if (historyLoad.current === null) {
+      historyLoad.current = listServerCommandHistory({
+        path: { id },
+        throwOnError: true,
+      })
+        .then(({ data }) => {
+          if (historyServer.current !== id) {
+            return
+          }
+
+          const loaded = data?.data ?? []
+          history.current = [
+            ...loaded,
+            ...history.current.filter((item) => !loaded.includes(item)),
+          ]
+        })
+        .catch(() => {})
+    }
+
+    await historyLoad.current
+  }
+
+  async function handleHistoryKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+      return
+    }
+
+    event.preventDefault()
+    await loadHistory()
+    const items = history.current
+    if (items.length === 0) {
+      return
+    }
+
+    const current = historyIndex.current
+    if (event.key === "ArrowUp") {
+      const next =
+        current === null ? items.length - 1 : Math.max(0, current - 1)
+      historyIndex.current = next
+      setCommand(items[next])
+      return
+    }
+
+    if (current === null) {
+      return
+    }
+
+    const next = current + 1
+    if (next >= items.length) {
+      historyIndex.current = null
+      setCommand("")
+      return
+    }
+
+    historyIndex.current = next
+    setCommand(items[next])
+  }
+
+  async function submitCommand(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const line = command.trim()
+    if (line.length === 0 || sending) {
+      return
+    }
+
+    setSending(true)
+    setCommandError(null)
+    try {
+      const { data } = await sendServerCommand({
+        path: { id: serverId },
+        body: { command: line },
+        throwOnError: true,
+      })
+      const term = terminal.current
+      if (term) {
+        term.write(`\r\n$ ${line}\r\n`)
+        if (data?.output) {
+          term.write(data.output)
+        }
+      }
+      history.current = [...history.current, line]
+      historyIndex.current = null
+      setCommand("")
+    } catch (error) {
+      setCommandError(toApiError(error).message)
+    } finally {
+      setSending(false)
+    }
+  }
+
   if (kind === "vm") {
     if (!running) {
       return (
         <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-          Start the server to attach a console.
+          {t("servers.console.startToAttach")}
         </div>
       )
     }
@@ -152,16 +309,50 @@ export function Console({
   if (!running) {
     return (
       <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        Start the server to attach a console.
+        {t("servers.console.startToAttach")}
       </div>
     )
   }
 
   return (
-    <div
-      ref={host}
-      data-testid="console"
-      className="h-64 overflow-hidden rounded-lg border bg-black p-1"
-    />
+    <div className="flex flex-col gap-2">
+      {socketError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          <span>{socketError}</span>
+          <a href="/settings/activity" className="underline">
+            {t("servers.console.troubleshooting")}
+          </a>
+        </div>
+      ) : null}
+      <div
+        ref={host}
+        data-testid="console"
+        className="h-64 overflow-hidden rounded-lg border bg-black p-1"
+      />
+      <form onSubmit={submitCommand} className="flex gap-2">
+        <Input
+          aria-label={t("servers.console.command")}
+          placeholder={t("servers.console.placeholder")}
+          value={command}
+          disabled={sending}
+          onChange={(event) => {
+            setCommand(event.target.value)
+            historyIndex.current = null
+          }}
+          onKeyDown={handleHistoryKey}
+        />
+        <Button type="submit" disabled={sending || command.trim().length === 0}>
+          {t("servers.console.send")}
+        </Button>
+      </form>
+      {commandError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {commandError}
+        </p>
+      ) : null}
+    </div>
   )
 }

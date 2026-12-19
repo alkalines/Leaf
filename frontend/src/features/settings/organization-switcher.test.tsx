@@ -33,6 +33,9 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {

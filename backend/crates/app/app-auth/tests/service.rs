@@ -90,8 +90,9 @@ impl RecordingMailer {
     }
 }
 
+#[async_trait::async_trait]
 impl Mailer for RecordingMailer {
-    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")
@@ -99,7 +100,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")
@@ -107,7 +108,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+    async fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")

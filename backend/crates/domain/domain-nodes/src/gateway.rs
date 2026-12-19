@@ -3,12 +3,15 @@
 //! The panel never speaks gRPC itself; `agent-client` implements this port over
 //! a tonic client, and tests implement it with a fake.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
+
+use crate::config::NodeConfig;
 
 /// What the agent reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,17 +20,89 @@ pub struct NodeInfo {
     pub version: String,
     /// Instance kinds the node can host (`container`, `vm`, `game`).
     pub supported_kinds: Vec<String>,
+    /// Software the node runs, keyed by name (`incus`, `wings`, `agent`).
+    pub software_versions: BTreeMap<String, String>,
+}
+
+/// A storage pool capacity reported by a node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoragePoolReading {
+    /// The pool name.
+    pub name: String,
+    /// Total capacity in bytes.
+    pub total_bytes: u64,
+    /// Used capacity in bytes.
+    pub used_bytes: u64,
 }
 
 /// Resource usage the agent reports for its node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeStats {
-    /// Load average over the last minute, in hundredths.
+    /// CPU load, as hundredths of a percent.
     pub load_centi: u32,
     /// Memory in use, in megabytes.
     pub memory_used_mb: u64,
     /// Total memory, in megabytes.
     pub memory_total_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: u64,
+    /// Bytes received by the node's network interfaces.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the node's network interfaces.
+    pub tx_bytes: u64,
+    /// Storage pool capacities reported by the node.
+    pub storage_pools: Vec<StoragePoolReading>,
+}
+
+/// System information the agent reports about its host.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NodeSystemInfo {
+    /// The host's name.
+    pub hostname: String,
+    /// The operating system distribution or name.
+    pub os: String,
+    /// The kernel version.
+    pub kernel: String,
+    /// The CPU architecture.
+    pub architecture: String,
+    /// The CPU model, when reported.
+    pub cpu_model: String,
+    /// Logical CPU cores.
+    pub cpu_cores: u32,
+    /// Total memory in megabytes.
+    pub memory_total_mb: u64,
+    /// Total disk space in gigabytes.
+    pub disk_total_gb: u64,
+}
+
+/// Recent agent log lines and endpoint information.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NodeDiagnostics {
+    /// Recent log lines, oldest first.
+    pub log_lines: Vec<String>,
+    /// Endpoint information, keyed by name.
+    pub endpoints: BTreeMap<String, String>,
+}
+
+impl NodeDiagnostics {
+    /// A copy with secrets removed from every line and endpoint value.
+    #[must_use]
+    pub fn redacted(&self) -> Self {
+        Self {
+            log_lines: self
+                .log_lines
+                .iter()
+                .map(|line| leaf_kernel::redact::redact_text(line))
+                .collect(),
+            endpoints: self
+                .endpoints
+                .iter()
+                .map(|(key, value)| (key.clone(), leaf_kernel::redact::redact_entry(key, value)))
+                .collect(),
+        }
+    }
 }
 
 /// What a node needs to know to create an instance.
@@ -46,6 +121,61 @@ pub struct InstanceRequest {
     pub disk_gb: u64,
     /// The image to create it from.
     pub image: String,
+    /// The OS template the instance is created from, when one was selected.
+    pub template_id: Option<String>,
+    /// The ISO the instance is created from, when one was selected.
+    pub iso_id: Option<String>,
+    /// Whether the node skips the instance's egg install script.
+    pub skip_install_scripts: bool,
+    /// Provider-specific settings the node's provider reads at creation, such
+    /// as the game server's startup command and egg install script.
+    pub extras: BTreeMap<String, String>,
+}
+/// One allocation as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceAllocation {
+    /// The allocation id.
+    pub id: String,
+    /// The bound IP address.
+    pub ip: String,
+    /// The bound port.
+    pub port: u16,
+    /// Whether this is the primary allocation.
+    pub primary: bool,
+}
+
+/// One mount as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceMount {
+    /// The path on the node.
+    pub source: String,
+    /// The path inside the instance.
+    pub target: String,
+    /// Whether the instance mounts it read-only.
+    pub read_only: bool,
+}
+
+/// The full configuration of an instance on its node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceConfiguration {
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image the instance runs.
+    pub image: String,
+    /// Environment variables, including the panel's `SERVER_*` values.
+    pub environment: BTreeMap<String, String>,
+    /// The startup command with placeholders resolved.
+    pub startup: String,
+    /// The allocations bound to the instance.
+    pub allocations: Vec<InstanceAllocation>,
+    /// The mounts that apply to the instance.
+    pub mounts: Vec<InstanceMount>,
+    /// The egg's process configuration as a JSON document.
+    pub process_configuration: String,
 }
 
 /// A power operation a caller may request.
@@ -61,6 +191,22 @@ pub enum PowerAction {
     Kill,
 }
 
+/// The state of an instance as its node reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceState {
+    /// The instance is being created.
+    Provisioning,
+    /// The instance is powered on.
+    Running,
+    /// The instance is powered off or stopping.
+    Stopped,
+    /// The node reported an error.
+    Error,
+    /// The instance is being removed.
+    Deleting,
+}
+
 /// Resource usage the agent reports for one instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStats {
@@ -72,6 +218,10 @@ pub struct InstanceStats {
     pub memory_limit_mb: u64,
     /// Disk in use, in gigabytes.
     pub disk_used_gb: u64,
+    /// Bytes received by the instance.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the instance.
+    pub tx_bytes: u64,
 }
 
 /// One console frame travelling in either direction.
@@ -98,6 +248,18 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
 
     /// Read the node's resource usage.
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError>;
+
+    /// Push the node's configuration to its agent.
+    async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
+
+    /// Read the host's system information.
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError>;
+
+    /// Read the host's IP addresses.
+    async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError>;
+
+    /// Collect recent log lines and endpoint information from the node.
+    async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError>;
 
     /// Create the instance a server describes, returning the provider's id.
     async fn create_instance(
@@ -341,6 +503,20 @@ pub struct MigrateDiskSpec {
 /// inherits [`DomainError::Unsupported`].
 #[async_trait]
 pub trait NodeGatewayParity: Send + Sync {
+    /// Read an instance's state from its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not report
+    /// instance state.
+    async fn instance_state(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+    ) -> Result<InstanceState, DomainError> {
+        Err(DomainError::unsupported("instance state"))
+    }
+
     /// List templates or ISOs.
     ///
     /// # Errors
@@ -706,6 +882,84 @@ pub trait NodeGatewayParity: Send + Sync {
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("speed caps"))
     }
+    /// Replace an instance's full configuration; applying the same
+    /// configuration twice leaves the instance unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// configuration updates, or propagates node failures.
+    async fn update_instance_config(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _config: &InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("configuration update"))
+    }
+
+    /// Run an instance's install script on its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// install scripts, or the failure the node reports.
+    async fn run_install_script(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("install script"))
+    }
+
+    /// Push a suspension state change to the node's instance configuration.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn set_suspended(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _suspended: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("suspension"))
+    }
+
+    /// Read the latest install output for an instance.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn install_logs(&self, _node: NodeId, _provider_id: &str) -> Result<String, DomainError> {
+        Err(DomainError::unsupported("install logs"))
+    }
+
+    /// Ask a node to transfer an instance to another node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// transfers, or the node's failure.
+    async fn transfer_instance(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _target_node: NodeId,
+        _allocations: &[String],
+        _credential: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("transfer"))
+    }
+
+    /// Ask a node to cancel an in-progress transfer.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn cancel_transfer(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
+        Ok(())
+    }
 
     /// Open a VNC session.
     ///
@@ -855,6 +1109,314 @@ pub trait NodeGatewayParity: Send + Sync {
     ) -> Result<ExecOutput, DomainError> {
         Err(DomainError::unsupported("exec"))
     }
+
+    /// List one directory of a server's filesystem.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn list_files(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        Err(DomainError::unsupported("file list"))
+    }
+
+    /// Search recursively under a root for entries matching a pattern.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn search_files(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _pattern: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        Err(DomainError::unsupported("file search"))
+    }
+
+    /// Read a file's bytes and metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn read_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _max_bytes: u64,
+    ) -> Result<FileContent, DomainError> {
+        Err(DomainError::unsupported("file read"))
+    }
+
+    /// Create or overwrite a file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn write_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file write"))
+    }
+
+    /// Create a directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn create_directory(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file directory create"))
+    }
+
+    /// Rename or move an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn rename_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _source: &str,
+        _destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file rename"))
+    }
+
+    /// Copy an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn copy_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _source: &str,
+        _destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file copy"))
+    }
+
+    /// Delete exact paths or wildcard patterns.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn delete_files(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _paths: &[String],
+    ) -> Result<Vec<String>, DomainError> {
+        Err(DomainError::unsupported("file delete"))
+    }
+
+    /// Change an entry's permission bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn chmod_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _permissions: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file chmod"))
+    }
+
+    /// Compress entries into an archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn compress_files(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _destination: &str,
+        _sources: &[String],
+        _format: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file compress"))
+    }
+
+    /// Decompress an archive into a directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn decompress_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _source: &str,
+        _destination: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        Err(DomainError::unsupported("file decompress"))
+    }
+
+    /// Download a URL into a directory and file name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn pull_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _url: &str,
+        _directory: &str,
+        _filename: &str,
+        _header: &str,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file pull"))
+    }
+
+    /// Download a file through a signed transfer token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn download_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _token: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("file download"))
+    }
+
+    /// Upload a file through a signed transfer token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve files.
+    async fn upload_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _content: &[u8],
+        _token: &str,
+        _max_bytes: u64,
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file upload"))
+    }
+
+    /// Create a backup archive in the selected store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn create_backup(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _spec: &CreateBackupSpec,
+    ) -> Result<BackupArchive, DomainError> {
+        Err(DomainError::unsupported("backup create"))
+    }
+
+    /// Delete a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn delete_backup(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _backup_id: &str,
+        _store: &BackupStore,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup delete"))
+    }
+
+    /// Restore a backup archive from its store into the instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn restore_backup_from_store(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _backup_id: &str,
+        _store: &BackupStore,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore"))
+    }
+
+    /// Restore an object from a store location without a recorded backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn restore_backup_from_key(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _store: &BackupStore,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore from key"))
+    }
+
+    /// Restore an archive the node downloads from a public URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn restore_backup_from_url(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _url: &str,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore from URL"))
+    }
+
+    /// Download a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backup downloads.
+    async fn download_backup(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _backup_id: &str,
+        _store: &BackupStore,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("backup download"))
+    }
 }
 
 /// The outcome of one command run inside an instance on a node.
@@ -868,6 +1430,79 @@ pub struct ExecOutput {
     pub stderr: String,
 }
 
+/// One entry in a server's filesystem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    /// The path inside the server root, starting with `/`.
+    pub path: String,
+    /// The last path component.
+    pub name: String,
+    /// `file`, `directory`, or `symlink`.
+    pub kind: String,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Octal permission text.
+    pub permissions: String,
+    /// Modification time in milliseconds since the Unix epoch.
+    pub modified_at_unix_ms: i64,
+    /// Whether the node lets the file manager overwrite the entry.
+    pub editable: bool,
+}
+
+/// A file's bytes and metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileContent {
+    /// The file's bytes.
+    pub content: Vec<u8>,
+    /// The file's metadata.
+    pub entry: FileEntry,
+}
+
+/// Where a backup archive lives and how the node reaches it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupStore {
+    /// `node_local`, `s3`, or an extension adapter schema.
+    pub schema: String,
+    /// Adapter-specific configuration.
+    pub configuration: BTreeMap<String, String>,
+    /// The archive key or path inside the store.
+    pub location: String,
+}
+
+/// A backup archive as the node reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupArchive {
+    /// The panel's backup identifier.
+    pub backup_id: String,
+    /// `in_progress`, `successful`, or `failed`.
+    pub status: String,
+    /// Archive size in bytes.
+    pub size_bytes: u64,
+    /// Archive checksum.
+    pub checksum: String,
+    /// Where the archive lives inside the store.
+    pub location: String,
+    /// Completion time in milliseconds since the Unix epoch.
+    pub completed_at_unix_ms: i64,
+}
+
+/// A backup creation request as the panel sends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateBackupSpec {
+    /// The panel's backup identifier.
+    pub backup_id: String,
+    /// The display name.
+    pub name: String,
+    /// Files and patterns to leave out.
+    pub ignored_files: Vec<String>,
+    /// Whether the archive includes the server configuration.
+    pub include_configuration: bool,
+    /// The server configuration document, when included.
+    pub configuration: Vec<u8>,
+    /// The store that receives the archive.
+    pub store: BackupStore,
+}
+
 /// Run the [`NodeGateway`] contract against one implementation.
 ///
 /// `build` receives the node the implementation should answer for; the same id
@@ -878,6 +1513,7 @@ pub async fn run_contract(build: impl Fn(NodeId) -> Arc<dyn NodeGateway>) {
 
     reports_info_for_the_known_node(gateway.as_ref(), known).await;
     reports_stats_for_the_known_node(gateway.as_ref(), known).await;
+    reports_system_facts_for_the_known_node(gateway.as_ref(), known).await;
     fails_for_an_unknown_node(gateway.as_ref(), NodeId::new()).await;
 }
 
@@ -892,6 +1528,27 @@ async fn reports_stats_for_the_known_node(gateway: &dyn NodeGateway, node: NodeI
     let stats = gateway.stats(node).await.expect("the fake knows the node");
 
     assert!(stats.memory_total_mb >= stats.memory_used_mb);
+    assert!(stats.disk_total_gb >= stats.disk_used_gb);
+}
+
+async fn reports_system_facts_for_the_known_node(gateway: &dyn NodeGateway, node: NodeId) {
+    let system = gateway
+        .system_info(node)
+        .await
+        .expect("the fake knows the node");
+    let addresses = gateway
+        .addresses(node)
+        .await
+        .expect("the fake knows the node");
+    let diagnostics = gateway
+        .diagnostics(node)
+        .await
+        .expect("the fake knows the node");
+
+    assert_ne!(system.hostname, "");
+    assert_ne!(system.os, "");
+    assert_ne!(addresses.len(), 0);
+    assert_ne!(diagnostics.endpoints.len(), 0);
 }
 
 async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
@@ -900,6 +1557,12 @@ async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
         .await
         .expect_err("the fake only knows the node it was built for");
 
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+
+    let error = gateway
+        .diagnostics(unknown)
+        .await
+        .expect_err("the fake only knows the node it was built for");
     assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
 }
 

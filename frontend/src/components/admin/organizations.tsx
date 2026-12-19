@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/select"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
@@ -50,6 +51,7 @@ const MEMBER_ROLES = ["owner", "admin", "member"] as const
 
 export function AdminOrganizationsScreen() {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const session = useSession()
   const account = session.data
   const canUpdate = account
@@ -139,7 +141,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: (data) => {
       setSelected(data)
-      toast.success("Organization updated.")
+      toast.success(t("admin.organizations.updated"))
       void queryClient.invalidateQueries({
         queryKey: adminKeys.organizations,
       })
@@ -152,7 +154,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: () => {
       setSelected(null)
-      toast.success("Organization deleted.")
+      toast.success(t("admin.organizations.deleted"))
       void queryClient.invalidateQueries({
         queryKey: adminKeys.organizations,
       })
@@ -173,7 +175,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: () => {
       setMemberUserId("")
-      toast.success("Member added.")
+      toast.success(t("admin.organizations.memberAdded"))
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -195,7 +197,7 @@ export function AdminOrganizationsScreen() {
       })
     },
     onSuccess: () => {
-      toast.success("Member role updated.")
+      toast.success(t("admin.organizations.memberRoleUpdated"))
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -212,7 +214,7 @@ export function AdminOrganizationsScreen() {
       })
     },
     onSuccess: () => {
-      toast.success("Member removed.")
+      toast.success(t("admin.organizations.memberRemoved"))
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -240,7 +242,11 @@ export function AdminOrganizationsScreen() {
       accessorKey: "name",
       id: "name",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Name" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.name")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex items-center gap-2.5">
@@ -256,7 +262,11 @@ export function AdminOrganizationsScreen() {
       accessorKey: "slug",
       id: "slug",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Slug" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.slug")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => row.original.slug,
       enableSorting: true,
@@ -279,7 +289,7 @@ export function AdminOrganizationsScreen() {
               })
             }}
           >
-            Inspect
+            {t("common.inspect")}
           </Button>
           {canDelete ? (
             <Button
@@ -290,7 +300,7 @@ export function AdminOrganizationsScreen() {
                 remove.mutate(row.original.id)
               }}
             >
-              Delete
+              {t("common.delete")}
             </Button>
           ) : null}
         </div>
@@ -306,7 +316,11 @@ export function AdminOrganizationsScreen() {
     {
       id: "user",
       header: ({ column }) => (
-        <DataGridColumnHeader title="User" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.user")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => {
         const memberUser = (users.data ?? []).find(
@@ -339,7 +353,11 @@ export function AdminOrganizationsScreen() {
     {
       id: "role",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.role")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => <Badge variant="secondary">{row.original.role}</Badge>,
       enableSorting: false,
@@ -385,7 +403,7 @@ export function AdminOrganizationsScreen() {
               })
             }}
           >
-            Remove
+            {t("common.remove")}
           </Button>
         </div>
       ),
@@ -401,7 +419,11 @@ export function AdminOrganizationsScreen() {
       accessorKey: "email",
       id: "email",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Email" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.email")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => row.original.email,
       enableSorting: true,
@@ -412,7 +434,11 @@ export function AdminOrganizationsScreen() {
       accessorKey: "role",
       id: "role",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.role")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => row.original.role,
       enableSorting: true,
@@ -424,15 +450,15 @@ export function AdminOrganizationsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Organizations"
-        description="Inspect organizations, their members, and their invitations."
+        title={t("admin.organizations.title")}
+        description={t("admin.organizations.description")}
       />
 
       <ErrorAlert error={failure} />
 
       <DataGridCard
-        title="Organization directory"
-        description="Every organization in the installation."
+        title={t("admin.organizations.directory")}
+        description={t("admin.organizations.directoryDesc")}
         columns={organizationColumns}
         data={organizations.data ?? []}
         getRowId={(organization) => organization.id}
@@ -444,7 +470,7 @@ export function AdminOrganizationsScreen() {
             <DialogHeader>
               <DialogTitle>{selected.name}</DialogTitle>
               <DialogDescription>
-                Update the organization and manage its memberships.
+                {t("admin.organizations.dialogDesc")}
               </DialogDescription>
             </DialogHeader>
 
@@ -458,7 +484,7 @@ export function AdminOrganizationsScreen() {
                   }}
                 >
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-name">Name</Label>
+                    <Label htmlFor="org-name">{t("common.name")}</Label>
                     <Input
                       id="org-name"
                       value={draft.name}
@@ -468,7 +494,7 @@ export function AdminOrganizationsScreen() {
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-slug">Slug</Label>
+                    <Label htmlFor="org-slug">{t("common.slug")}</Label>
                     <Input
                       id="org-slug"
                       value={draft.slug}
@@ -479,17 +505,21 @@ export function AdminOrganizationsScreen() {
                   </div>
                   <div>
                     <Button type="submit" disabled={save.isPending}>
-                      {save.isPending ? "Saving" : "Save organization"}
+                      {save.isPending
+                        ? t("common.saving")
+                        : t("admin.organizations.save")}
                     </Button>
                   </div>
                 </form>
               ) : null}
 
               <section className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Members</h3>
+                <h3 className="text-sm font-semibold">
+                  {t("admin.organizations.members")}
+                </h3>
                 <DataGridCard
-                  title="Members"
-                  description="Accounts with access to this organization."
+                  title={t("admin.organizations.members")}
+                  description={t("admin.organizations.membersDesc")}
                   columns={memberColumns}
                   data={members.data ?? []}
                   getRowId={(member) => member.user_id}
@@ -509,13 +539,17 @@ export function AdminOrganizationsScreen() {
                   }}
                 >
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-member-user">Add member</Label>
+                    <Label htmlFor="org-member-user">
+                      {t("admin.organizations.addMember")}
+                    </Label>
                     <Select
                       value={memberUserId}
                       onValueChange={setMemberUserId}
                     >
                       <SelectTrigger id="org-member-user" className="w-56">
-                        <SelectValue placeholder="Pick an account" />
+                        <SelectValue
+                          placeholder={t("admin.organizations.pickAccount")}
+                        />
                       </SelectTrigger>
                       <SelectContent>
                         {availableUsers.map((user) => (
@@ -527,7 +561,7 @@ export function AdminOrganizationsScreen() {
                     </Select>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-member-role">Role</Label>
+                    <Label htmlFor="org-member-role">{t("common.role")}</Label>
                     <Select value={memberRole} onValueChange={setMemberRole}>
                       <SelectTrigger id="org-member-role" className="w-28">
                         <SelectValue />
@@ -545,21 +579,27 @@ export function AdminOrganizationsScreen() {
                     type="submit"
                     disabled={addMember.isPending || memberUserId === ""}
                   >
-                    {addMember.isPending ? "Adding" : "Add"}
+                    {addMember.isPending
+                      ? t("admin.organizations.adding")
+                      : t("admin.organizations.add")}
                   </Button>
                 </form>
               </section>
 
               <section className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Invitations</h3>
+                <h3 className="text-sm font-semibold">
+                  {t("admin.organizations.invitations")}
+                </h3>
                 {(invitations.data ?? []).length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No pending invitations.
+                    {t("admin.organizations.noPending")}
                   </p>
                 ) : (
                   <DataGridCard
-                    title="Pending invitations"
-                    description="Invitations waiting to be accepted."
+                    title={t("admin.organizations.pendingInvitations")}
+                    description={t(
+                      "admin.organizations.pendingInvitationsDesc",
+                    )}
                     columns={invitationColumns}
                     data={invitations.data ?? []}
                     getRowId={(invitation) => invitation.id}
@@ -570,7 +610,7 @@ export function AdminOrganizationsScreen() {
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setSelected(null)}>
-                Close
+                {t("common.close")}
               </Button>
             </DialogFooter>
           </DialogContent>

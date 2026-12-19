@@ -14,6 +14,7 @@ import {
 import { FieldDescription } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type AcceptInvitationPanelProps = {
   className?: string
@@ -28,6 +29,7 @@ export function AcceptInvitationPanel({
   redirectTo,
 }: AcceptInvitationPanelProps) {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const invitations = useQuery({
     queryKey: ["invitations"],
@@ -73,15 +75,15 @@ export function AcceptInvitationPanel({
             {invitations.isPending ? (
               <Skeleton className="h-6 w-48" />
             ) : invitation ? (
-              "Organization invitation"
+              t("auth.accept.title")
             ) : (
-              "Invitation unavailable"
+              t("auth.accept.unavailableTitle")
             )}
           </CardTitle>
           <CardDescription>
             {invitation
-              ? `You have been invited to join as ${invitation.role}.`
-              : "This invitation may have expired or already been used."}
+              ? t("auth.accept.invitedAs", { role: invitation.role })
+              : t("auth.accept.unavailable")}
           </CardDescription>
         </div>
       </CardHeader>
@@ -93,7 +95,7 @@ export function AcceptInvitationPanel({
           ) : invitation ? (
             <>
               <FieldDescription>
-                {invitation.email} · expires{" "}
+                {invitation.email} · {t("auth.accept.expires")}{" "}
                 {new Date(invitation.expires_at).toLocaleString()}
               </FieldDescription>
               {failure ? (
@@ -106,14 +108,14 @@ export function AcceptInvitationPanel({
                   disabled={pending}
                   onClick={() => accept.mutate(invitation.id)}
                 >
-                  Accept invitation
+                  {t("auth.accept.accept")}
                 </Button>
                 <Button
                   disabled={pending}
                   onClick={() => reject.mutate(invitation.id)}
                   variant="outline"
                 >
-                  Decline
+                  {t("auth.accept.decline")}
                 </Button>
               </div>
             </>
@@ -125,7 +127,7 @@ export function AcceptInvitationPanel({
                 </p>
               ) : null}
               <Button asChild variant="outline">
-                <Link to="/auth/sign-in">Back to sign in</Link>
+                <Link to="/auth/sign-in">{t("auth.backToSignIn")}</Link>
               </Button>
             </>
           )}

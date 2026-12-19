@@ -18,6 +18,11 @@ pub struct AgentConfig {
     pub pki_dir: String,
     /// The node's identity in the panel.
     pub node_id: String,
+    /// The panel base URL the agent reports activity to.
+    pub panel_url: String,
+    /// The node credential the agent authenticates with; empty disables
+    /// activity reporting.
+    pub credential: String,
     /// Where the Wings fork listens, for the real provider.
     pub wings_url: String,
     /// Where the shim answers Wings' remote calls.
@@ -26,6 +31,10 @@ pub struct AgentConfig {
     pub wings_token_id: String,
     /// The token Wings authenticates with.
     pub wings_token: String,
+    /// The shared secret that signs file transfer tokens, matching the panel.
+    pub signed_url_secret: String,
+    /// The node's upload size limit in bytes.
+    pub upload_limit_bytes: u64,
 }
 
 impl Default for AgentConfig {
@@ -35,10 +44,14 @@ impl Default for AgentConfig {
             provider: "mock".to_owned(),
             pki_dir: "./data/pki".to_owned(),
             node_id: "node-1".to_owned(),
+            panel_url: "http://127.0.0.1:8080".to_owned(),
+            credential: String::new(),
             wings_url: "http://127.0.0.1:8080".to_owned(),
             shim_bind: "127.0.0.1:8081".to_owned(),
             wings_token_id: "leaf-dev-node".to_owned(),
             wings_token: "leaf-dev-token".to_owned(),
+            signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
+            upload_limit_bytes: 64 * 1024 * 1024,
         }
     }
 }

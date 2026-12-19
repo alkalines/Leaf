@@ -23,8 +23,10 @@ use serde_json::{Value, json};
 pub struct NewRole {
     /// The role name, unique across the installation.
     pub name: String,
-    /// The permissions the role grants.
+    /// The built-in permissions the role grants.
     pub permissions: BTreeSet<Permission>,
+    /// Extension-registered permissions the role grants.
+    pub extension_permissions: BTreeSet<String>,
     /// The nodes the role is restricted to, or `None` when unrestricted.
     pub node_ids: Option<BTreeSet<NodeId>>,
 }
@@ -37,8 +39,10 @@ pub struct NewRole {
 pub struct RoleChanges {
     /// A new name, when the role is renamed.
     pub name: Option<String>,
-    /// New granted permissions.
+    /// New granted built-in permissions.
     pub permissions: Option<BTreeSet<Permission>>,
+    /// New granted extension-registered permissions.
+    pub extension_permissions: Option<BTreeSet<String>>,
     /// The replacement node restriction.
     pub node_ids: Option<Option<BTreeSet<NodeId>>>,
 }
@@ -85,7 +89,8 @@ impl AccessService {
             new_role.name,
             new_role.permissions,
             new_role.node_ids,
-        )?;
+        )?
+        .with_extension_permissions(new_role.extension_permissions);
         self.roles.create(&role).await?;
         let draft = context
             .draft(AuditEvent::AdminRoleCreated, jiff::Timestamp::now())
@@ -139,7 +144,11 @@ impl AccessService {
         let previous = self.get_role(id).await?;
         let mut role = previous.clone();
 
-        if role.is_root_admin() && (changes.permissions.is_some() || changes.node_ids.is_some()) {
+        if role.is_root_admin()
+            && (changes.permissions.is_some()
+                || changes.extension_permissions.is_some()
+                || changes.node_ids.is_some())
+        {
             return Err(DomainError::Forbidden);
         }
         if let Some(permissions) = &changes.permissions {
@@ -150,6 +159,9 @@ impl AccessService {
         }
         if let Some(permissions) = changes.permissions {
             role.set_permissions(permissions);
+        }
+        if let Some(permissions) = changes.extension_permissions {
+            role.set_extension_permissions(permissions);
         }
         if let Some(node_ids) = changes.node_ids {
             role.set_node_ids(node_ids);

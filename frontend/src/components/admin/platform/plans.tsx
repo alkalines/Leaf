@@ -16,9 +16,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// VPS and user plans.
 export function PlansSettings() {
+  const { t } = useTranslation()
   const vpsPlans = useList(["platform", "vps-plans"], async () => {
     const { data } = await listVpsPlans({ throwOnError: true })
 
@@ -71,26 +73,26 @@ export function PlansSettings() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        title="VPS plans"
+        title={t("admin.platform.plansVps")}
         error={
           vpsPlans.error ?? createVpsPlanAction.error ?? removeVpsPlan.error
         }
       >
         <FormRow
-          submit="Create plan"
+          submit={t("admin.platform.createPlan")}
           pending={createVpsPlanAction.isPending}
           onSubmit={() => createVpsPlanAction.mutate(undefined)}
         >
           <Field
             id="vps-plan-name"
-            label="Name"
+            label={t("common.name")}
             value={vpsPlanName}
             onChange={setVpsPlanName}
             required
           />
           <Field
             id="vps-plan-cores"
-            label="Cores"
+            label={t("common.cores")}
             type="number"
             value={vpsPlanCores}
             onChange={setVpsPlanCores}
@@ -98,7 +100,7 @@ export function PlansSettings() {
           />
           <Field
             id="vps-plan-memory"
-            label="Memory MB"
+            label={t("admin.platform.memoryMb")}
             type="number"
             value={vpsPlanMemory}
             onChange={setVpsPlanMemory}
@@ -106,7 +108,7 @@ export function PlansSettings() {
           />
           <Field
             id="vps-plan-disk"
-            label="Disk GB"
+            label={t("admin.platform.diskGb")}
             type="number"
             value={vpsPlanDisk}
             onChange={setVpsPlanDisk}
@@ -114,7 +116,7 @@ export function PlansSettings() {
           />
           <Field
             id="vps-plan-bandwidth"
-            label="Bandwidth GB"
+            label={t("admin.platform.bandwidthGb")}
             type="number"
             value={vpsPlanBandwidth}
             onChange={setVpsPlanBandwidth}
@@ -122,7 +124,7 @@ export function PlansSettings() {
           />
           <Field
             id="vps-plan-reinstall"
-            label="Reinstall limit"
+            label={t("admin.platform.reinstallLimit")}
             type="number"
             value={vpsPlanReinstall}
             onChange={setVpsPlanReinstall}
@@ -133,15 +135,21 @@ export function PlansSettings() {
           rows={vpsPlans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Cores", render: (row) => row.resources.cores },
-            { header: "Memory", render: (row) => row.resources.memory_mb },
-            { header: "Disk", render: (row) => row.resources.disk_gb },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.cores"), render: (row) => row.resources.cores },
             {
-              header: "Enabled",
+              header: t("common.memory"),
+              render: (row) => row.resources.memory_mb,
+            },
+            {
+              header: t("servers.detail.disk"),
+              render: (row) => row.resources.disk_gb,
+            },
+            {
+              header: t("common.enabled"),
               render: (row) => (
                 <Badge variant={row.enabled ? "default" : "outline"}>
-                  {row.enabled ? "yes" : "no"}
+                  {row.enabled ? t("common.yes") : t("common.no")}
                 </Badge>
               ),
             },
@@ -154,7 +162,7 @@ export function PlansSettings() {
                   disabled={removeVpsPlan.isPending}
                   onClick={() => removeVpsPlan.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -163,17 +171,17 @@ export function PlansSettings() {
       </Section>
 
       <Section
-        title="User plans"
+        title={t("admin.platform.plansUser")}
         error={userPlans.error ?? createUserPlanAction.error}
       >
         <FormRow
-          submit="Create user plan"
+          submit={t("admin.platform.createUserPlan")}
           pending={createUserPlanAction.isPending}
           onSubmit={() => createUserPlanAction.mutate(undefined)}
         >
           <Field
             id="user-plan-name"
-            label="Name"
+            label={t("common.name")}
             value={userPlanName}
             onChange={setUserPlanName}
             required
@@ -183,10 +191,10 @@ export function PlansSettings() {
           rows={userPlans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Max servers",
-              render: (row) => row.caps.max_servers ?? "unlimited",
+              header: t("admin.platform.maxServers"),
+              render: (row) => row.caps.max_servers ?? t("common.unlimited"),
             },
           ]}
         />

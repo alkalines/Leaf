@@ -282,6 +282,11 @@ async fn public_branding_serves_the_sign_in_subset_without_auth() {
     assert_eq!(public.forced_theme, None);
     assert!(public.light_enabled && public.dark_enabled);
     assert!(public.attribution.visible);
+    assert_eq!(public.display_width, domain_settings::DisplayWidth::Normal);
+    assert_eq!(
+        public.navigation_layout,
+        domain_settings::NavigationLayout::Side
+    );
 
     service
         .set_branding(BrandingChanges {

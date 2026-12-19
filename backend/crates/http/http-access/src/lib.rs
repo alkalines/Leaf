@@ -4,8 +4,8 @@
 pub mod catalog;
 pub mod subusers;
 
+use leaf_kernel::error::DomainError;
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use app_access::{NewRole, RoleChanges};
 use axum::extract::{Path, Query, State};
@@ -13,10 +13,14 @@ use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::{Permission, Role};
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use domain_extensions::ExtensionPointRegistry;
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 pub use catalog::{ServerPermissionCatalogView, ServerPermissionGroupView};
 pub use subusers::{AddSubuser, SubuserView, UpdateSubuser};
@@ -94,11 +98,29 @@ pub struct PermissionCatalogView {
     operation_id = "listPermissions",
     responses((status = 200, body = PermissionCatalogView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
-pub async fn list_permissions(actor: Actor) -> Result<Json<PermissionCatalogView>, ApiError> {
+pub async fn list_permissions(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<PermissionCatalogView>, ApiError> {
     actor.require(Permission::RoleList)?;
-    Ok(Json(catalog()))
+    Ok(Json(catalog(&state.extensions)))
 }
 
+/// The filters, sort, and page of role lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RoleListQuery {
+    /// Only roles whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 /// `GET /roles`: every role.
 ///
 /// # Errors
@@ -108,23 +130,38 @@ pub async fn list_permissions(actor: Actor) -> Result<Json<PermissionCatalogView
     get,
     path = "/api/v1/roles",
     operation_id = "listRoles",
+    params(RoleListQuery),
     responses((status = 200, body = http_core::PageOf<RoleView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_roles(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<RoleListQuery>,
 ) -> Result<Json<Page<RoleView>>, ApiError> {
     actor.require(Permission::RoleList)?;
-    let roles = state
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<RoleView> = state
         .access
         .list_roles()
         .await
         .map_err(ApiError::from)?
         .iter()
         .map(view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
         .collect();
-    Ok(Json(query.0.paginate(roles)))
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /roles`: create a role.
@@ -146,13 +183,16 @@ pub async fn create_role(
     Json(request): Json<NewRoleRequest>,
 ) -> Result<(StatusCode, Json<RoleView>), ApiError> {
     actor.require(Permission::RoleCreate)?;
+    let (permissions, extension_permissions) =
+        parse_permissions(&request.permissions, &state.extensions)?;
     let role = state
         .access
         .create_role(
             actor.audit(),
             NewRole {
                 name: request.name,
-                permissions: parse_permissions(&request.permissions)?,
+                permissions,
+                extension_permissions,
                 node_ids: parse_optional_node_ids(request.node_ids.as_deref())?,
             },
         )
@@ -207,8 +247,8 @@ pub async fn update_role(
     Json(request): Json<RoleUpdateRequest>,
 ) -> Result<Json<RoleView>, ApiError> {
     actor.require(Permission::RoleUpdate)?;
-    let permissions = match &request.permissions {
-        Some(texts) => Some(parse_permissions(texts)?),
+    let parsed = match &request.permissions {
+        Some(texts) => Some(parse_permissions(texts, &state.extensions)?),
         None => None,
     };
     let node_ids = match &request.node_ids {
@@ -223,7 +263,8 @@ pub async fn update_role(
             parse_role_id(&id)?,
             RoleChanges {
                 name: request.name,
-                permissions,
+                permissions: parsed.as_ref().map(|(core, _)| core.clone()),
+                extension_permissions: parsed.map(|(_, extension)| extension),
                 node_ids,
             },
         )
@@ -381,11 +422,7 @@ fn view(role: &Role) -> RoleView {
     RoleView {
         id: role.id().to_string(),
         name: role.name().to_owned(),
-        permissions: role
-            .permissions()
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
+        permissions: role.permission_names(),
         node_ids: role
             .node_ids()
             .map(|nodes| nodes.iter().map(ToString::to_string).collect()),
@@ -393,38 +430,63 @@ fn view(role: &Role) -> RoleView {
     }
 }
 
-/// The catalog: every permission, grouped by its resource.
-fn catalog() -> PermissionCatalogView {
-    let mut grouped: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    // Permission names lead with the managed resource: group by that token.
+/// The catalog: every permission, grouped by its leading token.
+fn catalog(extensions: &ExtensionPointRegistry) -> PermissionCatalogView {
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for permission in Permission::ALL {
         grouped
-            .entry(permission.action())
+            .entry(permission.action().to_owned())
             .or_default()
             .push(permission.as_str().to_owned());
+    }
+    for permission in extensions.role_permissions() {
+        let group = permission
+            .name
+            .split_once(' ')
+            .map_or(permission.name.as_str(), |(first, _)| first)
+            .to_owned();
+        grouped.entry(group).or_default().push(permission.name);
     }
 
     PermissionCatalogView {
         groups: grouped
             .into_iter()
             .map(|(resource, permissions)| PermissionGroupView {
-                resource: resource.to_owned(),
+                resource,
                 permissions,
             })
             .collect(),
     }
 }
 
-/// Parse permission names; an unknown name is a validation failure.
+/// Parse permission names: built-in permissions plus registered extension
+/// role permissions; any other name is a validation failure.
 ///
 /// # Errors
 ///
 /// Returns `422` from the domain error mapping for an unknown permission.
-fn parse_permissions(texts: &[String]) -> Result<BTreeSet<Permission>, ApiError> {
-    texts
-        .iter()
-        .map(|text| Permission::from_str(text).map_err(ApiError::from))
-        .collect()
+fn parse_permissions(
+    texts: &[String],
+    extensions: &ExtensionPointRegistry,
+) -> Result<(BTreeSet<Permission>, BTreeSet<String>), ApiError> {
+    let registered: BTreeSet<String> = extensions
+        .role_permissions()
+        .into_iter()
+        .map(|permission| permission.name)
+        .collect();
+    let mut core = BTreeSet::new();
+    let mut extension = BTreeSet::new();
+    for text in texts {
+        let name = text.trim();
+        if let Ok(permission) = name.parse::<Permission>() {
+            core.insert(permission);
+        } else if registered.contains(name) {
+            extension.insert(name.to_owned());
+        } else {
+            return Err(DomainError::validation("permission", format!("unknown `{text}`")).into());
+        }
+    }
+    Ok((core, extension))
 }
 
 /// Parse node ids from an optional restriction.

@@ -5,13 +5,12 @@ import type {
   AuditEntryView,
   BrandingView,
   InvitationView,
-  LinkedIdentityView,
   MemberView,
   NodeView,
   OrganizationView,
   PageOfApiKeyView,
   PageOfDeviceSessionView,
-  PasskeyView,
+  PanelSettingsResponse,
   PermissionCatalogView,
   ProviderView,
   PublicBrandingView,
@@ -56,6 +55,23 @@ const node = {
   kinds: [],
   memory_total_mb: 0,
   disk_total_gb: 0,
+  cpu_cores: 0,
+  allocated_cpu_cores: 0,
+  allocated_memory_mb: 0,
+  allocated_disk_gb: 0,
+  software_versions: {},
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
 } satisfies NodeView
 
 const branding = {
@@ -63,6 +79,9 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -86,22 +105,75 @@ function mockLayoutReads() {
   )
 }
 
+const runtimeSettings = {
+  general: {
+    display_units: "binary",
+    display_width: "normal",
+    navigation_layout: "side",
+    default_language: "en-US",
+    client_allocations_enabled: true,
+    client_databases_enabled: true,
+    client_databases_allow_random: true,
+    allocation_creation_enabled: false,
+    allocation_port_range: { start: 20000, end: 30000 },
+    editable_server_descriptions: true,
+    file_edit_limit_bytes: 1048576,
+    transfer_batch_timeout_minutes: 60,
+  },
+  mail: {
+    enabled: true,
+    account_created: true,
+    subuser_added: true,
+    subuser_removed: true,
+    install_completed: true,
+    reinstall_completed: true,
+    backup_completed: true,
+    restore_completed: true,
+    restore_failed: true,
+  },
+  backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
+  miscellaneous: {
+    avatar_provider: "initials",
+    avatar_uploads_enabled: false,
+    captcha_enabled: false,
+    captcha_provider: "none",
+    avatar_providers: ["initials"],
+    captcha_providers: ["none"],
+  },
+  operations: {
+    activity_retention_days: 30,
+    activity_hide_admin: false,
+    webhook_retention_days: 7,
+    webhook_timeout_seconds: 10,
+    rate_limits: {},
+    dashboard_update_entry: true,
+  },
+  extensions: {
+    safe_mode: false,
+    development_mode: false,
+    import_size_limit_bytes: 1048576,
+    hub_url: "",
+    hub_username: "",
+    hub_token_set: false,
+  },
+  locks: { read_only: false, demo_mode: false, locked_fields: [] },
+} satisfies PanelSettingsResponse
+
 /// The reads the stacked general settings page makes on mount.
 function mockAdminSettingsReads() {
   panel.on("GET /api/v1/security/ldap", () => json(null))
   panel.on("GET /api/v1/security/throttle", () => json(null))
   panel.on("GET /api/v1/panel/support-access", () => json(null))
+  panel.on("GET /api/v1/settings", () => json(runtimeSettings))
 }
 
 /// The reads the security settings cards make on mount.
 function mockSecurityReads() {
-  panel.on("GET /api/v1/passkeys", () => json([] satisfies PasskeyView[]))
+  panel.on("GET /api/v1/passkeys", () => json(page([])))
   panel.on("GET /api/v1/api-keys", () =>
     json(page([]) satisfies PageOfApiKeyView),
   )
-  panel.on("GET /api/v1/sso/identities", () =>
-    json([] satisfies LinkedIdentityView[]),
-  )
+  panel.on("GET /api/v1/sso/identities", () => json(page([])))
   panel.on("GET /api/v1/sessions", () =>
     json(page([]) satisfies PageOfDeviceSessionView),
   )
@@ -119,10 +191,62 @@ describe("the admin node screen", () => {
 
     renderApp("/admin/nodes")
 
-    expect(await screen.findByText("agent")).toBeInTheDocument()
-    expect(screen.getByText("online")).toBeInTheDocument()
+    expect(
+      await screen.findByText("agent", {}, { timeout: 30_000 }),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByRole("table")).getByText("online"),
+    ).toBeInTheDocument()
     // The last-seen column reads as an age, not as the raw timestamp.
     expect(screen.getByText(/ago|never/)).toBeInTheDocument()
+  })
+
+  it("passes node filters and sort parameters to the API", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await screen.findByText("agent")
+    await userEvent.type(screen.getByLabelText("Filter by name"), "alp")
+    await userEvent.type(screen.getByLabelText("Filter by tag"), "eu")
+
+    await userEvent.click(screen.getByLabelText("Status"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "maintenance" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Kind"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Virtual machine" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Sort by"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Location" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Direction"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Descending" }),
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply filters" }))
+
+    await waitFor(() => {
+      const listed = panel.calls.filter(
+        (call) => new URL(call.url).pathname === "/api/v1/nodes",
+      )
+      const last = listed.at(-1)
+      expect(last?.url).toBeDefined()
+      const params = new URL(last?.url ?? "http://panel.test").searchParams
+      expect(params.get("name")).toBe("alp")
+      expect(params.get("tag")).toBe("eu")
+      expect(params.get("status")).toBe("maintenance")
+      expect(params.get("kind")).toBe("vm")
+      expect(params.get("sort")).toBe("location")
+      expect(params.get("direction")).toBe("desc")
+    })
   })
 
   it("keeps a non-admin out", async () => {
@@ -490,6 +614,17 @@ describe("the admin servers screen", () => {
       suspended: false,
       tags: [],
       vnc_keymap: "en-us",
+      short_id: "alpha001",
+      skip_install_scripts: false,
+      installed: true,
+      docker_labels: {},
+      swap_mb: 0,
+      io_weight: 500,
+      cpu_percent: 0,
+      oom_killer: true,
+      database_limit: 0,
+      allocation_limit: 0,
+      backup_limit: 0,
     } satisfies ServerView
 
     panel.on("GET /api/v1/users/me", () => json(admin))
@@ -540,7 +675,11 @@ describe("the admin general settings screen", () => {
     renderApp("/admin/settings")
 
     expect(
-      await screen.findByRole("heading", { name: "General Settings" }),
+      await screen.findByRole(
+        "heading",
+        { name: "General Settings" },
+        { timeout: 30_000 },
+      ),
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(await screen.findByText("github")).toBeInTheDocument()
@@ -620,12 +759,12 @@ describe("the admin platform screen", () => {
     panel.on("GET /api/v1/plans/vps", () => json(page([])))
     panel.on("GET /api/v1/plans/user", () => json(page([])))
     panel.on("GET /api/v1/api-credentials", () => json(page([])))
-    panel.on("GET /api/v1/notices", () => json([]))
-    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/notices", () => json(page([])))
+    panel.on("GET /api/v1/email/templates", () => json(page([])))
     panel.on("GET /api/v1/email/settings", () => json(null))
     panel.on("GET /api/v1/virtai/settings", () => json(null))
     panel.on("GET /api/v1/recipes", () => json(page([])))
-    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("GET /api/v1/hooks", () => json(page([])))
 
     renderApp("/admin/platform")
 
@@ -644,6 +783,150 @@ describe("the admin platform screen", () => {
     ]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
     }
+  })
+
+  it("creates a notice addressed to selected users", async () => {
+    let createdBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/plans/vps", () => json(page([])))
+    panel.on("GET /api/v1/plans/user", () => json(page([])))
+    panel.on("GET /api/v1/api-credentials", () => json([]))
+    panel.on("GET /api/v1/notices", () => json([]))
+    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/email/settings", () => json(null))
+    panel.on("GET /api/v1/virtai/settings", () => json(null))
+    panel.on("GET /api/v1/recipes", () => json(page([])))
+    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("POST /api/v1/notices", async (request) => {
+      createdBody = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "notice-1",
+          title: "Heads up",
+          body: "Read me",
+          active: true,
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/platform")
+
+    await screen.findByRole(
+      "heading",
+      { name: "Platform" },
+      { timeout: 30_000 },
+    )
+    const noticesSection = screen
+      .getByRole("heading", { name: "Notices" })
+      .closest("section")
+    expect(noticesSection).not.toBeNull()
+    const noticeForm = within(noticesSection as HTMLElement)
+    await userEvent.type(noticeForm.getByLabelText("Title"), "Heads up")
+    await userEvent.type(noticeForm.getByLabelText("Body"), "Read me")
+    await userEvent.click(noticeForm.getByLabelText("Audience"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Selected users" }),
+    )
+    await userEvent.click(await noticeForm.findByLabelText("user@example.com"))
+    await userEvent.click(
+      noticeForm.getByRole("button", { name: "Create notice" }),
+    )
+
+    await waitFor(() => {
+      expect(createdBody).toBeDefined()
+    })
+    expect(createdBody).toMatchObject({
+      title: "Heads up",
+      body: "Read me",
+      audience: "users",
+      users: [plain.id],
+    })
+  })
+
+  it("edits an existing notice", async () => {
+    let updatedBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/plans/vps", () => json(page([])))
+    panel.on("GET /api/v1/plans/user", () => json(page([])))
+    panel.on("GET /api/v1/api-credentials", () => json([]))
+    panel.on("GET /api/v1/notices", () =>
+      json(
+        page([
+          {
+            id: "notice-1",
+            title: "Heads up",
+            body: "Read me",
+            active: true,
+            audience: "all",
+            users: [],
+          },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/email/settings", () => json(null))
+    panel.on("GET /api/v1/virtai/settings", () => json(null))
+    panel.on("GET /api/v1/recipes", () => json(page([])))
+    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("PATCH /api/v1/notices/notice-1", async (request) => {
+      updatedBody = (await request.json()) as Record<string, unknown>
+
+      return json({
+        id: "notice-1",
+        title: "Updated",
+        body: "New body",
+        active: true,
+        audience: "users",
+        users: [plain.id],
+      })
+    })
+
+    renderApp("/admin/platform")
+
+    await screen.findByRole(
+      "heading",
+      { name: "Platform" },
+      { timeout: 30_000 },
+    )
+    const noticesSection = screen
+      .getByRole("heading", { name: "Notices" })
+      .closest("section")
+    expect(noticesSection).not.toBeNull()
+    const noticeForm = within(noticesSection as HTMLElement)
+    await userEvent.click(
+      await noticeForm.findByRole("button", { name: "Edit" }),
+    )
+    const title = noticeForm.getByLabelText("Title")
+    expect(title).toHaveValue("Heads up")
+    await userEvent.clear(title)
+    await userEvent.type(title, "Updated")
+    const body = noticeForm.getByLabelText("Body")
+    await userEvent.clear(body)
+    await userEvent.type(body, "New body")
+    await userEvent.click(noticeForm.getByLabelText("Audience"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Selected users" }),
+    )
+    await userEvent.click(await noticeForm.findByLabelText("user@example.com"))
+    await userEvent.click(
+      noticeForm.getByRole("button", { name: "Save notice" }),
+    )
+
+    await waitFor(() => {
+      expect(updatedBody).toBeDefined()
+    })
+    expect(updatedBody).toEqual({
+      title: "Updated",
+      body: "New body",
+      audience: "users",
+      users: [plain.id],
+    })
   })
 })
 
@@ -988,15 +1271,17 @@ describe("the admin operations screen", () => {
       ),
     )
     panel.on("GET /api/v1/alerts", () =>
-      json([
-        {
-          id: "alert-1",
-          kind: "cpu",
-          severity: "warning",
-          message: "High load",
-          active: true,
-        },
-      ]),
+      json(
+        page([
+          {
+            id: "alert-1",
+            kind: "cpu",
+            severity: "warning",
+            message: "High load",
+            active: true,
+          },
+        ]),
+      ),
     )
 
     renderApp("/admin/operations")

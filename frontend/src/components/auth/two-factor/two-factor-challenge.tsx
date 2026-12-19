@@ -24,6 +24,7 @@ import {
   readTwoFactorMethods,
   type TwoFactorMethod,
 } from "@/lib/auth/two-factor-methods"
+import { useTranslation } from "@/lib/i18n"
 import { OtpField } from "../otp-field"
 import { useIsHydrated } from "../use-is-hydrated"
 import { clearChallengeToken, readChallengeToken } from "./challenge-storage"
@@ -40,6 +41,7 @@ export function TwoFactorChallenge({
   className,
   redirectTo,
 }: TwoFactorChallengeProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const verify = useVerifyLogin()
@@ -97,13 +99,13 @@ export function TwoFactorChallenge({
 
   const alternatives: { key: ChallengeMethod; label: string }[] = [
     ...(method !== "totp" && methods.includes("totp")
-      ? [{ key: "totp" as const, label: "Use authenticator app" }]
+      ? [{ key: "totp" as const, label: t("auth.twoFactor.useTotp") }]
       : []),
     ...(method !== "otp" && methods.includes("otp")
-      ? [{ key: "otp" as const, label: "Use emailed code" }]
+      ? [{ key: "otp" as const, label: t("auth.twoFactor.useOtp") }]
       : []),
     ...(method !== "backup"
-      ? [{ key: "backup" as const, label: "Use a backup code" }]
+      ? [{ key: "backup" as const, label: t("auth.twoFactor.useBackup") }]
       : []),
   ]
 
@@ -111,14 +113,16 @@ export function TwoFactorChallenge({
     return (
       <Card className={cn("w-full max-w-sm", className)}>
         <CardHeader>
-          <h1 className="text-xl font-semibold">Two-factor authentication</h1>
+          <h1 className="text-xl font-semibold">
+            {t("auth.twoFactor.challengeTitle")}
+          </h1>
           <CardDescription>
-            Start signing in again to receive a new challenge.
+            {t("auth.twoFactor.challengeExpired")}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Button asChild variant="outline">
-            <Link to="/auth/sign-in">Back to sign in</Link>
+            <Link to="/auth/sign-in">{t("auth.backToSignIn")}</Link>
           </Button>
         </CardContent>
       </Card>
@@ -128,13 +132,15 @@ export function TwoFactorChallenge({
   return (
     <Card className={cn("w-full", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">Two-factor authentication</h1>
+        <h1 className="text-xl font-semibold">
+          {t("auth.twoFactor.challengeTitle")}
+        </h1>
         <CardDescription>
           {isBackup
-            ? "Enter one of your recovery codes."
+            ? t("auth.twoFactor.enterBackup")
             : method === "otp"
-              ? "Enter the code sent to your email."
-              : "Enter the code from your authenticator app."}
+              ? t("auth.twoFactor.enterOtp")
+              : t("auth.twoFactor.enterTotp")}
         </CardDescription>
       </CardHeader>
 
@@ -143,7 +149,9 @@ export function TwoFactorChallenge({
           <FieldGroup>
             {isBackup ? (
               <Field>
-                <FieldLabel htmlFor="backup-code">Backup code</FieldLabel>
+                <FieldLabel htmlFor="backup-code">
+                  {t("auth.twoFactor.backupCode")}
+                </FieldLabel>
                 <Input
                   id="backup-code"
                   autoComplete="one-time-code"
@@ -155,7 +163,7 @@ export function TwoFactorChallenge({
               </Field>
             ) : (
               <OtpField
-                label="Authentication code"
+                label={t("auth.twoFactor.authCode")}
                 length={codeLength}
                 value={code}
                 disabled={verify.isPending}
@@ -165,7 +173,7 @@ export function TwoFactorChallenge({
 
             <div className="flex flex-col gap-3">
               <Button type="submit" disabled={disabled || !canSubmit}>
-                Verify
+                {t("auth.twoFactor.verify")}
               </Button>
 
               {alternatives.map((alternative) => (
@@ -186,7 +194,7 @@ export function TwoFactorChallenge({
         <div className="mt-4 flex w-full flex-col items-center gap-3">
           <FieldDescription className="text-center">
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              Back to sign in
+              {t("auth.backToSignIn")}
             </Link>
           </FieldDescription>
         </div>

@@ -15,6 +15,7 @@ import {
   useOrganizations,
   useSetActiveOrganization,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationLogo } from "./organization-logo"
 import { OrganizationMenuItems } from "./organization-menu"
@@ -23,6 +24,7 @@ import { OrganizationMenuItems } from "./organization-menu"
 /// sidebar, shows the active organization (or Personal), and opens the radio
 /// list of organizations with create and manage actions.
 export function OrganizationSwitcher({ className }: { className?: string }) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const activeId = useActiveOrganization()
@@ -41,7 +43,7 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label="Switch organization"
+            aria-label={t("auth.organization.switch")}
             className={cn(
               "flex w-full min-w-0 items-center gap-2 rounded-lg border border-transparent px-2 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
               className,
@@ -53,7 +55,7 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
               <OrganizationLogo
                 organization={
                   active ?? {
-                    name: "Personal",
+                    name: t("auth.organization.personal"),
                     logo: null,
                   }
                 }
@@ -66,10 +68,12 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
               ) : (
                 <>
                   <span className="block truncate font-medium">
-                    {active?.name ?? "Personal"}
+                    {active?.name ?? t("auth.organization.personal")}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {active ? "Organization" : "Personal workspace"}
+                    {active
+                      ? t("auth.organization.label")
+                      : t("auth.organization.personalWorkspace")}
                   </span>
                 </>
               )}

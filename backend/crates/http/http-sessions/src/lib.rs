@@ -2,7 +2,7 @@
 //! device-session management, LDAP and throttle settings, and support access.
 
 use app_auth::{ChallengeMethod, ChallengeVerification, LoginInput, LoginOutcome, SessionStart};
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete as route_delete, get, post};
@@ -12,12 +12,13 @@ use domain_sessions::DeviceSession;
 use domain_users::{LdapSettings, LoginThrottle};
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::SessionId;
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// The tower-session key recording the support grant token behind a support
 /// session, so requests end as soon as the grant is revoked.
@@ -159,8 +160,9 @@ pub struct RenameSession {
 ///
 /// # Errors
 ///
-/// Returns `401` for wrong credentials, `422` for an invalid captcha, and `403`
-/// for an externally managed account.
+/// Returns `401` for wrong credentials, `422` for an invalid captcha, `403`
+/// for an externally managed account, and `429` when the login burst is
+/// exhausted.
 #[utoipa::path(
     post,
     path = "/api/v1/sessions",
@@ -170,7 +172,8 @@ pub struct RenameSession {
         (status = 200, body = SessionView),
         (status = 202, body = ChallengeView),
         (status = 401, description = "wrong credentials"),
-        (status = 422, description = "invalid captcha")
+        (status = 422, description = "invalid captcha"),
+        (status = 429, description = "rate limited")
     )
 )]
 pub async fn login(
@@ -439,6 +442,22 @@ pub async fn revoke_others(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The filters, sort, and page of effective permission lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PermissionListQuery {
+    /// Only permissions whose name contains this text, ignoring case.
+    pub permission: Option<String>,
+    /// Sort key: `permission`; defaults to `permission`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// `GET /sessions/permissions`: the caller's effective permissions.
 ///
 /// # Errors
@@ -448,24 +467,35 @@ pub async fn revoke_others(
     get,
     path = "/api/v1/sessions/permissions",
     operation_id = "getEffectivePermissions",
-    responses((status = 200, body = Vec<String>))
+    params(PermissionListQuery),
+    responses((status = 200, body = http_core::PageOf<String>))
 )]
 pub async fn permissions(
     actor: Actor,
     _support: SupportGrantActive,
     State(state): State<AppState>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<PermissionListQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     let set = state
         .access
         .permissions_of(actor.user_id)
         .await
         .map_err(ApiError::from)?;
-
+    let filter = text_filter(query.permission.as_deref());
+    let _ = resolve_sort(query.sort.as_deref(), "permission", &["permission"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut names: Vec<String> = set
+        .names()
+        .into_iter()
+        .filter(|name| text_matches(name, filter.as_deref()))
+        .collect();
+    sort_strings(&mut names, direction, Clone::clone);
     Ok(Json(
-        set.to_vec()
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(names),
     ))
 }
 
@@ -749,10 +779,11 @@ pub fn login_router() -> Router<AppState> {
     Router::new().route("/api/v1/sessions", post(login))
 }
 
-/// Build the session router.
-pub fn router() -> Router<AppState> {
+/// Build the session router without the login route, so the API can
+/// rate-limit login on its own.
+pub fn router_without_login() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/sessions", post(login).get(list))
+        .route("/api/v1/sessions", get(list))
         .route("/api/v1/sessions/current", get(current).delete(logout))
         .route("/api/v1/sessions/verifications", post(verify_login))
         .route("/api/v1/sessions/support", post(support_login))
@@ -767,6 +798,11 @@ pub fn router() -> Router<AppState> {
             "/api/v1/sessions/{id}",
             axum::routing::patch(rename).delete(revoke),
         )
+}
+
+/// Build the session router.
+pub fn router() -> Router<AppState> {
+    router_without_login().merge(login_router())
 }
 
 fn map_login_error(error: DomainError) -> ApiError {
@@ -855,10 +891,7 @@ fn throttle_view(throttle: LoginThrottle) -> ThrottleView {
 }
 
 fn permission_names(set: &domain_access::PermissionSet) -> Vec<String> {
-    set.to_vec()
-        .into_iter()
-        .map(|permission| permission.as_str().to_owned())
-        .collect()
+    set.names()
 }
 
 /// The client address as the proxy chain reports it.

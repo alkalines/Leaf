@@ -41,7 +41,9 @@ import {
 } from "@/components/ui/table"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
+import { useOrganizations } from "@/features/settings/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/servers/")({
   component: ServersScreen,
@@ -49,8 +51,11 @@ export const Route = createFileRoute("/_app/servers/")({
 
 function ServersScreen() {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
+  const [hostname, setHostname] = useState("")
+  const [organizationId, setOrganizationId] = useState("")
   const [kind, setKind] = useState("container")
   const [nodeId, setNodeId] = useState("")
   const [cores, setCores] = useState("2")
@@ -64,6 +69,7 @@ function ServersScreen() {
   const [tagFilter, setTagFilter] = useState("")
   const [kindFilter, setKindFilter] = useState("")
   const [stateFilter, setStateFilter] = useState("")
+  const organizations = useOrganizations()
 
   const filters = {
     ...(tagFilter === "" ? {} : { tag: tagFilter }),
@@ -105,7 +111,7 @@ function ServersScreen() {
       try {
         const { data } = await listPlacement({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch {
         return []
       }
@@ -179,6 +185,8 @@ function ServersScreen() {
           memory_mb: Number(memory),
           disk_gb: Number(disk),
           image: kind === "game" ? "pelican:vanilla" : "images:alpine/3.22",
+          ...(hostname === "" ? {} : { hostname }),
+          ...(organizationId === "" ? {} : { organization_id: organizationId }),
           ...(templateId === "" ? {} : { template_id: templateId }),
           ...(isoId === "" ? {} : { iso_id: isoId }),
           ...(planId === "" ? {} : { plan_id: planId }),
@@ -200,6 +208,8 @@ function ServersScreen() {
     onSuccess: () => {
       setOpen(false)
       setName("")
+      setHostname("")
+      setOrganizationId("")
       setTemplateId("")
       setIsoId("")
       setPlanId("")
@@ -233,17 +243,18 @@ function ServersScreen() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Servers</h1>
+        <h1 className="text-xl font-semibold">{t("servers.list.title")}</h1>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button disabled={online.length === 0}>New server</Button>
+            <Button disabled={online.length === 0}>
+              {t("servers.list.new")}
+            </Button>
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>New server</DialogTitle>
+              <DialogTitle>{t("servers.list.new")}</DialogTitle>
               <DialogDescription>
-                It is created on the node you pick and provisioned by the
-                worker.
+                {t("servers.list.newDescription")}
               </DialogDescription>
             </DialogHeader>
 
@@ -255,7 +266,7 @@ function ServersScreen() {
               }}
             >
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="name">Name</Label>
+                <Label htmlFor="name">{t("common.name")}</Label>
                 <Input
                   id="name"
                   required
@@ -264,26 +275,40 @@ function ServersScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="kind">Kind</Label>
+                <Label htmlFor="hostname">{t("common.hostname")}</Label>
+                <Input
+                  id="hostname"
+                  value={hostname}
+                  onChange={(event) => setHostname(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="kind">{t("common.kind")}</Label>
                 <Select value={kind} onValueChange={setKind}>
                   <SelectTrigger id="kind" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="container">Container</SelectItem>
-                    <SelectItem value="vm">Virtual machine</SelectItem>
-                    <SelectItem value="game">Game server</SelectItem>
+                    <SelectItem value="container">
+                      {t("servers.list.kind.container")}
+                    </SelectItem>
+                    <SelectItem value="vm">
+                      {t("servers.list.kind.vm")}
+                    </SelectItem>
+                    <SelectItem value="game">
+                      {t("servers.list.kind.game")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="node">Node</Label>
+                <Label htmlFor="node">{t("servers.list.node")}</Label>
                 <Select
                   value={nodeId === "" ? undefined : nodeId}
                   onValueChange={setNodeId}
                 >
                   <SelectTrigger id="node" className="w-full">
-                    <SelectValue placeholder="Pick a node" />
+                    <SelectValue placeholder={t("servers.list.pickNode")} />
                   </SelectTrigger>
                   <SelectContent>
                     {online.map((node) => (
@@ -295,13 +320,30 @@ function ServersScreen() {
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="template">Template</Label>
+                <Label htmlFor="organization">{t("servers.list.owner")}</Label>
+                <SelectInput
+                  id="organization"
+                  value={organizationId}
+                  onChange={setOrganizationId}
+                >
+                  <SelectOption value="">
+                    {t("servers.list.personal")}
+                  </SelectOption>
+                  {(organizations.data ?? []).map((organization) => (
+                    <SelectOption key={organization.id} value={organization.id}>
+                      {organization.name}
+                    </SelectOption>
+                  ))}
+                </SelectInput>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="template">{t("servers.list.template")}</Label>
                 <SelectInput
                   id="template"
                   value={templateId}
                   onChange={setTemplateId}
                 >
-                  <SelectOption value="">None</SelectOption>
+                  <SelectOption value="">{t("servers.list.none")}</SelectOption>
                   {(templates.data ?? [])
                     .filter((template) => template.enabled)
                     .map((template) => (
@@ -312,9 +354,9 @@ function ServersScreen() {
                 </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="iso">ISO</Label>
+                <Label htmlFor="iso">{t("servers.list.iso")}</Label>
                 <SelectInput id="iso" value={isoId} onChange={setIsoId}>
-                  <SelectOption value="">None</SelectOption>
+                  <SelectOption value="">{t("servers.list.none")}</SelectOption>
                   {(isos.data ?? []).map((iso) => (
                     <SelectOption key={iso.id} value={iso.id}>
                       {iso.name}
@@ -323,9 +365,9 @@ function ServersScreen() {
                 </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="plan">Plan</Label>
+                <Label htmlFor="plan">{t("servers.list.plan")}</Label>
                 <SelectInput id="plan" value={planId} onChange={setPlanId}>
-                  <SelectOption value="">None</SelectOption>
+                  <SelectOption value="">{t("servers.list.none")}</SelectOption>
                   {(plans.data ?? []).map((plan) => (
                     <SelectOption key={plan.id} value={plan.id}>
                       {plan.name}
@@ -334,9 +376,9 @@ function ServersScreen() {
                 </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="vpc">VPC</Label>
+                <Label htmlFor="vpc">{t("servers.list.vpc")}</Label>
                 <SelectInput id="vpc" value={vpcId} onChange={setVpcId}>
-                  <SelectOption value="">None</SelectOption>
+                  <SelectOption value="">{t("servers.list.none")}</SelectOption>
                   {(vpcs.data ?? []).map((vpc) => (
                     <SelectOption key={vpc.id} value={vpc.id}>
                       {vpc.name}
@@ -345,16 +387,18 @@ function ServersScreen() {
                 </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="ipv6">IPv6</Label>
+                <Label htmlFor="ipv6">{t("servers.list.ipv6")}</Label>
                 <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
-                  <SelectOption value="no">No</SelectOption>
-                  <SelectOption value="yes">Yes</SelectOption>
+                  <SelectOption value="no">{t("servers.list.no")}</SelectOption>
+                  <SelectOption value="yes">
+                    {t("servers.list.yes")}
+                  </SelectOption>
                 </SelectInput>
               </div>
               {planChosen ? null : (
                 <div className="grid grid-cols-3 gap-3">
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="cores">Cores</Label>
+                    <Label htmlFor="cores">{t("common.cores")}</Label>
                     <Input
                       id="cores"
                       type="number"
@@ -364,7 +408,7 @@ function ServersScreen() {
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="memory">Memory MB</Label>
+                    <Label htmlFor="memory">{t("servers.list.memoryMb")}</Label>
                     <Input
                       id="memory"
                       type="number"
@@ -374,7 +418,7 @@ function ServersScreen() {
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="disk">Disk GB</Label>
+                    <Label htmlFor="disk">{t("servers.list.diskGb")}</Label>
                     <Input
                       id="disk"
                       type="number"
@@ -397,7 +441,7 @@ function ServersScreen() {
                   type="submit"
                   disabled={create.isPending || nodeId === ""}
                 >
-                  {create.isPending ? "Creating" : "Create"}
+                  {create.isPending ? t("common.creating") : t("common.create")}
                 </Button>
               </DialogFooter>
             </form>
@@ -407,40 +451,45 @@ function ServersScreen() {
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="filter-tag">Tag</Label>
+          <Label htmlFor="filter-tag">{t("servers.list.tag")}</Label>
           <Input
             id="filter-tag"
-            placeholder="Any tag"
+            placeholder={t("servers.list.anyTag")}
             value={tagFilter}
             onChange={(event) => setTagFilter(event.target.value)}
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="filter-kind">Kind</Label>
+          <Label htmlFor="filter-kind">{t("common.kind")}</Label>
           <SelectInput
             id="filter-kind"
             value={kindFilter}
             onChange={setKindFilter}
           >
-            <SelectOption value="">Any kind</SelectOption>
-            <SelectOption value="container">Container</SelectOption>
-            <SelectOption value="vm">Virtual machine</SelectOption>
-            <SelectOption value="game">Game server</SelectOption>
+            <SelectOption value="">{t("servers.list.anyKind")}</SelectOption>
+            <SelectOption value="container">
+              {t("servers.list.kind.container")}
+            </SelectOption>
+            <SelectOption value="vm">{t("servers.list.kind.vm")}</SelectOption>
+            <SelectOption value="game">
+              {t("servers.list.kind.game")}
+            </SelectOption>
           </SelectInput>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="filter-state">State</Label>
+          <Label htmlFor="filter-state">{t("common.state")}</Label>
           <SelectInput
             id="filter-state"
             value={stateFilter}
             onChange={setStateFilter}
           >
-            <SelectOption value="">Any state</SelectOption>
+            <SelectOption value="">{t("servers.list.anyState")}</SelectOption>
             {[
               "provisioning",
               "running",
               "stopped",
               "error",
+              "suspended",
               "deleting",
               "rebuilding",
               "cloning",
@@ -459,19 +508,18 @@ function ServersScreen() {
 
       {online.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No node is online. An administrator has to register one and wait for
-          its heartbeat.
+          {t("servers.list.noNodeOnline")}
         </p>
       ) : null}
 
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Cores</TableHead>
-            <TableHead>Memory</TableHead>
+            <TableHead>{t("common.name")}</TableHead>
+            <TableHead>{t("common.kind")}</TableHead>
+            <TableHead>{t("common.status")}</TableHead>
+            <TableHead>{t("common.cores")}</TableHead>
+            <TableHead>{t("common.memory")}</TableHead>
             <TableHead />
           </TableRow>
         </TableHeader>
@@ -493,7 +541,7 @@ function ServersScreen() {
                   params={{ serverId: server.id }}
                   className="text-sm underline underline-offset-4"
                 >
-                  Open
+                  {t("common.open")}
                 </Link>
               </TableCell>
             </TableRow>

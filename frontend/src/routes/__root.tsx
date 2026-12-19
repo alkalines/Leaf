@@ -7,6 +7,9 @@ import {
 import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
 import { BrandingProvider, useBranding } from "@/lib/branding"
+import { ExtensionPointsProvider } from "@/lib/extensions"
+import { LanguageProvider, useTranslation } from "@/lib/i18n"
+import { RenderHookProvider } from "@/lib/render-hooks"
 import { PanelThemeProvider } from "@/lib/theme"
 
 /// What every route receives: the query client, so the guard reads the session
@@ -23,10 +26,16 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 function RootLayout() {
   return (
     <BrandingProvider>
-      <ThemedShell>
-        <Outlet />
-        <Toaster />
-      </ThemedShell>
+      <LanguageProvider>
+        <ExtensionPointsProvider>
+          <RenderHookProvider>
+            <ThemedShell>
+              <Outlet />
+              <Toaster />
+            </ThemedShell>
+          </RenderHookProvider>
+        </ExtensionPointsProvider>
+      </LanguageProvider>
     </BrandingProvider>
   )
 }
@@ -38,12 +47,16 @@ function ThemedShell({ children }: { children: ReactNode }) {
 }
 
 function NotFound() {
+  const { t } = useTranslation()
+
   return (
     <main className="flex h-screen flex-col items-center justify-center gap-3">
-      <h1 className="text-2xl font-semibold">Not found</h1>
-      <p className="text-sm text-muted-foreground">That page does not exist.</p>
+      <h1 className="text-2xl font-semibold">{t("notFound.title")}</h1>
+      <p className="text-sm text-muted-foreground">
+        {t("notFound.description")}
+      </p>
       <Link to="/" className="text-sm underline underline-offset-4">
-        Back to the dashboard
+        {t("notFound.back")}
       </Link>
     </main>
   )

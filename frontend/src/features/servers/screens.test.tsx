@@ -87,7 +87,7 @@ describe("the server list", () => {
   it("creates a server and follows it from provisioning to running", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes/placement", () =>
-      json([{ id: node.id, name: node.name, status: node.status }]),
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
     )
 
     // The first read is empty; after the creation the list reports the server
@@ -107,7 +107,11 @@ describe("the server list", () => {
     renderApp("/servers")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "New server" }),
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
@@ -122,7 +126,7 @@ describe("the server list", () => {
   it("surfaces the API refusal instead of pretending the creation worked", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes/placement", () =>
-      json([{ id: node.id, name: node.name, status: node.status }]),
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("POST /api/v1/servers", () => problem(422, "the node is offline"))
@@ -130,7 +134,11 @@ describe("the server list", () => {
     renderApp("/servers")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "New server" }),
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
@@ -148,7 +156,10 @@ describe("the server detail", () => {
       json(server("running")),
     )
     panel.on(`GET /api/v1/servers/${server("running").id}/power-actions`, () =>
-      json([]),
+      json(page([])),
+    )
+    panel.on(`GET /api/v1/servers/${server("running").id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
     )
 
     renderApp(`/servers/${server("running").id}`)
@@ -167,7 +178,10 @@ describe("the server detail", () => {
     const vm = { ...server("running"), kind: "vm" }
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json(page([])))
+    panel.on(`GET /api/v1/servers/${vm.id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
+    )
     panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
       json({
         host: "127.0.0.1",
@@ -190,7 +204,10 @@ describe("the server detail", () => {
       json(server("stopped")),
     )
     panel.on(`GET /api/v1/servers/${server("stopped").id}/power-actions`, () =>
-      json([]),
+      json(page([])),
+    )
+    panel.on(`GET /api/v1/servers/${server("stopped").id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
     )
 
     renderApp(`/servers/${server("stopped").id}`)

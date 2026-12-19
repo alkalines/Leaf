@@ -5,14 +5,16 @@
 //! this crate sees only [`IncusApi`], so swapping the client is a local change.
 
 mod api;
+mod files;
 mod vnc;
 
 pub use vnc::{VncPorts, fresh_password, ports as vnc_ports, raw_qemu};
 
 pub use api::{
-    IncusApi, IncusCreate, IncusCreateRequest, IncusError, IncusInstance, IncusKind,
-    IncusOperation, IncusStatus, IncusTransport,
+    IncusApi, IncusCreate, IncusCreateRequest, IncusError, IncusFileKind, IncusFileMeta,
+    IncusFileResponse, IncusInstance, IncusKind, IncusOperation, IncusStatus, IncusTransport,
 };
+pub use files::UrlFetcher;
 
 #[cfg(unix)]
 mod socket;

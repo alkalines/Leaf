@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::backups::{BackupProvider, run_backup_contract};
 use crate::console::run_console_contract;
+use crate::files::{FileError, FileProvider, RootPath, run_file_contract};
 use crate::lifecycle::run_lifecycle_contract;
 use crate::media::run_media_contract;
 use crate::mock::MockProvider;
@@ -243,6 +245,86 @@ async fn a_spec_reaches_the_mock_with_its_resources_intact() {
     assert!(provider.kinds().contains(&InstanceKind::Vm));
 }
 
+#[tokio::test]
+async fn mock_provider_honours_the_file_and_backup_contracts() {
+    run_file_contract(
+        || {
+            let provider = Arc::new(MockProvider::every_kind());
+            let instance: Arc<dyn InstanceProvider> = provider.clone();
+            let files: Arc<dyn FileProvider> = provider;
+            (instance, files)
+        },
+        InstanceKind::Container,
+    )
+    .await;
+    run_backup_contract(
+        || {
+            let provider = Arc::new(MockProvider::every_kind());
+            let instance: Arc<dyn InstanceProvider> = provider.clone();
+            let backups: Arc<dyn BackupProvider> = provider;
+            (instance, backups)
+        },
+        InstanceKind::Container,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_unsupported_provider_answers_unsupported_for_files_and_backups() {
+    run_file_contract(
+        || {
+            let provider = Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+            let instance: Arc<dyn InstanceProvider> = provider.clone();
+            let files: Arc<dyn FileProvider> = provider;
+            (instance, files)
+        },
+        InstanceKind::Vm,
+    )
+    .await;
+    run_backup_contract(
+        || {
+            let provider = Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+            let instance: Arc<dyn InstanceProvider> = provider.clone();
+            let backups: Arc<dyn BackupProvider> = provider;
+            (instance, backups)
+        },
+        InstanceKind::Vm,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn mock_provider_refuses_writing_a_protected_file() {
+    let provider = Arc::new(MockProvider::every_kind());
+    let instance: Arc<dyn InstanceProvider> = provider.clone();
+    let files: Arc<dyn FileProvider> = provider.clone();
+    let id = instance
+        .create(
+            spec(InstanceKind::Container),
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the mock creates a container");
+    let path = RootPath::parse("/protected.txt").expect("a valid path");
+    files
+        .write_file(&id, &path, b"before")
+        .await
+        .expect("writing the file first");
+    provider.mark_not_editable(&id, &path);
+
+    let error = files
+        .write_file(&id, &path, b"after")
+        .await
+        .expect_err("a protected file is not editable");
+    assert!(matches!(error, FileError::NotEditable(_)), "{error}");
+
+    let read = files
+        .read_file(&id, &path, 1024)
+        .await
+        .expect("the protected file stays readable");
+    assert_eq!(read.content, b"before");
+    assert!(!read.entry.editable);
+}
 /// Forwards every call to a shared recorder, so the test can read it afterwards.
 struct Recorder(Arc<Mutex<RecordingSink>>);
 

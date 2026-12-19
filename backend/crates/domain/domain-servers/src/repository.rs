@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 
 use crate::allocation::Allocation;
 use crate::owner::ServerOwner;
@@ -63,6 +63,16 @@ pub trait ServerRepository: Send + Sync {
     /// Returns [`DomainError::NotFound`] when the allocation does not exist.
     async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError>;
 
+    /// Replace an allocation's attributes and binding.
+    async fn update_allocation(&self, allocation: &Allocation) -> Result<(), DomainError>;
+
+    /// Delete an allocation from its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the allocation does not exist.
+    async fn delete_allocation(&self, id: AllocationId) -> Result<(), DomainError>;
+
     /// Every allocation on a node, bound or free.
     async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError>;
 
@@ -87,6 +97,21 @@ pub trait ServerRepository: Send + Sync {
         &self,
         server_id: ServerId,
     ) -> Result<Vec<PowerActionRecord>, DomainError>;
+
+    /// Acquire a node-scoped placement lock that serializes deployment
+    /// capacity checks across panel instances.
+    async fn lock_placement(&self, node: NodeId) -> Result<Box<dyn PlacementLock>, DomainError>;
+}
+
+/// A held node-scoped placement lock. Dropping it releases the lock.
+#[async_trait]
+pub trait PlacementLock: Send + Sync {
+    /// Release the lock.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the adapter's failure to release the underlying lock.
+    async fn release(self: Box<Self>) -> Result<(), DomainError>;
 }
 
 /// The rows a server points at, which an adapter backed by foreign keys needs
@@ -247,6 +272,14 @@ async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepo
             .into_iter()
             .collect(),
     );
+    let egg_id = EggId::new();
+    stored.set_egg_id(Some(egg_id));
+    stored.set_startup(Some("java -jar server.jar".to_owned()));
+    stored.set_egg_variables(
+        [("JAVA_VERSION".to_owned(), "21".to_owned())]
+            .into_iter()
+            .collect(),
+    );
     repository.update(&stored).await.expect("update succeeds");
 
     let found = repository
@@ -260,11 +293,59 @@ async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepo
         found.extras().get("variant").map(String::as_str),
         Some("java")
     );
+    assert_eq!(found.egg_id(), Some(egg_id));
+    assert_eq!(found.startup(), Some("java -jar server.jar"));
+    assert_eq!(found.variable_value("JAVA_VERSION"), Some("21"));
 }
 
 async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
     let stored = server(seed, "delete");
     repository.create(&stored).await.expect("create succeeds");
+
+    let bound = allocation(seed);
+    repository
+        .create_allocation(&bound)
+        .await
+        .expect("allocation stored");
+    repository
+        .bind_allocation(bound.id(), stored.id())
+        .await
+        .expect("allocation bound");
+    let mut attributed = repository
+        .find_allocation(bound.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("allocation present");
+    attributed.set_alias(Some("play".to_owned()));
+    attributed.set_notes("keep me".to_owned());
+    attributed.set_primary(true);
+    attributed.set_locked(true);
+    attributed.set_show_port(false);
+    repository
+        .update_allocation(&attributed)
+        .await
+        .expect("attributes stored");
+
+    let untouched = allocation(Seed {
+        node: seed.other_node,
+        ..seed
+    });
+    repository
+        .create_allocation(&untouched)
+        .await
+        .expect("second allocation stored");
+    let other = server(
+        Seed {
+            node: seed.other_node,
+            ..seed
+        },
+        "other",
+    );
+    repository.create(&other).await.expect("create succeeds");
+    repository
+        .bind_allocation(untouched.id(), other.id())
+        .await
+        .expect("second allocation bound");
 
     repository
         .delete(stored.id())
@@ -278,6 +359,27 @@ async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed))
             .expect("lookup succeeds"),
         None
     );
+    let freed = repository
+        .find_allocation(bound.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the allocation remains");
+    assert!(
+        freed.is_free(),
+        "the deleted server releases its allocation"
+    );
+    assert_eq!(freed.alias(), None);
+    assert_eq!(freed.notes(), "");
+    assert!(!freed.is_primary());
+    assert!(!freed.is_locked());
+    assert!(freed.show_port());
+
+    let still_bound = repository
+        .find_allocation(untouched.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the second allocation remains");
+    assert_eq!(still_bound.server_id(), Some(other.id()));
 }
 
 async fn lists_by_node((repository, seed): (Arc<dyn ServerRepository>, Seed)) {

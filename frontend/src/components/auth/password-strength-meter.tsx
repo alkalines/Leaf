@@ -1,4 +1,5 @@
 import { cn } from "cn"
+import { type MessageKey, useTranslation } from "@/lib/i18n"
 
 /** Fixed segment identities, so the bars keep their own React keys. */
 const STRENGTH_SEGMENTS = [1, 2, 3, 4] as const
@@ -12,11 +13,11 @@ const segmentColors: Record<FilledLevel, string> = {
   strong: "bg-emerald-500",
 }
 
-const LEVEL_LABELS: Record<FilledLevel, string> = {
-  weak: "Weak",
-  fair: "Fair",
-  good: "Good",
-  strong: "Strong",
+const LEVEL_LABEL_KEYS: Record<FilledLevel, MessageKey> = {
+  weak: "auth.strength.weak",
+  fair: "auth.strength.fair",
+  good: "auth.strength.good",
+  strong: "auth.strength.strong",
 }
 
 const MIN_LENGTH = 8
@@ -53,6 +54,7 @@ export function PasswordStrengthMeter({
   password,
   className,
 }: PasswordStrengthMeterProps) {
+  const { t } = useTranslation()
   const { score, level } = scorePassword(password)
 
   if (level === null) return null
@@ -73,9 +75,9 @@ export function PasswordStrengthMeter({
       </div>
 
       <p aria-live="polite" className="text-xs text-muted-foreground">
-        Password strength:{" "}
+        {t("auth.strength.label")}{" "}
         <span className="font-medium text-foreground">
-          {LEVEL_LABELS[level]}
+          {t(LEVEL_LABEL_KEYS[level])}
         </span>
       </p>
     </div>

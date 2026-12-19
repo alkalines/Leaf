@@ -47,8 +47,9 @@ impl ProfilePreferences {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for an unknown timezone, a blank
-    /// language or display name, or an appearance mode outside the set.
+    /// Returns [`DomainError::Validation`] for an unknown timezone, a
+    /// malformed language tag, a blank display name, or an appearance mode
+    /// outside the set.
     pub fn new(
         display_name: Option<String>,
         language: Option<String>,
@@ -81,7 +82,7 @@ impl ProfilePreferences {
         }
 
         if let Some(language) = language.as_deref()
-            && (language.trim().is_empty() || !language.is_ascii())
+            && !valid_language_tag(language)
         {
             return Err(DomainError::validation("language", "unknown"));
         }
@@ -153,6 +154,11 @@ impl ProfilePreferences {
     }
 }
 
+/// Whether a language tag matches the allowed BCP 47 subset.
+fn valid_language_tag(tag: &str) -> bool {
+    leaf_kernel::language::is_valid_language_tag(tag)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +219,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_valid_language_tag_is_accepted() {
+        for tag in ["en-US", "pt-BR", "es-419", "zh-Hant-TW", "fil"] {
+            assert!(
+                ProfilePreferences::new(None, Some(tag.to_owned()), None, None).is_ok(),
+                "{tag} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_language_tag_is_rejected() {
+        for tag in ["portuguese", "pt_BR", "pt-br", "en-US-extra", "pt-BR-x"] {
+            let error = ProfilePreferences::new(None, Some(tag.to_owned()), None, None)
+                .expect_err("not a language tag");
+            assert!(
+                matches!(error, DomainError::Validation { .. }),
+                "{tag}: {error}"
+            );
+        }
     }
 }

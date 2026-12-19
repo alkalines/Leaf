@@ -34,7 +34,7 @@ impl RoleRepository for PgRoleRepository {
         role::ActiveModel {
             id: Set(record.id().as_uuid()),
             name: Set(record.name().to_owned()),
-            permissions: Set(permissions_json(record.permissions())),
+            permissions: Set(permissions_json(record)),
             node_ids: Set(node_ids_json(record.node_ids())),
             built_in: Set(record.is_built_in()),
         }
@@ -73,7 +73,7 @@ impl RoleRepository for PgRoleRepository {
 
         let mut active: role::ActiveModel = existing.into();
         active.name = Set(record.name().to_owned());
-        active.permissions = Set(permissions_json(record.permissions()));
+        active.permissions = Set(permissions_json(record));
         active.node_ids = Set(node_ids_json(record.node_ids()));
         active.built_in = Set(record.is_built_in());
 
@@ -183,14 +183,8 @@ impl RoleRepository for PgRoleRepository {
     }
 }
 
-fn permissions_json(permissions: &BTreeSet<Permission>) -> serde_json::Value {
-    serde_json::to_value(
-        permissions
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect::<Vec<String>>(),
-    )
-    .unwrap_or_default()
+fn permissions_json(role: &Role) -> serde_json::Value {
+    serde_json::to_value(role.permission_names()).unwrap_or_default()
 }
 
 fn node_ids_json(node_ids: Option<&BTreeSet<NodeId>>) -> Option<serde_json::Value> {
@@ -204,6 +198,11 @@ fn to_domain(row: role::Model) -> Result<Role, DomainError> {
     let names: Vec<String> = serde_json::from_value(row.permissions.clone()).unwrap_or_default();
     let permissions: BTreeSet<Permission> =
         names.iter().filter_map(|name| name.parse().ok()).collect();
+    let extension_permissions: BTreeSet<String> = names
+        .iter()
+        .filter(|name| name.parse::<Permission>().is_err())
+        .cloned()
+        .collect();
 
     let node_ids: Option<BTreeSet<NodeId>> = row.node_ids.as_ref().map(|value| {
         let ids: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_default();
@@ -215,4 +214,34 @@ fn to_domain(row: role::Model) -> Result<Role, DomainError> {
     }
 
     Role::new(RoleId::from_uuid(row.id), row.name, permissions, node_ids)
+        .map(|role| role.with_extension_permissions(extension_permissions))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_permission_names_round_trip_through_the_role_payload() {
+        let role = Role::new(
+            RoleId::new(),
+            "Auditors",
+            BTreeSet::from([Permission::NodeList]),
+            None,
+        )
+        .expect("valid role")
+        .with_extension_permissions(BTreeSet::from(["audit view".to_owned()]));
+        let row = role::Model {
+            id: role.id().to_string().parse().expect("uuid"),
+            name: role.name().to_owned(),
+            permissions: permissions_json(&role),
+            node_ids: None,
+            built_in: false,
+        };
+
+        let decoded = to_domain(row).expect("decodes");
+
+        assert_eq!(decoded.permission_names(), role.permission_names());
+        assert!(decoded.grants_extension("audit view"));
+    }
 }

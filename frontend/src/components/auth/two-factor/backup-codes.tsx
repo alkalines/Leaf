@@ -3,6 +3,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { useTranslation } from "@/lib/i18n"
 
 export type BackupCodesProps = {
   codes: string[]
@@ -10,6 +11,7 @@ export type BackupCodesProps = {
 
 /// One-time display of freshly generated recovery codes.
 export function BackupCodes({ codes }: BackupCodesProps) {
+  const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
 
   async function copy() {
@@ -17,7 +19,7 @@ export function BackupCodes({ codes }: BackupCodesProps) {
       await navigator.clipboard.writeText(codes.join("\n"))
       setCopied(true)
     } catch {
-      toast.error("Could not copy the codes.")
+      toast.error(t("auth.twoFactor.copyError"))
     }
   }
 
@@ -34,7 +36,7 @@ export function BackupCodes({ codes }: BackupCodesProps) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        Each code works once. Store them somewhere safe.
+        {t("auth.twoFactor.backupCodesDesc")}
       </p>
       <ul className="grid grid-cols-2 gap-2 rounded-md border bg-muted/40 p-4 font-mono text-sm">
         {codes.map((code) => (
@@ -49,11 +51,11 @@ export function BackupCodes({ codes }: BackupCodesProps) {
           onClick={() => void copy()}
         >
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-          Copy
+          {t("common.copy")}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={download}>
           <Download className="size-4" />
-          Download
+          {t("common.download")}
         </Button>
       </div>
     </div>

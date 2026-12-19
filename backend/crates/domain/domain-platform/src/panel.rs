@@ -98,12 +98,20 @@ impl Notice {
         self.active = active;
     }
 
-    /// Edit the title and body.
+    /// Edit the title, body, and audience.
+    ///
+    /// Dismissals stay recorded so a user who already dismissed the notice
+    /// does not see it again after an edit.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Validation`] when a field is blank.
-    pub fn edit(&mut self, title: String, body: String) -> Result<(), DomainError> {
+    pub fn edit(
+        &mut self,
+        title: String,
+        body: String,
+        audience: NoticeAudience,
+    ) -> Result<(), DomainError> {
         if title.trim().is_empty() {
             return Err(DomainError::validation("title", "blank"));
         }
@@ -112,6 +120,7 @@ impl Notice {
         }
         self.title = title;
         self.body = body;
+        self.audience = audience;
         Ok(())
     }
 
@@ -235,6 +244,53 @@ impl EmailSettings {
     pub fn set_password(&mut self, ciphertext: Option<String>) {
         self.password_ciphertext = ciphertext;
     }
+
+    /// Apply process-environment overrides keyed by `mail.*` setting key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when an override is malformed or
+    /// leaves the settings invalid.
+    pub fn apply_overrides(
+        &self,
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<Self, DomainError> {
+        let mut transport = self.transport;
+        let mut host = self.host.clone();
+        let mut port = self.port;
+        let mut username = self.username.clone();
+        let mut from_address = self.from_address.clone();
+        if let Some(value) = overrides.get("mail.transport") {
+            transport = match value.trim() {
+                "smtp" => MailTransport::Smtp,
+                "local" => MailTransport::Local,
+                other => {
+                    return Err(DomainError::validation(
+                        "mail.transport",
+                        format!("unknown transport `{other}`"),
+                    ));
+                }
+            };
+        }
+        if let Some(value) = overrides.get("mail.host") {
+            value.trim().clone_into(&mut host);
+        }
+        if let Some(value) = overrides.get("mail.port") {
+            port = value
+                .trim()
+                .parse::<u16>()
+                .map_err(|_| DomainError::validation("mail.port", "malformed port"))?;
+        }
+        if let Some(value) = overrides.get("mail.username") {
+            value.trim().clone_into(&mut username);
+        }
+        if let Some(value) = overrides.get("mail.from_address") {
+            value.trim().clone_into(&mut from_address);
+        }
+        let mut effective = Self::new(transport, host, port, username, from_address)?;
+        effective.set_password(self.password_ciphertext.clone());
+        Ok(effective)
+    }
 }
 
 /// The system messages the panel sends.
@@ -261,12 +317,30 @@ pub enum EmailTemplateKind {
     PasswordReset,
     /// A login two-factor code.
     TwoFactorCode,
+    /// An account was created.
+    AccountCreated,
+    /// An account password was changed.
+    PasswordChanged,
+    /// A user was added as a subuser of a server.
+    SubuserAdded,
+    /// A subuser was removed from a server.
+    SubuserRemoved,
+    /// A server installation completed.
+    InstallCompleted,
+    /// A server reinstall completed.
+    ReinstallCompleted,
+    /// A backup restore completed.
+    RestoreCompleted,
+    /// A backup restore failed.
+    RestoreFailed,
+    /// An email address verification link.
+    EmailVerification,
 }
 
 impl EmailTemplateKind {
     /// Every template kind, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 10] {
+    pub fn all() -> [Self; 19] {
         [
             Self::ServerCreated,
             Self::ServerSuspended,
@@ -278,6 +352,15 @@ impl EmailTemplateKind {
             Self::TaskFailure,
             Self::PasswordReset,
             Self::TwoFactorCode,
+            Self::AccountCreated,
+            Self::PasswordChanged,
+            Self::SubuserAdded,
+            Self::SubuserRemoved,
+            Self::InstallCompleted,
+            Self::ReinstallCompleted,
+            Self::RestoreCompleted,
+            Self::RestoreFailed,
+            Self::EmailVerification,
         ]
     }
 
@@ -295,6 +378,15 @@ impl EmailTemplateKind {
             Self::TaskFailure => "task_failure",
             Self::PasswordReset => "password_reset",
             Self::TwoFactorCode => "two_factor_code",
+            Self::AccountCreated => "account_created",
+            Self::PasswordChanged => "password_changed",
+            Self::SubuserAdded => "subuser_added",
+            Self::SubuserRemoved => "subuser_removed",
+            Self::InstallCompleted => "install_completed",
+            Self::ReinstallCompleted => "reinstall_completed",
+            Self::RestoreCompleted => "restore_completed",
+            Self::RestoreFailed => "restore_failed",
+            Self::EmailVerification => "email_verification",
         }
     }
 
@@ -308,7 +400,15 @@ impl EmailTemplateKind {
             }
             Self::AutoSuspendWarning | Self::AutoSuspended => &["hostname", "usage"],
             Self::BackupResult | Self::TaskFailure => &["name", "status", "error"],
-            Self::PasswordReset | Self::TwoFactorCode => &["code"],
+            Self::PasswordReset | Self::EmailVerification => &["code", "link"],
+            Self::TwoFactorCode => &["code"],
+            Self::AccountCreated | Self::PasswordChanged => &[],
+            Self::SubuserAdded
+            | Self::SubuserRemoved
+            | Self::InstallCompleted
+            | Self::ReinstallCompleted
+            | Self::RestoreCompleted => &["server_name"],
+            Self::RestoreFailed => &["server_name", "reason"],
         }
     }
 
@@ -326,6 +426,15 @@ impl EmailTemplateKind {
             Self::TaskFailure => "Task failed",
             Self::PasswordReset => "Reset your password",
             Self::TwoFactorCode => "Your login code",
+            Self::AccountCreated => "Your account was created",
+            Self::PasswordChanged => "Your password was changed",
+            Self::SubuserAdded => "You were added to server {{server_name}}",
+            Self::SubuserRemoved => "You were removed from server {{server_name}}",
+            Self::InstallCompleted => "Server {{server_name}} finished installing",
+            Self::ReinstallCompleted => "Server {{server_name}} was reinstalled",
+            Self::RestoreCompleted => "Server {{server_name}} restore completed",
+            Self::RestoreFailed => "Server {{server_name}} restore failed",
+            Self::EmailVerification => "Verify your email",
         }
     }
 
@@ -347,6 +456,17 @@ impl EmailTemplateKind {
             Self::TaskFailure => "Task {{name}} failed with {{error}}.",
             Self::PasswordReset => "Use code {{code}} to reset your password.",
             Self::TwoFactorCode => "Use code {{code}} to complete your login.",
+            Self::AccountCreated => "An account was created for this address.",
+            Self::PasswordChanged => "The password for this account was changed.",
+            Self::SubuserAdded => "You were added as a subuser of server {{server_name}}.",
+            Self::SubuserRemoved => "You were removed as a subuser of server {{server_name}}.",
+            Self::InstallCompleted => "Server {{server_name}} finished installing.",
+            Self::ReinstallCompleted => "Server {{server_name}} was reinstalled.",
+            Self::RestoreCompleted => "The backup restore for server {{server_name}} completed.",
+            Self::RestoreFailed => {
+                "The backup restore for server {{server_name}} failed: {{reason}}."
+            }
+            Self::EmailVerification => "Use this link to verify your email: {{link}}",
         }
     }
 
@@ -475,6 +595,21 @@ fn substitute(template: &str, variables: &BTreeMap<String, String>) -> String {
         rendered = rendered.replace(&format!("{{{{{name}}}}}"), value);
     }
     rendered
+}
+
+/// Renders a system message from its editable template and delivers it.
+#[async_trait::async_trait]
+pub trait TemplateMailer: Send + Sync {
+    /// Render `kind` with `variables` and deliver it to `recipient`.
+    ///
+    /// Delivery failures are logged, never returned: a system message must not
+    /// fail the action that triggered it.
+    async fn send_template(
+        &self,
+        recipient: UserId,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    );
 }
 
 /// A post-installation script.
@@ -1356,6 +1491,37 @@ mod tests {
                 NoticeAudience::All,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn notice_edit_replaces_fields_and_keeps_dismissals() {
+        let user = UserId::new();
+        let mut notice = Notice::new(
+            NoticeId::new(),
+            "Old".to_owned(),
+            "Old body".to_owned(),
+            NoticeAudience::All,
+        )
+        .expect("valid notice");
+        notice.dismiss(user);
+
+        notice
+            .edit(
+                "New".to_owned(),
+                "New body".to_owned(),
+                NoticeAudience::Users(vec![user]),
+            )
+            .expect("valid edit");
+
+        assert_eq!(notice.title(), "New");
+        assert_eq!(notice.body(), "New body");
+        assert_eq!(notice.audience(), &NoticeAudience::Users(vec![user]));
+        assert!(!notice.shows_to(user, false));
+        assert!(
+            notice
+                .edit(" ".to_owned(), "Body".to_owned(), NoticeAudience::All)
+                .is_err()
         );
     }
 

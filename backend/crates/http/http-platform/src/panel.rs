@@ -6,17 +6,24 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, patch as route_patch, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_platform::{EmailTemplateId, LicenseInfo, NodeGroupId, VirtualizationKind};
-use http_core::{Actor, ApiError, AppState};
+use domain_platform::{
+    EmailTemplateId, LicenseInfo, NodeGroupId, UpdateRequest, UpdateStatus, VirtualizationKind,
+    is_newer,
+};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// The panel hostname.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -71,6 +78,8 @@ pub struct UpdateView {
     pub available: bool,
     /// The target version, when available.
     pub version: Option<String>,
+    /// The current panel version.
+    pub current_version: String,
 }
 
 /// The applied version.
@@ -78,6 +87,59 @@ pub struct UpdateView {
 pub struct UpdateAppliedView {
     /// The version applied.
     pub version: String,
+}
+
+/// What a Root Admin posts to start an update.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct ApplyUpdate {
+    /// The target version, when the caller names one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Proceed despite incompatible enabled extensions.
+    #[serde(default)]
+    pub force: bool,
+    /// Acknowledge updating without a backup when the backup tool is missing.
+    #[serde(default)]
+    pub confirm_backup: bool,
+    /// Skip the database backup.
+    #[serde(default)]
+    pub skip_backup: bool,
+}
+
+/// One recorded update step.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UpdateStepView {
+    /// The step name.
+    pub step: String,
+    /// Where the step stands.
+    pub state: String,
+    /// Why the step was skipped or failed.
+    pub reason: Option<String>,
+}
+
+/// The panel update status as the admin area renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UpdateStatusView {
+    /// The current panel version.
+    pub current_version: String,
+    /// The overall update state, when an update has run.
+    pub state: Option<String>,
+    /// The target version, when an update has run.
+    pub target_version: Option<String>,
+    /// Every step in execution order.
+    pub steps: Vec<UpdateStepView>,
+    /// The step that failed, when one did.
+    pub failed_step: Option<String>,
+    /// The failure reason, when the update failed.
+    pub reason: Option<String>,
+    /// When the update started.
+    pub started_at: Option<String>,
+    /// When the update finished.
+    pub finished_at: Option<String>,
+    /// Whether the admin dashboard shows update controls and progress.
+    pub dashboard_entry_enabled: bool,
+    /// The maintenance bypass credential while maintenance is active.
+    pub maintenance_bypass: Option<String>,
 }
 
 /// A certificate as reads render it; the key is never returned.
@@ -160,10 +222,21 @@ pub struct SearchHitView {
 }
 
 /// Search query parameters.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchParams {
     /// The text to search for.
     pub q: String,
+    /// Only hits of this kind.
+    pub kind: Option<String>,
+    /// Sort key: `label`, `kind`, or `id`; defaults to `label`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// A node's virtualization configuration.
@@ -360,10 +433,18 @@ pub async fn check_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateView>, ApiError> {
     actor.require(Permission::PanelView)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
+    let current_version = state.panel.panel_version().await.map_err(ApiError::from)?;
     let manifest = state.panel.check_update().await.map_err(ApiError::from)?;
+    let target = manifest.and_then(|manifest| {
+        is_newer(&manifest.version, &current_version).then_some(manifest.version)
+    });
     Ok(Json(UpdateView {
-        available: manifest.is_some(),
-        version: manifest.map(|manifest| manifest.version),
+        available: target.is_some(),
+        version: target,
+        current_version,
     }))
 }
 
@@ -371,20 +452,69 @@ pub async fn check_update(
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-administrator, `404` when no update is available,
-/// and `422` when the package signature does not verify.
-#[utoipa::path(post, path = "/api/v1/panel/update/apply", operation_id = "applyPanelUpdate", responses((status = 200, body = UpdateAppliedView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+/// Returns `403` for a non-root administrator, `404` when no update is
+/// available, `409` when an update is running or a rollback is unresolved,
+/// and `422` when a preflight check refuses the update.
+#[utoipa::path(post, path = "/api/v1/panel/update/apply", operation_id = "applyPanelUpdate", request_body = ApplyUpdate, responses((status = 200, body = UpdateAppliedView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
 pub async fn apply_update(
     actor: Actor,
     State(state): State<AppState>,
+    body: Bytes,
 ) -> Result<Json<UpdateAppliedView>, ApiError> {
-    actor.require(Permission::PanelUpdate)?;
+    actor.require(Permission::RootAdmin)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
+    let request: ApplyUpdate = if body.is_empty() {
+        ApplyUpdate::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|error| ApiError::bad_request(format!("invalid update request: {error}")))?
+    };
     let version = state
         .panel
-        .apply_update(actor.user_id)
+        .apply_update(
+            actor.user_id,
+            UpdateRequest {
+                target_version: request.version,
+                force: request.force,
+                confirm_backup: request.confirm_backup,
+                skip_backup: request.skip_backup,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(UpdateAppliedView { version }))
+}
+
+/// `GET /panel/update/status`.
+///
+/// # Errors
+///
+/// Returns `403` for a non-root administrator.
+#[utoipa::path(get, path = "/api/v1/panel/update/status", operation_id = "getPanelUpdateStatus", responses((status = 200, body = UpdateStatusView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
+pub async fn update_status(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<UpdateStatusView>, ApiError> {
+    actor.require(Permission::RootAdmin)?;
+    let current_version = state.panel.panel_version().await.map_err(ApiError::from)?;
+    let status = state.panel.update_status().await.map_err(ApiError::from)?;
+    let dashboard_entry_enabled = state
+        .settings
+        .current_panel_settings()
+        .dashboard_update_entry();
+    let maintenance_bypass = state
+        .panel
+        .maintenance_bypass()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(update_status_view(
+        current_version,
+        status.as_ref(),
+        dashboard_entry_enabled,
+        maintenance_bypass,
+    )))
 }
 
 /// `GET /panel/certificate`.
@@ -532,6 +662,8 @@ pub async fn revoke_support_access(
 pub struct PanelDatabaseBackupView {
     /// The dump size in bytes.
     pub bytes: usize,
+    /// Where the archive was written.
+    pub location: String,
     /// The dump content, base64-encoded so a binary dump survives JSON.
     pub content_base64: String,
 }
@@ -547,14 +679,15 @@ pub async fn backup_database(
     State(state): State<AppState>,
 ) -> Result<Json<PanelDatabaseBackupView>, ApiError> {
     actor.require(Permission::PanelUpdate)?;
-    let bytes = state
+    let archive = state
         .panel
         .backup_database(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelDatabaseBackupView {
-        bytes: bytes.len(),
-        content_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        bytes: archive.bytes.len(),
+        location: archive.location,
+        content_base64: base64::engine::general_purpose::STANDARD.encode(&archive.bytes),
     }))
 }
 
@@ -563,13 +696,17 @@ pub async fn backup_database(
 pub struct RestoreDatabase {
     /// The backup content, base64-encoded as the backup endpoint returned it.
     pub content_base64: String,
+    /// Explicit confirmation that the panel database is replaced.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 /// `POST /panel/database/restore`.
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-root administrator and `422` for malformed base64.
+/// Returns `403` for a non-root administrator, `422` for malformed base64,
+/// and `422` without confirmation.
 #[utoipa::path(post, path = "/api/v1/panel/database/restore", operation_id = "restorePanelDatabase", request_body = RestoreDatabase, responses((status = 204, description = "restored"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn restore_database(
     actor: Actor,
@@ -587,7 +724,7 @@ pub async fn restore_database(
         })?;
     state
         .panel
-        .restore_database(actor.user_id, bytes)
+        .restore_database(actor.user_id, bytes, request.confirm)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -617,25 +754,40 @@ pub async fn repair_database(
 /// # Errors
 ///
 /// Propagates storage failures.
-#[utoipa::path(get, path = "/api/v1/search", operation_id = "searchPanel", params(("q" = String, Query, description = "The search text")), responses((status = 200, body = Vec<SearchHitView>), (status = 401, description = "no session")))]
+#[utoipa::path(get, path = "/api/v1/search", operation_id = "searchPanel", params(SearchParams), responses((status = 200, body = http_core::PageOf<SearchHitView>), (status = 401, description = "no session")))]
 pub async fn search(
     actor: Actor,
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<Vec<SearchHitView>>, ApiError> {
+) -> Result<Json<Page<SearchHitView>>, ApiError> {
+    let kind = text_filter(params.kind.as_deref());
+    let sort = resolve_sort(params.sort.as_deref(), "label", &["label", "kind", "id"])?;
+    let direction = SortDirection::parse(params.direction.as_deref())?;
     let hits = state
         .panel
         .search(actor.user_id, actor.is_admin(), &params.q)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<SearchHitView> = hits
+        .into_iter()
+        .map(|hit| SearchHitView {
+            kind: hit.kind,
+            id: hit.id,
+            label: hit.label,
+        })
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "id" => view.id.clone(),
+        _ => view.label.clone(),
+    });
     Ok(Json(
-        hits.into_iter()
-            .map(|hit| SearchHitView {
-                kind: hit.kind,
-                id: hit.id,
-                label: hit.label,
-            })
-            .collect(),
+        PageQuery {
+            page: params.page,
+            per_page: params.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -855,6 +1007,9 @@ pub async fn test_mail_transport(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     actor.require(Permission::EmailUpdate)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     state
         .panel
         .test_email_transport(actor.audit())
@@ -917,6 +1072,48 @@ fn certificate_view(certificate: &domain_platform::PanelCertificate) -> Certific
     }
 }
 
+fn update_status_view(
+    current_version: String,
+    status: Option<&UpdateStatus>,
+    dashboard_entry_enabled: bool,
+    maintenance_bypass: Option<String>,
+) -> UpdateStatusView {
+    let Some(status) = status else {
+        return UpdateStatusView {
+            current_version,
+            state: None,
+            target_version: None,
+            steps: Vec::new(),
+            failed_step: None,
+            reason: None,
+            started_at: None,
+            finished_at: None,
+            dashboard_entry_enabled,
+            maintenance_bypass,
+        };
+    };
+    UpdateStatusView {
+        current_version,
+        state: Some(status.state().as_str().to_owned()),
+        target_version: Some(status.target_version().to_owned()),
+        steps: status
+            .steps()
+            .iter()
+            .map(|step| UpdateStepView {
+                step: step.step.as_str().to_owned(),
+                state: step.state.as_str().to_owned(),
+                reason: step.reason.clone(),
+            })
+            .collect(),
+        failed_step: status.failed_step().map(|step| step.as_str().to_owned()),
+        reason: status.reason().map(ToOwned::to_owned),
+        started_at: Some(status.started_at().to_string()),
+        finished_at: status.finished_at().map(|time| time.to_string()),
+        dashboard_entry_enabled,
+        maintenance_bypass,
+    }
+}
+
 fn license_view(info: &LicenseInfo, now: jiff::Timestamp) -> LicenseView {
     LicenseView {
         valid: info.is_valid(),
@@ -940,6 +1137,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/panel/update-check", route_get(check_update))
         .route("/api/v1/panel/update/apply", route_post(apply_update))
+        .route("/api/v1/panel/update/status", route_get(update_status))
         .route(
             "/api/v1/panel/certificate",
             route_get(get_certificate).post(install_certificate),

@@ -1,6 +1,8 @@
 //! `/tasks`, `/monitoring`, `/alerts`: tasks, bulk operations, monitoring
 //! samples, and alerts.
 
+mod activity;
+mod webhooks;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
@@ -10,11 +12,14 @@ use domain_operations::{
     Alert, AlertId, AlertSeverity, BulkAction, BulkOperationReport, CpuAutoSuspendPolicy,
     MonitoringSample, Task, TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One task as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -179,7 +184,8 @@ pub struct CpuPolicyView {
 }
 
 /// The sample range query.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RangeQuery {
     /// The metric.
     pub metric: Option<String>,
@@ -187,6 +193,14 @@ pub struct RangeQuery {
     pub from: Option<String>,
     /// The end instant.
     pub to: Option<String>,
+    /// Sort key: `at`, `metric`, `value`, or `id`; defaults to `at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// One alert as the API renders it.
@@ -215,10 +229,25 @@ pub struct AlertView {
 }
 
 /// The alert list query.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AlertQuery {
     /// Only alerts raised at or after this instant.
     pub since: Option<String>,
+    /// Only alerts of this kind.
+    pub kind: Option<String>,
+    /// Only alerts with this severity.
+    pub severity: Option<String>,
+    /// Only active (`true`) or acknowledged (`false`) alerts.
+    pub active: Option<bool>,
+    /// Sort key: `raised_at`, `kind`, `severity`, or `id`; defaults to `raised_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /tasks`: tasks visible to the caller.
@@ -580,15 +609,15 @@ pub async fn record_server_sample(
     get,
     path = "/api/v1/nodes/{id}/samples",
     operation_id = "listNodeSamples",
-    params(("id" = String, description = "The node id")),
-    responses((status = 200, body = Vec<SampleView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(("id" = String, description = "The node id"), RangeQuery),
+    responses((status = 200, body = http_core::PageOf<SampleView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_node_samples(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<RangeQuery>,
-) -> Result<Json<Vec<SampleView>>, ApiError> {
+) -> Result<Json<Page<SampleView>>, ApiError> {
     actor.require(Permission::MonitoringView)?;
     let node = parse_node(&id)?;
     let (metric, from, to) = resolve_range(&query)?;
@@ -597,7 +626,7 @@ pub async fn list_node_samples(
         .node_samples(node, &metric, from, to)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(samples.iter().map(sample_view).collect()))
+    paged_samples(&samples, &query)
 }
 
 /// `GET /servers/{id}/samples`: server samples in a time range.
@@ -609,28 +638,24 @@ pub async fn list_node_samples(
     get,
     path = "/api/v1/servers/{id}/samples",
     operation_id = "listServerSamples",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<SampleView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), RangeQuery),
+    responses((status = 200, body = http_core::PageOf<SampleView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn list_server_samples(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<RangeQuery>,
-) -> Result<Json<Vec<SampleView>>, ApiError> {
+) -> Result<Json<Page<SampleView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let (metric, from, to) = resolve_range(&query)?;
     let samples = state
         .operations
         .server_samples(server, &metric, from, to)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(samples.iter().map(sample_view).collect()))
+    paged_samples(&samples, &query)
 }
 
 /// `GET /alerts`: alerts, optionally since an instant.
@@ -642,21 +667,75 @@ pub async fn list_server_samples(
     get,
     path = "/api/v1/alerts",
     operation_id = "listAlerts",
-    responses((status = 200, body = Vec<AlertView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(AlertQuery),
+    responses((status = 200, body = http_core::PageOf<AlertView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_alerts(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<AlertQuery>,
-) -> Result<Json<Vec<AlertView>>, ApiError> {
+) -> Result<Json<Page<AlertView>>, ApiError> {
     actor.require(Permission::MonitoringView)?;
     let since = query.since.as_deref().map(parse_time).transpose()?;
+    let kind = text_filter(query.kind.as_deref());
+    let severity = text_filter(query.severity.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "raised_at",
+        &["raised_at", "kind", "severity", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let alerts = state
         .operations
         .alerts(since)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(alerts.iter().map(alert_view).collect()))
+    let mut views: Vec<AlertView> = alerts
+        .iter()
+        .map(alert_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .filter(|view| text_matches(&view.severity, severity.as_deref()))
+        .filter(|view| query.active.is_none_or(|active| view.active == active))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "severity" => view.severity.clone(),
+        "id" => view.id.clone(),
+        _ => view.raised_at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
+}
+
+fn paged_samples(
+    samples: &[MonitoringSample],
+    query: &RangeQuery,
+) -> Result<Json<Page<SampleView>>, ApiError> {
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "at",
+        &["at", "metric", "value", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<SampleView> = samples.iter().map(sample_view).collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "metric" => view.metric.clone(),
+        "value" => format!("{:020.4}", view.value),
+        "id" => view.id.clone(),
+        _ => view.at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /alerts/{id}/acknowledge`: acknowledge an alert.
@@ -685,31 +764,6 @@ pub async fn acknowledge_alert(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(alert_view(&alert)))
-}
-
-async fn server_actor(
-    state: &AppState,
-    user: &CurrentUser,
-) -> Result<app_servers::Actor, ApiError> {
-    let organizations = state
-        .organizations
-        .memberships_of_user(user.id)
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect();
-    Ok(app_servers::Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
-        organizations,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user.id)
-            .await
-            .map_err(ApiError::from)?,
-        audit: domain_audit::AuditContext::user(user.id),
-    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {
@@ -777,9 +831,14 @@ fn parse_subject(text: &str) -> Result<TaskSubject, ApiError> {
             uuid::Uuid::parse_str(rest).map_err(|_| ApiError::bad_request("malformed media id"))?;
         return Ok(TaskSubject::Media(id));
     }
+    if let Some(rest) = text.strip_prefix("volume:") {
+        let id = uuid::Uuid::parse_str(rest)
+            .map_err(|_| ApiError::bad_request("malformed volume id"))?;
+        return Ok(TaskSubject::Volume(id));
+    }
     Err(DomainError::validation(
         "subject",
-        "use `panel`, `server:<id>`, `node:<id>`, `template:<id>`, or `media:<id>`",
+        "use `panel`, `server:<id>`, `node:<id>`, `template:<id>`, `media:<id>`, or `volume:<id>`",
     )
     .into())
 }
@@ -803,6 +862,10 @@ fn parse_subject_parts(kind: &str, id: Option<&str>) -> Result<TaskSubject, ApiE
         ("media", Some(text)) => Ok(TaskSubject::Media(
             uuid::Uuid::parse_str(text).map_err(|_| ApiError::bad_request("malformed media id"))?,
         )),
+        ("volume", Some(text)) => Ok(TaskSubject::Volume(
+            uuid::Uuid::parse_str(text)
+                .map_err(|_| ApiError::bad_request("malformed volume id"))?,
+        )),
         (other, _) => Err(DomainError::validation(
             "subject_kind",
             format!("unknown subject kind `{other}`"),
@@ -810,7 +873,6 @@ fn parse_subject_parts(kind: &str, id: Option<&str>) -> Result<TaskSubject, ApiE
         .into()),
     }
 }
-
 fn parse_bulk_action(text: &str) -> Result<BulkAction, ApiError> {
     match text {
         "start" => Ok(BulkAction::Start),
@@ -836,6 +898,7 @@ fn task_view(task: &Task) -> TaskView {
             TaskSubject::Node(id) => format!("node:{id}"),
             TaskSubject::Template(id) => format!("template:{id}"),
             TaskSubject::Media(id) => format!("media:{id}"),
+            TaskSubject::Volume(id) => format!("volume:{id}"),
             TaskSubject::Panel => "panel".to_owned(),
         },
         actor_id: task.actor().map(|id| id.to_string()),
@@ -926,6 +989,50 @@ pub fn router() -> Router<AppState> {
             "/api/v1/alerts/{id}/acknowledge",
             route_post(acknowledge_alert),
         )
+        .route(
+            "/api/v1/activity",
+            route_get(activity::list_account_activity),
+        )
+        .route(
+            "/api/v1/admin/activity",
+            route_get(activity::list_admin_activity),
+        )
+        .route(
+            "/api/v1/servers/{id}/activity",
+            route_get(activity::list_server_activity),
+        )
+        .route(
+            "/api/v1/nodes/{id}/activity",
+            route_post(activity::ingest_node_activity),
+        )
+        .route(
+            "/api/v1/webhooks",
+            route_get(webhooks::list).post(webhooks::create),
+        )
+        .route("/api/v1/webhooks/types", route_get(webhooks::list_types))
+        .route("/api/v1/webhooks/events", route_get(webhooks::list_events))
+        .route(
+            "/api/v1/webhooks/{id}",
+            route_get(webhooks::get)
+                .patch(webhooks::update)
+                .delete(webhooks::remove),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/restore",
+            route_post(webhooks::restore),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/replicate",
+            route_post(webhooks::replicate),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/test",
+            route_post(webhooks::test_delivery),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/deliveries",
+            route_get(webhooks::list_deliveries),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -948,7 +1055,22 @@ pub fn document() -> utoipa::openapi::OpenApi {
             list_node_samples,
             list_server_samples,
             list_alerts,
-            acknowledge_alert
+            acknowledge_alert,
+            activity::list_account_activity,
+            activity::list_admin_activity,
+            activity::list_server_activity,
+            activity::ingest_node_activity,
+            webhooks::list_types,
+            webhooks::list_events,
+            webhooks::list,
+            webhooks::create,
+            webhooks::get,
+            webhooks::update,
+            webhooks::remove,
+            webhooks::restore,
+            webhooks::replicate,
+            webhooks::test_delivery,
+            webhooks::list_deliveries,
         ),
         components(schemas(
             TaskView,

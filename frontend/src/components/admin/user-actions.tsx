@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { useTranslation } from "@/lib/i18n"
 
 export type UserRowActionsProps = {
   user: UserView
@@ -28,13 +29,14 @@ export function UserRowActions({
   onReset,
   onDelete,
 }: UserRowActionsProps) {
+  const { t } = useTranslation()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label={`Actions for ${user.email}`}
+          aria-label={t("common.actionsFor", { email: user.email })}
         >
           <MoreHorizontal className="size-4" />
         </Button>
@@ -43,13 +45,13 @@ export function UserRowActions({
         {canEdit ? (
           <DropdownMenuItem onClick={() => onEdit(user)}>
             <Pencil className="text-muted-foreground" />
-            Edit
+            {t("common.edit")}
           </DropdownMenuItem>
         ) : null}
         {canReset ? (
           <DropdownMenuItem onClick={() => onReset(user)}>
             <KeyRound className="text-muted-foreground" />
-            Reset password
+            {t("admin.users.resetPassword")}
           </DropdownMenuItem>
         ) : null}
         {canDelete ? (
@@ -58,7 +60,7 @@ export function UserRowActions({
             onClick={() => onDelete(user)}
           >
             <Trash2 />
-            Delete
+            {t("common.delete")}
           </DropdownMenuItem>
         ) : null}
       </DropdownMenuContent>

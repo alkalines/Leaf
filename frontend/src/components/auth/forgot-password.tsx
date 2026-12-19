@@ -14,6 +14,7 @@ import {
   errorMessage,
   useRequestPasswordReset,
 } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { RESET_LINK_SENT_STORAGE_KEY } from "./reset-link-sent"
 
 export type ForgotPasswordProps = {
@@ -22,6 +23,7 @@ export type ForgotPasswordProps = {
 
 /// Render the password-reset request form.
 export function ForgotPassword({ className }: ForgotPasswordProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const requestReset = useRequestPasswordReset()
   const [email, setEmail] = useState("")
@@ -45,14 +47,14 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">Forgot Password</h1>
+        <h1 className="text-xl font-semibold">{t("auth.forgot.title")}</h1>
       </CardHeader>
 
       <CardContent>
         <form onSubmit={submit} noValidate>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="email">Email</FieldLabel>
+              <FieldLabel htmlFor="email">{t("common.email")}</FieldLabel>
               <Input
                 id="email"
                 name="email"
@@ -73,16 +75,16 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
             ) : null}
 
             <Button type="submit" disabled={requestReset.isPending}>
-              Send reset link
+              {t("auth.forgot.submit")}
             </Button>
           </FieldGroup>
         </form>
 
         <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            Remember your password?{" "}
+            {t("auth.forgot.remember")}{" "}
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              Sign in
+              {t("auth.signIn.submit")}
             </Link>
           </FieldDescription>
         </div>

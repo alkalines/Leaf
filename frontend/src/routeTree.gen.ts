@@ -11,9 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as InstallerRouteImport } from './routes/installer'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppOrganizationRouteImport } from './routes/_app/organization'
@@ -33,15 +35,21 @@ import { Route as AuthTwoFactorRouteImport } from './routes/auth/two-factor'
 import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
 import { Route as AppAdminIndexRouteImport } from './routes/_app/admin/index'
 import { Route as AppAdminAccessRouteImport } from './routes/_app/admin/access'
+import { Route as AppAdminActivityRouteImport } from './routes/_app/admin/activity'
 import { Route as AppAdminAuditLogsRouteImport } from './routes/_app/admin/audit-logs'
 import { Route as AppAdminBackupsRouteImport } from './routes/_app/admin/backups'
 import { Route as AppAdminClusteringRouteImport } from './routes/_app/admin/clustering'
+import { Route as AppAdminDatabasesRouteImport } from './routes/_app/admin/databases'
 import { Route as AppAdminDnsRouteImport } from './routes/_app/admin/dns'
+import { Route as AppAdminEggsRouteImport } from './routes/_app/admin/eggs'
+import { Route as AppAdminExtensionsRouteImport } from './routes/_app/admin/extensions'
 import { Route as AppAdminFirewallRouteImport } from './routes/_app/admin/firewall'
+import { Route as AppAdminHealthRouteImport } from './routes/_app/admin/health'
+import { Route as AppAdminLogsRouteImport } from './routes/_app/admin/logs'
 import { Route as AppAdminMonitoringRouteImport } from './routes/_app/admin/monitoring'
+import { Route as AppAdminMountsRouteImport } from './routes/_app/admin/mounts'
 import { Route as AppAdminNetworkRouteImport } from './routes/_app/admin/network'
 import { Route as AppAdminNetworkingRouteImport } from './routes/_app/admin/networking'
-import { Route as AppAdminNodesRouteImport } from './routes/_app/admin/nodes'
 import { Route as AppAdminOperationsRouteImport } from './routes/_app/admin/operations'
 import { Route as AppAdminOrganizationsRouteImport } from './routes/_app/admin/organizations'
 import { Route as AppAdminPanelRouteImport } from './routes/_app/admin/panel'
@@ -51,6 +59,7 @@ import { Route as AppAdminSettingsRouteImport } from './routes/_app/admin/settin
 import { Route as AppAdminStorageRouteImport } from './routes/_app/admin/storage'
 import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
 import { Route as AppAdminVolumesRouteImport } from './routes/_app/admin/volumes'
+import { Route as AppAdminWebhooksRouteImport } from './routes/_app/admin/webhooks'
 import { Route as AppOrganizationIndexRouteImport } from './routes/_app/organization/index'
 import { Route as AppOrganizationSplatRouteImport } from './routes/_app/organization/$'
 import { Route as AppOrganizationViewRouteImport } from './routes/_app/organization/$view'
@@ -67,6 +76,8 @@ import { Route as AppAdminMediaIndexRouteImport } from './routes/_app/admin/medi
 import { Route as AppAdminMediaGroupsRouteImport } from './routes/_app/admin/media/groups'
 import { Route as AppAdminMediaIsosRouteImport } from './routes/_app/admin/media/isos'
 import { Route as AppAdminMediaTemplatesRouteImport } from './routes/_app/admin/media/templates'
+import { Route as AppAdminNodesIndexRouteImport } from './routes/_app/admin/nodes/index'
+import { Route as AppAdminNodesNodeIdRouteImport } from './routes/_app/admin/nodes/$nodeId'
 import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organization/$slug.$view'
 
 const AppRoute = AppRouteImport.update({
@@ -76,6 +87,11 @@ const AppRoute = AppRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InstallerRoute = InstallerRouteImport.update({
+  id: '/installer',
+  path: '/installer',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -91,6 +107,11 @@ const RegisterRoute = RegisterRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSplatRoute = AppSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountRoute = AppAccountRouteImport.update({
@@ -188,6 +209,11 @@ const AppAdminAccessRoute = AppAdminAccessRouteImport.update({
   path: '/access',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminActivityRoute = AppAdminActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminAuditLogsRoute = AppAdminAuditLogsRouteImport.update({
   id: '/audit-logs',
   path: '/audit-logs',
@@ -203,9 +229,24 @@ const AppAdminClusteringRoute = AppAdminClusteringRouteImport.update({
   path: '/clustering',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminDatabasesRoute = AppAdminDatabasesRouteImport.update({
+  id: '/databases',
+  path: '/databases',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminDnsRoute = AppAdminDnsRouteImport.update({
   id: '/dns',
   path: '/dns',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminEggsRoute = AppAdminEggsRouteImport.update({
+  id: '/eggs',
+  path: '/eggs',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminExtensionsRoute = AppAdminExtensionsRouteImport.update({
+  id: '/extensions',
+  path: '/extensions',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppAdminFirewallRoute = AppAdminFirewallRouteImport.update({
@@ -213,9 +254,24 @@ const AppAdminFirewallRoute = AppAdminFirewallRouteImport.update({
   path: '/firewall',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminHealthRoute = AppAdminHealthRouteImport.update({
+  id: '/health',
+  path: '/health',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminLogsRoute = AppAdminLogsRouteImport.update({
+  id: '/logs',
+  path: '/logs',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminMonitoringRoute = AppAdminMonitoringRouteImport.update({
   id: '/monitoring',
   path: '/monitoring',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminMountsRoute = AppAdminMountsRouteImport.update({
+  id: '/mounts',
+  path: '/mounts',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppAdminNetworkRoute = AppAdminNetworkRouteImport.update({
@@ -226,11 +282,6 @@ const AppAdminNetworkRoute = AppAdminNetworkRouteImport.update({
 const AppAdminNetworkingRoute = AppAdminNetworkingRouteImport.update({
   id: '/networking',
   path: '/networking',
-  getParentRoute: () => AppAdminRoute,
-} as any)
-const AppAdminNodesRoute = AppAdminNodesRouteImport.update({
-  id: '/nodes',
-  path: '/nodes',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppAdminOperationsRoute = AppAdminOperationsRouteImport.update({
@@ -276,6 +327,11 @@ const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
 const AppAdminVolumesRoute = AppAdminVolumesRouteImport.update({
   id: '/volumes',
   path: '/volumes',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminWebhooksRoute = AppAdminWebhooksRouteImport.update({
+  id: '/webhooks',
+  path: '/webhooks',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppOrganizationIndexRoute = AppOrganizationIndexRouteImport.update({
@@ -359,6 +415,16 @@ const AppAdminMediaTemplatesRoute = AppAdminMediaTemplatesRouteImport.update({
   path: '/media/templates',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminNodesIndexRoute = AppAdminNodesIndexRouteImport.update({
+  id: '/nodes/',
+  path: '/nodes/',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminNodesNodeIdRoute = AppAdminNodesNodeIdRouteImport.update({
+  id: '/nodes/$nodeId',
+  path: '/nodes/$nodeId',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppOrganizationSlugViewRoute = AppOrganizationSlugViewRouteImport.update({
   id: '/$slug/$view',
   path: '/$slug/$view',
@@ -368,8 +434,10 @@ const AppOrganizationSlugViewRoute = AppOrganizationSlugViewRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/auth': typeof AuthRouteWithChildren
+  '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/admin': typeof AppAdminRouteWithChildren
   '/organization': typeof AppOrganizationRouteWithChildren
@@ -388,15 +456,21 @@ export interface FileRoutesByFullPath {
   '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/auth/': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
+  '/admin/activity': typeof AppAdminActivityRoute
   '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
+  '/admin/databases': typeof AppAdminDatabasesRoute
   '/admin/dns': typeof AppAdminDnsRoute
+  '/admin/eggs': typeof AppAdminEggsRoute
+  '/admin/extensions': typeof AppAdminExtensionsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
+  '/admin/health': typeof AppAdminHealthRoute
+  '/admin/logs': typeof AppAdminLogsRoute
   '/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/admin/mounts': typeof AppAdminMountsRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
-  '/admin/nodes': typeof AppAdminNodesRoute
   '/admin/operations': typeof AppAdminOperationsRoute
   '/admin/organizations': typeof AppAdminOrganizationsRoute
   '/admin/panel': typeof AppAdminPanelRoute
@@ -406,6 +480,7 @@ export interface FileRoutesByFullPath {
   '/admin/storage': typeof AppAdminStorageRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/admin/volumes': typeof AppAdminVolumesRoute
+  '/admin/webhooks': typeof AppAdminWebhooksRoute
   '/organization/$': typeof AppOrganizationSplatRoute
   '/organization/$view': typeof AppOrganizationViewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
@@ -422,12 +497,16 @@ export interface FileRoutesByFullPath {
   '/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/admin/media/': typeof AppAdminMediaIndexRoute
+  '/admin/nodes/': typeof AppAdminNodesIndexRoute
 }
 export interface FileRoutesByTo {
+  '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -444,15 +523,21 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
+  '/admin/activity': typeof AppAdminActivityRoute
   '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
+  '/admin/databases': typeof AppAdminDatabasesRoute
   '/admin/dns': typeof AppAdminDnsRoute
+  '/admin/eggs': typeof AppAdminEggsRoute
+  '/admin/extensions': typeof AppAdminExtensionsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
+  '/admin/health': typeof AppAdminHealthRoute
+  '/admin/logs': typeof AppAdminLogsRoute
   '/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/admin/mounts': typeof AppAdminMountsRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
-  '/admin/nodes': typeof AppAdminNodesRoute
   '/admin/operations': typeof AppAdminOperationsRoute
   '/admin/organizations': typeof AppAdminOrganizationsRoute
   '/admin/panel': typeof AppAdminPanelRoute
@@ -462,6 +547,7 @@ export interface FileRoutesByTo {
   '/admin/storage': typeof AppAdminStorageRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/admin/volumes': typeof AppAdminVolumesRoute
+  '/admin/webhooks': typeof AppAdminWebhooksRoute
   '/organization/$': typeof AppOrganizationSplatRoute
   '/organization/$view': typeof AppOrganizationViewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
@@ -478,15 +564,19 @@ export interface FileRoutesByTo {
   '/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/admin/media': typeof AppAdminMediaIndexRoute
+  '/admin/nodes': typeof AppAdminNodesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/auth': typeof AuthRouteWithChildren
+  '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/_app/$': typeof AppSplatRoute
   '/_app/account': typeof AppAccountRoute
   '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/organization': typeof AppOrganizationRouteWithChildren
@@ -506,15 +596,21 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
   '/_app/admin/access': typeof AppAdminAccessRoute
+  '/_app/admin/activity': typeof AppAdminActivityRoute
   '/_app/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/_app/admin/backups': typeof AppAdminBackupsRoute
   '/_app/admin/clustering': typeof AppAdminClusteringRoute
+  '/_app/admin/databases': typeof AppAdminDatabasesRoute
   '/_app/admin/dns': typeof AppAdminDnsRoute
+  '/_app/admin/eggs': typeof AppAdminEggsRoute
+  '/_app/admin/extensions': typeof AppAdminExtensionsRoute
   '/_app/admin/firewall': typeof AppAdminFirewallRoute
+  '/_app/admin/health': typeof AppAdminHealthRoute
+  '/_app/admin/logs': typeof AppAdminLogsRoute
   '/_app/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/_app/admin/mounts': typeof AppAdminMountsRoute
   '/_app/admin/network': typeof AppAdminNetworkRoute
   '/_app/admin/networking': typeof AppAdminNetworkingRoute
-  '/_app/admin/nodes': typeof AppAdminNodesRoute
   '/_app/admin/operations': typeof AppAdminOperationsRoute
   '/_app/admin/organizations': typeof AppAdminOrganizationsRoute
   '/_app/admin/panel': typeof AppAdminPanelRoute
@@ -524,6 +620,7 @@ export interface FileRoutesById {
   '/_app/admin/storage': typeof AppAdminStorageRoute
   '/_app/admin/users': typeof AppAdminUsersRoute
   '/_app/admin/volumes': typeof AppAdminVolumesRoute
+  '/_app/admin/webhooks': typeof AppAdminWebhooksRoute
   '/_app/organization/$': typeof AppOrganizationSplatRoute
   '/_app/organization/$view': typeof AppOrganizationViewRoute
   '/_app/servers/$serverId': typeof AppServersServerIdRoute
@@ -540,16 +637,20 @@ export interface FileRoutesById {
   '/_app/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/_app/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/_app/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/_app/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/_app/admin/media/': typeof AppAdminMediaIndexRoute
+  '/_app/admin/nodes/': typeof AppAdminNodesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/auth'
+    | '/installer'
     | '/login'
     | '/register'
+    | '/$'
     | '/account'
     | '/admin'
     | '/organization'
@@ -568,15 +669,21 @@ export interface FileRouteTypes {
     | '/auth/verify-email'
     | '/auth/'
     | '/admin/access'
+    | '/admin/activity'
     | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
+    | '/admin/databases'
     | '/admin/dns'
+    | '/admin/eggs'
+    | '/admin/extensions'
     | '/admin/firewall'
+    | '/admin/health'
+    | '/admin/logs'
     | '/admin/monitoring'
+    | '/admin/mounts'
     | '/admin/network'
     | '/admin/networking'
-    | '/admin/nodes'
     | '/admin/operations'
     | '/admin/organizations'
     | '/admin/panel'
@@ -586,6 +693,7 @@ export interface FileRouteTypes {
     | '/admin/storage'
     | '/admin/users'
     | '/admin/volumes'
+    | '/admin/webhooks'
     | '/organization/$'
     | '/organization/$view'
     | '/servers/$serverId'
@@ -602,12 +710,16 @@ export interface FileRouteTypes {
     | '/admin/media/groups'
     | '/admin/media/isos'
     | '/admin/media/templates'
+    | '/admin/nodes/$nodeId'
     | '/organization/$slug/$view'
     | '/admin/media/'
+    | '/admin/nodes/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/installer'
     | '/login'
     | '/register'
+    | '/$'
     | '/account'
     | '/auth/accept-invitation'
     | '/auth/callback'
@@ -624,15 +736,21 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/admin/access'
+    | '/admin/activity'
     | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
+    | '/admin/databases'
     | '/admin/dns'
+    | '/admin/eggs'
+    | '/admin/extensions'
     | '/admin/firewall'
+    | '/admin/health'
+    | '/admin/logs'
     | '/admin/monitoring'
+    | '/admin/mounts'
     | '/admin/network'
     | '/admin/networking'
-    | '/admin/nodes'
     | '/admin/operations'
     | '/admin/organizations'
     | '/admin/panel'
@@ -642,6 +760,7 @@ export interface FileRouteTypes {
     | '/admin/storage'
     | '/admin/users'
     | '/admin/volumes'
+    | '/admin/webhooks'
     | '/organization/$'
     | '/organization/$view'
     | '/servers/$serverId'
@@ -658,14 +777,18 @@ export interface FileRouteTypes {
     | '/admin/media/groups'
     | '/admin/media/isos'
     | '/admin/media/templates'
+    | '/admin/nodes/$nodeId'
     | '/organization/$slug/$view'
     | '/admin/media'
+    | '/admin/nodes'
   id:
     | '__root__'
     | '/_app'
     | '/auth'
+    | '/installer'
     | '/login'
     | '/register'
+    | '/_app/$'
     | '/_app/account'
     | '/_app/admin'
     | '/_app/organization'
@@ -685,15 +808,21 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/auth/'
     | '/_app/admin/access'
+    | '/_app/admin/activity'
     | '/_app/admin/audit-logs'
     | '/_app/admin/backups'
     | '/_app/admin/clustering'
+    | '/_app/admin/databases'
     | '/_app/admin/dns'
+    | '/_app/admin/eggs'
+    | '/_app/admin/extensions'
     | '/_app/admin/firewall'
+    | '/_app/admin/health'
+    | '/_app/admin/logs'
     | '/_app/admin/monitoring'
+    | '/_app/admin/mounts'
     | '/_app/admin/network'
     | '/_app/admin/networking'
-    | '/_app/admin/nodes'
     | '/_app/admin/operations'
     | '/_app/admin/organizations'
     | '/_app/admin/panel'
@@ -703,6 +832,7 @@ export interface FileRouteTypes {
     | '/_app/admin/storage'
     | '/_app/admin/users'
     | '/_app/admin/volumes'
+    | '/_app/admin/webhooks'
     | '/_app/organization/$'
     | '/_app/organization/$view'
     | '/_app/servers/$serverId'
@@ -719,13 +849,16 @@ export interface FileRouteTypes {
     | '/_app/admin/media/groups'
     | '/_app/admin/media/isos'
     | '/_app/admin/media/templates'
+    | '/_app/admin/nodes/$nodeId'
     | '/_app/organization/$slug/$view'
     | '/_app/admin/media/'
+    | '/_app/admin/nodes/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  InstallerRoute: typeof InstallerRoute
   LoginRoute: typeof LoginRoute
   RegisterRoute: typeof RegisterRoute
 }
@@ -744,6 +877,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/installer': {
+      id: '/installer'
+      path: '/installer'
+      fullPath: '/installer'
+      preLoaderRoute: typeof InstallerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -765,6 +905,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/$': {
+      id: '/_app/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account': {
@@ -900,6 +1047,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminAccessRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/activity': {
+      id: '/_app/admin/activity'
+      path: '/activity'
+      fullPath: '/admin/activity'
+      preLoaderRoute: typeof AppAdminActivityRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/audit-logs': {
       id: '/_app/admin/audit-logs'
       path: '/audit-logs'
@@ -921,11 +1075,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminClusteringRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/databases': {
+      id: '/_app/admin/databases'
+      path: '/databases'
+      fullPath: '/admin/databases'
+      preLoaderRoute: typeof AppAdminDatabasesRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/dns': {
       id: '/_app/admin/dns'
       path: '/dns'
       fullPath: '/admin/dns'
       preLoaderRoute: typeof AppAdminDnsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/eggs': {
+      id: '/_app/admin/eggs'
+      path: '/eggs'
+      fullPath: '/admin/eggs'
+      preLoaderRoute: typeof AppAdminEggsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/extensions': {
+      id: '/_app/admin/extensions'
+      path: '/extensions'
+      fullPath: '/admin/extensions'
+      preLoaderRoute: typeof AppAdminExtensionsRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/firewall': {
@@ -935,11 +1110,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminFirewallRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/health': {
+      id: '/_app/admin/health'
+      path: '/health'
+      fullPath: '/admin/health'
+      preLoaderRoute: typeof AppAdminHealthRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/logs': {
+      id: '/_app/admin/logs'
+      path: '/logs'
+      fullPath: '/admin/logs'
+      preLoaderRoute: typeof AppAdminLogsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/monitoring': {
       id: '/_app/admin/monitoring'
       path: '/monitoring'
       fullPath: '/admin/monitoring'
       preLoaderRoute: typeof AppAdminMonitoringRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/mounts': {
+      id: '/_app/admin/mounts'
+      path: '/mounts'
+      fullPath: '/admin/mounts'
+      preLoaderRoute: typeof AppAdminMountsRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/network': {
@@ -954,13 +1150,6 @@ declare module '@tanstack/react-router' {
       path: '/networking'
       fullPath: '/admin/networking'
       preLoaderRoute: typeof AppAdminNetworkingRouteImport
-      parentRoute: typeof AppAdminRoute
-    }
-    '/_app/admin/nodes': {
-      id: '/_app/admin/nodes'
-      path: '/nodes'
-      fullPath: '/admin/nodes'
-      preLoaderRoute: typeof AppAdminNodesRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/operations': {
@@ -1024,6 +1213,13 @@ declare module '@tanstack/react-router' {
       path: '/volumes'
       fullPath: '/admin/volumes'
       preLoaderRoute: typeof AppAdminVolumesRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/webhooks': {
+      id: '/_app/admin/webhooks'
+      path: '/webhooks'
+      fullPath: '/admin/webhooks'
+      preLoaderRoute: typeof AppAdminWebhooksRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/organization/': {
@@ -1138,6 +1334,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminMediaTemplatesRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/nodes/': {
+      id: '/_app/admin/nodes/'
+      path: '/nodes'
+      fullPath: '/admin/nodes/'
+      preLoaderRoute: typeof AppAdminNodesIndexRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/nodes/$nodeId': {
+      id: '/_app/admin/nodes/$nodeId'
+      path: '/nodes/$nodeId'
+      fullPath: '/admin/nodes/$nodeId'
+      preLoaderRoute: typeof AppAdminNodesNodeIdRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/organization/$slug/$view': {
       id: '/_app/organization/$slug/$view'
       path: '/$slug/$view'
@@ -1150,15 +1360,21 @@ declare module '@tanstack/react-router' {
 
 interface AppAdminRouteChildren {
   AppAdminAccessRoute: typeof AppAdminAccessRoute
+  AppAdminActivityRoute: typeof AppAdminActivityRoute
   AppAdminAuditLogsRoute: typeof AppAdminAuditLogsRoute
   AppAdminBackupsRoute: typeof AppAdminBackupsRoute
   AppAdminClusteringRoute: typeof AppAdminClusteringRoute
+  AppAdminDatabasesRoute: typeof AppAdminDatabasesRoute
   AppAdminDnsRoute: typeof AppAdminDnsRoute
+  AppAdminEggsRoute: typeof AppAdminEggsRoute
+  AppAdminExtensionsRoute: typeof AppAdminExtensionsRoute
   AppAdminFirewallRoute: typeof AppAdminFirewallRoute
+  AppAdminHealthRoute: typeof AppAdminHealthRoute
+  AppAdminLogsRoute: typeof AppAdminLogsRoute
   AppAdminMonitoringRoute: typeof AppAdminMonitoringRoute
+  AppAdminMountsRoute: typeof AppAdminMountsRoute
   AppAdminNetworkRoute: typeof AppAdminNetworkRoute
   AppAdminNetworkingRoute: typeof AppAdminNetworkingRoute
-  AppAdminNodesRoute: typeof AppAdminNodesRoute
   AppAdminOperationsRoute: typeof AppAdminOperationsRoute
   AppAdminOrganizationsRoute: typeof AppAdminOrganizationsRoute
   AppAdminPanelRoute: typeof AppAdminPanelRoute
@@ -1168,24 +1384,33 @@ interface AppAdminRouteChildren {
   AppAdminStorageRoute: typeof AppAdminStorageRoute
   AppAdminUsersRoute: typeof AppAdminUsersRoute
   AppAdminVolumesRoute: typeof AppAdminVolumesRoute
+  AppAdminWebhooksRoute: typeof AppAdminWebhooksRoute
   AppAdminIndexRoute: typeof AppAdminIndexRoute
   AppAdminMediaGroupsRoute: typeof AppAdminMediaGroupsRoute
   AppAdminMediaIsosRoute: typeof AppAdminMediaIsosRoute
   AppAdminMediaTemplatesRoute: typeof AppAdminMediaTemplatesRoute
+  AppAdminNodesNodeIdRoute: typeof AppAdminNodesNodeIdRoute
   AppAdminMediaIndexRoute: typeof AppAdminMediaIndexRoute
+  AppAdminNodesIndexRoute: typeof AppAdminNodesIndexRoute
 }
 
 const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminAccessRoute: AppAdminAccessRoute,
+  AppAdminActivityRoute: AppAdminActivityRoute,
   AppAdminAuditLogsRoute: AppAdminAuditLogsRoute,
   AppAdminBackupsRoute: AppAdminBackupsRoute,
   AppAdminClusteringRoute: AppAdminClusteringRoute,
+  AppAdminDatabasesRoute: AppAdminDatabasesRoute,
   AppAdminDnsRoute: AppAdminDnsRoute,
+  AppAdminEggsRoute: AppAdminEggsRoute,
+  AppAdminExtensionsRoute: AppAdminExtensionsRoute,
   AppAdminFirewallRoute: AppAdminFirewallRoute,
+  AppAdminHealthRoute: AppAdminHealthRoute,
+  AppAdminLogsRoute: AppAdminLogsRoute,
   AppAdminMonitoringRoute: AppAdminMonitoringRoute,
+  AppAdminMountsRoute: AppAdminMountsRoute,
   AppAdminNetworkRoute: AppAdminNetworkRoute,
   AppAdminNetworkingRoute: AppAdminNetworkingRoute,
-  AppAdminNodesRoute: AppAdminNodesRoute,
   AppAdminOperationsRoute: AppAdminOperationsRoute,
   AppAdminOrganizationsRoute: AppAdminOrganizationsRoute,
   AppAdminPanelRoute: AppAdminPanelRoute,
@@ -1195,11 +1420,14 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminStorageRoute: AppAdminStorageRoute,
   AppAdminUsersRoute: AppAdminUsersRoute,
   AppAdminVolumesRoute: AppAdminVolumesRoute,
+  AppAdminWebhooksRoute: AppAdminWebhooksRoute,
   AppAdminIndexRoute: AppAdminIndexRoute,
   AppAdminMediaGroupsRoute: AppAdminMediaGroupsRoute,
   AppAdminMediaIsosRoute: AppAdminMediaIsosRoute,
   AppAdminMediaTemplatesRoute: AppAdminMediaTemplatesRoute,
+  AppAdminNodesNodeIdRoute: AppAdminNodesNodeIdRoute,
   AppAdminMediaIndexRoute: AppAdminMediaIndexRoute,
+  AppAdminNodesIndexRoute: AppAdminNodesIndexRoute,
 }
 
 const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
@@ -1249,6 +1477,7 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppSplatRoute: typeof AppSplatRoute
   AppAccountRoute: typeof AppAccountRoute
   AppAdminRoute: typeof AppAdminRouteWithChildren
   AppOrganizationRoute: typeof AppOrganizationRouteWithChildren
@@ -1259,6 +1488,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppSplatRoute: AppSplatRoute,
   AppAccountRoute: AppAccountRoute,
   AppAdminRoute: AppAdminRouteWithChildren,
   AppOrganizationRoute: AppOrganizationRouteWithChildren,
@@ -1307,6 +1537,7 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  InstallerRoute: InstallerRoute,
   LoginRoute: LoginRoute,
   RegisterRoute: RegisterRoute,
 }

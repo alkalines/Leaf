@@ -3,6 +3,8 @@ import type { ServerView } from "@/client"
 import {
   attachServerIso,
   createBackup,
+  createBackupDownloadUrl,
+  deleteBackup,
   detachServerIso,
   detachVolume,
   getServerFirewall,
@@ -11,12 +13,16 @@ import {
   listIsos,
   listServerBackups,
   listServerDisks,
+  listServerRestores,
   listServerVolumes,
   removeServerFirewall,
   restoreBackup,
+  restoreServerFromS3Key,
+  restoreServerFromUrl,
   setServerConfiguration,
   setServerFirewallRules,
   setServerHa,
+  updateBackup,
 } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
@@ -30,17 +36,20 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { keys } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// Volumes and disks attached to a server.
 export function VolumesTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const volumes = useList(["server", server.id, "volumes"], async () => {
     const { data } = await listServerVolumes({
       path: { id: server.id },
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const disks = useList(["server", server.id, "disks"], async () => {
     const { data } = await listServerDisks({
@@ -48,7 +57,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const detach = useAction(
     (id: string) =>
@@ -62,15 +71,21 @@ export function VolumesTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Volumes" error={volumes.error ?? detach.error}>
+      <Section
+        title={t("servers.volumes.title")}
+        error={volumes.error ?? detach.error}
+      >
         <DataTable
           rows={volumes.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.pool"), render: (row) => row.pool_id },
+            {
+              header: t("servers.volumes.sizeGb"),
+              render: (row) => row.size_gb,
+            },
+            { header: t("common.format"), render: (row) => row.format },
             {
               header: "",
               render: (row) => (
@@ -80,7 +95,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
                   disabled={detach.isPending}
                   onClick={() => detach.mutate(row.id)}
                 >
-                  Detach
+                  {t("servers.volumes.detach")}
                 </Button>
               ),
             },
@@ -88,15 +103,18 @@ export function VolumesTab({ server }: { server: ServerView }) {
         />
       </Section>
 
-      <Section title="Disks" error={disks.error}>
+      <Section title={t("servers.volumes.disks")} error={disks.error}>
         <DataTable
           rows={disks.data ?? []}
           rowKey={(row) => row.name}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.pool"), render: (row) => row.pool_id },
+            {
+              header: t("servers.volumes.sizeGb"),
+              render: (row) => row.size_gb,
+            },
+            { header: t("common.format"), render: (row) => row.format },
           ]}
         />
       </Section>
@@ -104,15 +122,25 @@ export function VolumesTab({ server }: { server: ServerView }) {
   )
 }
 
-/// Backups and restores for a server.
+/// Backups, restores, URL and S3 restores, and backup actions for a server.
 export function BackupsTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
+  const { t } = useTranslation()
   const backups = useList(["server", server.id, "backups"], async () => {
     const { data } = await listServerBackups({
       path: { id: server.id },
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
+  })
+  const restores = useList(["server", server.id, "restores"], async () => {
+    const { data } = await listServerRestores({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data?.data ?? []
   })
   const destinations = useList(
     ["resource", "backup-destinations"],
@@ -123,7 +151,18 @@ export function BackupsTab({ server }: { server: ServerView }) {
     },
   )
   const [destinationId, setDestinationId] = useState("")
-  const [backupType, setBackupType] = useText("manual")
+  const [backupType, setBackupType] = useText("full")
+  const [downloadUrl, setDownloadUrl] = useState("")
+  const [restoreUrl, setRestoreUrl] = useText()
+  const [restoreTruncate, setRestoreTruncate] = useState(false)
+  const [s3HostId, setS3HostId] = useText()
+  const [s3Key, setS3Key] = useText()
+  const [s3Truncate, setS3Truncate] = useState(false)
+  const invalidate = [
+    ["server", server.id, "backups"],
+    ["server", server.id, "restores"],
+    keys.server(server.id),
+  ]
   const create = useAction(async () => {
     await createBackup({
       body: {
@@ -133,73 +172,256 @@ export function BackupsTab({ server }: { server: ServerView }) {
       },
       throwOnError: true,
     })
-  }, [["server", server.id, "backups"]])
+  }, invalidate)
   const restore = useAction(
     (id: string) => restoreBackup({ path: { id }, throwOnError: true }),
-    [["server", server.id, "backups"], keys.server(server.id)],
+    invalidate,
   )
+  const toggleLock = useAction(
+    (input: { id: string; locked: boolean }) =>
+      updateBackup({
+        path: { id: input.id },
+        body: { locked: !input.locked },
+        throwOnError: true,
+      }),
+    invalidate,
+  )
+  const remove = useAction(
+    (id: string) => deleteBackup({ path: { id }, throwOnError: true }),
+    invalidate,
+  )
+  const download = useAction(async (id: string) => {
+    const { data } = await createBackupDownloadUrl({
+      path: { id },
+      throwOnError: true,
+    })
+    setDownloadUrl(data?.url ?? "")
+  }, invalidate)
+  const restoreFromUrl = useAction(async () => {
+    await restoreServerFromUrl({
+      path: { id: server.id },
+      body: { url: restoreUrl, truncate: restoreTruncate },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const restoreFromS3 = useAction(async () => {
+    await restoreServerFromS3Key({
+      path: { id: server.id },
+      body: {
+        host_id: s3HostId,
+        key: s3Key,
+        truncate: s3Truncate,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const failure =
+    backups.error ??
+    restores.error ??
+    destinations.error ??
+    create.error ??
+    restore.error ??
+    toggleLock.error ??
+    remove.error ??
+    download.error ??
+    restoreFromUrl.error ??
+    restoreFromS3.error
 
   return (
-    <Section
-      title="Backups"
-      error={backups.error ?? create.error ?? restore.error}
-    >
-      <FormRow
-        submit="Create backup"
-        pending={create.isPending}
-        onSubmit={() => create.mutate(undefined)}
-      >
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="backup-destination"
-            value={destinationId}
-            onChange={setDestinationId}
+    <div className="flex flex-col gap-4">
+      <Section title={t("servers.backups.title")} error={failure}>
+        {access.can("backup.create") ? (
+          <FormRow
+            submit={t("servers.backups.create")}
+            pending={create.isPending}
+            onSubmit={() => create.mutate(undefined)}
           >
-            <SelectOption value="">Pick a destination</SelectOption>
-            {(destinations.data ?? []).map((destination) => (
-              <SelectOption key={destination.id} value={destination.id}>
-                {destination.name}
-              </SelectOption>
-            ))}
-          </SelectInput>
-        </div>
-        <Field
-          id="backup-type"
-          label="Type"
-          value={backupType}
-          onChange={setBackupType}
-          required
-        />
-      </FormRow>
-      <DataTable
-        rows={backups.data ?? []}
-        rowKey={(row) => row.id}
-        columns={[
-          { header: "Type", render: (row) => row.backup_type },
-          { header: "Status", render: (row) => row.status },
-          { header: "Created", render: (row) => row.created_at },
-          { header: "Size", render: (row) => row.size_bytes },
-          {
-            header: "",
-            render: (row) => (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={restore.isPending}
-                onClick={() => restore.mutate(row.id)}
+            <div className="flex flex-col gap-1.5">
+              <SelectInput
+                id="backup-destination"
+                value={destinationId}
+                onChange={setDestinationId}
               >
-                Restore
-              </Button>
-            ),
-          },
-        ]}
-      />
-    </Section>
+                <SelectOption value="">
+                  {t("servers.backups.pickDestination")}
+                </SelectOption>
+                {(destinations.data ?? []).map((destination) => (
+                  <SelectOption key={destination.id} value={destination.id}>
+                    {destination.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <Field
+              id="backup-type"
+              label={t("common.type")}
+              value={backupType}
+              onChange={setBackupType}
+              required
+            />
+          </FormRow>
+        ) : null}
+        <DataTable
+          rows={backups.data ?? []}
+          rowKey={(row) => row.id}
+          columns={[
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.type"), render: (row) => row.backup_type },
+            { header: t("common.status"), render: (row) => row.status },
+            { header: t("common.created"), render: (row) => row.created_at },
+            { header: t("common.size"), render: (row) => row.size_bytes },
+            {
+              header: "",
+              render: (row) => (
+                <span className="flex flex-wrap gap-2">
+                  {access.can("backup.restore") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={restore.isPending}
+                      onClick={() => restore.mutate(row.id)}
+                    >
+                      {t("servers.backups.restore")}
+                    </Button>
+                  ) : null}
+                  {access.can("backup.delete") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={toggleLock.isPending}
+                      onClick={() =>
+                        toggleLock.mutate({ id: row.id, locked: row.locked })
+                      }
+                    >
+                      {row.locked
+                        ? t("servers.backups.unlock")
+                        : t("servers.backups.lock")}
+                    </Button>
+                  ) : null}
+                  {access.can("backup.download") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={download.isPending}
+                      onClick={() => download.mutate(row.id)}
+                    >
+                      {t("servers.backups.download")}
+                    </Button>
+                  ) : null}
+                  {access.can("backup.delete") ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(row.id)}
+                    >
+                      {t("common.delete")}
+                    </Button>
+                  ) : null}
+                </span>
+              ),
+            },
+          ]}
+        />
+        {downloadUrl ? (
+          <p role="status" className="text-xs break-all text-muted-foreground">
+            {downloadUrl}
+          </p>
+        ) : null}
+      </Section>
+
+      {access.can("backup.restore") ? (
+        <>
+          <Section
+            title={t("servers.backups.restoreUrl")}
+            error={restoreFromUrl.error}
+          >
+            <FormRow
+              submit={t("servers.backups.restoreUrlSubmit")}
+              pending={restoreFromUrl.isPending}
+              onSubmit={() => restoreFromUrl.mutate(undefined)}
+            >
+              <Field
+                id="restore-url"
+                label={t("servers.backups.publicArchiveUrl")}
+                value={restoreUrl}
+                onChange={setRestoreUrl}
+                required
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={restoreTruncate}
+                  onChange={(event) => setRestoreTruncate(event.target.checked)}
+                />
+                {t("servers.backups.truncate")}
+              </label>
+            </FormRow>
+          </Section>
+
+          <Section
+            title={t("servers.backups.restoreS3")}
+            error={restoreFromS3.error}
+          >
+            <FormRow
+              submit={t("servers.backups.restoreS3Submit")}
+              pending={restoreFromS3.isPending}
+              onSubmit={() => restoreFromS3.mutate(undefined)}
+            >
+              <Field
+                id="restore-s3-host"
+                label={t("servers.backups.backupHostId")}
+                value={s3HostId}
+                onChange={setS3HostId}
+                required
+              />
+              <Field
+                id="restore-s3-key"
+                label={t("servers.backups.objectKey")}
+                value={s3Key}
+                onChange={setS3Key}
+                required
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={s3Truncate}
+                  onChange={(event) => setS3Truncate(event.target.checked)}
+                />
+                {t("servers.backups.truncate")}
+              </label>
+            </FormRow>
+          </Section>
+        </>
+      ) : null}
+
+      <Section title={t("servers.backups.restores")} error={restores.error}>
+        <DataTable
+          rows={restores.data ?? []}
+          rowKey={(row) => row.id}
+          columns={[
+            { header: t("common.status"), render: (row) => row.status },
+            {
+              header: t("common.source"),
+              render: (row) =>
+                row.source_url ??
+                row.backup_id ??
+                row.archive ??
+                t("servers.backups.backup"),
+            },
+            { header: t("common.created"), render: (row) => row.created_at },
+            { header: t("common.error"), render: (row) => row.error ?? "" },
+          ]}
+        />
+      </Section>
+    </div>
   )
 }
 
 /// The server firewall and its rules.
 export function FirewallTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const firewall = useList(["server", server.id, "firewall"], async () => {
     const { data } = await getServerFirewall({
       path: { id: server.id },
@@ -235,45 +457,45 @@ export function FirewallTab({ server }: { server: ServerView }) {
 
   return (
     <Section
-      title="Firewall"
+      title={t("servers.firewall.title")}
       error={firewall.error ?? saveRules.error ?? clear.error}
     >
       <FormRow
-        submit="Add rule"
+        submit={t("servers.firewall.addRule")}
         pending={saveRules.isPending}
         onSubmit={() => saveRules.mutate(undefined)}
       >
         <Field
           id="firewall-rule-action"
-          label="Action"
+          label={t("common.action")}
           value={ruleAction}
           onChange={setRuleAction}
           required
         />
         <Field
           id="firewall-rule-source"
-          label="Source"
+          label={t("common.source")}
           value={source}
           onChange={setSource}
           required
         />
         <Field
           id="firewall-rule-destination"
-          label="Destination"
+          label={t("common.destination")}
           value={destination}
           onChange={setDestination}
           required
         />
         <Field
           id="firewall-rule-ports"
-          label="Ports"
+          label={t("common.ports")}
           value={ports}
           onChange={setPorts}
           required
         />
         <Field
           id="firewall-rule-protocol"
-          label="Protocol"
+          label={t("common.protocol")}
           value={protocol}
           onChange={setProtocol}
           required
@@ -283,11 +505,11 @@ export function FirewallTab({ server }: { server: ServerView }) {
         rows={firewall.data?.[0]?.rules ?? []}
         rowKey={(row, index) => `${row.action}-${index}`}
         columns={[
-          { header: "Action", render: (row) => row.action },
-          { header: "Source", render: (row) => row.source },
-          { header: "Destination", render: (row) => row.destination },
-          { header: "Ports", render: (row) => row.ports },
-          { header: "Protocol", render: (row) => row.protocol },
+          { header: t("common.action"), render: (row) => row.action },
+          { header: t("common.source"), render: (row) => row.source },
+          { header: t("common.destination"), render: (row) => row.destination },
+          { header: t("common.ports"), render: (row) => row.ports },
+          { header: t("common.protocol"), render: (row) => row.protocol },
         ]}
       />
       <Button
@@ -296,7 +518,7 @@ export function FirewallTab({ server }: { server: ServerView }) {
         disabled={clear.isPending}
         onClick={() => clear.mutate(undefined)}
       >
-        Clear firewall
+        {t("servers.firewall.clear")}
       </Button>
     </Section>
   )
@@ -304,6 +526,7 @@ export function FirewallTab({ server }: { server: ServerView }) {
 
 /// Advanced VM configuration and high availability.
 export function ConfigurationTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const advanced = server.advanced
   const [bootOrder, setBootOrder] = useText(advanced.boot_order.join(","))
   const [cpuMode, setCpuMode] = useText(advanced.cpu_mode)
@@ -412,19 +635,25 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
   const haRecord = ha.data?.[0]
 
   const isoSection = (
-    <Section title="CD-ROM / ISO" error={attachIso.error ?? detachIso.error}>
+    <Section
+      title={t("servers.config.cdrom")}
+      error={attachIso.error ?? detachIso.error}
+    >
       <p className="text-sm text-muted-foreground">
-        Primary: {server.advanced.cdrom_primary ?? "empty"} · Secondary:{" "}
-        {server.advanced.cdrom_secondary ?? "empty"}
+        {t("servers.config.cdromStatus", {
+          primary: server.advanced.cdrom_primary ?? t("servers.config.empty"),
+          secondary:
+            server.advanced.cdrom_secondary ?? t("servers.config.empty"),
+        })}
       </p>
       <FormRow
-        submit="Attach ISO"
+        submit={t("servers.config.attachIso")}
         pending={attachIso.isPending}
         onSubmit={() => attachIso.mutate(undefined)}
       >
         <div className="flex flex-col gap-1.5">
           <SelectInput id="iso-select" value={isoId} onChange={setIsoId}>
-            <SelectOption value="">Pick an ISO</SelectOption>
+            <SelectOption value="">{t("servers.config.pickIso")}</SelectOption>
             {(isos.data ?? []).map((iso) => (
               <SelectOption key={iso.id} value={iso.id}>
                 {iso.name}
@@ -434,14 +663,22 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
         </div>
         <div className="flex flex-col gap-1.5">
           <SelectInput id="iso-slot" value={isoSlot} onChange={setIsoSlot}>
-            <SelectOption value="primary">Primary</SelectOption>
-            <SelectOption value="secondary">Secondary</SelectOption>
+            <SelectOption value="primary">
+              {t("servers.config.primary")}
+            </SelectOption>
+            <SelectOption value="secondary">
+              {t("servers.config.secondary")}
+            </SelectOption>
           </SelectInput>
         </div>
         <div className="flex flex-col gap-1.5">
           <SelectInput id="iso-boot" value={isoBoot} onChange={setIsoBoot}>
-            <SelectOption value="false">Boot from disk</SelectOption>
-            <SelectOption value="true">Boot from CD-ROM</SelectOption>
+            <SelectOption value="false">
+              {t("servers.config.bootFromDisk")}
+            </SelectOption>
+            <SelectOption value="true">
+              {t("servers.config.bootFromCdrom")}
+            </SelectOption>
           </SelectInput>
         </div>
       </FormRow>
@@ -452,7 +689,7 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
           disabled={detachIso.isPending}
           onClick={() => detachIso.mutate("primary")}
         >
-          Detach primary
+          {t("servers.config.detachPrimary")}
         </Button>
         <Button
           variant="outline"
@@ -460,7 +697,7 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
           disabled={detachIso.isPending}
           onClick={() => detachIso.mutate("secondary")}
         >
-          Detach secondary
+          {t("servers.config.detachSecondary")}
         </Button>
       </div>
     </Section>
@@ -468,77 +705,81 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Advanced configuration" error={save.error}>
+      <Section title={t("servers.config.advanced")} error={save.error}>
         <FormRow
-          submit="Save configuration"
+          submit={t("servers.config.save")}
           pending={save.isPending}
           onSubmit={() => save.mutate(undefined)}
         >
           <Field
             id="config-boot-order"
-            label="Boot order (disk,cdrom)"
+            label={t("servers.config.bootOrder")}
             value={bootOrder}
             onChange={setBootOrder}
           />
           <Field
             id="config-cpu-mode"
-            label="CPU mode"
+            label={t("servers.config.cpuMode")}
             value={cpuMode}
             onChange={setCpuMode}
           />
           <Field
             id="config-cpu-topology"
-            label="CPU topology (sockets,cores,threads)"
+            label={t("servers.config.cpuTopology")}
             value={cpuTopology}
             onChange={setCpuTopology}
           />
           <Field
             id="config-cpu-pinning"
-            label="CPU pinning"
+            label={t("servers.config.cpuPinning")}
             value={cpuPinning}
             onChange={setCpuPinning}
           />
           <div className="flex flex-col gap-1.5">
             <SelectInput id="config-numa" value={numa} onChange={setNuma}>
-              <SelectOption value="false">NUMA off</SelectOption>
-              <SelectOption value="true">NUMA on</SelectOption>
+              <SelectOption value="false">
+                {t("servers.config.numaOff")}
+              </SelectOption>
+              <SelectOption value="true">
+                {t("servers.config.numaOn")}
+              </SelectOption>
             </SelectInput>
           </div>
           <Field
             id="config-numa-node"
-            label="NUMA node"
+            label={t("servers.config.numaNode")}
             value={numaNode}
             onChange={setNumaNode}
           />
           <Field
             id="config-disk-cache"
-            label="Disk cache"
+            label={t("servers.config.diskCache")}
             value={diskCache}
             onChange={setDiskCache}
           />
           <Field
             id="config-io-mode"
-            label="IO mode"
+            label={t("servers.config.ioMode")}
             value={ioMode}
             onChange={setIoMode}
           />
           <Field
             id="config-iops"
-            label="IOPS limit"
+            label={t("servers.config.iops")}
             type="number"
             value={iops}
             onChange={setIops}
           />
           <Field
             id="config-bandwidth"
-            label="Disk bandwidth Mbps"
+            label={t("servers.config.bandwidth")}
             type="number"
             value={bandwidth}
             onChange={setBandwidth}
           />
           <Field
             id="config-overcommit"
-            label="Memory overcommit"
+            label={t("servers.config.overcommit")}
             value={overcommit}
             onChange={setOvercommit}
           />
@@ -548,8 +789,12 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
               value={macAntiSpoofing}
               onChange={setMacAntiSpoofing}
             >
-              <SelectOption value="false">Anti-spoofing off</SelectOption>
-              <SelectOption value="true">Anti-spoofing on</SelectOption>
+              <SelectOption value="false">
+                {t("servers.config.antiSpoofOff")}
+              </SelectOption>
+              <SelectOption value="true">
+                {t("servers.config.antiSpoofOn")}
+              </SelectOption>
             </SelectInput>
           </div>
         </FormRow>
@@ -557,13 +802,22 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
 
       {isoSection}
 
-      <Section title="High availability" error={ha.error ?? toggleHa.error}>
+      <Section
+        title={t("servers.config.highAvailability")}
+        error={ha.error ?? toggleHa.error}
+      >
         {haRecord ? (
           <p className="text-sm text-muted-foreground">
-            {haRecord.enabled ? "Enabled" : "Disabled"} on{" "}
-            {haRecord.original_node}
+            {t(
+              haRecord.enabled
+                ? "servers.config.haEnabled"
+                : "servers.config.haDisabled",
+              { node: haRecord.original_node },
+            )}
             {haRecord.failover_node
-              ? `, failover to ${haRecord.failover_node}`
+              ? t("servers.config.haFailover", {
+                  node: haRecord.failover_node,
+                })
               : ""}
           </p>
         ) : null}
@@ -572,7 +826,9 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
           disabled={toggleHa.isPending}
           onClick={() => toggleHa.mutate(!(haRecord?.enabled ?? false))}
         >
-          {haRecord?.enabled ? "Disable HA" : "Enable HA"}
+          {haRecord?.enabled
+            ? t("servers.config.disableHa")
+            : t("servers.config.enableHa")}
         </Button>
       </Section>
     </div>

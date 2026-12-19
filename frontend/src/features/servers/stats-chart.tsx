@@ -7,6 +7,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
+import { useTranslation } from "@/lib/i18n"
 
 /// One reading of a server's usage, as the page collects it from the stream.
 export type Reading = {
@@ -14,6 +15,10 @@ export type Reading = {
   cpu: number
   /// Memory in use, in megabytes.
   memory: number
+  /// Bytes received, in megabytes.
+  rx: number
+  /// Bytes transmitted, in megabytes.
+  tx: number
 }
 
 /// The live chart on a server's overview.
@@ -21,14 +26,15 @@ export type Reading = {
 /// Recharts is the chart library shadcn's chart components wrap, so the panel
 /// uses it directly here rather than carrying a second charting dependency.
 ///
-/// CPU and memory are drawn as two charts, not two lines in one: cores and
-/// megabytes share no scale, and a single axis would either flatten one of them
-/// or put both on a number the reader has to translate.
+/// Each measure is drawn as its own chart: cores, megabytes, and network
+/// share no scale, and a single axis would either flatten one of them or put
+/// them on a number the reader has to translate.
 export function StatsChart({ readings }: { readings: Reading[] }) {
+  const { t } = useTranslation()
   if (readings.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        Waiting for the first reading.
+        {t("servers.stats.waiting")}
       </div>
     )
   }
@@ -38,14 +44,26 @@ export function StatsChart({ readings }: { readings: Reading[] }) {
       <Reading
         readings={readings}
         dataKey="cpu"
-        label="CPU (cores)"
+        label={t("servers.stats.cpu")}
         stroke="var(--c1, #3b82f6)"
       />
       <Reading
         readings={readings}
         dataKey="memory"
-        label="Memory (MB)"
+        label={t("servers.stats.memory")}
         stroke="var(--c2, #f59e0b)"
+      />
+      <Reading
+        readings={readings}
+        dataKey="rx"
+        label={t("servers.stats.networkRx")}
+        stroke="var(--c3, #10b981)"
+      />
+      <Reading
+        readings={readings}
+        dataKey="tx"
+        label={t("servers.stats.networkTx")}
+        stroke="var(--c4, #8b5cf6)"
       />
     </div>
   )

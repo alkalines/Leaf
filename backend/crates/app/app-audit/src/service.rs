@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use domain_access::{Permission, PermissionSet};
 use domain_audit::{
-    ActivityDraft, ActivityPage, ActivityQuery, ActivityScope, Actor, AuditContext, AuditDraft,
-    AuditEntry, AuditEvent, AuditIntegrityReport, AuditOutcome, AuditPage, AuditQuery,
+    ActivityDraft, ActivityEntry, ActivityPage, ActivityQuery, ActivityScope, Actor, AuditContext,
+    AuditDraft, AuditEntry, AuditEvent, AuditIntegrityReport, AuditOutcome, AuditPage, AuditQuery,
     AuditRepository, AuditScope, AuditSink, AuditTransaction, AuditUnitOfWork,
     OrganizationAuditRole,
 };
@@ -176,6 +176,18 @@ impl AuditService {
         activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
         self.sink.append_with_activity(draft, activity).await
+    }
+
+    /// Record an operational activity entry on its own.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn record_activity(
+        &self,
+        activity: &ActivityDraft,
+    ) -> Result<ActivityEntry, DomainError> {
+        self.sink.append_activity(activity).await
     }
 
     /// Begin a transaction that can append audit and activity records.

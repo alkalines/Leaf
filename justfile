@@ -228,6 +228,8 @@ lint:
 
 # Run the fast in-memory test suite.
 test:
+    # The agent-client pool tests spawn the real agent binary.
+    {{cargo-run}} build -p leaf-agent
     {{cargo-run}} nextest run --workspace --no-tests=pass
 
 # Run the database-backed test suite against the dev Postgres, applying the

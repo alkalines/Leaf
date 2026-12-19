@@ -27,6 +27,11 @@ async fn connect_locked() -> DatabaseConnection {
 /// Empty the parity tables, in foreign-key-free order.
 async fn clear(connection: &DatabaseConnection) {
     for table in [
+        "transfer_batch_items",
+        "transfer_batches",
+        "egg_variables",
+        "eggs",
+        "mounts",
         "domain_forwardings",
         "dns_zones",
         "dns_servers",
@@ -50,6 +55,10 @@ async fn clear(connection: &DatabaseConnection) {
         "alerts",
         "monitoring_samples",
         "tasks",
+        "restore_records",
+        "pending_uploads",
+        "backup_settings",
+        "backup_hosts",
         "panel_database_backups",
         "backups",
         "backup_plans",
@@ -119,6 +128,37 @@ async fn pg_media_repositories_honour_the_contract() {
             as Arc<dyn domain_media::DistributionRepository>
     })
     .await;
+}
+
+#[tokio::test]
+async fn pg_egg_repositories_honour_the_contract() {
+    use domain_eggs::EggUsage;
+    use persistence::{PgEggRepository, PgEggUsage, PgEggVariableRepository};
+
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_eggs::ports::run_egg_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgEggRepository::new(connection)) as Arc<dyn domain_eggs::EggRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_eggs::ports::run_egg_variable_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgEggVariableRepository::new(connection))
+            as Arc<dyn domain_eggs::EggVariableRepository>
+    })
+    .await;
+
+    let usage = PgEggUsage::new(connection);
+    assert_eq!(
+        usage
+            .servers_using(leaf_kernel::id::EggId::new())
+            .await
+            .expect("counts"),
+        0
+    );
 }
 
 #[tokio::test]
@@ -204,9 +244,10 @@ async fn pg_networking_repositories_honour_the_contract() {
 #[tokio::test]
 async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     use persistence::{
-        PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
-        PgFirewallPlanRepository, PgMonitoringRepository, PgServerFirewallRepository,
-        PgTaskRepository,
+        PgBackupHostRepository, PgBackupPlanRepository, PgBackupRepository,
+        PgBackupServerRepository, PgBackupSettingsRepository, PgFirewallPlanRepository,
+        PgMonitoringRepository, PgPendingUploadRepository, PgRestoreRepository,
+        PgServerFirewallRepository, PgTaskRepository,
     };
 
     let connection = connect_locked().await;
@@ -246,6 +287,32 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     })
     .await;
     clear(&connection).await;
+    domain_backups::ports::run_backup_host_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgBackupHostRepository::new(connection))
+            as Arc<dyn domain_backups::BackupHostRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_backups::ports::run_backup_settings_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgBackupSettingsRepository::new(connection))
+            as Arc<dyn domain_backups::BackupSettingsRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_backups::ports::run_restore_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgRestoreRepository::new(connection)) as Arc<dyn domain_backups::RestoreRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_backups::ports::run_pending_upload_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgPendingUploadRepository::new(connection))
+            as Arc<dyn domain_backups::PendingUploadRepository>
+    })
+    .await;
     domain_operations::ports::run_task_contract(|| {
         let connection = connection.clone();
         Arc::new(PgTaskRepository::new(connection)) as Arc<dyn domain_operations::TaskRepository>
@@ -258,6 +325,22 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
             as Arc<dyn domain_operations::MonitoringRepository>
     })
     .await;
+}
+
+#[tokio::test]
+async fn pg_transfer_batch_repository_honours_the_contract() {
+    use persistence::PgTransferBatchRepository;
+
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_servers::transfer::run_transfer_batch_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgTransferBatchRepository::new(connection))
+            as Arc<dyn domain_servers::TransferBatchRepository>
+    })
+    .await;
+    clear(&connection).await;
 }
 
 #[tokio::test]
@@ -416,6 +499,19 @@ async fn pg_dns_repositories_honour_the_contract() {
         let connection = connection.clone();
         Arc::new(PgDomainForwardingRepository::new(connection))
             as Arc<dyn domain_networking::DomainForwardingRepository>
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_mount_repository_honours_the_contract() {
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_mounts::ports::run_mount_contract(|| {
+        let connection = connection.clone();
+        Arc::new(persistence::PgMountRepository::new(connection))
+            as Arc<dyn domain_mounts::MountRepository>
     })
     .await;
 }

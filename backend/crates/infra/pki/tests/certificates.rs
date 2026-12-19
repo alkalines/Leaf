@@ -223,3 +223,47 @@ fn load_or_init_keeps_an_existing_ca() {
 
     assert_eq!(first.ca_pem(), second.ca_pem());
 }
+
+#[test]
+fn signs_a_node_csr_into_a_certificate_verifying_against_the_ca() {
+    let dir = dir();
+    let ca = CertificateAuthority::init(dir.path()).expect("a new CA");
+    let key = rcgen::KeyPair::generate().expect("a node key");
+    let mut params = rcgen::CertificateParams::default();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "attacker");
+    params.subject_alt_names = vec![rcgen::SanType::DnsName(
+        "evil.example.com".try_into().expect("a dns name"),
+    )];
+    let csr = params
+        .serialize_request(&key)
+        .expect("a CSR")
+        .pem()
+        .expect("PEM");
+
+    let cert_pem = ca.sign_node_csr("node-1", &csr).expect("signed");
+    let cert_path = dir.path().join("node-1.pem");
+    let key_path = dir.path().join("node-1-key.pem");
+    std::fs::write(&cert_path, cert_pem.as_bytes()).expect("cert");
+    std::fs::write(&key_path, key.serialize_pem().as_bytes()).expect("key");
+    let client = ca
+        .issue_panel_client_cert("panel")
+        .expect("a client certificate");
+
+    handshake(
+        &cert_path,
+        &key_path,
+        ca.ca_pem(),
+        Some((&client.cert_path, &client.key_path)),
+    )
+    .expect("the signed certificate verifies for node-1");
+}
+
+#[test]
+fn rejects_a_malformed_csr() {
+    let dir = dir();
+    let ca = CertificateAuthority::init(dir.path()).expect("a new CA");
+
+    assert!(ca.sign_node_csr("node-1", "not a csr").is_err());
+}

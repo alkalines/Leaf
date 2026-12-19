@@ -9,6 +9,7 @@ import {
   listVpsPlans,
   migrateServer,
   rebuildServer,
+  reinstallServer,
   resizeServer,
   setSelfShutdown,
   setServerHostname,
@@ -31,8 +32,10 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// Lifecycle operations on a server: rebuild, clone, rescue, lock, hostname,
 /// root password, notes, tags, resize, plan upgrade, migration, self-shutdown,
@@ -44,6 +47,8 @@ export function LifecycleTab({
   server: ServerView
   canAdmin: boolean
 }) {
+  const access = useServerAccess()
+  const { t } = useTranslation()
   const serverKey = keys.server(server.id)
   const invalidate = [serverKey, keys.servers]
 
@@ -60,7 +65,7 @@ export function LifecycleTab({
   const nodes = useList(keys.placement, async () => {
     const { data } = await listPlacement({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   const [templateName, setTemplateName] = useText()
@@ -90,6 +95,12 @@ export function LifecycleTab({
         root_password: rootPassword,
         hostname: hostname === "" ? null : hostname,
       },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const reinstall = useAction(async () => {
+    await reinstallServer({
+      path: { id: server.id },
       throwOnError: true,
     })
   }, invalidate)
@@ -204,6 +215,7 @@ export function LifecycleTab({
 
   const failure =
     rebuild.error ??
+    reinstall.error ??
     clone.error ??
     rescue.error ??
     unrescue.error ??
@@ -227,214 +239,96 @@ export function LifecycleTab({
         </p>
       ) : null}
 
-      <Section title="Rebuild" description="Reinstall the OS from a template.">
-        <FormRow
-          submit="Rebuild"
-          pending={rebuild.isPending}
-          onSubmit={() => rebuild.mutate(undefined)}
-        >
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="rebuild-template"
-              value={templateName}
-              onChange={setTemplateName}
-            >
-              <SelectOption value="">Pick a template</SelectOption>
-              {(templates.data ?? [])
-                .filter((template) => template.enabled)
-                .map((template) => (
-                  <SelectOption key={template.id} value={template.name}>
-                    {template.name}
-                  </SelectOption>
-                ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="rebuild-password"
-            label="Root password"
-            type="password"
-            value={rootPassword}
-            onChange={setRootPassword}
-            required
-          />
-          <Field
-            id="rebuild-hostname"
-            label="Hostname"
-            value={hostname}
-            onChange={setHostname}
-          />
-        </FormRow>
-      </Section>
-
-      <Section title="Clone" description="Copy the server into a new one.">
-        <FormRow
-          submit="Clone"
-          pending={clone.isPending}
-          onSubmit={() => clone.mutate(undefined)}
-        >
-          <Field
-            id="clone-name"
-            label="New name"
-            value={cloneName}
-            onChange={setCloneName}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="clone-node"
-              value={cloneNode}
-              onChange={setCloneNode}
-            >
-              <SelectOption value="">Same node</SelectOption>
-              {(nodes.data ?? []).map((node) => (
-                <SelectOption key={node.id} value={node.id}>
-                  {node.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-        </FormRow>
-      </Section>
-
-      <Section title="Rescue mode">
-        {server.rescue_enabled ? (
-          <Button
-            variant="outline"
-            disabled={unrescue.isPending}
-            onClick={() => unrescue.mutate(undefined)}
+      {access.can("settings.reinstall") ? (
+        server.kind === "game" ? (
+          <Section
+            title={t("servers.lifecycle.reinstall")}
+            description={t("servers.lifecycle.reinstallDesc")}
           >
-            Disable rescue
-          </Button>
-        ) : (
-          <FormRow
-            submit="Enable rescue"
-            pending={rescue.isPending}
-            onSubmit={() => rescue.mutate(undefined)}
-          >
-            <Field
-              id="rescue-password"
-              label="Rescue password"
-              type="password"
-              value={rescuePassword}
-              onChange={setRescuePassword}
-              required
-            />
-          </FormRow>
-        )}
-      </Section>
-
-      <Section title="Identity">
-        <FormRow
-          submit="Set hostname"
-          pending={setHost.isPending}
-          onSubmit={() => setHost.mutate(undefined)}
-        >
-          <Field
-            id="server-hostname"
-            label="Hostname"
-            value={hostname}
-            onChange={setHostname}
-            required
-          />
-        </FormRow>
-        <FormRow
-          submit="Set root password"
-          pending={setRoot.isPending}
-          onSubmit={() => setRoot.mutate(undefined)}
-        >
-          <Field
-            id="server-root-password"
-            label="Root password"
-            type="password"
-            value={rootPassword}
-            onChange={setRootPassword}
-            required
-          />
-        </FormRow>
-        <FormRow
-          submit="Save notes"
-          pending={saveNotes.isPending}
-          onSubmit={() => saveNotes.mutate(undefined)}
-        >
-          <Field
-            id="server-notes"
-            label="Notes"
-            value={notes}
-            onChange={setNotes}
-          />
-          <Field
-            id="server-tags"
-            label="Tags (comma separated)"
-            value={tags}
-            onChange={setTags}
-          />
-        </FormRow>
-      </Section>
-
-      <Section title="Resize" description="Scale CPU, memory, and disk.">
-        <FormRow
-          submit="Resize"
-          pending={resize.isPending}
-          onSubmit={() => resize.mutate(undefined)}
-        >
-          <Field
-            id="resize-cores"
-            label="Cores"
-            type="number"
-            value={resizeCores}
-            onChange={setResizeCores}
-            required
-          />
-          <Field
-            id="resize-memory"
-            label="Memory MB"
-            type="number"
-            value={resizeMemory}
-            onChange={setResizeMemory}
-            required
-          />
-          <Field
-            id="resize-disk"
-            label="Disk GB"
-            type="number"
-            value={resizeDisk}
-            onChange={setResizeDisk}
-            required
-          />
-        </FormRow>
-        <FormRow
-          submit="Upgrade plan"
-          pending={upgrade.isPending}
-          onSubmit={() => upgrade.mutate(undefined)}
-        >
-          <div className="flex flex-col gap-1.5">
-            <SelectInput id="upgrade-plan" value={planId} onChange={setPlanId}>
-              <SelectOption value="">Pick a plan</SelectOption>
-              {(plans.data ?? []).map((plan) => (
-                <SelectOption key={plan.id} value={plan.id}>
-                  {plan.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-        </FormRow>
-      </Section>
-
-      {canAdmin ? (
-        <>
-          <Section title="Migration">
             <FormRow
-              submit="Migrate"
-              pending={migrate.isPending}
-              onSubmit={() => migrate.mutate(undefined)}
+              submit={t("servers.lifecycle.reinstall")}
+              pending={reinstall.isPending}
+              onSubmit={() => reinstall.mutate(undefined)}
+            >
+              <p className="text-sm text-muted-foreground">
+                {t("servers.lifecycle.reinstallHint")}
+              </p>
+            </FormRow>
+          </Section>
+        ) : (
+          <Section
+            title={t("servers.lifecycle.rebuild")}
+            description={t("servers.lifecycle.rebuildDesc")}
+          >
+            <FormRow
+              submit={t("servers.lifecycle.rebuild")}
+              pending={rebuild.isPending}
+              onSubmit={() => rebuild.mutate(undefined)}
             >
               <div className="flex flex-col gap-1.5">
                 <SelectInput
-                  id="migrate-node"
-                  value={targetNode}
-                  onChange={setTargetNode}
+                  id="rebuild-template"
+                  value={templateName}
+                  onChange={setTemplateName}
                 >
-                  <SelectOption value="">Pick a node</SelectOption>
+                  <SelectOption value="">
+                    {t("servers.lifecycle.pickTemplate")}
+                  </SelectOption>
+                  {(templates.data ?? [])
+                    .filter((template) => template.enabled)
+                    .map((template) => (
+                      <SelectOption key={template.id} value={template.name}>
+                        {template.name}
+                      </SelectOption>
+                    ))}
+                </SelectInput>
+              </div>
+              <Field
+                id="rebuild-password"
+                label={t("servers.lifecycle.rootPassword")}
+                type="password"
+                value={rootPassword}
+                onChange={setRootPassword}
+                required
+              />
+              <Field
+                id="rebuild-hostname"
+                label={t("common.hostname")}
+                value={hostname}
+                onChange={setHostname}
+              />
+            </FormRow>
+          </Section>
+        )
+      ) : null}
+
+      {access.fullAccess ? (
+        <>
+          <Section
+            title={t("servers.lifecycle.clone")}
+            description={t("servers.lifecycle.cloneDesc")}
+          >
+            <FormRow
+              submit={t("servers.lifecycle.clone")}
+              pending={clone.isPending}
+              onSubmit={() => clone.mutate(undefined)}
+            >
+              <Field
+                id="clone-name"
+                label={t("servers.lifecycle.newName")}
+                value={cloneName}
+                onChange={setCloneName}
+                required
+              />
+              <div className="flex flex-col gap-1.5">
+                <SelectInput
+                  id="clone-node"
+                  value={cloneNode}
+                  onChange={setCloneNode}
+                >
+                  <SelectOption value="">
+                    {t("servers.lifecycle.sameNode")}
+                  </SelectOption>
                   {(nodes.data ?? []).map((node) => (
                     <SelectOption key={node.id} value={node.id}>
                       {node.name}
@@ -442,103 +336,282 @@ export function LifecycleTab({
                   ))}
                 </SelectInput>
               </div>
+            </FormRow>
+          </Section>
+
+          <Section title={t("servers.lifecycle.rescue")}>
+            {server.rescue_enabled ? (
+              <Button
+                variant="outline"
+                disabled={unrescue.isPending}
+                onClick={() => unrescue.mutate(undefined)}
+              >
+                {t("servers.lifecycle.disableRescue")}
+              </Button>
+            ) : (
+              <FormRow
+                submit={t("servers.lifecycle.enableRescue")}
+                pending={rescue.isPending}
+                onSubmit={() => rescue.mutate(undefined)}
+              >
+                <Field
+                  id="rescue-password"
+                  label={t("servers.lifecycle.rescuePassword")}
+                  type="password"
+                  value={rescuePassword}
+                  onChange={setRescuePassword}
+                  required
+                />
+              </FormRow>
+            )}
+          </Section>
+
+          <Section title={t("servers.lifecycle.identity")}>
+            <FormRow
+              submit={t("servers.lifecycle.setHostname")}
+              pending={setHost.isPending}
+              onSubmit={() => setHost.mutate(undefined)}
+            >
+              <Field
+                id="server-hostname"
+                label={t("common.hostname")}
+                value={hostname}
+                onChange={setHostname}
+                required
+              />
+            </FormRow>
+            <FormRow
+              submit={t("servers.lifecycle.setRootPassword")}
+              pending={setRoot.isPending}
+              onSubmit={() => setRoot.mutate(undefined)}
+            >
+              <Field
+                id="server-root-password"
+                label={t("servers.lifecycle.rootPassword")}
+                type="password"
+                value={rootPassword}
+                onChange={setRootPassword}
+                required
+              />
+            </FormRow>
+            <FormRow
+              submit={t("servers.lifecycle.saveNotes")}
+              pending={saveNotes.isPending}
+              onSubmit={() => saveNotes.mutate(undefined)}
+            >
+              <Field
+                id="server-notes"
+                label={t("servers.lifecycle.notes")}
+                value={notes}
+                onChange={setNotes}
+              />
+              <Field
+                id="server-tags"
+                label={t("servers.lifecycle.tags")}
+                value={tags}
+                onChange={setTags}
+              />
+            </FormRow>
+          </Section>
+
+          <Section
+            title={t("servers.lifecycle.resize")}
+            description={t("servers.lifecycle.resizeDesc")}
+          >
+            <FormRow
+              submit={t("servers.lifecycle.resize")}
+              pending={resize.isPending}
+              onSubmit={() => resize.mutate(undefined)}
+            >
+              <Field
+                id="resize-cores"
+                label={t("common.cores")}
+                type="number"
+                value={resizeCores}
+                onChange={setResizeCores}
+                required
+              />
+              <Field
+                id="resize-memory"
+                label={t("servers.lifecycle.memoryMb")}
+                type="number"
+                value={resizeMemory}
+                onChange={setResizeMemory}
+                required
+              />
+              <Field
+                id="resize-disk"
+                label={t("servers.lifecycle.diskGb")}
+                type="number"
+                value={resizeDisk}
+                onChange={setResizeDisk}
+                required
+              />
+            </FormRow>
+            <FormRow
+              submit={t("servers.lifecycle.upgradePlan")}
+              pending={upgrade.isPending}
+              onSubmit={() => upgrade.mutate(undefined)}
+            >
               <div className="flex flex-col gap-1.5">
-                <SelectInput id="migrate-live" value={live} onChange={setLive}>
-                  <SelectOption value="false">Offline</SelectOption>
-                  <SelectOption value="true">Live</SelectOption>
+                <SelectInput
+                  id="upgrade-plan"
+                  value={planId}
+                  onChange={setPlanId}
+                >
+                  <SelectOption value="">
+                    {t("servers.lifecycle.pickPlan")}
+                  </SelectOption>
+                  {(plans.data ?? []).map((plan) => (
+                    <SelectOption key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </SelectOption>
+                  ))}
                 </SelectInput>
               </div>
             </FormRow>
           </Section>
 
-          <Section title="Lock and suspension">
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={lock.isPending}
-                onClick={() => lock.mutate(undefined)}
+          {canAdmin ? (
+            <>
+              <Section title={t("servers.lifecycle.migration")}>
+                <FormRow
+                  submit={t("servers.lifecycle.migrate")}
+                  pending={migrate.isPending}
+                  onSubmit={() => migrate.mutate(undefined)}
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <SelectInput
+                      id="migrate-node"
+                      value={targetNode}
+                      onChange={setTargetNode}
+                    >
+                      <SelectOption value="">
+                        {t("servers.transfers.pickNode")}
+                      </SelectOption>
+                      {(nodes.data ?? []).map((node) => (
+                        <SelectOption key={node.id} value={node.id}>
+                          {node.name}
+                        </SelectOption>
+                      ))}
+                    </SelectInput>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <SelectInput
+                      id="migrate-live"
+                      value={live}
+                      onChange={setLive}
+                    >
+                      <SelectOption value="false">
+                        {t("servers.lifecycle.offline")}
+                      </SelectOption>
+                      <SelectOption value="true">
+                        {t("servers.lifecycle.live")}
+                      </SelectOption>
+                    </SelectInput>
+                  </div>
+                </FormRow>
+              </Section>
+
+              <Section title={t("servers.lifecycle.lockAndSuspension")}>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={lock.isPending}
+                    onClick={() => lock.mutate(undefined)}
+                  >
+                    {server.locked
+                      ? t("servers.lifecycle.unlock")
+                      : t("servers.lifecycle.lock")}
+                  </Button>
+                  {server.suspended ? (
+                    <Button
+                      variant="outline"
+                      disabled={unsuspend.isPending}
+                      onClick={() => unsuspend.mutate(undefined)}
+                    >
+                      {t("servers.lifecycle.unsuspend")}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="destructive"
+                      disabled={suspend.isPending}
+                      onClick={() => suspend.mutate(undefined)}
+                    >
+                      {t("servers.lifecycle.suspend")}
+                    </Button>
+                  )}
+                </div>
+              </Section>
+
+              <Section
+                title={t("servers.lifecycle.ownership")}
+                description={t("servers.lifecycle.currentOwner", {
+                  type: server.owner_type,
+                  id: server.owner_id,
+                })}
               >
-                {server.locked ? "Unlock" : "Lock"}
-              </Button>
-              {server.suspended ? (
-                <Button
-                  variant="outline"
-                  disabled={unsuspend.isPending}
-                  onClick={() => unsuspend.mutate(undefined)}
+                <FormRow
+                  submit={t("servers.lifecycle.transfer")}
+                  pending={transfer.isPending}
+                  onSubmit={() => transfer.mutate(undefined)}
                 >
-                  Unsuspend
-                </Button>
-              ) : (
-                <Button
-                  variant="destructive"
-                  disabled={suspend.isPending}
-                  onClick={() => suspend.mutate(undefined)}
-                >
-                  Suspend
-                </Button>
-              )}
-            </div>
-          </Section>
+                  <div className="flex flex-col gap-1.5">
+                    <SelectInput
+                      id="transfer-owner-type"
+                      value={ownerType}
+                      onChange={setOwnerType}
+                      ariaLabel={t("servers.lifecycle.ownerType")}
+                    >
+                      <SelectOption value="user">
+                        {t("servers.lifecycle.user")}
+                      </SelectOption>
+                      <SelectOption value="organization">
+                        {t("servers.lifecycle.organization")}
+                      </SelectOption>
+                    </SelectInput>
+                  </div>
+                  <Field
+                    id="transfer-owner-id"
+                    label={t("servers.lifecycle.newOwnerId")}
+                    value={ownerId}
+                    onChange={setOwnerId}
+                    required
+                  />
+                </FormRow>
+              </Section>
+            </>
+          ) : null}
 
           <Section
-            title="Ownership"
-            description={`Current owner: ${server.owner_type} ${server.owner_id}`}
+            title={t("servers.lifecycle.selfShutdown")}
+            description={t("servers.lifecycle.selfShutdownDesc")}
           >
             <FormRow
-              submit="Transfer"
-              pending={transfer.isPending}
-              onSubmit={() => transfer.mutate(undefined)}
+              submit={t("servers.lifecycle.saveSelfShutdown")}
+              pending={shutdown.isPending}
+              onSubmit={() => shutdown.mutate(undefined)}
             >
-              <div className="flex flex-col gap-1.5">
-                <SelectInput
-                  id="transfer-owner-type"
-                  value={ownerType}
-                  onChange={setOwnerType}
-                  ariaLabel="Owner type"
-                >
-                  <SelectOption value="user">User</SelectOption>
-                  <SelectOption value="organization">Organization</SelectOption>
-                </SelectInput>
-              </div>
               <Field
-                id="transfer-owner-id"
-                label="New owner id"
-                value={ownerId}
-                onChange={setOwnerId}
+                id="shutdown-hour"
+                label={t("servers.lifecycle.hourUtc")}
+                type="number"
+                value={shutdownHour}
+                onChange={setShutdownHour}
+                required
+              />
+              <Field
+                id="shutdown-minute"
+                label={t("servers.lifecycle.minute")}
+                type="number"
+                value={shutdownMinute}
+                onChange={setShutdownMinute}
                 required
               />
             </FormRow>
           </Section>
         </>
       ) : null}
-
-      <Section
-        title="Self-shutdown"
-        description="Power off at a configured UTC time."
-      >
-        <FormRow
-          submit="Save self-shutdown"
-          pending={shutdown.isPending}
-          onSubmit={() => shutdown.mutate(undefined)}
-        >
-          <Field
-            id="shutdown-hour"
-            label="Hour (UTC)"
-            type="number"
-            value={shutdownHour}
-            onChange={setShutdownHour}
-            required
-          />
-          <Field
-            id="shutdown-minute"
-            label="Minute"
-            type="number"
-            value={shutdownMinute}
-            onChange={setShutdownMinute}
-            required
-          />
-        </FormRow>
-      </Section>
     </div>
   )
 }

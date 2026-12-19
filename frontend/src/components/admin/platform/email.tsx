@@ -17,13 +17,15 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Mail settings and email templates.
 export function EmailSettings() {
+  const { t } = useTranslation()
   const templates = useList(["platform", "email-templates"], async () => {
     const { data } = await listEmailTemplates({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const emailSettings = useList(["platform", "email-settings"], async () => {
     const { data } = await getEmailSettings({ throwOnError: true })
@@ -90,33 +92,33 @@ export function EmailSettings() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        title="Email templates"
+        title={t("admin.platform.emailTemplates")}
         error={
           templates.error ?? createTemplateAction.error ?? resetTemplate.error
         }
       >
         <FormRow
-          submit="Create template"
+          submit={t("admin.platform.createTemplate")}
           pending={createTemplateAction.isPending}
           onSubmit={() => createTemplateAction.mutate(undefined)}
         >
           <Field
             id="template-kind"
-            label="Kind"
+            label={t("admin.platform.kind")}
             value={templateKind}
             onChange={setTemplateKind}
             required
           />
           <Field
             id="template-subject"
-            label="Subject"
+            label={t("admin.platform.subject")}
             value={templateSubject}
             onChange={setTemplateSubject}
             required
           />
           <Field
             id="template-body"
-            label="Body"
+            label={t("admin.platform.body")}
             value={templateBody}
             onChange={setTemplateBody}
             required
@@ -126,8 +128,11 @@ export function EmailSettings() {
           rows={templates.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Subject", render: (row) => row.subject },
+            { header: t("admin.platform.kind"), render: (row) => row.kind },
+            {
+              header: t("admin.platform.subject"),
+              render: (row) => row.subject,
+            },
             {
               header: "",
               render: (row) => (
@@ -137,7 +142,7 @@ export function EmailSettings() {
                   disabled={resetTemplate.isPending}
                   onClick={() => resetTemplate.mutate(row.id)}
                 >
-                  Reset
+                  {t("admin.platform.reset")}
                 </Button>
               ),
             },
@@ -146,55 +151,58 @@ export function EmailSettings() {
       </Section>
 
       <Section
-        title="Mail settings"
+        title={t("admin.platform.mailSettings")}
         error={saveMail.error ?? testTransport.error ?? sendTestMail.error}
       >
         {email ? (
           <p className="text-sm text-muted-foreground">
-            Current sender: {email.from_address} ({email.transport})
+            {t("admin.platform.currentSender", {
+              address: email.from_address,
+              transport: email.transport,
+            })}
           </p>
         ) : null}
         <FormRow
-          submit="Save mail settings"
+          submit={t("admin.platform.saveMail")}
           pending={saveMail.isPending}
           onSubmit={() => saveMail.mutate(undefined)}
         >
           <Field
             id="mail-from"
-            label="From address"
+            label={t("admin.platform.fromAddress")}
             value={mailFrom}
             onChange={setMailFrom}
             required
           />
           <Field
             id="mail-transport"
-            label="Transport"
+            label={t("admin.platform.transport")}
             value={mailTransport}
             onChange={setMailTransport}
             required
           />
           <Field
             id="mail-host"
-            label="Host"
+            label={t("common.host")}
             value={mailHost}
             onChange={setMailHost}
           />
           <Field
             id="mail-port"
-            label="Port"
+            label={t("common.port")}
             type="number"
             value={mailPort}
             onChange={setMailPort}
           />
           <Field
             id="mail-username"
-            label="Username"
+            label={t("common.username")}
             value={mailUsername}
             onChange={setMailUsername}
           />
           <Field
             id="mail-password"
-            label="Password"
+            label={t("common.password")}
             type="password"
             value={mailPassword}
             onChange={setMailPassword}
@@ -207,7 +215,7 @@ export function EmailSettings() {
             disabled={testTransport.isPending}
             onClick={() => testTransport.mutate(undefined)}
           >
-            Test transport
+            {t("admin.platform.testTransport")}
           </Button>
           <Button
             variant="outline"
@@ -215,7 +223,7 @@ export function EmailSettings() {
             disabled={sendTestMail.isPending}
             onClick={() => sendTestMail.mutate(undefined)}
           >
-            Send test mail
+            {t("admin.platform.sendTestMail")}
           </Button>
         </div>
       </Section>

@@ -394,6 +394,7 @@ struct SubuserFixture {
     harness: Harness,
     app: Router,
     owner: String,
+    owner_id: UserId,
     member: String,
     stranger: String,
     admin: String,
@@ -420,6 +421,7 @@ async fn subuser_fixture() -> SubuserFixture {
         harness,
         app,
         owner,
+        owner_id,
         member,
         stranger,
         admin,
@@ -845,4 +847,475 @@ async fn disabled_client_databases_map_to_403() {
         http_core::ApiError::from(error).status(),
         StatusCode::FORBIDDEN
     );
+}
+
+#[tokio::test]
+async fn subuser_creation_is_rate_limited_per_server() {
+    let fixture = subuser_fixture().await;
+
+    for index in 0..10 {
+        let body = format!(r#"{{"email":"member{index}@example.com","permissions":[]}}"#);
+        let response = add_subuser(&fixture.app, &fixture.owner, fixture.server, &body).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "subuser {index}");
+    }
+
+    let overflow = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"overflow@example.com","permissions":[]}"#,
+    )
+    .await;
+
+    assert_eq!(overflow.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn refused_subuser_attempts_are_throttled_on_their_own_key() {
+    let fixture = subuser_fixture().await;
+
+    for _ in 0..10 {
+        let response = add_subuser(
+            &fixture.app,
+            &fixture.stranger,
+            fixture.server,
+            r#"{"email":"nobody@example.com","permissions":[]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    let throttled = add_subuser(
+        &fixture.app,
+        &fixture.stranger,
+        fixture.server,
+        r#"{"email":"nobody@example.com","permissions":[]}"#,
+    )
+    .await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // The refused caller did not consume the owner's allowance.
+    let allowed = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":[]}"#,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn extension_permissions_appear_in_role_and_subuser_catalogs() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![
+                    domain_extensions::ExtensionPermission {
+                        name: "audit view".into(),
+                        description: "Read the audit screen".into(),
+                        scope: domain_extensions::PermissionScope::Role,
+                    },
+                    domain_extensions::ExtensionPermission {
+                        name: "audit.read".into(),
+                        description: "Read server audit entries".into(),
+                        scope: domain_extensions::PermissionScope::Subuser,
+                    },
+                ],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let catalog = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(catalog.status(), StatusCode::OK);
+    let document = json(catalog).await;
+    let role_permissions: Vec<&str> = document["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .flat_map(|group| group["permissions"].as_array().expect("permissions"))
+        .filter_map(|permission| permission.as_str())
+        .collect();
+    assert!(role_permissions.contains(&"audit view"));
+
+    let server_catalog = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/server-permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(server_catalog.status(), StatusCode::OK);
+    let body = json(server_catalog).await;
+    let audit = body["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|group| group["area"] == "audit")
+        .expect("extension area");
+    assert!(
+        audit["permissions"]
+            .as_array()
+            .expect("permissions")
+            .iter()
+            .any(|permission| permission == "audit.read")
+    );
+}
+
+#[tokio::test]
+async fn extension_role_permissions_can_be_granted_and_reported() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![
+                    domain_extensions::ExtensionPermission {
+                        name: "audit view".into(),
+                        description: "Read the audit screen".into(),
+                        scope: domain_extensions::PermissionScope::Role,
+                    },
+                    domain_extensions::ExtensionPermission {
+                        name: "audit.read".into(),
+                        description: "Read server audit entries".into(),
+                        scope: domain_extensions::PermissionScope::Subuser,
+                    },
+                ],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let target = account(&harness, "target@example.com", "pw").await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/roles")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"auditors","permissions":["node list","audit view"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let role = json(created).await;
+    let permissions = role["permissions"].as_array().expect("permissions");
+    assert!(permissions.contains(&serde_json::json!("node list")));
+    assert!(permissions.contains(&serde_json::json!("audit view")));
+    let role_id = role["id"].as_str().expect("id").to_owned();
+
+    let unknown = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/roles")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"broken","permissions":["audit delete"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let assigned = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/users/{target}/roles"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"role_id":"{role_id}"}}"#)))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(assigned.status(), StatusCode::NO_CONTENT);
+
+    let target_cookie = login(&app, "target@example.com", "pw").await;
+    let effective = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sessions/permissions")
+            .header("cookie", &target_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(effective.status(), StatusCode::OK);
+    let names = json(effective).await;
+    assert!(
+        names["data"]
+            .as_array()
+            .expect("permissions")
+            .contains(&serde_json::json!("audit view")),
+        "the extension permission is part of the effective permissions"
+    );
+}
+
+#[tokio::test]
+async fn extension_subuser_permissions_can_be_granted() {
+    let fixture = subuser_fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![domain_extensions::ExtensionPermission {
+                    name: "audit.read".into(),
+                    description: "Read server audit entries".into(),
+                    scope: domain_extensions::PermissionScope::Subuser,
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read","audit.read","audit.nope"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = json(response).await;
+    let permissions = created["permissions"].as_array().expect("array");
+    assert!(permissions.contains(&serde_json::json!("file.read")));
+    assert!(permissions.contains(&serde_json::json!("audit.read")));
+    assert!(
+        !permissions.contains(&serde_json::json!("audit.nope")),
+        "unregistered extension permissions are discarded"
+    );
+}
+
+#[tokio::test]
+async fn adding_a_subuser_with_an_api_key_records_the_access_token() {
+    let fixture = subuser_fixture().await;
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"email":"new@example.com","permissions":["file.read"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:subuser.create")
+        .await;
+    assert_eq!(recorded, Some(key_id));
+}
+
+async fn role_names(app: &Router, cookie: &str, query: &str) -> Vec<String> {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/roles{query}"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    let page = json(response).await;
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|role| role["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_role_list_filters_sorts_and_paginates() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    for name in ["zeta", "alpha"] {
+        let created = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/roles")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"name":"{name}","permissions":["node list"]}}"#
+                )))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{name}");
+    }
+
+    assert_eq!(role_names(&app, &cookie, "?name=ALP").await, ["alpha"]);
+    assert_eq!(
+        role_names(&app, &cookie, "?sort=name").await,
+        ["Root Admin", "alpha", "zeta"]
+    );
+    assert_eq!(
+        role_names(&app, &cookie, "?sort=name&direction=desc").await,
+        ["zeta", "alpha", "Root Admin"]
+    );
+
+    let paged = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/roles?sort=name&per_page=1&page=2")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(paged.status(), StatusCode::OK);
+    let paged = json(paged).await;
+    assert_eq!(paged["data"][0]["name"], "alpha");
+    assert_eq!(paged["meta"]["total"], 3);
+    assert_eq!(paged["meta"]["page"], 2);
+
+    let unknown = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/roles?sort=permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+async fn subuser_emails(app: &Router, cookie: &str, server: ServerId, query: &str) -> Vec<String> {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{server}/subusers{query}"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    let page = json(response).await;
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|subuser| subuser["email"].as_str().expect("an email").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_subuser_list_filters_sorts_and_paginates() {
+    let fixture = subuser_fixture().await;
+    for email in ["member@example.com", "stranger@example.com"] {
+        let added = add_subuser(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            &format!(r#"{{"email":"{email}","permissions":["file.read"]}}"#),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED, "{email}");
+    }
+
+    assert_eq!(
+        subuser_emails(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            "?email=stranger"
+        )
+        .await,
+        ["stranger@example.com"]
+    );
+    assert_eq!(
+        subuser_emails(&fixture.app, &fixture.owner, fixture.server, "?sort=email").await,
+        ["member@example.com", "stranger@example.com"]
+    );
+    assert_eq!(
+        subuser_emails(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            "?sort=email&direction=desc"
+        )
+        .await,
+        ["stranger@example.com", "member@example.com"]
+    );
+
+    let paged = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/subusers?sort=email&per_page=1&page=2",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(paged.status(), StatusCode::OK);
+    let paged = json(paged).await;
+    assert_eq!(paged["data"][0]["email"], "stranger@example.com");
+    assert_eq!(paged["meta"]["total"], 2);
+    assert_eq!(paged["meta"]["page"], 2);
+
+    let unknown = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/subusers?sort=permissions",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

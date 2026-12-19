@@ -11,6 +11,7 @@ import {
   useSendVerificationEmail,
   useVerifyEmail,
 } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type VerifyEmailProps = {
   className?: string
@@ -19,6 +20,7 @@ export type VerifyEmailProps = {
 
 /// Verify an email token or request a fresh verification link.
 export function VerifyEmail({ className, token }: VerifyEmailProps) {
+  const { t } = useTranslation()
   const verifyEmail = useVerifyEmail()
   const sendVerification = useSendVerificationEmail()
   const [cooldown, setCooldown] = useState(0)
@@ -30,10 +32,10 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
 
     verifyEmail.mutate(token, {
       onSuccess: () => {
-        toast.success("Email verified")
+        toast.success(t("auth.verify.toast"))
       },
     })
-  }, [token, verifyEmail])
+  }, [token, verifyEmail, t])
 
   useEffect(() => {
     if (cooldown <= 0) return undefined
@@ -50,7 +52,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">Verify Email</h1>
+        <h1 className="text-xl font-semibold">{t("auth.verify.title")}</h1>
       </CardHeader>
 
       <CardContent>
@@ -58,9 +60,9 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
           <FieldDescription>
             {token
               ? verifyEmail.isSuccess
-                ? "Your email address is verified."
-                : "Verifying your email address…"
-              : "Check your email for a verification link."}
+                ? t("auth.verify.verified")
+                : t("auth.verify.verifying")
+              : t("auth.verify.checkEmail")}
           </FieldDescription>
 
           {verifyEmail.isError ? (
@@ -85,7 +87,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
                 onClick={() =>
                   sendVerification.mutate(undefined, {
                     onSuccess: () => {
-                      toast.success("Verification email sent!")
+                      toast.success(t("auth.verify.sent"))
                       setCooldown(60)
                     },
                   })
@@ -93,8 +95,8 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
               >
                 {sendVerification.isPending ? <Spinner /> : null}
                 {isCoolingDown
-                  ? `Resend in ${cooldown}s`
-                  : "Resend verification email"}
+                  ? t("auth.verify.resendIn", { seconds: cooldown })
+                  : t("auth.verify.resend")}
               </Button>
             </>
           ) : null}
@@ -102,9 +104,9 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
 
         <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            Already verified your email?{" "}
+            {t("auth.verify.already")}{" "}
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              Sign in
+              {t("auth.signIn.submit")}
             </Link>
           </FieldDescription>
         </div>

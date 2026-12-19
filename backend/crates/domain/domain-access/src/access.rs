@@ -26,6 +26,7 @@ pub struct ServerAccess {
     owner_id: Option<UserId>,
     node_id: NodeId,
     subuser_permissions: Option<ServerPermissionSet>,
+    read_only: bool,
 }
 
 impl ServerAccess {
@@ -50,7 +51,15 @@ impl ServerAccess {
             owner_id,
             node_id,
             subuser_permissions,
+            read_only: false,
         }
+    }
+
+    /// Restrict the actor to read-only server permissions, as demo mode does.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// Whether the actor is a Root Admin.
@@ -104,9 +113,10 @@ impl ServerAccess {
     /// Whether the actor holds every server permission unconditionally.
     #[must_use]
     pub fn holds_all_permissions(&self) -> bool {
-        self.is_root_admin()
-            || self.owner_id == Some(self.actor_id)
-            || self.permissions.allows(Permission::ServerUpdate)
+        !self.read_only
+            && (self.is_root_admin()
+                || self.owner_id == Some(self.actor_id)
+                || self.permissions.allows(Permission::ServerUpdate))
     }
 
     /// Whether the actor may perform `permission` on the server.
@@ -114,6 +124,10 @@ impl ServerAccess {
     pub fn allows(&self, permission: ServerPermission) -> bool {
         if !self.is_visible() {
             return false;
+        }
+
+        if self.read_only {
+            return permission.is_read_only();
         }
 
         if self.holds_all_permissions() {
@@ -131,6 +145,27 @@ impl ServerAccess {
         self.subuser_permissions
             .as_ref()
             .is_some_and(|permissions| permissions.contains(permission))
+    }
+
+    /// Whether the actor may use the extension-registered permission `name`
+    /// on the server.
+    #[must_use]
+    pub fn allows_extension(&self, name: &str) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+
+        if self.read_only {
+            return false;
+        }
+
+        if self.holds_all_permissions() {
+            return true;
+        }
+
+        self.subuser_permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.contains_extension(name))
     }
 
     /// Require `permission`, distinguishing an invisible server (`404`) from a
@@ -173,6 +208,20 @@ impl ServerAccess {
         }
     }
 
+    /// Require ownership or administration on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the actor is a subuser or a
+    /// limited administrator.
+    pub fn require_full_access(&self) -> Result<(), DomainError> {
+        if self.holds_all_permissions() {
+            Ok(())
+        } else {
+            Err(DomainError::Forbidden)
+        }
+    }
+
     /// Require the right to manage a server's subusers.
     ///
     /// An actor holding the administrative `admin_permission` may manage
@@ -192,6 +241,10 @@ impl ServerAccess {
     ) -> Result<(), DomainError> {
         if !self.node_allowed() {
             return Err(DomainError::not_found("server"));
+        }
+
+        if self.read_only {
+            return Err(DomainError::Forbidden);
         }
 
         if self.is_root_admin() || self.permissions.allows(admin_permission) {
@@ -215,6 +268,10 @@ impl ServerAccess {
     pub fn effective_permissions(&self) -> ServerPermissionSet {
         if !self.is_visible() {
             return ServerPermissionSet::websocket_only();
+        }
+
+        if self.read_only {
+            return ServerPermissionSet::read_only();
         }
 
         if self.holds_all_permissions() {
@@ -466,5 +523,64 @@ mod tests {
             None,
         );
         assert_eq!(owner.effective_permissions(), ServerPermissionSet::all());
+    }
+
+    #[test]
+    fn read_only_owner_keeps_only_read_permissions() {
+        let owner = UserId::new();
+        let access = ServerAccess::new(
+            owner,
+            PermissionSet::empty(),
+            None,
+            Some(owner),
+            NodeId::new(),
+            None,
+        )
+        .with_read_only(true);
+
+        assert!(access.is_visible());
+        assert!(!access.holds_all_permissions());
+        assert!(access.allows(ServerPermission::FileRead));
+        assert!(access.allows(ServerPermission::BackupDownload));
+        assert!(!access.allows(ServerPermission::FileCreate));
+        assert!(!access.allows(ServerPermission::ControlStart));
+        assert!(!access.allows(ServerPermission::BackupRestore));
+        assert_eq!(access.require(ServerPermission::FileRead), Ok(()));
+        assert_eq!(
+            access.require(ServerPermission::ControlStart),
+            Err(DomainError::Forbidden)
+        );
+        assert_eq!(
+            access.effective_permissions(),
+            ServerPermissionSet::read_only()
+        );
+        assert_eq!(
+            access.require_subuser_management(
+                Permission::SubuserCreate,
+                ServerPermission::UserCreate
+            ),
+            Err(DomainError::Forbidden)
+        );
+    }
+
+    #[test]
+    fn read_only_root_admin_cannot_mutate_servers() {
+        let access = ServerAccess::new(
+            UserId::new(),
+            PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
+            None,
+            Some(UserId::new()),
+            NodeId::new(),
+            None,
+        )
+        .with_read_only(true);
+
+        assert!(!access.holds_all_permissions());
+        assert!(access.allows(ServerPermission::StartupRead));
+        assert!(!access.allows(ServerPermission::StartupUpdate));
+        assert_eq!(
+            access.effective_permissions(),
+            ServerPermissionSet::read_only()
+        );
     }
 }

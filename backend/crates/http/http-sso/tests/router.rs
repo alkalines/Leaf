@@ -178,15 +178,17 @@ async fn an_enabled_social_provider_is_offered_on_sign_in() {
     let offered = send(
         &app,
         Request::builder()
-            .uri("/api/v1/sso/sign-in-providers")
+            .uri("/api/v1/sso/sign-in-providers?provider_id=google&per_page=1&sort=provider_id&direction=desc")
             .body(Body::empty())
             .expect("a valid request"),
     )
     .await;
     assert_eq!(offered.status(), StatusCode::OK);
     let list = json(offered).await;
-    assert_eq!(list[0]["provider_id"], "google");
-    assert_eq!(list[0]["kind"], "social");
+    assert_eq!(list["data"][0]["provider_id"], "google");
+    assert_eq!(list["data"][0]["kind"], "social");
+    assert_eq!(list["meta"]["per_page"], 1);
+    assert_eq!(list["meta"]["total"], 1);
 }
 
 #[tokio::test]
@@ -340,13 +342,15 @@ async fn linking_and_unlinking_an_identity_round_trips() {
     let listed = send(
         &app,
         Request::builder()
-            .uri("/api/v1/sso/identities")
+            .uri("/api/v1/sso/identities?provider_id=google&per_page=1&sort=subject&direction=desc")
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(json(listed).await[0]["subject"], "sub-1");
+    let listed = json(listed).await;
+    assert_eq!(listed["data"][0]["subject"], "sub-1");
+    assert_eq!(listed["meta"]["total"], 1);
 
     let unlinked = send(
         &app,
@@ -385,14 +389,16 @@ async fn a_passkey_registration_challenge_answers_and_removal_of_a_missing_passk
     let listed = send(
         &app,
         Request::builder()
-            .uri("/api/v1/passkeys")
+            .uri("/api/v1/passkeys?per_page=1&sort=name")
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
     )
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
-    assert_eq!(json(listed).await.as_array().map(Vec::len), Some(0));
+    let listed = json(listed).await;
+    assert_eq!(listed["data"].as_array().map(Vec::len), Some(0));
+    assert_eq!(listed["meta"]["total"], 0);
 
     let missing = send(
         &app,
@@ -405,4 +411,44 @@ async fn a_passkey_registration_challenge_answers_and_removal_of_a_missing_passk
     )
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn extension_oauth_provider_appears_in_the_catalog() {
+    let (harness, app) = admin_harness().await;
+    harness
+        .state
+        .extensions
+        .register(
+            "sign-in-plus",
+            domain_extensions::ResolvedExtensionPoints {
+                oauth_providers: vec![domain_extensions::OAuthProviderDefinition {
+                    name: "github".into(),
+                    label: "GitHub".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register provider");
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/sso/oauth-providers?name=github&per_page=1&sort=name")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    let providers = body["data"].as_array().expect("a list");
+    assert!(
+        providers
+            .iter()
+            .any(|provider| provider["name"] == "github" && provider["label"] == "GitHub")
+    );
+    assert_eq!(body["meta"]["total"], 1);
 }

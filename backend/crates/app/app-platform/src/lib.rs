@@ -4,9 +4,9 @@
 
 pub mod panel_service;
 pub mod tools;
-pub use panel_service::{PanelPorts, PanelService};
+pub use panel_service::{PanelDatabaseArchive, PanelPorts, PanelService};
 use std::sync::Arc;
-pub use tools::ToolsService;
+pub use tools::{EDIT_LIMIT_BYTES, FileContent, FileEntry, ToolsService, normalize_file_path};
 
 use domain_audit::{
     AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
@@ -470,6 +470,21 @@ impl PlatformService {
         Self::refuse_write(&operations, actor_is_admin)
     }
 
+    /// Whether `presented` matches the active maintenance bypass credential.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn maintenance_bypass_valid(&self, presented: &str) -> Result<bool, DomainError> {
+        let Some(setting) = self.settings.find("panel.maintenance_bypass").await? else {
+            return Ok(false);
+        };
+        Ok(constant_time_eq(
+            setting.value().as_bytes(),
+            presented.as_bytes(),
+        ))
+    }
+
     // --- Notices, email ------------------------------------------------------
 
     /// Create a notice.
@@ -485,6 +500,29 @@ impl PlatformService {
     ) -> Result<Notice, DomainError> {
         let notice = Notice::new(NoticeId::new(), title, body, audience)?;
         self.notices.create(&notice).await?;
+        Ok(notice)
+    }
+
+    /// Edit a notice's title, body, and audience.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown notice and
+    /// [`DomainError::Validation`] for a blank title or body.
+    pub async fn update_notice(
+        &self,
+        id: NoticeId,
+        title: String,
+        body: String,
+        audience: NoticeAudience,
+    ) -> Result<Notice, DomainError> {
+        let mut notice = self
+            .notices
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("notice"))?;
+        notice.edit(title, body, audience)?;
+        self.notices.update(&notice).await?;
         Ok(notice)
     }
 
@@ -557,13 +595,22 @@ impl PlatformService {
         Ok(template)
     }
 
-    /// Every email template.
+    /// Every email template, seeding the defaults for any missing kind first.
     ///
     /// # Errors
     ///
     /// Propagates storage failures.
     pub async fn list_email_templates(&self) -> Result<Vec<EmailTemplate>, DomainError> {
-        self.email_templates.list().await
+        self.ensure_email_templates().await
+    }
+
+    /// Seed the default template for every kind that has none.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn ensure_email_templates(&self) -> Result<Vec<EmailTemplate>, DomainError> {
+        ensure_default_email_templates(self.email_templates.as_ref()).await
     }
 
     /// Store the mail settings.
@@ -1101,6 +1148,26 @@ impl PlatformService {
     }
 }
 
+/// Seed the default template for every kind that has none.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn ensure_default_email_templates(
+    templates: &dyn EmailTemplateRepository,
+) -> Result<Vec<EmailTemplate>, DomainError> {
+    let stored = templates.list().await?;
+    let mut all = stored.clone();
+    for kind in EmailTemplateKind::all() {
+        if !stored.iter().any(|template| template.kind() == kind) {
+            let default = kind.default_template()?;
+            templates.create(&default).await?;
+            all.push(default);
+        }
+    }
+    Ok(all)
+}
+
 /// The wire form of a passthrough device kind.
 fn device_kind_name(kind: DeviceKind) -> &'static str {
     match kind {
@@ -1112,6 +1179,17 @@ fn device_kind_name(kind: DeviceKind) -> &'static str {
 
 /// Reference a server group id type so the import stays used.
 const _: fn(ServerGroupId) = |_| {};
+
+/// Compare two secrets without short-circuiting on the first differing byte.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.is_empty() || left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
 
 /// Require an authenticated user context for an administrative action.
 pub(crate) fn require_user_context(

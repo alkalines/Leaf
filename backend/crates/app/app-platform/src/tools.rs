@@ -5,22 +5,26 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use domain_audit::{AuditContext, AuditEvent, AuditSink, AuditSubject};
+pub use domain_nodes::gateway::{FileContent, FileEntry};
 use domain_platform::{
-    ApplicationStore, ComposeProject, Container, ContainerStatus, ContainerStore, FileEntry,
-    FileStore, InstalledApplication, RestartPolicy, SftpCredential, SftpCredentialStore,
-    TerminalSession, VirtAiOverride, VirtAiSettings, VirtAiStore, find_installer,
+    ApplicationStore, ComposeProject, Container, ContainerStatus, ContainerStore,
+    InstalledApplication, RestartPolicy, SftpCredential, SftpCredentialStore, TerminalSession,
+    VirtAiOverride, VirtAiSettings, VirtAiStore, find_installer,
 };
 use domain_servers::ServerRepository;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, ServerId, UserId};
 use rand::RngExt as _;
 
-/// , VPS tools, and installer use cases over their ports.
+/// The largest file the panel reads for editing, matching the node default.
+pub const EDIT_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// `VirtAI` settings, VPS tools, and installer use cases over their ports.
 pub struct ToolsService {
     containers: Arc<dyn ContainerStore>,
-    files: Arc<dyn FileStore>,
     sftp: Arc<dyn SftpCredentialStore>,
     applications: Arc<dyn ApplicationStore>,
     virtai: Arc<dyn VirtAiStore>,
@@ -30,6 +34,7 @@ pub struct ToolsService {
     gateway: Arc<dyn domain_nodes::NodeGateway>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     jobs: Arc<dyn domain_servers::JobQueue>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl ToolsService {
@@ -46,7 +51,6 @@ impl ToolsService {
     #[must_use]
     pub fn new(
         containers: Arc<dyn ContainerStore>,
-        files: Arc<dyn FileStore>,
         sftp: Arc<dyn SftpCredentialStore>,
         applications: Arc<dyn ApplicationStore>,
         virtai: Arc<dyn VirtAiStore>,
@@ -56,10 +60,10 @@ impl ToolsService {
         gateway: Arc<dyn domain_nodes::NodeGateway>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
         jobs: Arc<dyn domain_servers::JobQueue>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             containers,
-            files,
             sftp,
             applications,
             virtai,
@@ -69,6 +73,7 @@ impl ToolsService {
             gateway,
             tasks,
             jobs,
+            audit,
         }
     }
 
@@ -476,353 +481,654 @@ impl ToolsService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown server and
-    /// [`DomainError::Validation`] for a non-absolute path.
+    /// Returns [`DomainError::NotFound`] for an unknown server or a missing
+    /// directory, and [`DomainError::Validation`] for a path outside the root.
     pub async fn files(
         &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
-        if !path.starts_with('/') {
-            return Err(DomainError::validation("path", "must be absolute"));
+        let path = normalize_file_path(path)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entries = self.gateway.list_files(node, &provider_id, &path).await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileList,
+            server_id,
+            serde_json::json!({ "path": path }),
+        )
+        .await?;
+        Ok(entries)
+    }
+
+    /// Search recursively under a directory for entries matching a pattern.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server or root, and
+    /// [`DomainError::Validation`] for an invalid path or blank pattern.
+    pub async fn search_files(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+        pattern: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        let path = normalize_file_path(path)?;
+        if pattern.trim().is_empty() {
+            return Err(DomainError::validation("pattern", "must not be empty"));
         }
         let server = self.load_server(server_id).await?;
-        let output = self
-            .node_exec(
-                &server,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    LIST_FILES_SCRIPT.to_owned(),
-                    "--".to_owned(),
-                    path.to_owned(),
-                ],
-            )
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entries = self
+            .gateway
+            .search_files(node, &provider_id, &path, pattern)
             .await?;
-        Ok(parse_listing(&output.stdout))
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileSearch,
+            server_id,
+            serde_json::json!({ "path": path, "pattern": pattern }),
+        )
+        .await?;
+        Ok(entries)
     }
 
-    /// Upload a file at an absolute path, in chunks under the argv limit.
+    /// Read a file's bytes and metadata, refusing content above the edit limit.
     ///
     /// # Errors
     ///
-    /// Returns the domain validation from [`FileEntry::new`].
-    pub async fn upload_file(
+    /// Returns [`DomainError::NotFound`] for a missing file,
+    /// [`DomainError::Validation`] for a path outside the root or a file above
+    /// the edit limit, and the node failure when it cannot read the file.
+    pub async fn read_file(
         &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
-        path: String,
-        content: String,
-        permissions: String,
-    ) -> Result<FileEntry, DomainError> {
-        let size_bytes = u64::try_from(content.len()).unwrap_or(u64::MAX);
-        let entry = FileEntry::new(
-            path.clone(),
-            false,
-            size_bytes,
-            permissions.clone(),
-            Some(content.clone()),
-        )?;
-        self.write_file_bytes(server_id, &path, content.as_bytes(), &permissions)
-            .await?;
-        self.files.create(server_id, &entry).await?;
-        Ok(entry)
+        path: &str,
+    ) -> Result<FileContent, DomainError> {
+        let path = normalize_file_path(path)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let file = self.gateway.read_file(node, &provider_id, &path, 0).await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileRead,
+            server_id,
+            serde_json::json!({ "path": path }),
+        )
+        .await?;
+        Ok(file)
     }
 
-    /// Write raw bytes to a file on the node, in chunks under the argv limit.
+    /// Read a file's raw bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path or
-    /// malformed permissions, and the node failure when a chunk fails.
-    pub async fn write_file_bytes(
+    /// Propagates the failures of [`Self::read_file`].
+    pub async fn read_file_bytes(
         &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        Ok(self
+            .read_file(actor, access_token, server_id, path)
+            .await?
+            .content)
+    }
+
+    /// Create or overwrite a file and apply its permission bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root or a
+    /// malformed mode, [`DomainError::Conflict`] when the node reports the
+    /// entry as not editable, and the node failure when it cannot write.
+    pub async fn write_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         data: &[u8],
         permissions: &str,
-    ) -> Result<(), DomainError> {
+    ) -> Result<FileEntry, DomainError> {
+        let path = normalize_file_path(path)?;
+        validate_file_permissions(permissions)?;
         let server = self.load_server(server_id).await?;
-        FileEntry::new(path.to_owned(), false, 0, permissions.to_owned(), None)?;
-        let mut chunks = data.chunks(UPLOAD_CHUNK_BYTES).peekable();
-        if chunks.peek().is_none() {
-            self.node_exec(
-                &server,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    "printf '' > \"$1\" && chmod \"$2\" \"$1\"".to_owned(),
-                    "--".to_owned(),
-                    path.to_owned(),
-                    permissions.to_owned(),
-                ],
-            )
+        let (node, provider_id) = Self::file_target(&server)?;
+        let mut entry = self
+            .gateway
+            .write_file(node, &provider_id, &path, data)
             .await?;
-        } else {
-            let mut first = true;
-            for chunk in chunks {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(chunk);
-                let script = if first {
-                    "printf %s \"$1\" | base64 -d > \"$2\" && chmod \"$3\" \"$2\""
-                } else {
-                    "printf %s \"$1\" | base64 -d >> \"$2\""
-                };
-                let mut command = vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    script.to_owned(),
-                    "--".to_owned(),
-                    encoded,
-                    path.to_owned(),
-                ];
-                if first {
-                    command.push(permissions.to_owned());
-                    first = false;
-                }
-                self.node_exec(&server, command).await?;
-            }
+        if entry.permissions != permissions {
+            entry = self
+                .gateway
+                .chmod_file(node, &provider_id, &path, permissions)
+                .await?;
         }
-        Ok(())
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileWrite,
+            server_id,
+            serde_json::json!({ "path": path }),
+        )
+        .await?;
+        Ok(entry)
     }
 
-    /// Read raw bytes from a file on the node.
+    /// Create a directory on the server.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path and the node
-    /// failure when the file cannot be read.
-    pub async fn read_file_bytes(
+    /// Returns [`DomainError::Validation`] for a path outside the root and
+    /// [`DomainError::Conflict`] when the entry already exists.
+    pub async fn make_directory(
         &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
-    ) -> Result<Vec<u8>, DomainError> {
-        let encoded = self.download_file(server_id, path).await?;
-        base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|error| {
-                DomainError::unavailable(format!("the file content is not base64: {error}"))
-            })
+    ) -> Result<FileEntry, DomainError> {
+        let path = normalize_file_path(path)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .create_directory(node, &provider_id, &path)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileCreate,
+            server_id,
+            serde_json::json!({ "path": path }),
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Remove a directory on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a non-absolute path or `/`, and
+    /// [`DomainError::NotFound`] for a missing entry.
+    pub async fn remove_directory(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+    ) -> Result<(), DomainError> {
+        let path = normalize_file_path(path)?;
+        if path == "/" {
+            return Err(DomainError::validation("path", "must be a directory path"));
+        }
+        self.delete_files(actor, access_token, server_id, &[path])
+            .await?;
+        Ok(())
+    }
+
+    /// Rename or move an entry on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root,
+    /// [`DomainError::NotFound`] for a missing source, and
+    /// [`DomainError::Conflict`] when the destination exists.
+    pub async fn rename_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+        new_path: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let path = normalize_file_path(path)?;
+        let new_path = normalize_file_path(new_path)?;
+        if path == "/" || new_path == "/" {
+            return Err(DomainError::validation("path", "cannot move the root"));
+        }
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .rename_file(node, &provider_id, &path, &new_path)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileRename,
+            server_id,
+            serde_json::json!({ "path": path, "destination": new_path }),
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Copy an entry on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root,
+    /// [`DomainError::NotFound`] for a missing source, and
+    /// [`DomainError::Conflict`] when the destination exists.
+    pub async fn copy_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+        new_path: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let path = normalize_file_path(path)?;
+        let new_path = normalize_file_path(new_path)?;
+        if path == "/" || new_path == "/" {
+            return Err(DomainError::validation("path", "cannot copy the root"));
+        }
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .copy_file(node, &provider_id, &path, &new_path)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileCopy,
+            server_id,
+            serde_json::json!({ "path": path, "destination": new_path }),
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Delete exact paths or wildcard patterns on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root or an
+    /// empty list, and [`DomainError::NotFound`] when nothing matches.
+    pub async fn delete_files(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        paths: &[String],
+    ) -> Result<Vec<String>, DomainError> {
+        if paths.is_empty() {
+            return Err(DomainError::validation(
+                "paths",
+                "at least one path is required",
+            ));
+        }
+        let mut normalized = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path = normalize_file_path(path)?;
+            if path == "/" {
+                return Err(DomainError::validation("path", "cannot delete the root"));
+            }
+            normalized.push(path);
+        }
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let deleted = self
+            .gateway
+            .delete_files(node, &provider_id, &normalized)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileDelete,
+            server_id,
+            serde_json::json!({ "paths": normalized }),
+        )
+        .await?;
+        Ok(deleted)
+    }
+
+    /// Delete one path or wildcard pattern on the server.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failures of [`Self::delete_files`].
+    pub async fn delete_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+    ) -> Result<(), DomainError> {
+        self.delete_files(actor, access_token, server_id, &[path.to_owned()])
+            .await?;
+        Ok(())
+    }
+
+    /// Change an entry's permission bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root or a
+    /// malformed mode, and [`DomainError::NotFound`] for a missing entry.
+    pub async fn chmod_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        path: &str,
+        permissions: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let path = normalize_file_path(path)?;
+        validate_file_permissions(permissions)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .chmod_file(node, &provider_id, &path, permissions)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileChmod,
+            server_id,
+            serde_json::json!({ "path": path, "permissions": permissions }),
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Compress entries into an archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root, an
+    /// empty source list, or an empty format, and [`DomainError::NotFound`]
+    /// for a missing source.
+    pub async fn compress_files(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        destination: &str,
+        sources: &[String],
+        format: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let destination = normalize_file_path(destination)?;
+        if destination == "/" {
+            return Err(DomainError::validation("path", "cannot archive the root"));
+        }
+        if sources.is_empty() {
+            return Err(DomainError::validation(
+                "sources",
+                "at least one source is required",
+            ));
+        }
+        if format.trim().is_empty() {
+            return Err(DomainError::validation("format", "must not be empty"));
+        }
+        let mut normalized = Vec::with_capacity(sources.len());
+        for source in sources {
+            normalized.push(normalize_file_path(source)?);
+        }
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .compress_files(node, &provider_id, &destination, &normalized, format)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileCompress,
+            server_id,
+            serde_json::json!({
+                "destination": destination,
+                "sources": normalized,
+                "format": format,
+            }),
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Decompress an archive into a directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a path outside the root,
+    /// [`DomainError::NotFound`] for a missing archive or destination, and
+    /// [`DomainError::Conflict`] when the destination is not a directory.
+    pub async fn decompress_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        source: &str,
+        destination: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        let source = normalize_file_path(source)?;
+        let destination = normalize_file_path(destination)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entries = self
+            .gateway
+            .decompress_file(node, &provider_id, &source, &destination)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFileDecompress,
+            server_id,
+            serde_json::json!({ "source": source, "destination": destination }),
+        )
+        .await?;
+        Ok(entries)
+    }
+
+    /// Download a URL into a directory and file name on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank URL, a path outside the
+    /// root, or a filename with a path separator, and [`DomainError::NotFound`]
+    /// for a missing destination directory.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a pull request carries the actor, token, server, URL, destination, filename, and header"
+    )]
+    pub async fn pull_file(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        url: &str,
+        directory: &str,
+        filename: &str,
+        header: &str,
+    ) -> Result<FileEntry, DomainError> {
+        if url.trim().is_empty() {
+            return Err(DomainError::validation("url", "must not be empty"));
+        }
+        let directory = normalize_file_path(directory)?;
+        if filename.is_empty()
+            || filename == "."
+            || filename == ".."
+            || filename.contains('/')
+            || filename.contains('\0')
+        {
+            return Err(DomainError::validation(
+                "filename",
+                "must be a single path segment",
+            ));
+        }
+        let joined = if directory == "/" {
+            format!("/{filename}")
+        } else {
+            format!("{directory}/{filename}")
+        };
+        let path = normalize_file_path(&joined)?;
+        let server = self.load_server(server_id).await?;
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .pull_file(node, &provider_id, url, &directory, filename, header)
+            .await?;
+        self.record_file_activity(
+            Some(actor),
+            access_token,
+            AuditEvent::ServerFilePull,
+            server_id,
+            serde_json::json!({
+                "path": path,
+                "directory": directory,
+                "filename": filename,
+            }),
+        )
+        .await?;
+        Ok(entry)
     }
 
     /// Stat one path on the node.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown server and
-    /// [`DomainError::Validation`] for a non-absolute path.
+    /// Returns [`DomainError::NotFound`] for an unknown server, `None` when
+    /// the entry does not exist, and [`DomainError::Validation`] for a path
+    /// outside the root.
     pub async fn file_info(
         &self,
         server_id: ServerId,
         path: &str,
     ) -> Result<Option<FileEntry>, DomainError> {
-        if !path.starts_with('/') {
-            return Err(DomainError::validation("path", "must be absolute"));
+        let path = normalize_file_path(path)?;
+        if path == "/" {
+            return Ok(Some(FileEntry {
+                path: "/".to_owned(),
+                name: String::new(),
+                kind: "directory".to_owned(),
+                size_bytes: 0,
+                permissions: "755".to_owned(),
+                modified_at_unix_ms: 0,
+                editable: false,
+            }));
         }
         let server = self.load_server(server_id).await?;
-        self.stat_path(&server, path).await
+        let (node, provider_id) = Self::file_target(&server)?;
+        let (parent, name) = split_parent(&path);
+        let entries = match self.gateway.list_files(node, &provider_id, &parent).await {
+            Ok(entries) => entries,
+            Err(DomainError::NotFound { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(entries.into_iter().find(|entry| entry.name == name))
     }
 
-    /// Create a directory (and parents) on the node.
+    /// Download a file through a panel-minted signed transfer token.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path.
-    pub async fn make_directory(&self, server_id: ServerId, path: &str) -> Result<(), DomainError> {
-        if !path.starts_with('/') {
-            return Err(DomainError::validation("path", "must be absolute"));
-        }
-        let server = self.load_server(server_id).await?;
-        self.node_exec(
-            &server,
-            vec![
-                "mkdir".to_owned(),
-                "-p".to_owned(),
-                "--".to_owned(),
-                path.to_owned(),
-            ],
-        )
-        .await?;
-        Ok(())
-    }
-
-    /// Remove an empty directory on the node.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path or `/`.
-    pub async fn remove_directory(
+    /// Returns [`DomainError::NotFound`] for a missing file,
+    /// [`DomainError::Forbidden`] when the node refuses the token, and the
+    /// node failure when it cannot read the file.
+    pub async fn download_signed_file(
         &self,
         server_id: ServerId,
         path: &str,
-    ) -> Result<(), DomainError> {
-        if !path.starts_with('/') || path == "/" {
-            return Err(DomainError::validation("path", "must be a directory path"));
-        }
+        token: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        self.node_exec(
-            &server,
-            vec!["rmdir".to_owned(), "--".to_owned(), path.to_owned()],
-        )
-        .await?;
-        Ok(())
-    }
-
-    /// Read a file's content from the server as compact base64.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown server and
-    /// [`DomainError::Validation`] for a non-absolute path.
-    pub async fn download_file(
-        &self,
-        server_id: ServerId,
-        path: &str,
-    ) -> Result<String, DomainError> {
-        if !path.starts_with('/') {
-            return Err(DomainError::validation("path", "must be absolute"));
-        }
-        let server = self.load_server(server_id).await?;
-        let output = self
-            .node_exec(
-                &server,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    "base64 < \"$1\"".to_owned(),
-                    "--".to_owned(),
-                    path.to_owned(),
-                ],
-            )
+        let (node, provider_id) = Self::file_target(&server)?;
+        let content = self
+            .gateway
+            .download_file(node, &provider_id, &path, token)
             .await?;
-        Ok(output
-            .stdout
-            .chars()
-            .filter(|character| !character.is_whitespace())
-            .collect())
+        self.record_file_activity(
+            None,
+            None,
+            AuditEvent::ServerFileDownload,
+            server_id,
+            serde_json::json!({ "path": path }),
+        )
+        .await?;
+        Ok(content)
     }
 
-    /// Rename a file on the node; a stored record is moved with it.
+    /// Upload a file through a panel-minted signed transfer token.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path.
-    pub async fn rename_file(
+    /// Returns [`DomainError::Validation`] for a path outside the root,
+    /// [`DomainError::Forbidden`] when the node refuses the token, and the
+    /// node failure when it cannot store the file.
+    pub async fn upload_signed_file(
         &self,
         server_id: ServerId,
         path: &str,
-        new_path: String,
+        data: &[u8],
+        token: &str,
     ) -> Result<FileEntry, DomainError> {
-        if !path.starts_with('/') || !new_path.starts_with('/') {
-            return Err(DomainError::validation("path", "must be absolute"));
-        }
+        let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        self.node_exec(
-            &server,
-            vec![
-                "mv".to_owned(),
-                "--".to_owned(),
-                path.to_owned(),
-                new_path.clone(),
-            ],
+        let (node, provider_id) = Self::file_target(&server)?;
+        let entry = self
+            .gateway
+            .upload_file(node, &provider_id, &path, data, token, 0)
+            .await?;
+        self.record_file_activity(
+            None,
+            None,
+            AuditEvent::ServerFileUploaded,
+            server_id,
+            serde_json::json!({ "path": path }),
         )
         .await?;
-        let mut entry = self
-            .stat_path(&server, &new_path)
-            .await?
-            .unwrap_or(FileEntry::new(
-                new_path.clone(),
-                false,
-                0,
-                "644".to_owned(),
-                None,
-            )?);
-        entry.path = new_path;
-        let stored = self.files.list_for_server(server_id).await?;
-        if let Some((id, _)) = stored.into_iter().find(|(_, entry)| entry.path == path) {
-            self.files.update(id, &entry).await?;
-        } else {
-            self.files.create(server_id, &entry).await?;
-        }
         Ok(entry)
     }
 
-    /// Change a file's permissions on the node.
-    ///
-    /// # Errors
-    ///
-    /// Returns the domain validation for a malformed mode or non-absolute path.
-    pub async fn chmod_file(
-        &self,
-        server_id: ServerId,
-        path: &str,
-        permissions: String,
-    ) -> Result<FileEntry, DomainError> {
-        let fallback = FileEntry::new(path.to_owned(), false, 0, permissions.clone(), None)?;
-        let server = self.load_server(server_id).await?;
-        self.node_exec(
-            &server,
-            vec![
-                "chmod".to_owned(),
-                permissions.clone(),
-                "--".to_owned(),
-                path.to_owned(),
-            ],
-        )
-        .await?;
-        let entry = self.stat_path(&server, path).await?.unwrap_or(fallback);
-        let stored = self.files.list_for_server(server_id).await?;
-        if let Some((id, _)) = stored.into_iter().find(|(_, stored)| stored.path == path) {
-            self.files.update(id, &entry).await?;
-        } else {
-            self.files.create(server_id, &entry).await?;
-        }
-        Ok(entry)
-    }
-
-    /// Delete a file on the node; a stored record is removed with it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] for a non-absolute path or `/`.
-    pub async fn delete_file(&self, server_id: ServerId, path: &str) -> Result<(), DomainError> {
-        if !path.starts_with('/') || path == "/" {
-            return Err(DomainError::validation("path", "must be a file path"));
-        }
-        let server = self.load_server(server_id).await?;
-        self.node_exec(
-            &server,
-            vec![
-                "rm".to_owned(),
-                "-rf".to_owned(),
-                "--".to_owned(),
-                path.to_owned(),
-            ],
-        )
-        .await?;
-        let stored = self.files.list_for_server(server_id).await?;
-        if let Some((id, _)) = stored.into_iter().find(|(_, entry)| entry.path == path) {
-            self.files.delete(id).await?;
-        }
-        Ok(())
-    }
-
-    async fn stat_path(
-        &self,
+    fn file_target(
         server: &domain_servers::Server,
-        path: &str,
-    ) -> Result<Option<FileEntry>, DomainError> {
-        let output = self
-            .node_exec(
-                server,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    "stat -c \"%F|%s|%a|%n\" -- \"$1\" 2>/dev/null || true".to_owned(),
-                    "--".to_owned(),
-                    path.to_owned(),
-                ],
-            )
-            .await?;
-        Ok(parse_listing(&output.stdout).into_iter().next())
+    ) -> Result<(leaf_kernel::id::NodeId, String), DomainError> {
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
+            .to_owned();
+        Ok((server.node_id(), provider_id))
+    }
+
+    async fn record_file_activity(
+        &self,
+        actor: Option<UserId>,
+        access_token: Option<ApiKeyId>,
+        event: AuditEvent,
+        server_id: ServerId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let context = match (actor, access_token) {
+            (Some(user), Some(token)) => AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+            ),
+            (Some(user), None) => AuditContext::user(user),
+            (None, _) => AuditContext::system("tools", None),
+        };
+        let draft = context
+            .activity(event, self.clock.now())
+            .with_server(server_id)
+            .with_subject(AuditSubject::server(server_id, None))
+            .with_properties(properties);
+        self.audit.append_activity(&draft).await.map(|_| ())
     }
 
     /// Generate or rotate SFTP credentials for a user on a server.
@@ -1060,9 +1366,61 @@ fn random_password() -> String {
         .collect()
 }
 
-/// The shell loop that renders one directory listing as `kind|size|mode|path`.
-const LIST_FILES_SCRIPT: &str =
-    r#"for f in "$1"/* "$1"/.[!.]*; do [ -e "$f" ] || continue; stat -c "%F|%s|%a|%n" "$f"; done"#;
+/// Normalize a file path inside a server root, rejecting escapes.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the path is relative, contains a
+/// NUL byte, or climbs above the root.
+pub fn normalize_file_path(path: &str) -> Result<String, DomainError> {
+    if !path.starts_with('/') {
+        return Err(DomainError::validation("path", "must be absolute"));
+    }
+    if path.contains('\0') {
+        return Err(DomainError::validation(
+            "path",
+            "must not contain a NUL byte",
+        ));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err(DomainError::validation("path", "escapes the server root"));
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    Ok(if parts.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{}", parts.join("/"))
+    })
+}
+
+fn validate_file_permissions(permissions: &str) -> Result<(), DomainError> {
+    if permissions.len() < 3
+        || permissions.len() > 4
+        || !permissions
+            .chars()
+            .all(|character| ('0'..='7').contains(&character))
+    {
+        return Err(DomainError::validation(
+            "permissions",
+            "must be three or four octal digits",
+        ));
+    }
+    Ok(())
+}
+
+fn split_parent(path: &str) -> (String, String) {
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("/", path));
+    let parent = if parent.is_empty() { "/" } else { parent };
+    (parent.to_owned(), name.to_owned())
+}
 
 /// The container runtime an image runs under: `podman` images use Podman.
 fn runtime_for(image: &str) -> &'static str {
@@ -1149,34 +1507,6 @@ fn compose_up_command(project: &str, containers: &[Container]) -> Vec<String> {
         path,
         project.to_owned(),
     ]
-}
-
-/// How much file content one upload command carries; base64 keeps it well
-/// under the kernel's per-argument limit.
-const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
-
-/// Parse `kind|size|mode|path` lines from a `stat` listing into entries.
-fn parse_listing(stdout: &str) -> Vec<FileEntry> {
-    let mut entries = Vec::new();
-    for line in stdout.lines() {
-        let mut fields = line.splitn(4, '|');
-        let (Some(kind), Some(size), Some(mode), Some(path)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        let Ok(entry) = FileEntry::new(
-            path.to_owned(),
-            kind.contains("directory"),
-            size.parse::<u64>().unwrap_or(0),
-            mode.to_owned(),
-            None,
-        ) else {
-            continue;
-        };
-        entries.push(entry);
-    }
-    entries
 }
 
 fn installer_supports(installer: &domain_platform::Installer, os: &str) -> bool {

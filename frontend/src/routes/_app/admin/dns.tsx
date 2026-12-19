@@ -33,6 +33,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/dns")({
   beforeLoad: async ({ context }) => {
@@ -42,6 +43,7 @@ export const Route = createFileRoute("/_app/admin/dns")({
 })
 
 function DnsScreen() {
+  const { t } = useTranslation()
   const servers = useList(["dns", "servers"], async () => {
     const { data } = await listDnsServers({ throwOnError: true })
 
@@ -202,12 +204,12 @@ function DnsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="DNS"
-        description="Servers, zones, plans, and domain forwarding."
+        title={t("admin.dns.title")}
+        description={t("admin.dns.description")}
       />
 
       <Section
-        title="DNS servers"
+        title={t("admin.dns.servers")}
         error={
           servers.error ??
           createServerAction.error ??
@@ -216,27 +218,27 @@ function DnsScreen() {
         }
       >
         <FormRow
-          submit="Add server"
+          submit={t("admin.dns.addServer")}
           pending={createServerAction.isPending}
           onSubmit={() => createServerAction.mutate(undefined)}
         >
           <Field
             id="dns-server-name"
-            label="Name"
+            label={t("common.name")}
             value={serverName}
             onChange={setServerName}
             required
           />
           <Field
             id="dns-server-address"
-            label="Address"
+            label={t("common.address")}
             value={serverAddress}
             onChange={setServerAddress}
             required
           />
           <Field
             id="dns-server-port"
-            label="Port"
+            label={t("common.port")}
             type="number"
             value={serverPort}
             onChange={setServerPort}
@@ -244,21 +246,21 @@ function DnsScreen() {
           />
           <Field
             id="dns-server-database"
-            label="Database"
+            label={t("admin.dns.database")}
             value={serverDatabase}
             onChange={setServerDatabase}
             required
           />
           <Field
             id="dns-server-username"
-            label="Username"
+            label={t("common.username")}
             value={serverUsername}
             onChange={setServerUsername}
             required
           />
           <Field
             id="dns-server-password"
-            label="Password"
+            label={t("common.password")}
             type="password"
             value={serverPassword}
             onChange={setServerPassword}
@@ -269,13 +271,14 @@ function DnsScreen() {
           rows={servers.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Address", render: (row) => row.address },
-            { header: "Port", render: (row) => row.port },
-            { header: "Role", render: (row) => row.role },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.address"), render: (row) => row.address },
+            { header: t("common.port"), render: (row) => row.port },
+            { header: t("admin.dns.role"), render: (row) => row.role },
             {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
+              header: t("admin.dns.credentials"),
+              render: (row) =>
+                row.has_credentials ? t("admin.dns.stored") : t("common.none"),
             },
             {
               header: "",
@@ -287,7 +290,7 @@ function DnsScreen() {
                     disabled={testServer.isPending}
                     onClick={() => testServer.mutate(row.id)}
                   >
-                    Test
+                    {t("common.test")}
                   </Button>
                   <Button
                     variant="destructive"
@@ -295,7 +298,7 @@ function DnsScreen() {
                     disabled={removeServer.isPending}
                     onClick={() => removeServer.mutate(row.id)}
                   >
-                    Delete
+                    {t("common.delete")}
                   </Button>
                 </span>
               ),
@@ -304,22 +307,25 @@ function DnsScreen() {
         />
       </Section>
 
-      <Section title="DNS plans" error={plans.error ?? createPlanAction.error}>
+      <Section
+        title={t("admin.dns.plans")}
+        error={plans.error ?? createPlanAction.error}
+      >
         <FormRow
-          submit="Add plan"
+          submit={t("admin.dns.addPlan")}
           pending={createPlanAction.isPending}
           onSubmit={() => createPlanAction.mutate(undefined)}
         >
           <Field
             id="dns-plan-name"
-            label="Name"
+            label={t("common.name")}
             value={planName}
             onChange={setPlanName}
             required
           />
           <Field
             id="dns-plan-ttl"
-            label="Default TTL"
+            label={t("admin.dns.defaultTtl")}
             type="number"
             value={planTtl}
             onChange={setPlanTtl}
@@ -327,7 +333,7 @@ function DnsScreen() {
           />
           <Field
             id="dns-plan-zones"
-            label="Max zones"
+            label={t("admin.dns.maxZones")}
             type="number"
             value={planZones}
             onChange={setPlanZones}
@@ -335,7 +341,7 @@ function DnsScreen() {
           />
           <Field
             id="dns-plan-records"
-            label="Max records per domain"
+            label={t("admin.dns.maxRecordsPerDomain")}
             type="number"
             value={planRecords}
             onChange={setPlanRecords}
@@ -346,11 +352,11 @@ function DnsScreen() {
           rows={plans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "TTL", render: (row) => row.default_ttl },
-            { header: "Max zones", render: (row) => row.max_zones },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.ttl"), render: (row) => row.default_ttl },
+            { header: t("admin.dns.maxZones"), render: (row) => row.max_zones },
             {
-              header: "Max records",
+              header: t("admin.dns.maxRecords"),
               render: (row) => row.max_records_per_domain,
             },
           ]}
@@ -358,7 +364,7 @@ function DnsScreen() {
       </Section>
 
       <Section
-        title="Zones"
+        title={t("admin.dns.zones")}
         error={
           zones.error ??
           createZoneAction.error ??
@@ -367,20 +373,20 @@ function DnsScreen() {
         }
       >
         <FormRow
-          submit="Add zone"
+          submit={t("admin.dns.addZone")}
           pending={createZoneAction.isPending}
           onSubmit={() => createZoneAction.mutate(undefined)}
         >
           <Field
             id="zone-domain"
-            label="Domain"
+            label={t("common.domain")}
             value={zoneDomain}
             onChange={setZoneDomain}
             required
           />
           <div className="flex flex-col gap-1.5">
             <SelectInput id="zone-plan" value={zonePlan} onChange={setZonePlan}>
-              <SelectOption value="">No plan</SelectOption>
+              <SelectOption value="">{t("admin.dns.noPlan")}</SelectOption>
               {(plans.data ?? []).map((plan) => (
                 <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
@@ -393,14 +399,15 @@ function DnsScreen() {
           rows={zones.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Domain", render: (row) => row.domain },
-            { header: "TTL", render: (row) => row.ttl },
+            { header: t("common.domain"), render: (row) => row.domain },
+            { header: t("common.ttl"), render: (row) => row.ttl },
             {
-              header: "Kind",
-              render: (row) => (row.reverse ? "reverse" : "forward"),
+              header: t("common.kind"),
+              render: (row) =>
+                row.reverse ? t("admin.dns.reverse") : t("admin.dns.forward"),
             },
             {
-              header: "Records",
+              header: t("admin.dns.records"),
               render: (row) => (
                 <span className="flex flex-col gap-1">
                   {row.records.map((record) => (
@@ -417,7 +424,7 @@ function DnsScreen() {
                           })
                         }
                       >
-                        Remove
+                        {t("common.remove")}
                       </Button>
                     </span>
                   ))}
@@ -433,7 +440,7 @@ function DnsScreen() {
                   disabled={removeZone.isPending}
                   onClick={() => removeZone.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -441,9 +448,9 @@ function DnsScreen() {
         />
       </Section>
 
-      <Section title="Records" error={addRecordAction.error}>
+      <Section title={t("admin.dns.records")} error={addRecordAction.error}>
         <FormRow
-          submit="Add record"
+          submit={t("admin.dns.addRecord")}
           pending={addRecordAction.isPending}
           onSubmit={() => addRecordAction.mutate(undefined)}
         >
@@ -453,7 +460,7 @@ function DnsScreen() {
               value={recordZone}
               onChange={setRecordZone}
             >
-              <SelectOption value="">Pick a zone</SelectOption>
+              <SelectOption value="">{t("admin.dns.pickZone")}</SelectOption>
               {(zones.data ?? []).map((zone) => (
                 <SelectOption key={zone.id} value={zone.id}>
                   {zone.domain}
@@ -463,28 +470,28 @@ function DnsScreen() {
           </div>
           <Field
             id="record-name"
-            label="Name"
+            label={t("common.name")}
             value={recordName}
             onChange={setRecordName}
             required
           />
           <Field
             id="record-type"
-            label="Type"
+            label={t("common.type")}
             value={recordType}
             onChange={setRecordType}
             required
           />
           <Field
             id="record-value"
-            label="Value"
+            label={t("common.value")}
             value={recordValue}
             onChange={setRecordValue}
             required
           />
           <Field
             id="record-ttl"
-            label="TTL"
+            label={t("common.ttl")}
             type="number"
             value={recordTtl}
             onChange={setRecordTtl}
@@ -493,49 +500,52 @@ function DnsScreen() {
         </FormRow>
       </Section>
 
-      <Section title="Reverse DNS" error={setPtr.error ?? enableReverse.error}>
+      <Section
+        title={t("admin.dns.reverseDns")}
+        error={setPtr.error ?? enableReverse.error}
+      >
         <FormRow
-          submit="Set PTR"
+          submit={t("admin.dns.setPtr")}
           pending={setPtr.isPending}
           onSubmit={() => setPtr.mutate(undefined)}
         >
           <Field
             id="dns-ptr-address"
-            label="Address"
+            label={t("common.address")}
             value={ptrAddress}
             onChange={setPtrAddress}
             required
           />
           <Field
             id="dns-ptr-pool"
-            label="Pool id"
+            label={t("admin.dns.poolId")}
             value={ptrPool}
             onChange={setPtrPool}
             required
           />
           <Field
             id="dns-ptr-name"
-            label="PTR name"
+            label={t("admin.dns.ptrName")}
             value={ptrName}
             onChange={setPtrName}
             required
           />
         </FormRow>
         <FormRow
-          submit="Enable reverse zone"
+          submit={t("admin.dns.enableReverse")}
           pending={enableReverse.isPending}
           onSubmit={() => enableReverse.mutate(undefined)}
         >
           <Field
             id="reverse-pool"
-            label="Pool id"
+            label={t("admin.dns.poolId")}
             value={reversePool}
             onChange={setReversePool}
             required
           />
           <Field
             id="reverse-ttl"
-            label="TTL"
+            label={t("common.ttl")}
             type="number"
             value={reverseTtl}
             onChange={setReverseTtl}
@@ -545,7 +555,7 @@ function DnsScreen() {
       </Section>
 
       <Section
-        title="Domain forwarding"
+        title={t("admin.dns.domainForwarding")}
         error={
           forwardings.error ??
           createForwardingAction.error ??
@@ -553,34 +563,34 @@ function DnsScreen() {
         }
       >
         <FormRow
-          submit="Add forwarding"
+          submit={t("admin.dns.addForwarding")}
           pending={createForwardingAction.isPending}
           onSubmit={() => createForwardingAction.mutate(undefined)}
         >
           <Field
             id="forward-domain"
-            label="Domain"
+            label={t("common.domain")}
             value={forwardDomain}
             onChange={setForwardDomain}
             required
           />
           <Field
             id="forward-server"
-            label="Server id"
+            label={t("admin.dns.serverId")}
             value={forwardServer}
             onChange={setForwardServer}
             required
           />
           <Field
             id="forward-target"
-            label="Target"
+            label={t("common.target")}
             value={forwardTarget}
             onChange={setForwardTarget}
             required
           />
           <Field
             id="forward-port"
-            label="Port"
+            label={t("common.port")}
             type="number"
             value={forwardPort}
             onChange={setForwardPort}
@@ -588,7 +598,7 @@ function DnsScreen() {
           />
           <Field
             id="forward-protocol"
-            label="Protocol"
+            label={t("common.protocol")}
             value={forwardProtocol}
             onChange={setForwardProtocol}
             required
@@ -598,10 +608,10 @@ function DnsScreen() {
           rows={forwardings.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Domain", render: (row) => row.domain },
-            { header: "Target", render: (row) => row.target_url },
+            { header: t("common.domain"), render: (row) => row.domain },
+            { header: t("common.target"), render: (row) => row.target_url },
             {
-              header: "Protocol",
+              header: t("common.protocol"),
               render: (row) => <Badge variant="outline">{row.protocol}</Badge>,
             },
             {
@@ -613,7 +623,7 @@ function DnsScreen() {
                   disabled={removeForwarding.isPending}
                   onClick={() => removeForwarding.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },

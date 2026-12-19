@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+domain-audit.workspace = true
 http-core.workspace = true
 app-access.workspace = true
 app-platform.workspace = true
@@ -15,6 +16,7 @@ domain-access.workspace = true
 app-servers.workspace = true
 domain-servers.workspace = true
 jiff.workspace = true
+app-operations.workspace = true
 app-clustering.workspace = true
 base64.workspace = true
 sha2.workspace = true
@@ -34,6 +36,9 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
 http-sessions.workspace = true
+http-settings.workspace = true
+app-settings.workspace = true
+domain-settings.workspace = true
 domain-access = { workspace = true, features = ["fakes"] }
 domain-operations = { workspace = true, features = ["fakes"] }
 domain-platform = { workspace = true, features = ["fakes"] }
@@ -43,6 +48,8 @@ tower-sessions.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 tokio-tungstenite.workspace = true
+flate2.workspace = true
+tar.workspace = true
 
 [lints]
 workspace = true

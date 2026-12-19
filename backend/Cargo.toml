@@ -6,6 +6,7 @@ members = [
     "crates/shared/telemetry",
     "crates/proto",
     "crates/domain/domain-access",
+    "crates/domain/domain-extensions",
     "crates/domain/domain-sessions",
     "crates/domain/domain-api-keys",
     "crates/domain/domain-organizations",
@@ -17,6 +18,7 @@ members = [
     "crates/app/app-organizations",
     "crates/app/app-api-keys",
     "crates/app/app-settings",
+    "crates/app/app-extensions",
     "crates/app/app-nodes",
     "crates/app/app-servers",
     "crates/infra/db-entities",
@@ -37,6 +39,7 @@ members = [
     "crates/http/http-sessions",
     "crates/http/http-users",
     "crates/http/http-nodes",
+    "crates/http/http-remote",
     "crates/http/http-servers",
     "crates/node/agent-core",
     "crates/node/agent-grpc",
@@ -80,6 +83,23 @@ members = [
     "crates/http/http-audit",
     "crates/http/http-operations",
     "crates/http/http-platform",
+    "crates/domain/domain-eggs",
+    "crates/app/app-eggs",
+    "crates/http/http-eggs",
+    "crates/domain/domain-mounts",
+    "crates/app/app-mounts",
+    "crates/http/http-mounts",
+    "crates/domain/domain-databases",
+    "crates/app/app-databases",
+    "crates/http/http-databases",
+    "crates/domain/domain-notifications",
+    "crates/app/app-notifications",
+    "crates/http/http-notifications",
+    "crates/domain/domain-installer",
+    "crates/app/app-installer",
+    "crates/http/http-installer",
+    "crates/http/http-extensions",
+    "crates/infra/plugin-host",
 ]
 
 [workspace.package]
@@ -141,7 +161,23 @@ http-networking = { path = "crates/http/http-networking" }
 http-firewall = { path = "crates/http/http-firewall" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
+http-extensions = { path = "crates/http/http-extensions" }
+domain-databases = { path = "crates/domain/domain-databases" }
+app-databases = { path = "crates/app/app-databases" }
+http-databases = { path = "crates/http/http-databases" }
 http-platform = { path = "crates/http/http-platform" }
+domain-eggs = { path = "crates/domain/domain-eggs" }
+app-eggs = { path = "crates/app/app-eggs" }
+http-eggs = { path = "crates/http/http-eggs" }
+domain-mounts = { path = "crates/domain/domain-mounts" }
+app-mounts = { path = "crates/app/app-mounts" }
+http-mounts = { path = "crates/http/http-mounts" }
+domain-notifications = { path = "crates/domain/domain-notifications" }
+app-notifications = { path = "crates/app/app-notifications" }
+http-notifications = { path = "crates/http/http-notifications" }
+domain-installer = { path = "crates/domain/domain-installer" }
+app-installer = { path = "crates/app/app-installer" }
+http-installer = { path = "crates/http/http-installer" }
 domain-audit = { path = "crates/domain/domain-audit" }
 app-audit = { path = "crates/app/app-audit" }
 http-audit = { path = "crates/http/http-audit" }
@@ -158,6 +194,7 @@ app-api-keys = { path = "crates/app/app-api-keys" }
 app-nodes = { path = "crates/app/app-nodes" }
 app-servers = { path = "crates/app/app-servers" }
 app-settings = { path = "crates/app/app-settings" }
+app-extensions = { path = "crates/app/app-extensions" }
 db-entities = { path = "crates/infra/db-entities" }
 db-migration = { path = "crates/infra/db-migration" }
 persistence = { path = "crates/infra/persistence" }
@@ -167,6 +204,8 @@ leaf-mailer = { path = "crates/infra/mailer" }
 crypto = { path = "crates/infra/crypto" }
 jobs = { path = "crates/infra/jobs" }
 panel-adapters = { path = "crates/infra/panel-adapters" }
+plugin-host = { path = "crates/infra/plugin-host" }
+domain-extensions = { path = "crates/domain/domain-extensions" }
 http-core = { path = "crates/http/http-core" }
 http-access = { path = "crates/http/http-access" }
 http-settings = { path = "crates/http/http-settings" }
@@ -176,6 +215,7 @@ http-sso = { path = "crates/http/http-sso" }
 http-sessions = { path = "crates/http/http-sessions" }
 http-users = { path = "crates/http/http-users" }
 http-nodes = { path = "crates/http/http-nodes" }
+http-remote = { path = "crates/http/http-remote" }
 http-servers = { path = "crates/http/http-servers" }
 agent-core = { path = "crates/node/agent-core" }
 agent-grpc = { path = "crates/node/agent-grpc" }
@@ -202,11 +242,13 @@ oauth2 = "5.0.0"
 prost = "0.14.6"
 prost-types = "0.14.6"
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
+regex = "1"
 sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
 sea-orm-migration = "2.0.4"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+serde_yaml = "0.9.34"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full"] }
 flate2 = "1"
@@ -248,3 +290,8 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls
 sysinfo = "0.40.5"
 instant-acme = "0.8.6"
 time = "0.3.44"
+semver = { version = "1.0.28", features = ["serde"] }
+tempfile = "3.27.0"
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

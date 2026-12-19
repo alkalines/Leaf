@@ -2,6 +2,7 @@ import { Settings as SettingsIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Item, ItemActions } from "@/components/ui/item"
+import { useTranslation } from "@/lib/i18n"
 import { OrganizationView } from "./organization-view"
 
 export type OrganizationRowProps = {
@@ -16,6 +17,7 @@ export function OrganizationRow({
   onManage,
   role,
 }: OrganizationRowProps) {
+  const { t } = useTranslation()
   return (
     <Item>
       <OrganizationView
@@ -27,10 +29,12 @@ export function OrganizationRow({
           variant="outline"
           size="sm"
           onClick={onManage}
-          aria-label={`Manage ${organization.name}`}
+          aria-label={t("auth.organization.manageName", {
+            name: organization.name,
+          })}
         >
           <SettingsIcon />
-          Manage
+          {t("auth.organization.manage")}
         </Button>
       </ItemActions>
     </Item>

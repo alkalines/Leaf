@@ -211,16 +211,18 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let me = panel.get_json("/api/v1/users/me").await;
     assert_eq!(me["email"], email);
 
-    // A node, which the worker's heartbeat is what turns online.
+    // A node, which the worker's heartbeat is what turns online. Loopback
+    // addresses are refused, so the node is registered under the container's
+    // own hostname, which resolves to its interface inside the shared stack.
+    let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "agent".to_owned());
     let node = panel
         .post_json(
             "/api/v1/nodes",
             json!({
                 // The name is the certificate the agent serves; the hostname is
-                // where the panel dials it. Both stack pieces share a container,
-                // so the address is loopback.
+                // where the panel dials it.
                 "name": "agent",
-                "hostname": "127.0.0.1",
+                "hostname": hostname,
                 "port": 7171,
                 "location": "e2e",
             }),
@@ -247,6 +249,19 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     })
     .await;
 
+    // A free allocation, since creating a server requires one.
+    let allocation = panel
+        .post_json(
+            &format!("/api/v1/nodes/{node_id}/allocations"),
+            json!({ "ip": "10.0.0.10", "port": 25565 }),
+        )
+        .await;
+    assert_eq!(
+        allocation.status(),
+        StatusCode::CREATED,
+        "the node has a free allocation"
+    );
+
     // A server on that node, which the worker provisions against the agent.
     let created = panel
         .post_json(
@@ -259,6 +274,7 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
                 "memory_mb": 1024,
                 "disk_gb": 10,
                 "image": "images:alpine/3.22",
+                "backup_limit": 5,
             }),
         )
         .await;
@@ -365,7 +381,7 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let history = panel
         .get_json(&format!("/api/v1/servers/{server_id}/power-actions"))
         .await;
-    let actions: Vec<&str> = history
+    let actions: Vec<&str> = history["data"]
         .as_array()
         .expect("a history list")
         .iter()
@@ -734,6 +750,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
                 json!({
                     "name": "e2e-nightly",
                     "backup_type": "full",
+                    "scheme": "always_full",
                     "frequency_cron": "0 2 * * *",
                     "run_time": "02:00",
                     "rotation": 7,
@@ -763,20 +780,24 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
         "manual backup created",
     )
     .await;
-    let backup_id = backup["id"].as_str().expect("a backup id");
+    let backup_id = backup["id"].as_str().expect("a backup id").to_owned();
 
-    let completed = expect_status(
-        panel
-            .post_json(
-                &format!("/api/v1/backups/{backup_id}/complete"),
-                json!({ "archive_path": "/backups/e2e.tar.zst", "size_bytes": 4096 }),
-            )
-            .await,
-        StatusCode::OK,
-        "backup completed",
-    )
+    let completed = wait_for("the manual backup to complete", || {
+        let panel = panel;
+        let path = format!("/api/v1/backups/{backup_id}");
+
+        async move {
+            let response = panel
+                .request(reqwest::Method::GET, &path)
+                .send()
+                .await
+                .ok()?;
+            let backup: Value = response.json().await.ok()?;
+            (backup["status"] == "successful").then_some(backup)
+        }
+    })
     .await;
-    assert_eq!(completed["status"], "successful");
+    assert!(completed["size_bytes"].as_u64().expect("a size") > 0);
 
     let restored = expect_status(
         panel
@@ -792,7 +813,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
         let history = panel
             .get_json(&format!("/api/v1/servers/{server_id}/backups"))
             .await;
-        history
+        history["data"]
             .as_array()
             .and_then(|items| items.first())
             .and_then(|backup| backup["status"].as_str())
@@ -804,7 +825,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
     let history = panel
         .get_json(&format!("/api/v1/servers/{server_id}/backups"))
         .await;
-    assert_eq!(history.as_array().expect("a list").len(), 1);
+    assert_eq!(history["data"].as_array().expect("a list").len(), 1);
 
     let panel_backup = expect_status(
         panel
@@ -905,7 +926,7 @@ async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
     assert_eq!(server_sample["metric"], "cpu");
 
     let alerts = panel.get_json("/api/v1/alerts").await;
-    let alerts = alerts.as_array().expect("a list");
+    let alerts = alerts["data"].as_array().expect("a list");
     assert_eq!(alerts.len(), 1);
     let alert_id = alerts[0]["id"].as_str().expect("an alert id");
     expect_status(
@@ -916,6 +937,31 @@ async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
         "alert acknowledged",
     )
     .await;
+
+    let logs = panel.get_json("/api/v1/logs").await;
+    assert!(logs["data"].is_array(), "{logs}");
+    // The CPU policy suspended the server; lift the suspension and restart it
+    // for the flows that follow.
+    expect_status(
+        panel
+            .post_json(&format!("/api/v1/servers/{server_id}/unsuspend"), json!({}))
+            .await,
+        StatusCode::OK,
+        "server unsuspended",
+    )
+    .await;
+    expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/servers/{server_id}/power-actions"),
+                json!({ "action": "start" }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "server started after unsuspend",
+    )
+    .await;
+    wait_for_status(panel, server_id, "running").await;
 }
 
 #[expect(
@@ -1146,7 +1192,7 @@ async fn parity_lifecycle_flow(panel: &Panel, server_id: &str) {
         "rebuild accepted",
     )
     .await;
-    assert_eq!(rebuilt["status"], "rebuilding");
+    assert_eq!(rebuilt["status"], "installing");
     wait_for_status(panel, server_id, "running").await;
 
     let rescued = expect_status(

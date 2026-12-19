@@ -10,6 +10,7 @@ import {
   useChangeEmail,
   useSession,
 } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type ChangeEmailProps = {
   className?: string
@@ -19,6 +20,7 @@ export type ChangeEmailProps = {
 export function ChangeEmail({ className }: ChangeEmailProps) {
   const session = useSession()
   const change = useChangeEmail()
+  const { t } = useTranslation()
   const [email, setEmail] = useState("")
   const [currentPassword, setCurrentPassword] = useState("")
 
@@ -31,7 +33,7 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
     try {
       await change.mutateAsync({ newEmail: email.trim(), currentPassword })
       setCurrentPassword("")
-      toast.success("Email updated.")
+      toast.success(t("settings.changeEmail.updated"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -39,12 +41,16 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Change email</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("settings.changeEmail.title")}
+      </h2>
       <Card className={cn(className)}>
         <form onSubmit={submit}>
           <CardContent className="flex flex-col gap-4">
             <Field>
-              <FieldLabel htmlFor="change-email-address">Email</FieldLabel>
+              <FieldLabel htmlFor="change-email-address">
+                {t("settings.profile.email")}
+              </FieldLabel>
               <Input
                 id="change-email-address"
                 type="email"
@@ -57,7 +63,7 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
             </Field>
             <Field>
               <FieldLabel htmlFor="change-email-password">
-                Current password
+                {t("settings.changeEmail.currentPassword")}
               </FieldLabel>
               <Input
                 id="change-email-password"
@@ -76,7 +82,7 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
               size="sm"
               disabled={!session.data || change.isPending}
             >
-              Update email
+              {t("settings.changeEmail.submit")}
             </Button>
           </CardFooter>
         </form>

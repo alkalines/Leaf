@@ -36,6 +36,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/network")({
   beforeLoad: async ({ context }) => {
@@ -48,6 +49,7 @@ export const Route = createFileRoute("/_app/admin/network")({
 })
 
 function NetworkScreen() {
+  const { t } = useTranslation()
   const pools = useList(["network", "pools"], async () => {
     const { data } = await listIpPools({ throwOnError: true })
 
@@ -88,7 +90,7 @@ function NetworkScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 
@@ -227,33 +229,36 @@ function NetworkScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Network"
-        description="IP pools, subnets, VPCs, and network resources."
+        title={t("admin.network.title")}
+        description={t("admin.network.description")}
       />
 
-      <Section title="IP pools" error={pools.error ?? createPool.error}>
+      <Section
+        title={t("admin.network.ipPools")}
+        error={pools.error ?? createPool.error}
+      >
         <FormRow
-          submit="Create pool"
+          submit={t("admin.network.createPool")}
           pending={createPool.isPending}
           onSubmit={() => createPool.mutate(undefined)}
         >
           <Field
             id="pool-name"
-            label="Name"
+            label={t("common.name")}
             value={poolName}
             onChange={setPoolName}
             required
           />
           <Field
             id="pool-cidr"
-            label="CIDR"
+            label={t("common.cidr")}
             value={poolCidr}
             onChange={setPoolCidr}
             required
           />
           <Field
             id="pool-gateway"
-            label="Gateway"
+            label={t("common.gateway")}
             value={poolGateway}
             onChange={setPoolGateway}
             required
@@ -263,11 +268,17 @@ function NetworkScreen() {
           rows={pools.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "CIDR", render: (row) => row.cidr },
-            { header: "Gateway", render: (row) => row.gateway },
-            { header: "Netmask", render: (row) => row.netmask },
-            { header: "Addresses", render: (row) => row.address_count },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.cidr"), render: (row) => row.cidr },
+            { header: t("common.gateway"), render: (row) => row.gateway },
+            {
+              header: t("admin.network.netmask"),
+              render: (row) => row.netmask,
+            },
+            {
+              header: t("admin.network.addresses"),
+              render: (row) => row.address_count,
+            },
             {
               header: "",
               render: (row) => (
@@ -276,7 +287,9 @@ function NetworkScreen() {
                   size="sm"
                   onClick={() => setSelectedPool(row.id)}
                 >
-                  {selectedPool === row.id ? "Selected" : "Select"}
+                  {selectedPool === row.id
+                    ? t("admin.network.selected")
+                    : t("admin.network.select")}
                 </Button>
               ),
             },
@@ -286,7 +299,7 @@ function NetworkScreen() {
 
       {selectedPool !== "" ? (
         <Section
-          title="Pool addresses"
+          title={t("admin.network.poolAddresses")}
           error={
             addresses.error ??
             addAddress.error ??
@@ -295,46 +308,46 @@ function NetworkScreen() {
           }
         >
           <FormRow
-            submit="Add address"
+            submit={t("admin.network.addAddress")}
             pending={addAddress.isPending}
             onSubmit={() => addAddress.mutate(undefined)}
           >
             <Field
               id="pool-address"
-              label="Address"
+              label={t("common.address")}
               value={addressValue}
               onChange={setAddressValue}
               required
             />
           </FormRow>
           <FormRow
-            submit="Allocate"
+            submit={t("admin.network.allocate")}
             pending={allocate.isPending}
             onSubmit={() => allocate.mutate(undefined)}
           >
             <Field
               id="pool-allocate-server"
-              label="Server id"
+              label={t("admin.network.serverId")}
               value={allocateServer}
               onChange={setAllocateServer}
               required
             />
           </FormRow>
           <FormRow
-            submit="Set PTR"
+            submit={t("admin.network.setPtr")}
             pending={setPtr.isPending}
             onSubmit={() => setPtr.mutate(undefined)}
           >
             <Field
               id="pool-ptr-address"
-              label="PTR address"
+              label={t("admin.network.ptrAddress")}
               value={ptrAddress}
               onChange={setPtrAddress}
               required
             />
             <Field
               id="pool-ptr-name"
-              label="PTR name"
+              label={t("admin.network.ptrName")}
               value={ptrName}
               onChange={setPtrName}
               required
@@ -344,9 +357,9 @@ function NetworkScreen() {
             rows={addresses.data ?? []}
             rowKey={(row) => row.id}
             columns={[
-              { header: "Address", render: (row) => row.address },
+              { header: t("common.address"), render: (row) => row.address },
               {
-                header: "State",
+                header: t("common.state"),
                 render: (row) => (
                   <Badge variant={row.state === "free" ? "outline" : "default"}>
                     {row.state}
@@ -354,32 +367,38 @@ function NetworkScreen() {
                 ),
               },
               {
-                header: "Primary",
-                render: (row) => (row.primary ? "yes" : ""),
+                header: t("admin.network.primary"),
+                render: (row) => (row.primary ? t("common.yes") : ""),
               },
-              { header: "Server", render: (row) => row.server_id ?? "" },
+              {
+                header: t("admin.network.server"),
+                render: (row) => row.server_id ?? "",
+              },
               { header: "PTR", render: (row) => row.ptr ?? "" },
             ]}
           />
         </Section>
       ) : null}
 
-      <Section title="IPv6 subnets" error={subnets.error ?? createSubnet.error}>
+      <Section
+        title={t("admin.network.ipv6Subnets")}
+        error={subnets.error ?? createSubnet.error}
+      >
         <FormRow
-          submit="Add IPv6 subnet"
+          submit={t("admin.network.addIpv6")}
           pending={createSubnet.isPending}
           onSubmit={() => createSubnet.mutate(undefined)}
         >
           <Field
             id="subnet-cidr"
-            label="CIDR"
+            label={t("common.cidr")}
             value={subnetCidr}
             onChange={setSubnetCidr}
             required
           />
           <Field
             id="subnet-gateway"
-            label="Gateway"
+            label={t("common.gateway")}
             value={subnetGateway}
             onChange={setSubnetGateway}
             required
@@ -389,15 +408,18 @@ function NetworkScreen() {
           rows={subnets.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "CIDR", render: (row) => row.cidr },
-            { header: "Gateway", render: (row) => row.gateway },
-            { header: "Allocated", render: (row) => row.allocated },
+            { header: t("common.cidr"), render: (row) => row.cidr },
+            { header: t("common.gateway"), render: (row) => row.gateway },
+            {
+              header: t("admin.network.allocated"),
+              render: (row) => row.allocated,
+            },
           ]}
         />
       </Section>
 
       <Section
-        title="VPCs"
+        title={t("admin.network.vpcs")}
         error={
           vpcs.error ??
           createVpcAction.error ??
@@ -409,20 +431,20 @@ function NetworkScreen() {
         }
       >
         <FormRow
-          submit="Create VPC"
+          submit={t("admin.network.createVpc")}
           pending={createVpcAction.isPending}
           onSubmit={() => createVpcAction.mutate(undefined)}
         >
           <Field
             id="vpc-name"
-            label="Name"
+            label={t("common.name")}
             value={vpcName}
             onChange={setVpcName}
             required
           />
           <Field
             id="vpc-group"
-            label="Server group id"
+            label={t("admin.network.serverGroupId")}
             value={vpcGroup}
             onChange={setVpcGroup}
             required
@@ -432,11 +454,14 @@ function NetworkScreen() {
           rows={vpcs.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Owner", render: (row) => row.owner_id },
-            { header: "Group", render: (row) => row.server_group_id },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.owner"), render: (row) => row.owner_id },
             {
-              header: "Subnets",
+              header: t("admin.network.group"),
+              render: (row) => row.server_group_id,
+            },
+            {
+              header: t("admin.network.subnets"),
               render: (row) => row.subnets.map((s) => s.cidr).join(", "),
             },
             {
@@ -448,7 +473,7 @@ function NetworkScreen() {
                   disabled={removeVpc.isPending}
                   onClick={() => removeVpc.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -456,7 +481,7 @@ function NetworkScreen() {
         />
 
         <FormRow
-          submit="Add subnet"
+          submit={t("admin.network.addSubnet")}
           pending={addVpcSubnetAction.isPending}
           onSubmit={() => addVpcSubnetAction.mutate(undefined)}
         >
@@ -466,7 +491,7 @@ function NetworkScreen() {
               value={subnetVpc}
               onChange={setSubnetVpc}
             >
-              <SelectOption value="">Pick a VPC</SelectOption>
+              <SelectOption value="">{t("admin.network.pickVpc")}</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
                 <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
@@ -476,14 +501,14 @@ function NetworkScreen() {
           </div>
           <Field
             id="vpc-subnet-cidr"
-            label="CIDR"
+            label={t("common.cidr")}
             value={vpcSubnetCidr}
             onChange={setVpcSubnetCidr}
             required
           />
           <Field
             id="vpc-subnet-gateway"
-            label="Gateway"
+            label={t("common.gateway")}
             value={vpcSubnetGateway}
             onChange={setVpcSubnetGateway}
             required
@@ -491,7 +516,7 @@ function NetworkScreen() {
         </FormRow>
 
         <FormRow
-          submit="Attach server"
+          submit={t("admin.network.attachServer")}
           pending={attachServerAction.isPending}
           onSubmit={() => attachServerAction.mutate(undefined)}
         >
@@ -501,7 +526,7 @@ function NetworkScreen() {
               value={attachVpcId}
               onChange={setAttachVpcId}
             >
-              <SelectOption value="">Pick a VPC</SelectOption>
+              <SelectOption value="">{t("admin.network.pickVpc")}</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
                 <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
@@ -511,7 +536,7 @@ function NetworkScreen() {
           </div>
           <Field
             id="attach-vpc-server"
-            label="Server id"
+            label={t("admin.network.serverId")}
             value={attachServer}
             onChange={setAttachServer}
             required
@@ -519,13 +544,13 @@ function NetworkScreen() {
         </FormRow>
 
         <FormRow
-          submit="Enable NAT"
+          submit={t("admin.network.enableNat")}
           pending={createNatAction.isPending}
           onSubmit={() => createNatAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
             <SelectInput id="nat-vpc" value={natVpcId} onChange={setNatVpcId}>
-              <SelectOption value="">Pick a VPC</SelectOption>
+              <SelectOption value="">{t("admin.network.pickVpc")}</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
                 <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
@@ -535,7 +560,7 @@ function NetworkScreen() {
           </div>
           <Field
             id="nat-subnet"
-            label="Subnet id"
+            label={t("admin.network.subnetId")}
             value={natSubnet}
             onChange={setNatSubnet}
             required
@@ -543,20 +568,20 @@ function NetworkScreen() {
         </FormRow>
 
         <FormRow
-          submit="Request peering"
+          submit={t("admin.network.requestPeering")}
           pending={requestPeering.isPending}
           onSubmit={() => requestPeering.mutate(undefined)}
         >
           <Field
             id="peer-requester"
-            label="Requester VPC"
+            label={t("admin.network.requesterVpc")}
             value={peerRequester}
             onChange={setPeerRequester}
             required
           />
           <Field
             id="peer-target"
-            label="Target VPC"
+            label={t("admin.network.targetVpc")}
             value={peerTarget}
             onChange={setPeerTarget}
             required
@@ -565,7 +590,7 @@ function NetworkScreen() {
       </Section>
 
       <Section
-        title="Security groups"
+        title={t("admin.network.securityGroups")}
         error={
           groups.error ??
           createGroup.error ??
@@ -574,13 +599,13 @@ function NetworkScreen() {
         }
       >
         <FormRow
-          submit="Create group"
+          submit={t("admin.network.createGroup")}
           pending={createGroup.isPending}
           onSubmit={() => createGroup.mutate(undefined)}
         >
           <Field
             id="security-group-name"
-            label="Name"
+            label={t("common.name")}
             value={groupName}
             onChange={setGroupName}
             required
@@ -590,9 +615,9 @@ function NetworkScreen() {
           rows={groups.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Rules",
+              header: t("admin.network.rules"),
               render: (row) =>
                 row.rules
                   .map(
@@ -602,7 +627,7 @@ function NetworkScreen() {
                   .join("; "),
             },
             {
-              header: "Servers",
+              header: t("admin.network.servers"),
               render: (row) => row.servers.join(", "),
             },
             {
@@ -614,7 +639,7 @@ function NetworkScreen() {
                   disabled={removeGroup.isPending}
                   onClick={() => removeGroup.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -622,7 +647,7 @@ function NetworkScreen() {
         />
 
         <FormRow
-          submit="Add rule"
+          submit={t("admin.network.addRule")}
           pending={addRule.isPending}
           onSubmit={() => addRule.mutate(undefined)}
         >
@@ -632,7 +657,9 @@ function NetworkScreen() {
               value={ruleGroup}
               onChange={setRuleGroup}
             >
-              <SelectOption value="">Pick a group</SelectOption>
+              <SelectOption value="">
+                {t("admin.network.pickGroup")}
+              </SelectOption>
               {(groups.data ?? []).map((group) => (
                 <SelectOption key={group.id} value={group.id}>
                   {group.name}
@@ -642,21 +669,21 @@ function NetworkScreen() {
           </div>
           <Field
             id="rule-cidr"
-            label="CIDR"
+            label={t("common.cidr")}
             value={ruleCidr}
             onChange={setRuleCidr}
             required
           />
           <Field
             id="rule-protocol"
-            label="Protocol"
+            label={t("common.protocol")}
             value={ruleProtocol}
             onChange={setRuleProtocol}
             required
           />
           <Field
             id="rule-port-min"
-            label="Port min"
+            label={t("admin.network.portMin")}
             type="number"
             value={ruleMin}
             onChange={setRuleMin}
@@ -664,7 +691,7 @@ function NetworkScreen() {
           />
           <Field
             id="rule-port-max"
-            label="Port max"
+            label={t("admin.network.portMax")}
             type="number"
             value={ruleMax}
             onChange={setRuleMax}

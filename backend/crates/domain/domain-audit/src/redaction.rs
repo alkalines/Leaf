@@ -10,7 +10,7 @@ pub const REDACTED_VALUE: &str = "[redacted]";
 
 const TRUNCATED_MARKER: &str = "...[truncated]";
 
-const SECRET_FRAGMENTS: [&str; 14] = [
+const SECRET_FRAGMENTS: [&str; 16] = [
     "password",
     "passwd",
     "secret",
@@ -25,6 +25,8 @@ const SECRET_FRAGMENTS: [&str; 14] = [
     "ssh_key",
     "api_key",
     "apikey",
+    "endpoint",
+    "configuration",
 ];
 
 /// Whether a property key names a secret that must never be stored.

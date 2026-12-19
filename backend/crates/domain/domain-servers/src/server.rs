@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId};
+use leaf_kernel::id::{EggId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::advanced::AdvancedConfig;
 use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
+use crate::limits::{FeatureLimits, ResourceLimits};
 use crate::owner::ServerOwner;
 use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
@@ -29,6 +30,10 @@ use crate::status::ServerStatus;
 /// server to `error` with the reason, except a restore failure, which returns
 /// the server to its prior state and records the reason there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent server attribute stored as its own column"
+)]
 pub struct Server {
     id: ServerId,
     owner: ServerOwner,
@@ -46,6 +51,22 @@ pub struct Server {
     template_id: Option<Uuid>,
     #[serde(default)]
     iso_id: Option<Uuid>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    short_id: String,
+    #[serde(default)]
+    external_id: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    skip_install_scripts: bool,
+    #[serde(default = "default_true")]
+    installed: bool,
+    #[serde(default)]
+    install_time: Option<jiff::Timestamp>,
+    #[serde(default)]
+    docker_labels: BTreeMap<String, String>,
     #[serde(default)]
     notes: String,
     #[serde(default)]
@@ -73,6 +94,10 @@ pub struct Server {
     #[serde(default)]
     advanced: AdvancedConfig,
     #[serde(default)]
+    resource_limits: ResourceLimits,
+    #[serde(default)]
+    feature_limits: FeatureLimits,
+    #[serde(default)]
     self_shutdown: Option<SelfShutdown>,
     #[serde(default)]
     previous_status: Option<ServerStatus>,
@@ -82,6 +107,12 @@ pub struct Server {
     vnc_keymap: String,
     #[serde(default)]
     vnc_password_ciphertext: Option<String>,
+    #[serde(default)]
+    egg_id: Option<EggId>,
+    #[serde(default)]
+    startup: Option<String>,
+    #[serde(default)]
+    egg_variables: BTreeMap<String, String>,
 }
 
 impl Server {
@@ -115,6 +146,14 @@ impl Server {
             status: ServerStatus::Provisioning,
             error_reason: None,
             provider_id: None,
+            description: None,
+            short_id: short_id_for(id),
+            external_id: None,
+            icon: None,
+            skip_install_scripts: false,
+            installed: true,
+            install_time: None,
+            docker_labels: BTreeMap::new(),
             extras: BTreeMap::new(),
             hostname: None,
             template_id: None,
@@ -132,11 +171,16 @@ impl Server {
             reinstall_limit: 0,
             reinstall_count: 0,
             advanced: AdvancedConfig::default(),
+            resource_limits: ResourceLimits::default(),
+            feature_limits: FeatureLimits::default(),
             self_shutdown: None,
             previous_status: None,
             pending_node: None,
             vnc_keymap: "en-us".to_owned(),
             vnc_password_ciphertext: None,
+            egg_id: None,
+            startup: None,
+            egg_variables: BTreeMap::new(),
         })
     }
 
@@ -278,6 +322,153 @@ impl Server {
     #[must_use]
     pub fn speed_caps(&self) -> SpeedCaps {
         self.speed_caps
+    }
+
+    /// The operator-facing description, when set.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// Replace the description.
+    pub fn set_description(&mut self, description: Option<String>) {
+        self.description = description;
+    }
+
+    /// The eight-character short identifier.
+    #[must_use]
+    pub fn short_id(&self) -> &str {
+        &self.short_id
+    }
+    /// The external identifier, when set.
+    #[must_use]
+    pub fn external_id(&self) -> Option<&str> {
+        self.external_id.as_deref()
+    }
+    /// The server icon, when set.
+    #[must_use]
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+    /// Whether the egg install script is skipped.
+    #[must_use]
+    pub fn skip_install_scripts(&self) -> bool {
+        self.skip_install_scripts
+    }
+    /// Whether the server is marked installed.
+    #[must_use]
+    pub fn is_installed(&self) -> bool {
+        self.installed
+    }
+    /// When the server was marked installed.
+    #[must_use]
+    pub fn install_time(&self) -> Option<jiff::Timestamp> {
+        self.install_time
+    }
+    /// The Docker labels attached to the instance.
+    #[must_use]
+    pub fn docker_labels(&self) -> &BTreeMap<String, String> {
+        &self.docker_labels
+    }
+    /// Set the short identifier.
+    pub fn set_short_id(&mut self, short_id: String) {
+        self.short_id = short_id;
+    }
+    /// Set the external identifier.
+    pub fn set_external_id(&mut self, external_id: Option<String>) {
+        self.external_id = external_id;
+    }
+    /// Set or clear the icon.
+    pub fn set_icon(&mut self, icon: Option<String>) {
+        self.icon = icon;
+    }
+    /// Set whether install scripts are skipped.
+    pub fn set_skip_install_scripts(&mut self, skip: bool) {
+        self.skip_install_scripts = skip;
+    }
+    /// Mark the server installed or uninstalled at `at`.
+    pub fn set_installed(&mut self, installed: bool, at: jiff::Timestamp) {
+        self.installed = installed;
+        self.install_time = installed.then_some(at);
+    }
+    /// Replace the Docker labels.
+    pub fn set_docker_labels(&mut self, labels: BTreeMap<String, String>) {
+        self.docker_labels = labels;
+    }
+
+    /// Replace the Docker image.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the image is blank.
+    pub fn set_image(&mut self, image: impl Into<String>) -> Result<(), DomainError> {
+        self.spec.set_image(image)
+    }
+
+    /// The egg this server was created from, when any.
+    #[must_use]
+    pub fn egg_id(&self) -> Option<EggId> {
+        self.egg_id
+    }
+
+    /// Record the egg the server uses.
+    pub fn set_egg_id(&mut self, egg_id: Option<EggId>) {
+        self.egg_id = egg_id;
+    }
+
+    /// The selected startup command, when any.
+    #[must_use]
+    pub fn startup(&self) -> Option<&str> {
+        self.startup.as_deref()
+    }
+
+    /// Replace the selected startup command.
+    pub fn set_startup(&mut self, startup: Option<String>) {
+        self.startup = startup;
+    }
+
+    /// The stored values of the egg's variables, keyed by environment name.
+    #[must_use]
+    pub fn egg_variables(&self) -> &BTreeMap<String, String> {
+        &self.egg_variables
+    }
+
+    /// The stored value of one variable, when the server has one.
+    #[must_use]
+    pub fn variable_value(&self, env_variable: &str) -> Option<&str> {
+        self.egg_variables.get(env_variable).map(String::as_str)
+    }
+
+    /// Replace the stored values of the egg's variables.
+    pub fn set_egg_variables(&mut self, values: BTreeMap<String, String>) {
+        self.egg_variables = values;
+    }
+
+    /// Store one variable value.
+    pub fn set_variable(&mut self, env_variable: impl Into<String>, value: impl Into<String>) {
+        self.egg_variables.insert(env_variable.into(), value.into());
+    }
+
+    /// The resource limits applied to the instance.
+    #[must_use]
+    pub fn resource_limits(&self) -> &ResourceLimits {
+        &self.resource_limits
+    }
+
+    /// The feature quotas the server carries.
+    #[must_use]
+    pub fn feature_limits(&self) -> FeatureLimits {
+        self.feature_limits
+    }
+
+    /// Replace the resource limits.
+    pub fn set_resource_limits(&mut self, limits: ResourceLimits) {
+        self.resource_limits = limits;
+    }
+
+    /// Replace the feature quotas.
+    pub fn set_feature_limits(&mut self, limits: FeatureLimits) {
+        self.feature_limits = limits;
     }
 
     /// The plan the server references, when any.
@@ -446,7 +637,11 @@ impl Server {
 
         match self.status {
             ServerStatus::Provisioning | ServerStatus::Stopped => {
-                self.status = ServerStatus::Running;
+                self.status = if self.suspended {
+                    ServerStatus::Suspended
+                } else {
+                    ServerStatus::Running
+                };
                 Ok(())
             }
             current => Err(Self::rejected(current, ServerStatus::Running)),
@@ -471,6 +666,118 @@ impl Server {
             }
             current => Err(Self::rejected(current, ServerStatus::Stopped)),
         }
+    }
+
+    /// Begin an install or reinstall.
+    ///
+    /// Initial installs start from `provisioning`; reinstalls start from
+    /// `running` or `stopped` and remember the prior state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] from any other state or when locked.
+    pub fn start_install(&mut self) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        match self.status {
+            ServerStatus::Provisioning => {
+                self.previous_status = None;
+                self.status = ServerStatus::Installing;
+                self.error_reason = None;
+                Ok(())
+            }
+            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Suspended => {
+                self.previous_status = Some(if self.status == ServerStatus::Running {
+                    ServerStatus::Running
+                } else {
+                    ServerStatus::Stopped
+                });
+                self.status = ServerStatus::Installing;
+                self.error_reason = None;
+                Ok(())
+            }
+            current => Err(Self::rejected(current, ServerStatus::Installing)),
+        }
+    }
+
+    /// Complete an install or reinstall, returning to the prior state.
+    ///
+    /// A suspended server stays suspended: the flag is preserved and the state
+    /// lands on `suspended`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn finish_install(&mut self) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        if self.suspended {
+            self.status = ServerStatus::Suspended;
+            self.previous_status = None;
+        } else {
+            self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        }
+        self.error_reason = None;
+        Ok(())
+    }
+
+    /// Record an install or reinstall failure with its reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn fail_install(&mut self, reason: impl Into<String>) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        self.status = if self.previous_status.is_some() {
+            ServerStatus::ReinstallFailed
+        } else {
+            ServerStatus::InstallFailed
+        };
+        self.error_reason = Some(reason.into());
+        Ok(())
+    }
+
+    /// Record an install or reinstall failure, choosing the failed state from
+    /// the report's own reinstall flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn fail_install_marked(
+        &mut self,
+        reinstall: bool,
+        reason: impl Into<String>,
+    ) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        self.status = if reinstall {
+            ServerStatus::ReinstallFailed
+        } else {
+            ServerStatus::InstallFailed
+        };
+        self.error_reason = Some(reason.into());
+        Ok(())
+    }
+
+    /// Whether the server is in a conflict state that refuses user actions.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        self.suspended
+            || !self.installed
+            || matches!(
+                self.status,
+                ServerStatus::Suspended
+                    | ServerStatus::Installing
+                    | ServerStatus::InstallFailed
+                    | ServerStatus::ReinstallFailed
+                    | ServerStatus::RestoringBackup
+                    | ServerStatus::Migrating
+            )
     }
 
     /// Record a failure and why it happened.
@@ -521,6 +828,10 @@ impl Server {
 
     /// Suspend the server, which excludes it from scheduled backups.
     ///
+    /// A server that is running, stopped, or in a failed state enters
+    /// [`ServerStatus::Suspended`]. A server in an operation state keeps that
+    /// state until the operation finishes, which then lands on `suspended`.
+    ///
     /// # Errors
     ///
     /// Returns [`DomainError::Conflict`] when the server is being deleted.
@@ -532,12 +843,27 @@ impl Server {
         }
 
         self.suspended = true;
+        if matches!(
+            self.status,
+            ServerStatus::Running
+                | ServerStatus::Stopped
+                | ServerStatus::Error
+                | ServerStatus::InstallFailed
+                | ServerStatus::ReinstallFailed
+        ) {
+            self.status = ServerStatus::Suspended;
+            self.previous_status = None;
+        }
         Ok(())
     }
 
-    /// Clear the suspension flag.
+    /// Clear the suspension flag, returning a suspended server to stopped.
     pub fn unsuspend(&mut self) {
         self.suspended = false;
+        if self.status == ServerStatus::Suspended {
+            self.status = ServerStatus::Stopped;
+            self.previous_status = None;
+        }
     }
 
     /// Replace the monthly bandwidth allowance.
@@ -687,7 +1013,10 @@ impl Server {
         }
 
         match self.status {
-            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error => {}
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error => {}
             current => return Err(Self::rejected(current, ServerStatus::Rebuilding)),
         }
 
@@ -695,7 +1024,7 @@ impl Server {
             return Err(DomainError::conflict("the reinstall limit is reached"));
         }
 
-        let previous = if self.status == ServerStatus::Stopped {
+        let previous = if matches!(self.status, ServerStatus::Stopped | ServerStatus::Suspended) {
             ServerStatus::Stopped
         } else {
             // A rebuild reinstalls and starts the OS, so anything but a
@@ -705,6 +1034,45 @@ impl Server {
         self.reinstall_count = self.reinstall_count.saturating_add(1);
         self.previous_status = Some(previous);
         self.status = ServerStatus::Rebuilding;
+        Ok(())
+    }
+
+    /// Begin a reinstall, entering the `installing` state.
+    ///
+    /// Applies the same preconditions as [`Server::begin_rebuild`] and counts
+    /// the reinstall, but uses the install lifecycle states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the reinstall is refused.
+    pub fn begin_reinstall(&mut self, is_admin: bool) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if self.rescue_enabled {
+            return Err(DomainError::conflict(
+                "the server is in rescue mode and cannot be reinstalled",
+            ));
+        }
+        match self.status {
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error => {}
+            current => return Err(Self::rejected(current, ServerStatus::Installing)),
+        }
+        if !is_admin && self.reinstall_limit > 0 && self.reinstall_count >= self.reinstall_limit {
+            return Err(DomainError::conflict("the reinstall limit is reached"));
+        }
+        let previous = if matches!(self.status, ServerStatus::Stopped | ServerStatus::Suspended) {
+            ServerStatus::Stopped
+        } else {
+            ServerStatus::Running
+        };
+        self.reinstall_count = self.reinstall_count.saturating_add(1);
+        self.previous_status = Some(previous);
+        self.status = ServerStatus::Installing;
+        self.error_reason = None;
         Ok(())
     }
 
@@ -905,7 +1273,11 @@ impl Server {
         }
 
         self.previous_status = None;
-        self.status = ServerStatus::Running;
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            ServerStatus::Running
+        };
         Ok(())
     }
 
@@ -920,7 +1292,12 @@ impl Server {
             return Err(Self::rejected(self.status, ServerStatus::RestoringBackup));
         }
 
-        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        let prior = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            prior
+        };
         self.error_reason = Some(reason.into());
         Ok(())
     }
@@ -961,14 +1338,28 @@ impl Server {
         previous_status: Option<ServerStatus>,
         pending_node: Option<NodeId>,
     ) -> Result<(), DomainError> {
-        if status == ServerStatus::Error && error_reason.is_none() {
+        if matches!(
+            status,
+            ServerStatus::Error | ServerStatus::InstallFailed | ServerStatus::ReinstallFailed
+        ) && error_reason.is_none()
+        {
             return Err(DomainError::validation(
                 "error_reason",
-                "an errored server needs a reason",
+                "a failed server needs a reason",
             ));
         }
 
-        if status.is_operation() {
+        if status == ServerStatus::Installing {
+            if !matches!(
+                previous_status,
+                None | Some(ServerStatus::Running | ServerStatus::Stopped)
+            ) {
+                return Err(DomainError::validation(
+                    "previous_status",
+                    "an installing server needs no or a running/stopped prior state",
+                ));
+            }
+        } else if status.is_operation() {
             if !matches!(
                 previous_status,
                 Some(ServerStatus::Running | ServerStatus::Stopped)
@@ -993,7 +1384,7 @@ impl Server {
 
         self.status = status;
         self.error_reason = error_reason;
-        self.previous_status = if status.is_operation() {
+        self.previous_status = if status == ServerStatus::Installing || status.is_operation() {
             previous_status
         } else {
             None
@@ -1003,6 +1394,9 @@ impl Server {
         } else {
             None
         };
+        if status == ServerStatus::Suspended {
+            self.suspended = true;
+        }
 
         Ok(())
     }
@@ -1071,9 +1465,13 @@ impl Server {
         }
     }
 
-    /// Return to the prior state recorded when the operation began.
     fn finish_operation(&mut self) {
-        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        let prior = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            prior
+        };
     }
 
     /// The conflict reported for a transition the table does not permit.
@@ -1082,6 +1480,16 @@ impl Server {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn short_id_for(id: ServerId) -> String {
+    // The leading bits of a UUIDv7 are a timestamp, so two servers created
+    // within the same second would share them. The trailing hex digits are
+    // random, which keeps the eight-character short id unique in practice.
+    id.as_uuid().simple().to_string().chars().skip(24).collect()
+}
 /// Validate a hostname: dot-separated labels of 1 to 63 letters, digits,
 /// underscores, or hyphens, not starting or ending with a hyphen, 253
 /// characters at most. The lifecycle spec permits underscores in hostnames.

@@ -8,7 +8,8 @@ use leaf_kernel::id::{NodeId, ServerId};
 
 use crate::monitoring::{Alert, MonitoringSample};
 use crate::ports::{MonitoringRepository, TaskRepository};
-use crate::task::{AlertId, Task, TaskFilter, TaskId, TaskSubject};
+use crate::task::{AlertId, Task, TaskFilter, TaskId, TaskSubject, WebhookId};
+use crate::webhook::{Webhook, WebhookDelivery, WebhookRepository};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -159,5 +160,67 @@ impl MonitoringRepository for InMemoryMonitoringRepository {
             .collect();
         alerts.sort_by_key(Alert::raised_at);
         Ok(alerts)
+    }
+}
+
+/// A [`WebhookRepository`] that keeps configurations and deliveries in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryWebhookRepository {
+    webhooks: Mutex<Vec<Webhook>>,
+    deliveries: Mutex<Vec<WebhookDelivery>>,
+}
+
+#[async_trait]
+impl WebhookRepository for InMemoryWebhookRepository {
+    async fn create(&self, webhook: &Webhook) -> Result<(), DomainError> {
+        lock(&self.webhooks).push(webhook.clone());
+        Ok(())
+    }
+
+    async fn update(&self, webhook: &Webhook) -> Result<(), DomainError> {
+        let mut webhooks = lock(&self.webhooks);
+        let Some(existing) = webhooks.iter_mut().find(|item| item.id() == webhook.id()) else {
+            return Err(DomainError::not_found("webhook"));
+        };
+        *existing = webhook.clone();
+        Ok(())
+    }
+
+    async fn find(&self, id: WebhookId) -> Result<Option<Webhook>, DomainError> {
+        Ok(lock(&self.webhooks)
+            .iter()
+            .find(|item| item.id() == id)
+            .cloned())
+    }
+
+    async fn list(&self, include_deleted: bool) -> Result<Vec<Webhook>, DomainError> {
+        Ok(lock(&self.webhooks)
+            .iter()
+            .filter(|item| include_deleted || item.deleted_at().is_none())
+            .cloned()
+            .collect())
+    }
+
+    async fn record_delivery(&self, delivery: &WebhookDelivery) -> Result<(), DomainError> {
+        lock(&self.deliveries).push(delivery.clone());
+        Ok(())
+    }
+
+    async fn list_deliveries(
+        &self,
+        webhook_id: WebhookId,
+    ) -> Result<Vec<WebhookDelivery>, DomainError> {
+        Ok(lock(&self.deliveries)
+            .iter()
+            .filter(|delivery| delivery.webhook_id == webhook_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn prune_deliveries(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError> {
+        let mut deliveries = lock(&self.deliveries);
+        let before = deliveries.len();
+        deliveries.retain(|delivery| delivery.attempted_at >= cutoff);
+        Ok((before - deliveries.len()) as u64)
     }
 }

@@ -11,9 +11,11 @@ import {
   useAction,
   useList,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Installable ISO images.
 export function AdminMediaIsosScreen() {
+  const { t } = useTranslation()
   const isos = useList(["media", "isos"], async () => {
     const { data } = await listIsos({ throwOnError: true })
 
@@ -46,43 +48,43 @@ export function AdminMediaIsosScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="ISOs"
-        description="Installable ISO images available to virtual machines."
+        title={t("admin.media.isosTitle")}
+        description={t("admin.media.isosDesc")}
       />
 
       <Section
-        title="ISO images"
+        title={t("admin.media.isoImages")}
         error={isos.error ?? createIsoAction.error ?? removeIso.error}
       >
         <FormRow
-          submit="Add ISO"
+          submit={t("admin.media.addIso")}
           pending={createIsoAction.isPending}
           onSubmit={() => createIsoAction.mutate(undefined)}
         >
           <Field
             id="iso-name"
-            label="Name"
+            label={t("common.name")}
             value={isoName}
             onChange={setIsoName}
             required
           />
           <Field
             id="iso-distribution"
-            label="Distribution"
+            label={t("common.distribution")}
             value={isoDist}
             onChange={setIsoDist}
             required
           />
           <Field
             id="iso-architecture"
-            label="Architecture"
+            label={t("common.architecture")}
             value={isoArch}
             onChange={setIsoArch}
             required
           />
           <Field
             id="iso-source"
-            label="Source"
+            label={t("common.source")}
             value={isoSource}
             onChange={setIsoSource}
             required
@@ -92,11 +94,17 @@ export function AdminMediaIsosScreen() {
           rows={isos.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Distribution", render: (row) => row.distribution },
-            { header: "Architecture", render: (row) => row.architecture },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Status",
+              header: t("common.distribution"),
+              render: (row) => row.distribution,
+            },
+            {
+              header: t("common.architecture"),
+              render: (row) => row.architecture,
+            },
+            {
+              header: t("common.status"),
               render: (row) => <Badge variant="outline">{row.status}</Badge>,
             },
             {
@@ -108,7 +116,7 @@ export function AdminMediaIsosScreen() {
                   disabled={removeIso.isPending}
                   onClick={() => removeIso.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },

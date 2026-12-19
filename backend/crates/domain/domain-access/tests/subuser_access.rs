@@ -333,3 +333,28 @@ async fn the_in_memory_subuser_repository_honours_the_contract() {
     })
     .await;
 }
+#[test]
+fn subuser_extension_permissions_follow_the_subuser_grant() {
+    let owner = UserId::new();
+    let subuser = UserId::new();
+    let node = NodeId::new();
+    let permissions = ServerPermissionSet::with_extensions(
+        [ServerPermission::FileRead],
+        ["audit.read".to_owned()],
+    );
+    let access = ServerAccess::new(
+        subuser,
+        PermissionSet::empty(),
+        None,
+        Some(owner),
+        node,
+        Some(permissions),
+    );
+
+    assert!(access.allows_extension("audit.read"));
+    assert!(!access.allows_extension("audit.delete"));
+
+    let owner_access =
+        ServerAccess::new(owner, PermissionSet::empty(), None, Some(owner), node, None);
+    assert!(owner_access.allows_extension("audit.read"));
+}

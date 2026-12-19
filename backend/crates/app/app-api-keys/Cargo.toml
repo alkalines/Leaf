@@ -12,6 +12,7 @@ domain-audit.workspace = true
 domain-api-keys.workspace = true
 domain-organizations.workspace = true
 domain-users.workspace = true
+app-operations.workspace = true
 thiserror.workspace = true
 jiff.workspace = true
 rand.workspace = true
@@ -26,6 +27,7 @@ domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
 domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
+domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 

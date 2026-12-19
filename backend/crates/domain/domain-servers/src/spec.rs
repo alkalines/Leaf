@@ -46,6 +46,20 @@ impl ServerSpec {
     pub fn image(&self) -> &str {
         &self.image
     }
+
+    /// Replace the image, rejecting a blank value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the image is blank.
+    pub fn set_image(&mut self, image: impl Into<String>) -> Result<(), DomainError> {
+        let image = image.into();
+        if image.trim().is_empty() {
+            return Err(DomainError::validation("image", "blank"));
+        }
+        self.image = image;
+        Ok(())
+    }
 }
 
 /// Fills a [`ServerSpec`] and validates it once.

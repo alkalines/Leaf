@@ -5,9 +5,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::{ServerPermission, ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -92,6 +94,7 @@ struct Fixture {
     user: String,
     other: String,
     owner: UserId,
+    other_id: UserId,
     server: ServerId,
 }
 
@@ -112,7 +115,7 @@ async fn fixture() -> Fixture {
         .register("user@example.com", "pw")
         .await
         .expect("registers");
-    harness
+    let other = harness
         .state
         .auth
         .register("other@example.com", "pw")
@@ -140,6 +143,7 @@ async fn fixture() -> Fixture {
         user: login(&app, "user@example.com", "pw").await,
         other: login(&app, "other@example.com", "pw").await,
         owner: owner.id(),
+        other_id: other.id(),
         server: server.id(),
         harness,
     }
@@ -383,23 +387,30 @@ async fn containers_check_quota_names_and_ports_and_manage_their_lifecycle() {
     let listed = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/containers"),
+        &format!(
+            "/api/v1/servers/{server}/containers?name=web&per_page=1&sort=name&direction=desc"
+        ),
         &fixture.user,
         None,
     )
     .await;
     let listed = json(listed).await;
-    assert_eq!(listed.as_array().expect("a list").len(), 1);
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["data"][0]["name"], "web");
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
 
     let images = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/containers/images"),
+        &format!("/api/v1/servers/{server}/containers/images?image=nginx&per_page=1&sort=image"),
         &fixture.user,
         None,
     )
     .await;
-    assert_eq!(json(images).await, serde_json::json!(["nginx:latest"]));
+    let images = json(images).await;
+    assert_eq!(images["data"], serde_json::json!(["nginx:latest"]));
+    assert_eq!(images["meta"]["total"], 1);
 
     let stopped = call(
         &app,
@@ -550,36 +561,36 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     assert_eq!(uploaded["path"], "/etc/a.txt");
     assert_eq!(uploaded["size_bytes"], 5);
     assert!(
-        fixture.harness.gateway.calls().iter().any(|call| {
-            call.starts_with("exec fake-1 sh -c printf %s") && call.contains("/etc/a.txt")
-        }),
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "write_file fake-1 /etc/a.txt"),
         "the upload reaches the node: {:?}",
         fixture.harness.gateway.calls()
     );
-    fixture
-        .harness
-        .gateway
-        .set_exec_stdout("regular file|5|644|/etc/a.txt\n");
 
     let listed = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/files"),
+        &format!("/api/v1/servers/{server}/files?path=/etc&name=a&per_page=1&sort=name"),
         &fixture.user,
         None,
     )
     .await;
     let listed = json(listed).await;
-    let items = listed.as_array().expect("a list");
+    let items = listed["data"].as_array().expect("a list");
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["permissions"], "644");
+    assert_eq!(listed["meta"]["total"], 1);
+    assert_eq!(items[0]["is_dir"], false);
     assert!(
         fixture
             .harness
             .gateway
             .calls()
             .iter()
-            .any(|call| { call.starts_with("exec fake-1 sh -c for f in") }),
+            .any(|call| call == "list_files fake-1 /etc"),
         "the listing is read from the node: {:?}",
         fixture.harness.gateway.calls()
     );
@@ -595,11 +606,10 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     assert_eq!(renamed.status(), StatusCode::OK);
     assert_eq!(json(renamed).await["path"], "/etc/b.txt");
 
-    // A file that already exists on the node is renamed without a stored row.
     fixture
         .harness
         .gateway
-        .set_exec_stdout("regular file|3|644|/etc/moved.txt\n");
+        .seed_file("fake-1", "/etc/pre.txt", b"pre", "644");
     let pre_existing = call(
         &app,
         "POST",
@@ -610,10 +620,6 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     .await;
     assert_eq!(pre_existing.status(), StatusCode::OK);
     assert_eq!(json(pre_existing).await["path"], "/etc/moved.txt");
-    fixture
-        .harness
-        .gateway
-        .set_exec_stdout("regular file|5|600|/etc/b.txt\n");
 
     let chmod = call(
         &app,
@@ -625,7 +631,6 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     .await;
     assert_eq!(json(chmod).await["permissions"], "600");
 
-    fixture.harness.gateway.set_exec_stdout("aGVsbG8=");
     let downloaded = call(
         &app,
         "GET",
@@ -638,6 +643,7 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     let downloaded = json(downloaded).await;
     assert_eq!(downloaded["path"], "/etc/b.txt");
     assert_eq!(downloaded["content_base64"], "aGVsbG8=");
+    assert_eq!(downloaded["content"], "hello");
 
     let deleted = call(
         &app,
@@ -648,6 +654,16 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     )
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "delete_files fake-1 /etc/b.txt"),
+        "the delete reaches the node: {:?}",
+        fixture.harness.gateway.calls()
+    );
 
     let credentials = call(
         &app,
@@ -700,12 +716,24 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     let installers = call(&app, "GET", "/api/v1/installers", &fixture.user, None).await;
     assert_eq!(installers.status(), StatusCode::OK);
     let installers = json(installers).await;
-    let ids: Vec<&str> = installers
+    let ids: Vec<&str> = installers["data"]
         .as_array()
         .expect("a list")
         .iter()
         .map(|installer| installer["id"].as_str().expect("an id"))
         .collect();
+    let filtered = call(
+        &app,
+        "GET",
+        "/api/v1/installers?name=cpanel&per_page=1&sort=name",
+        &fixture.user,
+        None,
+    )
+    .await;
+    let filtered = json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["id"], "cpanel");
+    assert_eq!(filtered["meta"]["total"], 1);
     for expected in [
         "cpanel",
         "plesk",
@@ -773,7 +801,7 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     .await;
     let applications = json(applications).await;
     assert_eq!(
-        applications.as_array().expect("a list").len(),
+        applications["data"].as_array().expect("a list").len(),
         0,
         "the application is recorded only after the worker's install succeeds"
     );
@@ -831,6 +859,985 @@ async fn terminal_socket_runs_commands_on_the_node() {
     server.abort();
 }
 
+#[tokio::test]
+async fn terminal_socket_throttles_unauthorized_callers_separately() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        fixture.server,
+        fixture.other_id,
+        ServerPermissionSet::new([ServerPermission::FileRead]),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("subuser stored");
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        domain_settings::RateLimitActionSetting::Websocket,
+        domain_settings::RateLimitSetting::new(1, 60).expect("valid"),
+    );
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture
+        .harness
+        .state
+        .apply_panel_settings(&fixture.harness.state.settings.current_panel_settings())
+        .expect("applied");
+
+    let request = || {
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/terminal/ws?runtime=shell",
+                fixture.server
+            ))
+            .header("cookie", &fixture.other)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request")
+    };
+    let first = send(&app, request()).await;
+    assert_eq!(first.status(), StatusCode::FORBIDDEN);
+    let throttled = send(&app, request()).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+}
+
 fn assert_eq_password(password: &str) {
     assert!(password.len() >= 8, "the generated password is too short");
+}
+
+#[tokio::test]
+async fn signed_file_urls_transfer_without_a_session_and_expire() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let minted = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/b.txt", "action": "download" })),
+    )
+    .await;
+    assert_eq!(minted.status(), StatusCode::OK);
+    let minted = json(minted).await;
+    let url = minted["url"].as_str().expect("a url").to_owned();
+    assert!(minted["expires_at"].is_string());
+    assert!(url.starts_with("/api/v1/signed/files/"));
+
+    fixture
+        .harness
+        .gateway
+        .seed_file("fake-1", "/etc/b.txt", b"hello", "644");
+    let downloaded = send(
+        &app,
+        Request::builder()
+            .uri(&url)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(downloaded.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(downloaded.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"hello");
+
+    let upload = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/new.txt", "action": "upload" })),
+    )
+    .await;
+    let upload = json(upload).await;
+    let upload_url = upload["url"].as_str().expect("a url").to_owned();
+
+    let wrong_action = send(
+        &app,
+        Request::builder()
+            .uri(&upload_url)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(wrong_action.status(), StatusCode::FORBIDDEN);
+
+    let expired = TransferGrant::new(
+        server,
+        "fake-1".to_owned(),
+        "/etc/b.txt".to_owned(),
+        TransferAction::Download,
+        0,
+    )
+    .expect("a valid grant")
+    .mint(b"test-transfer-secret")
+    .expect("minted");
+    let expired = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/signed/files/{expired}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(expired.status(), StatusCode::FORBIDDEN);
+
+    let traversal = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/../secret.txt", "action": "download" })),
+    )
+    .await;
+    assert_eq!(traversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let uploaded = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(&upload_url)
+            .body(Body::from("new content"))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        fixture
+            .harness
+            .gateway
+            .stored_file("fake-1", "/etc/new.txt"),
+        Some(b"new content".to_vec()),
+        "the signed upload reaches the node"
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the listing, read, write, and traversal scenario is one end-to-end test"
+)]
+async fn file_listing_read_write_traversal_and_limits_hold() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let uploaded = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/notes/readme.txt",
+            "content": "first text"
+        })),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+
+    let read = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/notes/readme.txt"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = json(read).await;
+    assert_eq!(read["content"], "first text");
+    assert_eq!(read["content_base64"], "Zmlyc3QgdGV4dA==");
+
+    let updated = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/notes/readme.txt",
+            "content": "second text"
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::CREATED);
+    let read = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/notes/readme.txt"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(json(read).await["content"], "second text");
+
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files?path=/notes&name=readme&per_page=1&sort=name"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    let listed = json(listed).await;
+    let items = listed["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["name"], "readme.txt");
+    assert_eq!(items[0]["path"], "/notes/readme.txt");
+    assert_eq!(items[0]["kind"], "file");
+    assert_eq!(items[0]["is_dir"], false);
+    assert_eq!(items[0]["size_bytes"], 11);
+    assert_eq!(items[0]["permissions"], "644");
+    assert!(items[0]["modified_at_unix_ms"].is_number());
+    assert_eq!(listed["meta"]["total"], 1);
+
+    let missing = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files?path=/missing"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let found = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/search?path=/&pattern=readme&kind=file&per_page=1&sort=path"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(found.status(), StatusCode::OK);
+    let found = json(found).await;
+    assert_eq!(found["data"].as_array().expect("a page").len(), 1);
+    assert!(
+        found["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .any(|entry| entry["path"] == "/notes/readme.txt")
+    );
+    assert_eq!(found["meta"]["total"], 1);
+
+    let calls_before = fixture.harness.gateway.calls().len();
+    let traversal = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/../../etc/passwd",
+            "content": "x"
+        })),
+    )
+    .await;
+    assert_eq!(traversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let delete_traversal = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/servers/{server}/files?path=/../secret"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(delete_traversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let rename_traversal = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/rename"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/notes/readme.txt",
+            "new_path": "/../escape.txt"
+        })),
+    )
+    .await;
+    assert_eq!(rename_traversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let directory_traversal = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/directory"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/../outside" })),
+    )
+    .await;
+    assert_eq!(
+        directory_traversal.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let pull_traversal = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/pull"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "url": "https://example.test/x",
+            "directory": "/../",
+            "filename": "x"
+        })),
+    )
+    .await;
+    assert_eq!(pull_traversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fixture.harness.gateway.calls().len(),
+        calls_before,
+        "a traversal is refused before it reaches the node"
+    );
+
+    fixture
+        .harness
+        .gateway
+        .seed_file("fake-1", "/big.txt", &vec![b'x'; 1024 * 1024 + 1], "644");
+    let too_large = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/big.txt"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(too_large.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    fixture
+        .harness
+        .gateway
+        .seed_locked_file("fake-1", "/locked.txt", b"original", "444");
+    let locked = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/locked.txt",
+            "content": "changed"
+        })),
+    )
+    .await;
+    assert_eq!(locked.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        fixture.harness.gateway.stored_file("fake-1", "/locked.txt"),
+        Some(b"original".to_vec()),
+        "a locked file is not overwritten"
+    );
+}
+
+#[tokio::test]
+async fn file_operations_rename_copy_wildcard_delete_archive_and_chmod() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    for (name, content) in [("a.log", "a"), ("b.log", "b"), ("keep.txt", "keep")] {
+        let uploaded = call(
+            &app,
+            "POST",
+            &format!("/api/v1/servers/{server}/files"),
+            &fixture.user,
+            Some(serde_json::json!({
+                "path": format!("/work/{name}"),
+                "content": content
+            })),
+        )
+        .await;
+        assert_eq!(uploaded.status(), StatusCode::CREATED);
+    }
+
+    let renamed = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/rename"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/work/a.log",
+            "new_path": "/work/renamed.log"
+        })),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_eq!(json(renamed).await["path"], "/work/renamed.log");
+
+    let copied = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/copy"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/work/renamed.log",
+            "new_path": "/work/copied.log"
+        })),
+    )
+    .await;
+    assert_eq!(copied.status(), StatusCode::CREATED);
+    assert_eq!(json(copied).await["path"], "/work/copied.log");
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/servers/{server}/files?path=/work/*.log"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files?path=/work"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    let listed = json(listed).await;
+    let names: Vec<&str> = listed["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["keep.txt"], "wildcards remove only matching files");
+
+    let page = domain_audit::AuditRepository::query_activity(
+        fixture.harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            server_id: Some(server),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("lists activity");
+    assert!(
+        page.entries().iter().any(|record| {
+            record.event() == domain_audit::AuditEvent::ServerFileDelete
+                && record.properties()["paths"] == serde_json::json!(["/work/*.log"])
+        }),
+        "the delete is recorded: {:?}",
+        page.entries()
+    );
+    assert!(
+        page.entries()
+            .iter()
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerFileWrite)
+    );
+    assert!(
+        page.entries()
+            .iter()
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerFileRename)
+    );
+
+    fixture
+        .harness
+        .gateway
+        .seed_file("fake-1", "/work/mode.txt", b"mode", "600");
+    let chmod = call(
+        &app,
+        "PUT",
+        &format!("/api/v1/servers/{server}/files/permissions"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/work/mode.txt",
+            "permissions": "644"
+        })),
+    )
+    .await;
+    assert_eq!(chmod.status(), StatusCode::OK);
+    assert_eq!(json(chmod).await["permissions"], "644");
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files?path=/work"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    let listed = json(listed).await;
+    let mode = listed["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|entry| entry["name"] == "mode.txt")
+        .expect("the file is listed");
+    assert_eq!(mode["permissions"], "644");
+    let invalid_mode = call(
+        &app,
+        "PUT",
+        &format!("/api/v1/servers/{server}/files/permissions"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/work/mode.txt",
+            "permissions": "999"
+        })),
+    )
+    .await;
+    assert_eq!(invalid_mode.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    for (name, content) in [("one.txt", "one"), ("two.txt", "two")] {
+        let uploaded = call(
+            &app,
+            "POST",
+            &format!("/api/v1/servers/{server}/files"),
+            &fixture.user,
+            Some(serde_json::json!({
+                "path": format!("/pack/{name}"),
+                "content": content
+            })),
+        )
+        .await;
+        assert_eq!(uploaded.status(), StatusCode::CREATED);
+    }
+    let compressed = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/compress"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "destination": "/pack/bundle.tar.gz",
+            "sources": ["/pack/one.txt", "/pack/two.txt"],
+            "format": "tar.gz"
+        })),
+    )
+    .await;
+    assert_eq!(compressed.status(), StatusCode::CREATED);
+    assert_eq!(json(compressed).await["path"], "/pack/bundle.tar.gz");
+
+    let directory = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/directory"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/unpack" })),
+    )
+    .await;
+    assert_eq!(directory.status(), StatusCode::CREATED);
+    let decompressed = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/decompress"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "source": "/pack/bundle.tar.gz",
+            "destination": "/unpack"
+        })),
+    )
+    .await;
+    assert_eq!(decompressed.status(), StatusCode::OK);
+    let entries = json(decompressed).await;
+    let paths: Vec<&str> = entries
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|entry| entry["path"].as_str().expect("a path"))
+        .collect();
+    assert_eq!(paths, ["/unpack/one.txt", "/unpack/two.txt"]);
+    let one = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/unpack/one.txt"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(json(one).await["content"], "one");
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the subuser permission scenario is one end-to-end test"
+)]
+async fn file_permissions_enforce_subuser_grants_and_sftp_requires_file_sftp() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+    let subuser_id = SubuserId::new();
+    let subuser = Subuser::new(
+        subuser_id,
+        server,
+        fixture.other_id,
+        ServerPermissionSet::new([ServerPermission::FileRead]),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("subuser stored");
+
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.other,
+        None,
+    )
+    .await;
+    assert_eq!(
+        listed.status(),
+        StatusCode::OK,
+        "file.read lists the directory"
+    );
+
+    let delete = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/servers/{server}/files?path=/x"),
+        &fixture.other,
+        None,
+    )
+    .await;
+    assert_eq!(delete.status(), StatusCode::FORBIDDEN);
+
+    let upload = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.other,
+        Some(serde_json::json!({ "path": "/x.txt", "content": "x" })),
+    )
+    .await;
+    assert_eq!(upload.status(), StatusCode::FORBIDDEN);
+
+    let read = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/x.txt"),
+        &fixture.other,
+        None,
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::FORBIDDEN);
+
+    let directory = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/directory"),
+        &fixture.other,
+        Some(serde_json::json!({ "path": "/new" })),
+    )
+    .await;
+    assert_eq!(directory.status(), StatusCode::FORBIDDEN);
+
+    let archive = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/compress"),
+        &fixture.other,
+        Some(serde_json::json!({
+            "destination": "/a.tar.gz",
+            "sources": ["/x"],
+            "format": "tar.gz"
+        })),
+    )
+    .await;
+    assert_eq!(archive.status(), StatusCode::FORBIDDEN);
+
+    let credentials = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/sftp/credentials"),
+        &fixture.other,
+        None,
+    )
+    .await;
+    assert_eq!(
+        credentials.status(),
+        StatusCode::FORBIDDEN,
+        "sftp credentials need file.sftp"
+    );
+
+    let (credential, password) = fixture
+        .harness
+        .state
+        .tools
+        .generate_sftp_credentials(fixture.other_id, server)
+        .await
+        .expect("credentials");
+    let denied = call(
+        &app,
+        "POST",
+        "/api/v1/sftp/authenticate",
+        &fixture.other,
+        Some(serde_json::json!({
+            "server_id": server.to_string(),
+            "username": credential.username(),
+            "password": password
+        })),
+    )
+    .await;
+    assert_eq!(
+        denied.status(),
+        StatusCode::FORBIDDEN,
+        "a subuser without file.sftp is refused"
+    );
+
+    fixture
+        .harness
+        .subusers
+        .delete(subuser_id)
+        .await
+        .expect("removed");
+    let with_sftp = Subuser::new(
+        SubuserId::new(),
+        server,
+        fixture.other_id,
+        ServerPermissionSet::new([ServerPermission::FileRead, ServerPermission::FileSftp]),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&with_sftp)
+        .await
+        .expect("subuser stored");
+    let allowed = call(
+        &app,
+        "POST",
+        "/api/v1/sftp/authenticate",
+        &fixture.other,
+        Some(serde_json::json!({
+            "server_id": server.to_string(),
+            "username": credential.username(),
+            "password": password
+        })),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn file_pull_creates_a_file_and_is_rate_limited_per_server() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        server,
+        fixture.other_id,
+        ServerPermissionSet::new([ServerPermission::FileRead]),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("subuser stored");
+    let body = serde_json::json!({
+        "url": "https://example.test/file.bin",
+        "directory": "/",
+        "filename": "pulled.bin"
+    });
+    for _ in 0..10 {
+        let refused = call(
+            &app,
+            "POST",
+            &format!("/api/v1/servers/{server}/files/pull"),
+            &fixture.other,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    }
+    let throttled = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/pull"),
+        &fixture.other,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        throttled.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "refused pulls are throttled on their own key"
+    );
+
+    for _ in 0..10 {
+        let pulled = call(
+            &app,
+            "POST",
+            &format!("/api/v1/servers/{server}/files/pull"),
+            &fixture.user,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(pulled.status(), StatusCode::CREATED);
+    }
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    let listed = json(listed).await;
+    assert!(
+        listed["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .any(|entry| entry["path"] == "/pulled.bin"),
+        "the pulled file appears in the listing"
+    );
+    let overflow = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/pull"),
+        &fixture.user,
+        Some(body),
+    )
+    .await;
+    assert_eq!(
+        overflow.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "the server pull allowance is exhausted"
+    );
+}
+
+#[tokio::test]
+async fn file_edit_limit_rejects_a_file_over_the_configured_size() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            file_edit_limit_bytes: Some(1024 * 1024),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture.harness.gateway.seed_file(
+        "fake-1",
+        "/etc/big.txt",
+        &vec![b'a'; 2 * 1024 * 1024],
+        "644",
+    );
+
+    let refused = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/servers/{}/files/download?path=/etc/big.txt",
+            fixture.server
+        ),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            file_edit_limit_bytes: Some(3 * 1024 * 1024),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let allowed = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/servers/{}/files/download?path=/etc/big.txt",
+            fixture.server
+        ),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn demo_mode_restricts_tools_to_read_only_server_permissions() {
+    let fixture = fixture().await;
+    let mut environment = app_settings::SettingsEnvironment::default();
+    environment.set_demo_mode(true);
+    fixture.harness.state.settings.set_environment(environment);
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let uploaded = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/a.txt", "content": "x" })),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_file_write_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner, &[]).await;
+
+    let uploaded = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/files", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "path": "/etc/a.txt",
+                    "content": "hello",
+                    "permissions": "644"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:file.write")
+        .await;
+    assert_eq!(recorded, Some(key_id));
 }
