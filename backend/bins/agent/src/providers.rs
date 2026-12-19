@@ -126,8 +126,8 @@ fn spawn_activity_reporter(config: &AgentConfig, shim: &wings_shim::Shim) {
 struct HttpTransport {
     base: String,
     client: reqwest::Client,
-    token_id: String,
     token: String,
+    origin: String,
 }
 
 impl HttpTransport {
@@ -135,8 +135,10 @@ impl HttpTransport {
         Self {
             base: config.wings_url.trim_end_matches('/').to_owned(),
             client: reqwest::Client::new(),
-            token_id: config.wings_token_id.clone(),
             token: config.wings_token.clone(),
+            // Wings only upgrades a console socket whose Origin matches the
+            // panel location it was configured with, which is the shim here.
+            origin: format!("http://{}", config.shim_bind),
         }
     }
 
@@ -163,10 +165,7 @@ impl WingsTransport for HttpTransport {
         let mut request = self
             .client
             .request(method, format!("{}{path}", self.base))
-            .header(
-                "authorization",
-                format!("Bearer {}.{}", self.token_id, self.token),
-            );
+            .header("authorization", format!("Bearer {}", self.token));
 
         if let Some(body) = body {
             request = request
@@ -204,7 +203,7 @@ impl WingsTransport for HttpTransport {
             .parse::<tokio_tungstenite::tungstenite::http::Uri>()
             .map_err(|error| WingsError::Transport(error.to_string()))?;
         let request = tokio_tungstenite::tungstenite::ClientRequestBuilder::new(uri)
-            .with_header("Origin", self.base.clone());
+            .with_header("Origin", self.origin.clone());
         let (stream, _response) = tokio_tungstenite::connect_async(request)
             .await
             .map_err(|error| WingsError::Transport(error.to_string()))?;
