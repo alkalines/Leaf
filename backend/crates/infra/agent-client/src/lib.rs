@@ -373,6 +373,7 @@ impl NodeGateway for AgentPool {
         if request.skip_install_scripts {
             extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
         }
+        extras.extend(request.extras.clone());
         let spec = v1::InstanceSpec {
             kind: kind as i32,
             cores: request.cores,

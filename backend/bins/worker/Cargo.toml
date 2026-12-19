@@ -25,6 +25,7 @@ domain-operations.workspace = true
 app-backups.workspace = true
 app-operations.workspace = true
 app-servers.workspace = true
+app-mounts.workspace = true
 app-databases.workspace = true
 domain-extensions.workspace = true
 domain-nodes.workspace = true

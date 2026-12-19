@@ -17,6 +17,7 @@ use domain_databases::ports::{
     DatabaseHost as _, DatabaseHostRepository as _, ServerDatabaseRepository as _,
 };
 use domain_databases::{DatabaseHost, DatabaseHostId, ServerDatabase, ServerDatabaseId};
+use domain_eggs::EggRepository as _;
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_organizations::MemberRole;
@@ -122,6 +123,7 @@ struct Fixture {
     database_port: Arc<domain_databases::fakes::FakeDatabaseHost>,
     databases: Arc<app_databases::DatabaseService>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
+    eggs: Arc<domain_eggs::fakes::InMemoryEggRepository>,
 }
 
 #[expect(
@@ -207,6 +209,16 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         tasks.clone(),
     )
     .with_template_mailer(notifications);
+    let eggs = Arc::new(domain_eggs::fakes::InMemoryEggRepository::default());
+    let configurator = Arc::new(app_servers::configuration::ServerConfigurator::new(
+        servers.clone(),
+        eggs.clone(),
+        Arc::new(domain_eggs::fakes::InMemoryEggVariableRepository::default()),
+        Arc::new(app_mounts::MountService::new(Arc::new(
+            domain_mounts::fakes::InMemoryMountRepository::default(),
+        ))),
+        gateway.clone(),
+    ));
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
@@ -223,7 +235,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         activity_service.clone(),
         databases.clone(),
     )
-    .with_notifier(notifier.clone());
+    .with_notifier(notifier.clone())
+    .with_configurator(configurator);
     Fixture {
         service,
         provisioning,
@@ -251,6 +264,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         database_port,
         databases,
         tasks,
+        eggs,
     }
 }
 
@@ -2877,6 +2891,22 @@ async fn creating_from_an_orphaned_backup_restores_after_provisioning() {
     fixture.hosts.create(&host).await.expect("host stored");
 
     let egg = EggId::new();
+    fixture
+        .eggs
+        .create(
+            &domain_eggs::Egg::new(
+                egg,
+                domain_eggs::EggSpec {
+                    name: "Game Template".to_owned(),
+                    docker_images: vec!["ghcr.io/example/java:21".to_owned()],
+                    startup_commands: vec!["java -jar server.jar".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .expect("a valid egg"),
+        )
+        .await
+        .expect("the egg is stored");
     let configuration = ServerConfiguration::new(
         "game-template".to_owned(),
         ServerKind::Game,
@@ -3271,13 +3301,16 @@ async fn game_provisioning_installs_and_records_the_install_time() {
     assert_eq!(stored.status(), ServerStatus::Running);
     assert!(stored.is_installed());
     assert!(stored.install_time().is_some());
-    assert!(
-        fixture
-            .gateway
-            .calls()
-            .iter()
-            .any(|call| call == "run_install_script fake-game")
-    );
+    let request = fixture
+        .gateway
+        .instance_requests()
+        .into_iter()
+        .find(|request| request.kind == "game")
+        .expect("the node is asked to create the game server");
+    assert_eq!(request.extras.get("name").map(String::as_str), Some("mine"));
+    assert!(request.extras.contains_key("invocation"));
+    assert!(request.extras.contains_key("environment"));
+    assert!(request.extras.contains_key("process_configuration"));
 }
 
 #[tokio::test]
@@ -3285,7 +3318,7 @@ async fn game_provisioning_records_an_install_failure() {
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
     let node = fixture.nodes.list().await.expect("lists")[0].id();
-    fixture.gateway.set_install_failure(Some("script exited 1"));
+    fixture.gateway.refuse("script exited 1");
     let mut request = new_server(node);
     request.kind = ServerKind::Game;
     let created = fixture

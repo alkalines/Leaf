@@ -527,6 +527,12 @@ impl ServerService {
         self.servers.as_ref()
     }
 
+    /// The server repository behind this service, as a shared handle.
+    #[must_use]
+    pub fn servers_arc(&self) -> Arc<dyn ServerRepository> {
+        Arc::clone(&self.servers)
+    }
+
     /// The gateway this service hands to the worker's handlers.
     ///
     /// The composition root builds both services over one gateway, so the panel

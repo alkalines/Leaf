@@ -12,8 +12,10 @@ use domain_eggs::{
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_mounts::{AppliedMount, MountTarget};
-use domain_nodes::gateway::{InstanceAllocation, InstanceConfiguration, InstanceMount};
-use domain_servers::{Allocation, Server};
+use domain_nodes::gateway::{
+    InstanceAllocation, InstanceConfiguration, InstanceMount, NodeGateway,
+};
+use domain_servers::{Allocation, Server, ServerRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::Serialize;
@@ -121,23 +123,29 @@ pub struct ResolvedReplacement {
     pub replace_with: String,
 }
 
-/// Server configuration use cases.
-pub struct ConfigurationService {
-    servers: Arc<ServerService>,
+/// Assembles and pushes a server's provider-facing configuration.
+///
+/// The worker holds one so provisioning can push the configuration before the
+/// node runs the egg install script; `ConfigurationService` wraps it with the
+/// actor-facing checks.
+pub struct ServerConfigurator {
+    servers: Arc<dyn ServerRepository>,
     eggs: Arc<dyn EggRepository>,
     variables: Arc<dyn EggVariableRepository>,
     mounts: Arc<MountService>,
     features: FeatureRegistry,
+    gateway: Arc<dyn NodeGateway>,
 }
 
-impl ConfigurationService {
-    /// Build the service over its ports.
+impl ServerConfigurator {
+    /// Build the configurator over its ports.
     #[must_use]
     pub fn new(
-        servers: Arc<ServerService>,
+        servers: Arc<dyn ServerRepository>,
         eggs: Arc<dyn EggRepository>,
         variables: Arc<dyn EggVariableRepository>,
         mounts: Arc<MountService>,
+        gateway: Arc<dyn NodeGateway>,
     ) -> Self {
         Self {
             servers,
@@ -145,6 +153,7 @@ impl ConfigurationService {
             variables,
             mounts,
             features: FeatureRegistry::with_builtins(),
+            gateway,
         }
     }
 
@@ -152,9 +161,9 @@ impl ConfigurationService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Conflict`] when an extension rule collides with
-    /// a built-in or another extension rule, and [`DomainError::Validation`]
-    /// when a rule declares an invalid environment variable.
+    /// Returns [`DomainError::Conflict`] when an extension rule collides with a
+    /// built-in or another extension rule, and [`DomainError::Validation`] when
+    /// a rule declares an invalid environment variable.
     pub fn with_extension_points(
         mut self,
         registry: &ExtensionPointRegistry,
@@ -166,20 +175,22 @@ impl ConfigurationService {
         Ok(self)
     }
 
-    /// Read a visible server's provider-facing configuration.
+    /// The egg a server runs, when it has one.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an invisible server or a missing
-    /// egg and [`DomainError::Forbidden`] without startup read access.
-    pub async fn configuration(
-        &self,
-        actor: Actor,
-        id: ServerId,
-    ) -> Result<ServerConfiguration, DomainError> {
-        let server = self.servers.get(actor.clone(), id).await?;
-        actor.require_server_permission(ServerPermission::StartupRead)?;
-        self.server_configuration(&server).await
+    /// Returns [`DomainError::NotFound`] when the server references a missing
+    /// egg, and propagates storage failures.
+    pub async fn egg_for(&self, server: &Server) -> Result<Option<Egg>, DomainError> {
+        match server.egg_id() {
+            Some(id) => self
+                .eggs
+                .find_by_id(id)
+                .await?
+                .map(Some)
+                .ok_or_else(|| DomainError::not_found("egg")),
+            None => Ok(None),
+        }
     }
 
     /// Assemble the configuration document for one server.
@@ -192,15 +203,7 @@ impl ConfigurationService {
         &self,
         server: &Server,
     ) -> Result<ServerConfiguration, DomainError> {
-        let egg = match server.egg_id() {
-            Some(id) => Some(
-                self.eggs
-                    .find_by_id(id)
-                    .await?
-                    .ok_or_else(|| DomainError::not_found("egg"))?,
-            ),
-            None => None,
-        };
+        let egg = self.egg_for(server).await?;
         let mut variables = match server.egg_id() {
             Some(id) => self.variables.list_by_egg(id).await?,
             None => Vec::new(),
@@ -213,7 +216,6 @@ impl ConfigurationService {
 
         let mut allocations: Vec<Allocation> = self
             .servers
-            .servers()
             .list_allocations(server.node_id())
             .await?
             .into_iter()
@@ -296,23 +298,6 @@ impl ConfigurationService {
         })
     }
 
-    /// Push a visible server's provider-facing configuration to its node.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an invisible server or a missing
-    /// egg, [`DomainError::Forbidden`] without startup read access, and
-    /// propagates node failures.
-    pub async fn apply(
-        &self,
-        actor: Actor,
-        id: ServerId,
-    ) -> Result<ServerConfiguration, DomainError> {
-        let server = self.servers.get(actor.clone(), id).await?;
-        actor.require_server_permission(ServerPermission::StartupRead)?;
-        self.apply_configuration(&server).await
-    }
-
     /// Assemble a server's configuration and send it to its node.
     ///
     /// A server with no instance on its node is assembled but not sent.
@@ -358,12 +343,115 @@ impl ConfigurationService {
             process_configuration: serde_json::to_string(&configuration.process_configuration)
                 .unwrap_or_else(|_| "{}".to_owned()),
         };
-        let gateway = self.servers.gateway();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let parity: &dyn domain_nodes::NodeGatewayParity = self.gateway.as_ref();
         parity
             .update_instance_config(server.node_id(), provider_id, &instance)
             .await?;
         Ok(configuration)
+    }
+}
+
+/// Server configuration use cases.
+pub struct ConfigurationService {
+    servers: Arc<ServerService>,
+    configurator: ServerConfigurator,
+}
+
+impl ConfigurationService {
+    /// Build the service over its ports.
+    #[must_use]
+    pub fn new(
+        servers: Arc<ServerService>,
+        eggs: Arc<dyn EggRepository>,
+        variables: Arc<dyn EggVariableRepository>,
+        mounts: Arc<MountService>,
+    ) -> Self {
+        let gateway = servers.gateway();
+        Self {
+            configurator: ServerConfigurator::new(
+                servers.servers_arc(),
+                eggs,
+                variables,
+                mounts,
+                gateway,
+            ),
+            servers,
+        }
+    }
+
+    /// Register the egg feature rules contributed by enabled extensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when an extension rule collides with a
+    /// built-in or another extension rule, and [`DomainError::Validation`] when
+    /// a rule declares an invalid environment variable.
+    pub fn with_extension_points(
+        mut self,
+        registry: &ExtensionPointRegistry,
+    ) -> Result<Self, DomainError> {
+        self.configurator = self.configurator.with_extension_points(registry)?;
+        Ok(self)
+    }
+    /// Read a visible server's provider-facing configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a missing
+    /// egg and [`DomainError::Forbidden`] without startup read access.
+    pub async fn configuration(
+        &self,
+        actor: Actor,
+        id: ServerId,
+    ) -> Result<ServerConfiguration, DomainError> {
+        let server = self.servers.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::StartupRead)?;
+        self.configurator.server_configuration(&server).await
+    }
+
+    /// Assemble the configuration document for one server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the server references a missing
+    /// egg and propagates storage failures.
+    pub async fn server_configuration(
+        &self,
+        server: &Server,
+    ) -> Result<ServerConfiguration, DomainError> {
+        self.configurator.server_configuration(server).await
+    }
+
+    /// Assemble a server's configuration and send it to its node.
+    ///
+    /// A server with no instance on its node is assembled but not sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the server references a missing
+    /// egg, and propagates storage or node failures.
+    pub async fn apply_configuration(
+        &self,
+        server: &Server,
+    ) -> Result<ServerConfiguration, DomainError> {
+        self.configurator.apply_configuration(server).await
+    }
+
+    /// Push a visible server's provider-facing configuration to its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a missing
+    /// egg, [`DomainError::Forbidden`] without startup read access, and
+    /// propagates node failures.
+    pub async fn apply(
+        &self,
+        actor: Actor,
+        id: ServerId,
+    ) -> Result<ServerConfiguration, DomainError> {
+        let server = self.servers.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::StartupRead)?;
+        self.configurator.apply_configuration(&server).await
     }
 }
 

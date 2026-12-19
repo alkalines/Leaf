@@ -37,6 +37,7 @@ fn game_request() -> domain_nodes::gateway::InstanceRequest {
         template_id: None,
         iso_id: None,
         skip_install_scripts: false,
+        extras: std::collections::BTreeMap::new(),
     }
 }
 

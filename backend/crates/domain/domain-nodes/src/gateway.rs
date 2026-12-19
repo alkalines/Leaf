@@ -127,8 +127,10 @@ pub struct InstanceRequest {
     pub iso_id: Option<String>,
     /// Whether the node skips the instance's egg install script.
     pub skip_install_scripts: bool,
+    /// Provider-specific settings the node's provider reads at creation, such
+    /// as the game server's startup command and egg install script.
+    pub extras: BTreeMap<String, String>,
 }
-
 /// One allocation as the panel sends it in an instance configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceAllocation {

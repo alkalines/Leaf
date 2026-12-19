@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::configuration::{ServerConfiguration, ServerConfigurator};
 use app_operations::{ActivityDraft, ActivitySink};
 
 use domain_backups::{
@@ -25,8 +26,38 @@ use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
-/// The instance a node is asked to create, from the panel's own record.
-fn instance_request(server: &Server) -> InstanceRequest {
+/// The instance a node is asked to create, from the panel's own record and,
+/// for a game server, its assembled configuration and egg.
+fn instance_request(
+    server: &Server,
+    configuration: Option<&ServerConfiguration>,
+    egg: Option<&domain_eggs::Egg>,
+) -> InstanceRequest {
+    let mut extras = BTreeMap::new();
+    extras.insert("name".to_owned(), server.name().to_owned());
+    if let Some(install) = egg.and_then(domain_eggs::Egg::install_script) {
+        extras.insert("install_image".to_owned(), install.container.clone());
+        extras.insert("install_entrypoint".to_owned(), install.entrypoint.clone());
+        extras.insert("install_script".to_owned(), install.script.clone());
+    }
+    if let Some(configuration) = configuration {
+        extras.insert("invocation".to_owned(), configuration.startup.clone());
+        if let Ok(environment) = serde_json::to_string(&configuration.environment) {
+            extras.insert("environment".to_owned(), environment);
+        }
+        if let Ok(process) = serde_json::to_string(&configuration.process_configuration) {
+            extras.insert("process_configuration".to_owned(), process);
+        }
+        if let Some(primary) = configuration
+            .allocations
+            .iter()
+            .find(|allocation| allocation.primary)
+            .or_else(|| configuration.allocations.first())
+        {
+            extras.insert("ip".to_owned(), primary.ip.clone());
+            extras.insert("port".to_owned(), primary.port.to_string());
+        }
+    }
     InstanceRequest {
         kind: server.kind().as_str().to_owned(),
         cores: server.spec().cores(),
@@ -36,6 +67,7 @@ fn instance_request(server: &Server) -> InstanceRequest {
         template_id: server.template_id().map(|id| id.to_string()),
         iso_id: server.iso_id().map(|id| id.to_string()),
         skip_install_scripts: server.skip_install_scripts(),
+        extras,
     }
 }
 
@@ -86,6 +118,7 @@ pub struct ProvisioningService {
     notifier: Option<Arc<dyn Notifier>>,
     activity: Arc<dyn ActivitySink>,
     databases: Arc<app_databases::DatabaseService>,
+    configurator: Option<Arc<ServerConfigurator>>,
 }
 
 impl ProvisioningService {
@@ -127,7 +160,15 @@ impl ProvisioningService {
             notifier: None,
             activity,
             databases,
+            configurator: None,
         }
+    }
+
+    /// Attach the configurator that assembles a game server's configuration.
+    #[must_use]
+    pub fn with_configurator(mut self, configurator: Arc<ServerConfigurator>) -> Self {
+        self.configurator = Some(configurator);
+        self
     }
 
     /// Attach the notifier used for install, reinstall, and restore events.
@@ -279,13 +320,13 @@ impl ProvisioningService {
         self.start_operation_task(task_type, stored.id()).await?;
         self.report_task_progress(task_type, stored.id(), 10)
             .await?;
-        let external = match self
-            .gateway
-            .create_instance(stored.node_id(), &instance_request(&stored))
-            .await
-        {
-            Ok(external) => external,
-            Err(error) => {
+
+        // A game server enters `installing` before the node creates it: the
+        // provider runs the egg install script and starts the process as part
+        // of creation, so a failure there is an install failure.
+        let game = stored.kind() == ServerKind::Game;
+        if game {
+            if let Err(error) = stored.start_install() {
                 let reason = error.to_string();
                 stored.mark_failed(reason.clone());
                 self.servers.update(&stored).await?;
@@ -293,13 +334,64 @@ impl ProvisioningService {
                     .await?;
                 return Ok(());
             }
+            self.servers.update(&stored).await?;
+        }
+
+        let request = match self.instance_request(&stored).await {
+            Ok(request) => request,
+            Err(error) => {
+                return self
+                    .fail_provision(task_type, &mut stored, game, error.to_string())
+                    .await;
+            }
+        };
+        let external = match self
+            .gateway
+            .create_instance(stored.node_id(), &request)
+            .await
+        {
+            Ok(external) => external,
+            Err(error) => {
+                return self
+                    .fail_provision(task_type, &mut stored, game, error.to_string())
+                    .await;
+            }
         };
 
         self.report_task_progress(task_type, stored.id(), 60)
             .await?;
         stored.set_provider_id(Some(external.clone()));
-        if stored.kind() == ServerKind::Game {
-            self.provision_game(&mut stored, &external).await?;
+        if game {
+            let outcome = stored.finish_install();
+            if outcome.is_ok() {
+                stored.set_installed(true, self.clock.now());
+            } else if let Err(error) = &outcome {
+                stored.mark_failed(error.to_string());
+            }
+            self.servers.update(&stored).await?;
+            match outcome {
+                Ok(()) => {
+                    self.finish_task(
+                        task_type,
+                        stored.id(),
+                        Ok(serde_json::json!({ "provider_id": external })),
+                    )
+                    .await?;
+                    self.notify_owner(
+                        &stored,
+                        NotificationEvent::InstallCompleted {
+                            server_id: stored.id(),
+                            server_name: stored.name().to_owned(),
+                        },
+                    )
+                    .await;
+                    self.continue_pending_restore(&mut stored).await?;
+                }
+                Err(error) => {
+                    self.finish_task(task_type, stored.id(), Err(error.to_string()))
+                        .await?;
+                }
+            }
             return Ok(());
         }
 
@@ -334,32 +426,43 @@ impl ProvisioningService {
         Ok(())
     }
 
-    /// Drive a game server through its install script during provisioning.
-    async fn provision_game(&self, stored: &mut Server, external: &str) -> Result<(), DomainError> {
-        let task_type = domain_operations::TaskType::Provision;
-        if let Err(error) = stored.start_install() {
-            let reason = error.to_string();
+    /// Build the node's create request, assembling the game configuration
+    /// when the worker holds a configurator.
+    async fn instance_request(&self, server: &Server) -> Result<InstanceRequest, DomainError> {
+        let (configuration, egg) = match (&self.configurator, server.kind()) {
+            (Some(configurator), ServerKind::Game) => {
+                let configuration = configurator.server_configuration(server).await?;
+                let egg = configurator.egg_for(server).await?;
+                (Some(configuration), egg)
+            }
+            _ => (None, None),
+        };
+        Ok(instance_request(
+            server,
+            configuration.as_ref(),
+            egg.as_ref(),
+        ))
+    }
+
+    /// Record a provisioning failure: an install failure for a game server, a
+    /// general error otherwise.
+    async fn fail_provision(
+        &self,
+        task_type: domain_operations::TaskType,
+        stored: &mut Server,
+        game: bool,
+        reason: String,
+    ) -> Result<(), DomainError> {
+        if game {
+            let _ = stored.fail_install(reason.clone());
+            stored.set_installed(false, self.clock.now());
+        } else {
             stored.mark_failed(reason.clone());
-            self.servers.update(stored).await?;
-            self.finish_task(task_type, stored.id(), Err(reason))
-                .await?;
-            return Ok(());
         }
         self.servers.update(stored).await?;
-        let failure = self
-            .run_install(stored, external)
-            .await
-            .err()
-            .map(|error| error.to_string());
-        self.report_task_progress(task_type, stored.id(), 90)
+        self.finish_task(task_type, stored.id(), Err(reason))
             .await?;
-        let outcome = self.report_install_outcome(stored.id(), failure).await?;
-        let result = install_outcome(
-            outcome,
-            serde_json::json!({ "provider_id": external }),
-            "the install failed",
-        );
-        self.finish_task(task_type, stored.id(), result).await
+        Ok(())
     }
 
     /// Run the server's install script on its node, honoring the skip flag.

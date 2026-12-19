@@ -13,8 +13,10 @@ use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
 use app_extensions::BackgroundTaskRunner;
+use app_mounts::MountService;
 use app_nodes::NodeService;
 use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
+use app_servers::configuration::ServerConfigurator;
 use app_servers::transfer::TransferService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
 use app_settings::SettingsService;
@@ -31,10 +33,10 @@ use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
-    PgBackupSettingsRepository, PgEmailTemplateRepository, PgNodeRepository,
-    PgPanelSettingsRepository, PgPendingUploadRepository, PgScheduleRepository, PgServerRepository,
-    PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository, PgTransferRepository,
-    PgWebhookRepository,
+    PgBackupSettingsRepository, PgEggRepository, PgEggVariableRepository,
+    PgEmailTemplateRepository, PgMountRepository, PgNodeRepository, PgPanelSettingsRepository,
+    PgPendingUploadRepository, PgScheduleRepository, PgServerRepository, PgSettingsRepository,
+    PgTaskRepository, PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
 };
 use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::Database;
@@ -163,6 +165,22 @@ async fn main() -> anyhow::Result<()> {
         cipher.clone(),
         activity.clone(),
     ));
+    let eggs = Arc::new(PgEggRepository::new(connection.clone()));
+    let egg_variables = Arc::new(PgEggVariableRepository::new(connection.clone()));
+    let mounts = Arc::new(MountService::new(Arc::new(PgMountRepository::new(
+        connection.clone(),
+    ))));
+    let configurator = Arc::new(
+        ServerConfigurator::new(
+            Arc::clone(&servers),
+            eggs,
+            egg_variables,
+            mounts,
+            Arc::clone(&gateway),
+        )
+        .with_extension_points(&extensions)
+        .context("applying extension egg features")?,
+    );
     let ports = WorkerPorts {
         connection,
         servers,
@@ -183,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
         signed_url_ttl_seconds: config.signed_url_ttl_seconds,
     };
     let backup = build_backup_service(&ports);
-    let provisioning = Arc::new(build_provisioning_service(&ports));
+    let provisioning = Arc::new(build_provisioning_service(&ports, configurator));
     let transfers = Arc::new(build_transfer_service(&ports));
     provisioning
         .recover_interrupted_installs()
@@ -403,7 +421,10 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
     )
 }
 
-fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
+fn build_provisioning_service(
+    ports: &WorkerPorts,
+    configurator: Arc<ServerConfigurator>,
+) -> ProvisioningService {
     ProvisioningService::new(
         Arc::clone(&ports.servers),
         Arc::clone(&ports.nodes),
@@ -423,6 +444,7 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
         Arc::clone(&ports.databases),
     )
     .with_notifier(Arc::clone(&ports.notifications))
+    .with_configurator(configurator)
 }
 
 fn build_schedule_runner(
