@@ -61,6 +61,9 @@ beforeEach(() => {
   // optional on the screen and empty answers keep the test focused.
   panel.on("GET /api/v1/branding", () => json(branding))
   panel.on("GET /api/v1/sso/sign-in-providers", () => json(page([])))
+  panel.on("POST /api/v1/sso/discovery", () =>
+    json({ provider_id: null, organization_id: null, authorize_url: null }),
+  )
   panel.on("GET /api/v1/organizations", () =>
     json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
   )
@@ -109,7 +112,11 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.type(
+      await screen.findByLabelText("Password"),
+      "correct horse",
+    )
     // After the login succeeds the guard reads the session, which is now the
     // account the panel just returned.
     panel.on("GET /api/v1/users/me", () => json(account))
@@ -134,7 +141,11 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       "owner",
     )
-    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.type(
+      await screen.findByLabelText("Password"),
+      "correct horse",
+    )
     panel.on("GET /api/v1/users/me", () => json(account))
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
@@ -161,7 +172,8 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.type(screen.getByLabelText("Password"), "wrong")
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.type(await screen.findByLabelText("Password"), "wrong")
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
     const alert = await screen.findByRole("alert")
@@ -188,7 +200,11 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.type(
+      await screen.findByLabelText("Password"),
+      "correct horse",
+    )
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
     await userEvent.type(
@@ -208,6 +224,39 @@ describe("login", () => {
           call.url.endsWith("/api/v1/sessions/verifications"),
       ),
     ).toBe(true)
+  })
+
+  it("discovers organization SSO from the email before asking for a password", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("POST /api/v1/sso/discovery", async (request) => {
+      const body = (await request.json()) as { email: string }
+      expect(body.email).toBe("member@acme.example.com")
+
+      return json({
+        provider_id: "provider-1",
+        organization_id: "organization-1",
+        authorize_url: "https://idp.acme.example.com/authorize",
+      })
+    })
+
+    renderApp("/auth/sign-in")
+
+    await userEvent.type(
+      await screen.findByLabelText("Email or username"),
+      "member@acme.example.com",
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            call.url.endsWith("/api/v1/sso/discovery"),
+        ),
+      ).toBe(true)
+    })
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument()
   })
 })
 
@@ -247,7 +296,7 @@ describe("the authenticated area", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: "Sign in" }),
+        screen.getByRole("button", { name: "Continue" }),
       ).toBeInTheDocument()
     })
   })

@@ -1,12 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { PanelSettingsResponse, UserView } from "@/client"
-import { installPanel, json, type Panel, problem } from "@/test/panel"
+import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The panel settings screen: update entry visibility, update progress, and
-/// database restore confirmation.
+/// The panel settings screen: update entry visibility and update progress.
 let panel: Panel
 const SLOW = { timeout: 30_000 }
 
@@ -113,18 +111,6 @@ const runtimeSettings = {
   locks: { read_only: false, demo_mode: false, locked_fields: [] },
 } satisfies PanelSettingsResponse
 
-const info = {
-  os: "Linux",
-  cpu_model: "x86_64",
-  cpu_count: 2,
-  memory_total_mb: 2048,
-  disk_total_gb: 20,
-  panel_version: "0.1.0",
-  agent_version: "0.1.0",
-  node_version: "0.1.0",
-  services: [],
-}
-
 function updateStatus(overrides: Record<string, unknown> = {}) {
   return {
     current_version: "0.1.0",
@@ -157,20 +143,11 @@ function mockPanelReads({
   )
   panel.on("GET /api/v1/users/me", () => json(account))
   panel.on("GET /api/v1/settings/branding", () => json(settingsBranding))
-  panel.on("GET /api/v1/sso/providers", () => json(page([])))
   panel.on("GET /api/v1/settings", () => json(runtimeSettings))
   panel.on("GET /api/v1/security/ldap", () => json(null))
   panel.on("GET /api/v1/security/throttle", () => json(null))
-  panel.on("GET /api/v1/panel/support-access", () => json(null))
   panel.on("GET /api/v1/api-credentials", () => json(page([])))
   panel.on("GET /api/v1/notices", () => json(page([])))
-  panel.on("GET /api/v1/email/templates", () => json(page([])))
-  panel.on("GET /api/v1/email/settings", () => json(null))
-  panel.on("GET /api/v1/hooks", () => json(page([])))
-  panel.on("GET /api/v1/panel/hostname", () =>
-    json({ hostname: "panel.example.com" }),
-  )
-  panel.on("GET /api/v1/panel/info", () => json(info))
   panel.on("GET /api/v1/panel/operations", () =>
     json({
       maintenance: false,
@@ -179,11 +156,6 @@ function mockPanelReads({
       ...operations,
     }),
   )
-  panel.on("GET /api/v1/panel/certificate", () => problem(404, "not found"))
-  panel.on("GET /api/v1/panel/license", () =>
-    json({ valid: true, expires_at: null, limits: {}, warning: null }),
-  )
-  panel.on("GET /api/v1/panel/cloud-setup", () => problem(404, "not found"))
   panel.on("GET /api/v1/panel/update/status", () => json(status))
 }
 
@@ -274,44 +246,5 @@ describe("the panel settings screen", () => {
         call.url.includes("/api/v1/panel/update/status"),
       ),
     ).toBe(false)
-  })
-
-  it("asks for confirmation before restoring the panel database", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads()
-    let restored: unknown
-    panel.on("POST /api/v1/panel/database/restore", async (request) => {
-      restored = await request.json()
-      return new Response(null, { status: 204 })
-    })
-
-    renderApp("/admin/settings")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.type(
-      await screen.findByLabelText("Backup content"),
-      "ZHVtcA==",
-    )
-    await userEvent.click(
-      screen.getByRole("button", { name: "Restore database" }),
-    )
-    const confirm = await screen.findByRole("alertdialog")
-    expect(
-      panel.calls.some((call) =>
-        call.url.includes("/api/v1/panel/database/restore"),
-      ),
-    ).toBe(false)
-    await userEvent.click(
-      within(confirm).getByRole("button", { name: "Restore database" }),
-    )
-    await waitFor(() => {
-      expect(restored).toEqual({
-        content_base64: "ZHVtcA==",
-        confirm: true,
-      })
-    }, SLOW)
   })
 })

@@ -224,3 +224,21 @@
 - [x] 34.1 Write a red component test for the shared multi-value input: chips for each value, comma and newline paste splitting, Enter and blur commit, Backspace removal, option suggestions, and custom-entry gating; verify it fails first.
 - [x] 34.2 Add the shared `MultiValueInput` in `frontend/src/components/interface/multi-value-input.tsx` and migrate every comma-separated input and multiple-selection control to it: backup and database host nodes, egg images, startup commands, features, tags, and rules, SSO scopes, webhook events, API key permissions, server tags, file compress sources, network IP group and IPv6 node and node-group scope, and role node restrictions; remove `MultiCombobox` and the dropdown-based node restriction UI; verify the focused component tests pass.
 - [x] 34.3 Update the interface delta spec, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+
+## 35. Settings pages, SSO, mail, webhooks, and extension removal
+
+- [x] 35.1 Make admin section links match exact paths so a Settings subpage selects only its own section; write the red shell test first, then verify it passes.
+- [x] 35.2 Remove Authentication providers from Panel Settings, add the Social Logins page for panel-wide social and OIDC providers, keep organization SSO in organization settings, and make sign-in email-first with `/api/v1/sso/discovery`; write the red component tests first, then verify they pass.
+- [x] 35.3 Add the Mail page with a to-be-constructed SMTP configuration placeholder, mail notification toggles saved through `PUT /api/v1/settings`, and the email templates table; have a subagent create the `add-mail-settings` OpenSpec proposal; verify the red tests turn green.
+- [x] 35.4 Remove Hostname, Panel information, TLS certificate, Database tools, License, Cloud setup, Support access, and Hooks from Panel Settings and delete their dead components; verify the settings tests pass.
+- [x] 35.5 Remove the frontend Extensions system, render hooks, extension admin screens, catch-all route, `/admin/extensions` route, and admin Hooks screen; have a subagent create the `add-extensions` OpenSpec proposal and remove the duplicate from `add-agent-access`; verify no extension points request is made.
+- [x] 35.6 Make the admin Webhooks screen a to-be-constructed placeholder over a blurred inert table with no API calls and record the future unified screen in `add-server-notifications`; verify the placeholder test passes.
+- [x] 35.7 Update the delta specs, design, and agent docs, then run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+
+## 36. Admin organization SSO management
+
+- [x] 36.1 Write red component tests for the admin Organizations inspect sheet showing the Organization SSO section, creating an organization-scoped provider, and hiding the section without SSO read permission.
+- [x] 36.2 Embed `OrganizationSsoProviders` in the admin organization inspect sheet gated by SSO read permission and gate its add/remove controls by create/delete permission; verify the focused tests pass.
+- [x] 36.3 Update the admin-console and sso delta specs, design, and frontend agent doc, then run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

@@ -42,13 +42,13 @@
 - [ ] 7.1 Build the Notifications card on the Server settings page with a `ResourceTable` of channels (name, kind, events, status, last delivery), create/edit sheet, test and delete actions, and delivery history view, with permission gating and no page-level tabs; add component tests for listing, create, test, delete, and history.
 - [ ] 7.2 Add the signed-in user's per-event email preferences to the card with tests for saving preferences and hiding channel controls from unauthorized callers.
 - [ ] 7.3 Remove the server Notifications and Webhooks routes and sidebar entries and update navigation and server detail tests accordingly.
-- [ ] 7.4 Rebuild the admin Webhooks screen as global-channel management on the unified API (list global channels, create/edit/test/delete, unified delivery history and manual retry), remove the leftover server-scope selector and server-scoped controls, keep the Monitoring > Webhooks navigation entry, and update the parity component test and E2E navigation checks.
+- [ ] 7.4 Replace the admin Webhooks to-be-constructed placeholder (header plus blurred inert table behind a To be constructed empty state, with a query that makes no API request and no controls) with global-channel management on the unified API (list global channels, create/edit/test/delete, unified delivery history and manual retry), keep the Monitoring > Webhooks navigation entry gated by the log permission, remove the leftover server-scope selector and server-scoped controls, and update the placeholder component test and E2E navigation checks.
 - [ ] 7.5 Verify frontend tests and the interface style guard (`bun run lint`) pass.
 
 ## 8. Migration, cleanup, and integration
 
 - [ ] 8.1 Retire the legacy server preference endpoint and server-scoped webhook paths after the unified routes and client are in place, and remove dead backend code with no remaining callers.
-- [ ] 8.2 Update affected docs and specs references, including reconciling the active `minimal-interface` server page list and admin Monitoring navigation (Activity Logs, Health, Webhooks), and verify no stale server or admin Webhooks leftovers remain.
+- [ ] 8.2 Update affected docs and specs references, including reconciling the active `minimal-interface` server page list and admin Monitoring navigation (Activity Logs, Health, Webhooks), verify the admin Webhooks placeholder is replaced, and verify no stale server or admin Webhooks leftovers remain.
 - [ ] 8.3 Run `just verify` and verify all backend, frontend, and E2E suites are green, including a seeded migration scenario that delivers through a migrated server webhook.
 
 ## Workflow follow-up

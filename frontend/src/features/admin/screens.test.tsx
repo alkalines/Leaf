@@ -331,6 +331,8 @@ describe("the admin navigation", () => {
     await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     for (const [label, href] of [
       ["Panel Settings", "/admin/settings"],
+      ["Social Logins", "/admin/settings/social-logins"],
+      ["Mail", "/admin/settings/mail"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Access Controls", "/admin/settings/access-controls"],
@@ -866,6 +868,7 @@ describe("the admin organizations screen", () => {
       json(page([invitation])),
     )
     panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/sso/providers", () => json(page([])))
 
     renderApp("/admin/organizations")
 
@@ -884,6 +887,136 @@ describe("the admin organizations screen", () => {
     expect(within(dialog).getByText("user@example.com")).toBeInTheDocument()
     expect(within(dialog).getByText("US")).toBeInTheDocument()
     expect(within(dialog).getByText("invitee@example.com")).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("heading", { name: "Organization SSO" }),
+    ).toBeInTheDocument()
+  })
+
+  it("adds an organization SSO provider from the organization sheet", async () => {
+    const organization = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+      name: "Acme",
+      slug: "acme",
+    } satisfies OrganizationView
+    let created: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/admin/organizations", () =>
+      json(page([organization])),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/members`, () =>
+      json(page([])),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/invitations`, () =>
+      json(page([])),
+    )
+    panel.on("GET /api/v1/users", () => json(page([admin])))
+    panel.on("GET /api/v1/sso/providers", () => json(page([])))
+    panel.on("POST /api/v1/sso/providers", async (request) => {
+      created = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "6a1c1f1e-0000-4000-8000-0000000000f1",
+          kind: "organization",
+          provider_id: "acme-sso",
+          issuer: "https://idp.acme.example.com",
+          client_id: "acme-client",
+          scopes: ["openid", "email", "profile"],
+          callback_url: "https://panel.example.com/auth/callback",
+          enabled: true,
+          organization_id: organization.id,
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/organizations")
+
+    expect(
+      await screen.findByRole("heading", { name: "Organizations" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actions for Acme" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Inspect" }))
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.type(
+      within(dialog).getByLabelText("Provider id"),
+      "acme-sso",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Issuer"),
+      "https://idp.acme.example.com",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Client id"),
+      "acme-client",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Client secret"),
+      "acme-secret",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Callback URL"),
+      "https://panel.example.com/auth/callback",
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add provider" }),
+    )
+
+    await waitFor(() => {
+      expect(created).toMatchObject({
+        kind: "organization",
+        provider_id: "acme-sso",
+        issuer: "https://idp.acme.example.com",
+        client_id: "acme-client",
+        client_secret: "acme-secret",
+        callback_url: "https://panel.example.com/auth/callback",
+        organization_id: organization.id,
+        enabled: true,
+      })
+    })
+  })
+
+  it("hides organization SSO without SSO read permission", async () => {
+    const organization = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+      name: "Acme",
+      slug: "acme",
+    } satisfies OrganizationView
+    const organizationAdmin = {
+      ...admin,
+      is_admin: false,
+      roles: [],
+      permissions: ["organization list"],
+    } satisfies UserView
+
+    panel.on("GET /api/v1/users/me", () => json(organizationAdmin))
+    panel.on("GET /api/v1/admin/organizations", () =>
+      json(page([organization])),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/members`, () =>
+      json(page([])),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/invitations`, () =>
+      json(page([])),
+    )
+    panel.on("GET /api/v1/users", () => json(page([organizationAdmin])))
+
+    renderApp("/admin/organizations")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actions for Acme" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Inspect" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).queryByRole("heading", { name: "Organization SSO" }),
+    ).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/sso/providers")),
+    ).toBe(false)
   })
 })
 
@@ -1061,36 +1194,24 @@ describe("the admin servers screen", () => {
 })
 
 describe("the admin general settings screen", () => {
-  it("renders the persisted branding and authentication providers", async () => {
-    const settings = {
-      site_name: "Leaf",
-      logo: null,
-      favicon: null,
-      primary_color: "#0f172a",
-      accent_color: "#2563eb",
-      default_theme: "system",
-      light_enabled: true,
-      dark_enabled: true,
-      forced_theme: null,
-      attribution_visible: true,
-      avatar_provider: "initials",
-    } satisfies BrandingView
-    const provider = {
-      id: "6a1c1f1e-0000-4000-8000-0000000000f1",
-      provider_id: "github",
-      kind: "social",
-      issuer: null,
-      client_id: "client",
-      callback_url: "https://panel.example.com/callback",
-      scopes: ["read:user"],
-      enabled: true,
-      organization_id: null,
-    } satisfies ProviderView
+  const settings = {
+    site_name: "Leaf",
+    logo: null,
+    favicon: null,
+    primary_color: "#0f172a",
+    accent_color: "#2563eb",
+    default_theme: "system",
+    light_enabled: true,
+    dark_enabled: true,
+    forced_theme: null,
+    attribution_visible: true,
+    avatar_provider: "initials",
+  } satisfies BrandingView
 
+  it("renders branding and security settings without the removed sections", async () => {
     mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
-    panel.on("GET /api/v1/sso/providers", () => json(page([provider])))
 
     renderApp("/admin/settings")
 
@@ -1098,7 +1219,6 @@ describe("the admin general settings screen", () => {
       await screen.findByRole("heading", { name: "Panel Settings" }),
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
-    expect(await screen.findByText("github")).toBeInTheDocument()
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
     expect(
       screen.getByRole("heading", { name: "LDAP authentication" }),
@@ -1106,32 +1226,31 @@ describe("the admin general settings screen", () => {
     expect(
       screen.getByRole("heading", { name: "Login throttling" }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole("heading", { name: "Support access" }),
-    ).toBeInTheDocument()
+    for (const removed of [
+      "Authentication providers",
+      "Support access",
+      "Hostname",
+      "Panel information",
+      "TLS certificate",
+      "Database tools",
+      "License",
+      "Cloud setup",
+      "Hooks",
+    ]) {
+      expect(
+        screen.queryByRole("heading", { name: removed }),
+        removed,
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText(removed), removed).not.toBeInTheDocument()
+    }
   })
 
   it("edits branding colors with the color picker and saves them", async () => {
-    const settings = {
-      site_name: "Leaf",
-      logo: null,
-      favicon: null,
-      primary_color: "#0f172a",
-      accent_color: "#2563eb",
-      default_theme: "system",
-      light_enabled: true,
-      dark_enabled: true,
-      forced_theme: null,
-      attribution_visible: true,
-      avatar_provider: "initials",
-    } satisfies BrandingView
-
     let updateBody: Record<string, unknown> | undefined
 
     mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
-    panel.on("GET /api/v1/sso/providers", () => json(page([])))
     panel.on("PATCH /api/v1/settings/branding", async (request) => {
       updateBody = (await request.json()) as Record<string, unknown>
 
@@ -1165,6 +1284,108 @@ describe("the admin general settings screen", () => {
     })
     expect(updateBody).toMatchObject({
       primary_color: "#ff0000",
+    })
+  })
+})
+
+describe("the admin social logins screen", () => {
+  it("manages panel-wide social providers and excludes organization SSO providers", async () => {
+    const github = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000f1",
+      provider_id: "github",
+      kind: "social",
+      issuer: "https://github.com/login/oauth",
+      client_id: "client",
+      callback_url: "https://panel.example.com/callback",
+      scopes: ["read:user"],
+      enabled: true,
+      organization_id: null,
+    } satisfies ProviderView
+    const organizationProvider = {
+      ...github,
+      id: "6a1c1f1e-0000-4000-8000-0000000000f2",
+      provider_id: "acme-sso",
+      kind: "organization",
+      organization_id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+    } satisfies ProviderView
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/sso/providers", () =>
+      json(page([github, organizationProvider])),
+    )
+
+    renderApp("/admin/settings/social-logins")
+
+    expect(
+      await screen.findByRole("heading", { name: "Social Logins" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("github")).toBeInTheDocument()
+    expect(screen.queryByText("acme-sso")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Add provider" }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe("the admin mail screen", () => {
+  it("marks SMTP configuration as to be constructed and keeps notifications and templates configurable", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/settings", () => json(runtimeSettings))
+    panel.on("GET /api/v1/email/templates", () => json(page([])))
+
+    renderApp("/admin/settings/mail")
+
+    expect(
+      await screen.findByRole("heading", { name: "Mail" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("To be constructed")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Mail notifications" }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText("Account created")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Email templates" }),
+    ).toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/email/settings")),
+    ).toBe(false)
+  })
+
+  it("saves mail notification toggles", async () => {
+    let saved: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/settings", () => json(runtimeSettings))
+    panel.on("GET /api/v1/email/templates", () => json(page([])))
+    panel.on("PUT /api/v1/settings", async (request) => {
+      saved = (await request.json()) as Record<string, unknown>
+
+      return json(runtimeSettings)
+    })
+
+    renderApp("/admin/settings/mail")
+
+    await userEvent.click(
+      await screen.findByLabelText("Account created", {}, { timeout: 30_000 }),
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save mail notifications" }),
+    )
+
+    await waitFor(() => {
+      expect(saved).toEqual({
+        mail_notifications: {
+          enabled: true,
+          account_created: false,
+          subuser_added: true,
+          subuser_removed: true,
+          install_completed: true,
+          reinstall_completed: true,
+          backup_completed: true,
+          restore_completed: true,
+          restore_failed: true,
+        },
+      })
     })
   })
 })

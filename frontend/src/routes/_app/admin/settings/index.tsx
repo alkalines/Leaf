@@ -11,9 +11,6 @@ export const Route = createFileRoute("/_app/admin/settings/")({
       "panel update",
       "api-credential list",
       "notice list",
-      "email list",
-      "email view",
-      "recipe list",
     ])
   },
   component: AdminPanelSettingsScreen,

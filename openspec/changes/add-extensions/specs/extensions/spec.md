@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The administrative interface for the panel's extension host: extension host and hub settings, installed extension lifecycle and settings, extension-contributed admin screens and render hooks, and how extension-contributed capabilities and extension management integrate with MCP and CLI agent access without duplicating backend rules. Extension discovery, sandboxing, archive validation, hub download, and extension-point runtime behavior remain owned by the `plugins` spec.
+The administrative interface and agent-facing behavior of the panel's extension system: the Extensions screen and navigation, extension host and hub settings, installed extension lifecycle and settings forms, extension-contributed admin screens and render hooks, lifecycle hooks administration, permission gating, audit and secret handling, and extension-contributed capabilities in MCP and CLI agent access. Extension discovery, sandboxing, archive validation, hub download, extension point runtime behavior, hook execution, and secret setting storage remain owned by the `plugins` spec.
 
 ## ADDED Requirements
 
@@ -20,9 +20,14 @@ The admin interface SHALL offer an Extensions management screen under Settings t
 - **WHEN** a session lacks extension read permission
 - **THEN** the Settings navigation does not offer Extensions and the screen is not reachable
 
+#### Scenario: Session with only extension read permission sees permitted sections
+
+- **WHEN** a session holds extension read permission but lacks panel settings read permission
+- **THEN** the Extensions screen lists extensions and hides the host and hub settings sections
+
 ### Requirement: Extensions control gating
 
-The Extensions screen SHALL require `ExtensionCreate` for import and install, `ExtensionUpdate` for enable, disable, update, reorder, and settings changes, `ExtensionDelete` for uninstall, and `SettingsUpdate` for host and hub settings. Root Admin SHALL bypass these checks, controls the session cannot use SHALL be hidden or disabled, and API refusals SHALL surface as errors instead of success.
+The Extensions screen SHALL require `ExtensionCreate` for import, install from URL, and hub install, `ExtensionUpdate` for enable, disable, update, reorder, and settings changes, `ExtensionDelete` for uninstall, `SettingsUpdate` for host and hub settings, and the recipe/hook permission family for lifecycle hook changes. Root Admin SHALL bypass these checks, controls the session cannot use SHALL be hidden or disabled, and API refusals SHALL surface as errors instead of success.
 
 #### Scenario: Read-only session keeps the screen readable
 
@@ -37,7 +42,7 @@ The Extensions screen SHALL require `ExtensionCreate` for import and install, `E
 #### Scenario: Root Admin has every control
 
 - **WHEN** a Root Admin opens the Extensions screen
-- **THEN** every lifecycle, hub, and settings control is available
+- **THEN** every lifecycle, hub, hook, and settings control is available
 
 ### Requirement: Extension host settings
 
@@ -70,7 +75,7 @@ The Extensions screen SHALL display and save the extension host settings: safe m
 
 ### Requirement: Extension hub configuration
 
-The Extensions screen SHALL display the extension hub URL, username, and token state, and SHALL save them through the panel settings API. The hub token SHALL be write-only: reads SHALL report only whether a token is stored, a blank token field SHALL preserve the stored token, and a new value SHALL replace it. When no hub URL is configured, the hub browse area SHALL prompt for setup and SHALL NOT query the hub.
+The Extensions screen SHALL display the extension hub URL, username, and token state, and SHALL save them through the panel settings API. The hub token SHALL be write-only: reads SHALL report only whether a token is stored, leaving the token field blank or unchanged SHALL preserve the stored token, a new value SHALL replace it, and an explicit clear SHALL remove it. When no hub URL is configured, the hub browse area SHALL prompt for setup and SHALL NOT query the hub.
 
 #### Scenario: Stored token is indicated without revealing it
 
@@ -79,13 +84,18 @@ The Extensions screen SHALL display the extension hub URL, username, and token s
 
 #### Scenario: Blank token field preserves the stored token
 
-- **WHEN** an administrator saves hub settings with the token field left blank
+- **WHEN** an administrator saves hub settings with the token field left blank or omitted
 - **THEN** the previously stored token remains in use and the stored indicator remains
 
 #### Scenario: New token replaces the stored token
 
 - **WHEN** an administrator enters a new token and saves hub settings
 - **THEN** the new token is stored, the token field is cleared, and later reads show only that a token is stored
+
+#### Scenario: Explicit clear removes the stored token
+
+- **WHEN** an administrator chooses to clear the hub token and saves
+- **THEN** the stored token is removed and later reads report that no token is stored
 
 #### Scenario: Unconfigured hub prompts for setup
 
@@ -130,6 +140,11 @@ With the matching permission the Extensions screen SHALL support importing a ZIP
 - **WHEN** an administrator with `ExtensionUpdate` enables or disables an extension
 - **THEN** the extension's enabled state and status update to the API result
 
+#### Scenario: Safe mode refuses enabling
+
+- **WHEN** safe mode is enabled and an administrator with `ExtensionUpdate` tries to enable an extension
+- **THEN** the screen shows the 409 refusal and the extension stays disabled
+
 #### Scenario: Update from source and archive
 
 - **WHEN** an extension reports an available update and an administrator with `ExtensionUpdate` updates it from the source or an uploaded archive
@@ -152,7 +167,7 @@ With the matching permission the Extensions screen SHALL support importing a ZIP
 
 ### Requirement: Extension settings form
 
-The Extensions screen SHALL display the declared settings form for an extension with each field's label, current value, and default, SHALL state when an extension declares no settings, and SHALL save changed values when the session holds `ExtensionUpdate`.
+The Extensions screen SHALL display the declared settings form for an extension with each field's label, current value, and default, SHALL state when an extension declares no settings, and SHALL save changed values when the session holds `ExtensionUpdate`. Undeclared keys and oversized values SHALL be rejected with the API error and leave the stored settings unchanged.
 
 #### Scenario: Extension settings form
 
@@ -163,6 +178,30 @@ The Extensions screen SHALL display the declared settings form for an extension 
 
 - **WHEN** an administrator with `ExtensionUpdate` changes a value and saves the extension's settings
 - **THEN** the API stores the changed values and the form shows the saved values
+
+#### Scenario: Invalid settings value rejected
+
+- **WHEN** a save submits an undeclared key or an oversized value
+- **THEN** the screen shows the API error and the stored settings remain unchanged
+
+### Requirement: Extension secret settings
+
+A settings field the extension manifest marks secret SHALL be write-only: the settings form and API reads SHALL report whether a value is set instead of the value, leaving the field blank or omitted SHALL preserve the stored value, a new value SHALL replace it, and an explicit clear SHALL remove it. The stored secret SHALL reach only the extension sandbox environment and SHALL NOT appear in responses after entry, the interface, the audit log, or application logs.
+
+#### Scenario: Secret field is write-only
+
+- **WHEN** an administrator views or reads an extension's settings form and a secret field has a stored value
+- **THEN** the form indicates that the secret is set and does not display its value
+
+#### Scenario: Blank secret field preserves the value
+
+- **WHEN** an administrator saves the settings form without changing a secret field
+- **THEN** the stored secret remains in use and the set indicator remains
+
+#### Scenario: Secret value reaches only the sandbox
+
+- **WHEN** an administrator saves a new secret value and the extension starts
+- **THEN** the sandbox receives the value and the API response, interface, audit log, and application logs do not contain it
 
 ### Requirement: Extension action failure handling
 
@@ -199,7 +238,7 @@ When a hub URL is configured, the Extensions screen SHALL browse and search the 
 
 ### Requirement: Extension admin screens
 
-After a session is established, the panel SHALL load active extension point contributions from `/api/v1/extensions/points` and expose extension-contributed admin screens. Extension admin screens SHALL appear in administration navigation filtered by the session's permissions, SHALL be reachable at their declared routes, and SHALL refuse unauthorized sessions with a permission message.
+After a session is established, the panel SHALL load active extension point contributions from `/api/v1/extensions/points` and expose extension-contributed admin screens in administration navigation filtered by the session's permissions. Declared routes SHALL render the screen, refuse unauthorized sessions with a permission message, and disabling or uninstalling the extension SHALL remove the screen.
 
 #### Scenario: Extension admin screen appears for a permitted session
 
@@ -210,6 +249,11 @@ After a session is established, the panel SHALL load active extension point cont
 
 - **WHEN** a session lacks the permission required by an extension admin screen
 - **THEN** the navigation does not include the screen and visiting its route shows a permission message
+
+#### Scenario: Disabled extension removes its screen
+
+- **WHEN** an extension that registered an admin screen is disabled or uninstalled
+- **THEN** the screen no longer appears in navigation and its route is no longer served
 
 ### Requirement: Extension render hooks
 
@@ -234,9 +278,33 @@ A route that no extension admin screen declares SHALL fall back to Not found.
 - **WHEN** a session visits a route that no extension admin screen declares
 - **THEN** the interface shows Not found
 
-### Requirement: Extension administration audit and secret handling
+### Requirement: Extension lifecycle hooks administration
 
-Every administrative extension change SHALL be recorded in the audit log with the actor, extension identifier, action, and changed fields or version where applicable, covering import, install, enable, disable, update, hub install, hub update, reorder, settings update, and uninstall. The hub token SHALL NOT be returned by reads, displayed after entry, or written to the audit log or application logs.
+The Extensions screen SHALL list the closed hook point catalog with each point's kind and its registrations in priority order, and SHALL register an extension at a point with a priority and unregister it under the recipe/hook permissions (`RecipeList` or `RecipeView` to read, `RecipeCreate` to register, `RecipeDelete` to unregister). Hook execution SHALL follow priority order and SHALL skip disabled, failed, or uninstalled extensions and safe mode.
+
+#### Scenario: Hook registration is listed and ordered
+
+- **WHEN** an administrator selects a hook point
+- **THEN** its registrations appear ordered by priority with their extension names
+
+#### Scenario: Register and unregister a hook
+
+- **WHEN** an administrator with `RecipeCreate` registers an extension at a hook point with a priority and later unregisters it with `RecipeDelete`
+- **THEN** the registration appears in the list and is removed on unregistration
+
+#### Scenario: Invalid hook registration is refused
+
+- **WHEN** a registration names an unknown hook point or a blank extension name, or duplicates an existing point and extension
+- **THEN** the API refuses the request with 422 and the registrations stay unchanged
+
+#### Scenario: Disabled extension hook does not run
+
+- **WHEN** a registered extension is disabled or uninstalled, or safe mode is enabled
+- **THEN** its hook registration does not run at the hook point
+
+### Requirement: Extension administration audit
+
+Every administrative extension change SHALL be recorded in the audit log with the actor, extension identifier, action, and changed fields or version where applicable, covering import, install, enable, disable, update, hub install, hub update, reorder, settings update, hook registration, hook unregistration, and uninstall. The hub token and secret setting values SHALL NOT be returned by reads, displayed after entry, or written to the audit log or application logs.
 
 #### Scenario: Lifecycle actions are audited
 
@@ -246,12 +314,17 @@ Every administrative extension change SHALL be recorded in the audit log with th
 #### Scenario: Extension settings change is audited
 
 - **WHEN** an administrator saves an extension's settings
-- **THEN** an audit entry records the actor, extension identifier, and changed fields
+- **THEN** an audit entry records the actor, extension identifier, and changed fields, with secret fields redacted
 
-#### Scenario: Hub token never leaks
+#### Scenario: Hook changes are audited
 
-- **WHEN** an administrator saves or reads hub settings or triggers an audited extension action
-- **THEN** the hub token does not appear in the response, the interface after save, the audit log, or application logs
+- **WHEN** an administrator registers or unregisters a hook
+- **THEN** an audit entry records the actor, hook point, extension, and action
+
+#### Scenario: Hub token and secret settings never leak
+
+- **WHEN** an administrator saves or reads hub settings or secret extension settings or triggers an audited extension action
+- **THEN** the hub token and secret values do not appear in the response, the interface after save, the audit log, or application logs
 
 ### Requirement: Extension capabilities in agent access
 
@@ -269,7 +342,7 @@ MCP tools and CLI commands that target an extension-contributed capability SHALL
 
 ### Requirement: Extension changes update agent capabilities
 
-Disabling or uninstalling an extension SHALL remove its contributed operations and permissions from subsequent agent calls. Extension-contributed admin screens and render hooks SHALL remain interface contributions and SHALL NOT be exposed as MCP tools or CLI commands.
+Disabling or uninstalling an extension, or enabling safe mode, SHALL remove its contributed operations and permissions from subsequent agent calls. Extension-contributed admin screens and render hooks SHALL remain interface contributions and SHALL NOT be exposed as MCP tools or CLI commands.
 
 #### Scenario: Disabled extension removes agent capability
 
@@ -299,3 +372,27 @@ Extension lifecycle operations added to the shared agent operation catalog SHALL
 
 - **WHEN** an extension lifecycle operation exposed in the shared agent catalog succeeds
 - **THEN** the audit log records the same actor, extension, action, and outcome as the HTTP API
+
+### Requirement: Extension-contributed catalogs in agent access
+
+MCP tools and CLI commands that read extension-contributed catalogs, including task types, webhook types, captcha providers, OAuth providers, avatar providers, backup storage adapters, and egg feature rules, SHALL return the same catalog entries as the HTTP API for the acting owner while the contributing extension is enabled and not in safe mode.
+
+#### Scenario: Extension task type appears in agent catalog
+
+- **WHEN** an enabled extension contributes a task type and an agent lists schedule task types
+- **THEN** the extension task type appears with the same fields as the HTTP API catalog
+
+#### Scenario: Extension webhook type appears in agent catalog
+
+- **WHEN** an enabled extension contributes a webhook type and an agent lists webhook types
+- **THEN** the extension webhook type appears with the same fields as the HTTP API catalog
+
+#### Scenario: Extension provider appears in agent catalog
+
+- **WHEN** an enabled extension contributes a captcha, OAuth, avatar, backup, or egg feature provider and an agent reads the matching catalog
+- **THEN** the contributed provider appears with the same fields as the HTTP API catalog
+
+#### Scenario: Disabled extension provider disappears from agent catalog
+
+- **WHEN** the contributing extension is disabled or uninstalled
+- **THEN** the contributed catalog entry is no longer returned to agents

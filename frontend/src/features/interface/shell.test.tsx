@@ -2,7 +2,6 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
-  ExtensionPointsView,
   NodeView,
   OrganizationView,
   PublicBrandingView,
@@ -102,14 +101,6 @@ const page = <T,>(items: T[]) => ({
   data: items,
   meta: { page: 1, per_page: 20, total: items.length },
 })
-
-const points = (overrides: Partial<ExtensionPointsView> = {}) =>
-  ({
-    admin_screens: [],
-    language_packs: [],
-    render_hooks: [],
-    ...overrides,
-  }) satisfies ExtensionPointsView
 
 const server = (status: string) =>
   ({
@@ -465,6 +456,8 @@ describe("the administration shell", () => {
     expect(settings).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
       ["Panel Settings", "/admin/settings"],
+      ["Social Logins", "/admin/settings/social-logins"],
+      ["Mail", "/admin/settings/mail"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Access Controls", "/admin/settings/access-controls"],
@@ -545,35 +538,45 @@ describe("the administration shell", () => {
     expect(infrastructure).toHaveAttribute("aria-expanded", "false")
   })
 
-  it("adds extension administrative screens to the administration navigation", async () => {
+  it("marks only the active settings section in the administration navigation", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/nodes", () => json(page([node])))
-    panel.on("GET /api/v1/extensions/points", () =>
-      json(
-        points({
-          admin_screens: [
-            {
-              id: "audit",
-              title: "Audit",
-              route: "/extensions/audit",
-              asset_bundle: null,
-              required_permission: null,
-            },
-          ],
-        }),
-      ),
-    )
 
-    renderApp("/admin/nodes")
+    renderApp("/admin/settings/containers")
 
     const adminNav = await screen.findByRole(
       "navigation",
       { name: "Administration" },
       { timeout: 30_000 },
     )
+    const settingsButton = within(adminNav).getByRole("button", {
+      name: "Settings",
+    })
+    if (settingsButton.getAttribute("aria-expanded") === "false") {
+      await userEvent.click(settingsButton)
+    }
+
     expect(
-      await within(adminNav).findByRole("link", { name: "Audit" }),
-    ).toHaveAttribute("href", "/extensions/audit")
+      within(adminNav).getByRole("link", { name: "Panel Settings" }),
+    ).not.toHaveAttribute("data-status", "active")
+    expect(
+      within(adminNav).getByRole("link", { name: "Container Settings" }),
+    ).toHaveAttribute("data-status", "active")
+  })
+
+  it("does not load extension points or extension screens", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    expect(
+      panel.calls.some((call) => call.url.includes("/extensions/points")),
+    ).toBe(false)
   })
 
   it("leaves the administration area from the account menu", async () => {
@@ -657,21 +660,6 @@ describe("the administration shell", () => {
 
     panel.on("GET /api/v1/users/me", () => json(limited))
     panel.on("GET /api/v1/nodes", () => json(page([node])))
-    panel.on("GET /api/v1/extensions/points", () =>
-      json(
-        points({
-          admin_screens: [
-            {
-              id: "audit",
-              title: "Audit",
-              route: "/extensions/audit",
-              asset_bundle: null,
-              required_permission: "audit view",
-            },
-          ],
-        }),
-      ),
-    )
 
     renderApp("/admin/nodes")
 

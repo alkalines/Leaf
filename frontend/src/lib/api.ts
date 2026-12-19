@@ -96,5 +96,4 @@ export const keys = {
   server: (id: string) => ["servers", id] as const,
   powerActions: (id: string) => ["servers", id, "power-actions"] as const,
   resource: (name: string) => ["resource", name] as const,
-  extensionPoints: ["extensions", "points"] as const,
 }

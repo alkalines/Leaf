@@ -5,7 +5,6 @@ import { type ReactNode, useEffect, useState } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
 import { UserButton } from "@/components/auth/user/user-button"
 import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
-import { RenderHook } from "@/lib/render-hooks"
 
 const navClass =
   "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
@@ -102,8 +101,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           {navigation}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <OrganizationSwitcher />
-            <RenderHook position="header-widgets" />
-            <RenderHook position="header-actions" />
             <UserButton />
           </div>
         </header>
@@ -112,14 +109,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
           data-display-width={branding.display_width}
         >
-          <div className={contentClass}>
-            <RenderHook position="page-components" />
-            {children}
-          </div>
+          <div className={contentClass}>{children}</div>
         </main>
-        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
-        <RenderHook position="footer-end" />
       </div>
     )
   }
@@ -146,28 +138,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b bg-background px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <RenderHook position="header-widgets" />
-          </div>
-          <div className="flex items-center gap-2">
-            <RenderHook position="header-actions" />
-            <UserButton />
-          </div>
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-end gap-2 border-b bg-background px-4">
+          <UserButton />
         </header>
 
         <main
           className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
           data-display-width={branding.display_width}
         >
-          <div className={contentClass}>
-            <RenderHook position="page-components" />
-            {children}
-          </div>
+          <div className={contentClass}>{children}</div>
         </main>
-        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
-        <RenderHook position="footer-end" />
       </div>
     </div>
   )

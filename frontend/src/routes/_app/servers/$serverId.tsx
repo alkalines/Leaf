@@ -5,7 +5,6 @@ import {
 } from "@/features/servers/access"
 import { useServer } from "@/features/servers/detail/server"
 import { errorMessage } from "@/features/sessions/hooks"
-import { RenderHook } from "@/lib/render-hooks"
 
 export const Route = createFileRoute("/_app/servers/$serverId")({
   component: ServerLayout,
@@ -14,8 +13,7 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
 /// The server detail layout: loading and error handling shared by every server
 /// page, plus the caller's server access for page and control gating. The
 /// server header lives on the Console page and the sidebar carries the name,
-/// status, and power controls. Server pages are routes; the `server-tabs` hook
-/// stays for extensions that registered against the old tab bar.
+/// status, and power controls. Server pages are routes.
 function ServerLayout() {
   const { serverId } = Route.useParams()
   const server = useServer(serverId)
@@ -35,7 +33,6 @@ function ServerLayout() {
 
   return (
     <ServerAccessProvider access={access.data}>
-      <RenderHook position="server-tabs" serverId={serverId} />
       <Outlet />
     </ServerAccessProvider>
   )

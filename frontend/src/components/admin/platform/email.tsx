@@ -5,27 +5,14 @@ import { useMemo, useState } from "react"
 import {
   createEmailTemplate,
   type EmailTemplateView,
-  getEmailSettings,
-  saveEmailSettings,
-  sendMail,
-  testMailTransport,
   updateEmailTemplate,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import {
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
@@ -43,26 +30,15 @@ const emptyDraft: TemplateDraft = {
   body: "",
 }
 
-/// Mail settings and email templates.
-export function EmailSettings() {
+/// Email templates used for outgoing mail.
+export function EmailTemplatesSettings() {
   const queryClient = useQueryClient()
-  const emailSettings = useList(["platform", "email-settings"], async () => {
-    const { data } = await getEmailSettings({ throwOnError: true })
-
-    return data ? [data] : []
-  })
-  const invalidate = [
-    ["platform", "email-templates"],
-    ["platform", "email-settings"],
-  ]
-  const refresh = () => {
-    for (const queryKey of invalidate) {
-      void queryClient.invalidateQueries({ queryKey })
-    }
-  }
-
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<TemplateDraft>(emptyDraft)
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: templatesKey })
+  }
+
   const createTemplate = useMutation({
     mutationFn: async () => {
       await createEmailTemplate({
@@ -90,36 +66,6 @@ export function EmailSettings() {
     },
     onSuccess: refresh,
   })
-  const testTransport = useAction(async () => {
-    await testMailTransport({ throwOnError: true })
-  }, invalidate)
-  const sendTestMail = useAction(async () => {
-    await sendMail({
-      body: { subject: "Test", body: "Test message", user_id: null },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const email = emailSettings.data?.[0]
-  const [mailFrom, setMailFrom] = useText()
-  const [mailTransport, setMailTransport] = useText("smtp")
-  const [mailHost, setMailHost] = useText()
-  const [mailPort, setMailPort] = useText("587")
-  const [mailUsername, setMailUsername] = useText()
-  const [mailPassword, setMailPassword] = useText()
-  const saveMail = useAction(async () => {
-    await saveEmailSettings({
-      body: {
-        from_address: mailFrom,
-        transport: mailTransport,
-        host: mailHost,
-        port: Number(mailPort),
-        username: mailUsername,
-        password_ciphertext: mailPassword,
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
 
   const templateFailure = createTemplate.error ?? resetTemplate.error
 
@@ -235,81 +181,6 @@ export function EmailSettings() {
           />
         </div>
       </FormSheet>
-
-      <Section
-        title="Mail settings"
-        error={saveMail.error ?? testTransport.error ?? sendTestMail.error}
-      >
-        {email ? (
-          <p className="text-sm text-muted-foreground">
-            Current sender: {email.from_address} ({email.transport})
-          </p>
-        ) : null}
-        <FormRow
-          submit="Save mail settings"
-          pending={saveMail.isPending}
-          onSubmit={() => saveMail.mutate(undefined)}
-        >
-          <Field
-            id="mail-from"
-            label="From address"
-            value={mailFrom}
-            onChange={setMailFrom}
-            required
-          />
-          <Field
-            id="mail-transport"
-            label="Transport"
-            value={mailTransport}
-            onChange={setMailTransport}
-            required
-          />
-          <Field
-            id="mail-host"
-            label="Host"
-            value={mailHost}
-            onChange={setMailHost}
-          />
-          <Field
-            id="mail-port"
-            label="Port"
-            type="number"
-            value={mailPort}
-            onChange={setMailPort}
-          />
-          <Field
-            id="mail-username"
-            label="Username"
-            value={mailUsername}
-            onChange={setMailUsername}
-          />
-          <Field
-            id="mail-password"
-            label="Password"
-            type="password"
-            value={mailPassword}
-            onChange={setMailPassword}
-          />
-        </FormRow>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={testTransport.isPending}
-            onClick={() => testTransport.mutate(undefined)}
-          >
-            Test transport
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={sendTestMail.isPending}
-            onClick={() => sendTestMail.mutate(undefined)}
-          >
-            Send test mail
-          </Button>
-        </div>
-      </Section>
     </div>
   )
 }

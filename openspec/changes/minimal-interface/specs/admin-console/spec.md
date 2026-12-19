@@ -102,11 +102,11 @@ The Directory category SHALL contain only Users and Organizations. It SHALL NOT 
 - **THEN** Access Control is not listed
 
 ### Requirement: Settings category sections
-The Settings category SHALL contain Panel Settings, Virtualization Settings, Container Settings, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-agent-access` change. No System category SHALL be offered.
+The Settings category SHALL contain Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-extensions` change. No System category SHALL be offered.
 
 #### Scenario: Settings lists configuration sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls appear as its sections and Extensions does not
+- **THEN** Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls appear as its sections and Extensions does not
 
 #### Scenario: System category is gone
 - **WHEN** an administrator opens the administration navigation
@@ -135,11 +135,15 @@ Activity Logs SHALL be a section of the Monitoring category gated by `log list`,
 - **THEN** Activity Logs is not offered and Monitoring is hidden when it has no permitted sections
 
 ### Requirement: Monitoring category sections
-The Monitoring category SHALL contain Monitoring, Activity Logs, Health, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Activity Logs, Health, and Webhooks SHALL remain reachable under their permissions.
+The Monitoring category SHALL contain Monitoring, Activity Logs, Health, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Webhooks SHALL render a to-be-constructed placeholder over a blurred inert table with no API calls; Activity Logs and Health SHALL remain reachable under their permissions.
 
 #### Scenario: Monitoring placeholder
 - **WHEN** an administrator opens Monitoring
 - **THEN** a to-be-constructed empty state appears without API calls or controls
+
+#### Scenario: Webhooks placeholder
+- **WHEN** an administrator opens Webhooks
+- **THEN** a to-be-constructed empty state appears over a blurred inert table and no webhook API requests are made
 
 #### Scenario: Activity Logs remains reachable
 - **WHEN** an administrator opens Activity Logs under Monitoring
@@ -195,7 +199,7 @@ The Operating Systems screen SHALL combine OS Templates and ISOs as stacked sect
 - **THEN** the row shows the generic operating-system image
 
 ### Requirement: Panel Settings screen
-Panel Settings SHALL expose branding, colors, theme defaults, mode enablement, naming, favicon, attribution, avatar provider, authentication providers, LDAP, login throttling, support access, panel hostname, maintenance, updates, certificate, license, cloud setup, database operations, service actions, notices, email, hooks, and API credentials as stacked settings groups. It SHALL NOT use page-level tabs.
+Panel Settings SHALL expose branding, colors, theme defaults, mode enablement, naming, favicon, attribution, avatar provider, LDAP, login throttling, panel runtime settings, notices, API credentials, panel operations, and resource search as stacked settings groups. It SHALL NOT expose authentication providers, support access, panel hostname, panel information, TLS certificate, database tools, license, cloud setup, email, or hooks, and SHALL NOT use page-level tabs.
 
 #### Scenario: Save general settings
 - **WHEN** an administrator saves branding or appearance settings
@@ -203,11 +207,78 @@ Panel Settings SHALL expose branding, colors, theme defaults, mode enablement, n
 
 #### Scenario: Settings groups stay visible
 - **WHEN** an administrator opens Panel Settings
-- **THEN** branding, authentication, LDAP, login throttling, support access, and panel operations are reachable without switching tabs
+- **THEN** branding, appearance, LDAP, login throttling, notices, credentials, and panel operations are reachable without switching tabs
+
+#### Scenario: Removed panel sections are gone
+- **WHEN** an administrator opens Panel Settings
+- **THEN** Hostname, Panel information, TLS certificate, Database tools, License, Cloud setup, Support access, Hooks, and Authentication providers are absent
 
 #### Scenario: Panel operations are available
 - **WHEN** an administrator opens Panel Settings with panel permission
-- **THEN** hostname, maintenance, updates, certificate, license, database, and service controls are available
+- **THEN** maintenance and update controls are available and no removed panel operation renders
+
+### Requirement: Social Logins screen
+The Social Logins screen at `/admin/settings/social-logins` SHALL manage panel-wide social OAuth and OIDC sign-in providers through a `ResourceTable` and a side sheet form with provider id, kind, issuer, client id, client secret, callback URL, scopes, and enabled state. It SHALL NOT list organization-scoped SSO providers.
+
+#### Scenario: Social Logins lists panel-wide providers
+- **WHEN** an administrator opens Social Logins
+- **THEN** panel-wide social and OIDC providers appear and the add button opens the provider sheet
+
+#### Scenario: Organization SSO is excluded
+- **WHEN** an organization-scoped SSO provider exists
+- **THEN** it does not appear on the Social Logins screen
+
+#### Scenario: Social login actions follow permissions
+- **WHEN** an administrator lacks create, update, or delete SSO permission
+- **THEN** the matching add, edit, enable, disable, and remove controls are not offered
+
+### Requirement: Admin organization SSO management
+The admin Organizations inspect sheet SHALL show an Organization SSO section when the caller holds `sso list` or `sso view`, listing the organization's SSO providers, adding an organization-scoped provider through the provider form, and removing providers when the caller holds `sso delete`. A caller without SSO read permission SHALL NOT see the section.
+
+#### Scenario: Admin manages organization SSO
+- **WHEN** an administrator opens an organization's inspect sheet with SSO permissions
+- **THEN** the Organization SSO section lists that organization's providers and the add form creates a provider scoped to that organization
+
+#### Scenario: SSO section follows permissions
+- **WHEN** an administrator lacks `sso list` and `sso view`
+- **THEN** the Organization SSO section is not rendered
+
+#### Scenario: SSO remove follows permission
+- **WHEN** an administrator holds `sso view` but lacks `sso delete`
+- **THEN** the provider rows render without a remove control
+
+### Requirement: Mail screen
+The Mail screen at `/admin/settings/mail` SHALL show SMTP configuration as a to-be-constructed placeholder over a blurred inert table with no API calls, and SHALL keep mail notification toggles and email templates configurable below it. Notification toggles SHALL save only the mail notification settings through the panel settings API.
+
+#### Scenario: SMTP configuration is a placeholder
+- **WHEN** an administrator opens Mail
+- **THEN** the SMTP configuration section shows a to-be-constructed empty state over a blurred inert table and makes no SMTP request
+
+#### Scenario: Mail notifications save
+- **WHEN** an administrator changes a mail notification toggle and saves
+- **THEN** the request sends only the mail notification settings and the saved values appear after reload
+
+#### Scenario: Email templates remain configurable
+- **WHEN** an administrator with email permission opens Mail
+- **THEN** the Email templates table appears with its add and reset actions
+
+### Requirement: Admin Webhooks placeholder
+The admin Webhooks screen SHALL render a to-be-constructed placeholder with the card header and a blurred inert table behind an empty state, SHALL make no API calls, and SHALL expose no webhook controls. The unified global-channel screen is planned in the `add-server-notifications` change.
+
+#### Scenario: Admin Webhooks is a placeholder
+- **WHEN** an administrator opens Webhooks
+- **THEN** a to-be-constructed empty state appears over a blurred table and no webhook API requests are made
+
+### Requirement: Extension interface removed
+The interface SHALL NOT load extension points, render extension admin screens, or render extension hooks. The administration shell SHALL NOT offer an Extensions section or extension-contributed links. The Extensions capability is planned in the `add-extensions` change.
+
+#### Scenario: Interface does not load extension points
+- **WHEN** a signed-in user opens any application screen
+- **THEN** the interface makes no request to `/api/v1/extensions/points` and renders no extension screens or hooks
+
+#### Scenario: Unknown extension route falls back
+- **WHEN** a user visits a path that no application route declares
+- **THEN** the interface shows Not found
 
 ### Requirement: Virtualization Settings screen
 Virtualization Settings SHALL expose plans, VirtAI, recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough devices as stacked sections without page-level tabs.
@@ -336,23 +407,15 @@ Administration list screens SHALL manage their resources through the shared serv
 - **THEN** the add button and the action are not rendered
 
 ### Requirement: Parity administration screens
-The administration area SHALL expose the parity screens through the shared `ResourceTable` and `FormSheet` patterns: Activity Logs, Databases, Eggs, Health, Webhooks, and node detail, with mounts inside Storage. Each list SHALL page and search through its own endpoint, hide controls the caller lacks permission for, and render an inert error or empty state instead of fake data.
+The administration area SHALL expose the parity screens through the shared `ResourceTable` and `FormSheet` patterns: Activity Logs, Databases, Eggs, Health, and node detail, with mounts inside Storage. Webhooks SHALL remain a to-be-constructed placeholder owned by `add-server-notifications`. Each list SHALL page and search through its own endpoint, hide controls the caller lacks permission for, and render an inert error or empty state instead of fake data.
 
 #### Scenario: Database hosts manage through a sheet
 - **WHEN** an administrator adds a database host
 - **THEN** a side sheet opens with the host form and saving refreshes the list
 
-#### Scenario: Webhooks test and delete from row actions
-- **WHEN** an administrator opens a webhook's row actions
-- **THEN** the permitted actions appear, with Delete last and confirmed by a dialog
-
 #### Scenario: Mounts manage inside Storage
 - **WHEN** an administrator opens Storage with mount permissions
 - **THEN** the Mounts ResourceTable offers Create mount and row actions for associations, read-only toggle, and delete
-
-#### Scenario: Extensions screen is deferred
-- **WHEN** an administrator opens `/admin/extensions`
-- **THEN** the interface redirects to `/admin/settings` and no Extensions section is offered
 
 ## MODIFIED Requirements
 

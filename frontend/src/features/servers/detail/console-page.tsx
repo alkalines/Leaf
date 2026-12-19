@@ -3,7 +3,6 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Console } from "@/features/servers/console"
 import { ServerPowerActions } from "@/features/servers/power-actions"
 import { errorMessage } from "@/features/sessions/hooks"
-import { RenderHook } from "@/lib/render-hooks"
 import { useServer } from "./server"
 
 /// The server index: only the console. Usage charts live on Monitoring.
@@ -52,7 +51,6 @@ export function ConsolePage({ serverId }: { serverId: string }) {
             kind={detail.kind}
             running={detail.status === "running"}
           />
-          <RenderHook position="console-widgets" serverId={serverId} />
         </CardContent>
       </Card>
     </div>

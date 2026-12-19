@@ -88,6 +88,8 @@ export type AdminSection = {
     | "users"
     | "organizations"
     | "panel-settings"
+    | "social-logins"
+    | "mail"
     | "virtualization-settings"
     | "container-settings"
     | "access-controls"
@@ -115,6 +117,8 @@ export type AdminSection = {
     | "/admin/users"
     | "/admin/organizations"
     | "/admin/settings"
+    | "/admin/settings/social-logins"
+    | "/admin/settings/mail"
     | "/admin/settings/virtualization"
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
@@ -250,10 +254,19 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
       "panel update",
       "api-credential list",
       "notice list",
-      "email list",
-      "email view",
-      "recipe list",
     ],
+  },
+  {
+    key: "social-logins",
+    label: "Social Logins",
+    to: "/admin/settings/social-logins",
+    permissions: ["sso list", "sso view", "sso create", "sso update"],
+  },
+  {
+    key: "mail",
+    label: "Mail",
+    to: "/admin/settings/mail",
+    permissions: ["email list", "email view", "settings view", "settings list"],
   },
   {
     key: "virtualization-settings",
@@ -369,6 +382,8 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     label: "Settings",
     sections: [
       section("panel-settings"),
+      section("social-logins"),
+      section("mail"),
       section("virtualization-settings"),
       section("container-settings"),
       section("access-controls"),

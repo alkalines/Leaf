@@ -21,6 +21,20 @@ Server-scoped webhook configurations SHALL be webhook channels in the server not
 - **WHEN** an administrator opens the admin Webhooks screen
 - **THEN** no server scope selector or server-scoped webhook control is rendered, and server webhooks are managed only from the server Notifications card
 
+### Requirement: Admin Webhooks placeholder
+The admin Webhooks screen at `/admin/webhooks` SHALL render a to-be-constructed placeholder — its header plus a blurred inert table behind a To be constructed empty state, with no API calls or controls, the same pattern as the Server settings Notifications placeholder card — until this change replaces it with the unified global-channel screen.
+
+#### Scenario: Placeholder stays inert until replaced
+- **WHEN** the admin Webhooks screen renders its to-be-constructed placeholder
+- **THEN** only the screen header and the blurred inert table behind the To be constructed empty state appear, with no API calls and no controls
+
+### Requirement: Admin Webhooks screen
+The admin Webhooks screen SHALL stay under the Monitoring category, gated by the log permission, and SHALL manage global notification channels through the unified channel API, offering unified delivery history, manual retry, and test actions. It SHALL NOT render a server scope selector or server-scoped webhook controls.
+
+#### Scenario: Placeholder replaced by global channel management
+- **WHEN** an administrator holding the log permission opens the admin Webhooks screen
+- **THEN** global notification channels appear with unified delivery history, test, and retry actions instead of the to-be-constructed placeholder
+
 ## MODIFIED Requirements
 
 ### Requirement: Webhook configuration

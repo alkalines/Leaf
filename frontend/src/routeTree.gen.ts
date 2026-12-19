@@ -15,7 +15,6 @@ import { Route as InstallerRouteImport } from './routes/installer'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
-import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppOrganizationRouteImport } from './routes/_app/organization'
@@ -44,7 +43,6 @@ import { Route as AppAdminClusteringRouteImport } from './routes/_app/admin/clus
 import { Route as AppAdminDatabasesRouteImport } from './routes/_app/admin/databases'
 import { Route as AppAdminDnsRouteImport } from './routes/_app/admin/dns'
 import { Route as AppAdminEggsRouteImport } from './routes/_app/admin/eggs'
-import { Route as AppAdminExtensionsRouteImport } from './routes/_app/admin/extensions'
 import { Route as AppAdminFirewallRouteImport } from './routes/_app/admin/firewall'
 import { Route as AppAdminHealthRouteImport } from './routes/_app/admin/health'
 import { Route as AppAdminLogsRouteImport } from './routes/_app/admin/logs'
@@ -96,6 +94,8 @@ import { Route as AppAdminServersVmsRouteImport } from './routes/_app/admin/serv
 import { Route as AppAdminSettingsIndexRouteImport } from './routes/_app/admin/settings/index'
 import { Route as AppAdminSettingsAccessControlsRouteImport } from './routes/_app/admin/settings/access-controls'
 import { Route as AppAdminSettingsContainersRouteImport } from './routes/_app/admin/settings/containers'
+import { Route as AppAdminSettingsMailRouteImport } from './routes/_app/admin/settings/mail'
+import { Route as AppAdminSettingsSocialLoginsRouteImport } from './routes/_app/admin/settings/social-logins'
 import { Route as AppAdminSettingsVirtualizationRouteImport } from './routes/_app/admin/settings/virtualization'
 import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organization/$slug.$view'
 import { Route as AppServersServerIdIndexRouteImport } from './routes/_app/servers/$serverId/index'
@@ -139,11 +139,6 @@ const RegisterRoute = RegisterRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppSplatRoute = AppSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountRoute = AppAccountRouteImport.update({
@@ -284,11 +279,6 @@ const AppAdminDnsRoute = AppAdminDnsRouteImport.update({
 const AppAdminEggsRoute = AppAdminEggsRouteImport.update({
   id: '/eggs',
   path: '/eggs',
-  getParentRoute: () => AppAdminRoute,
-} as any)
-const AppAdminExtensionsRoute = AppAdminExtensionsRouteImport.update({
-  id: '/extensions',
-  path: '/extensions',
   getParentRoute: () => AppAdminRoute,
 } as any)
 const AppAdminFirewallRoute = AppAdminFirewallRouteImport.update({
@@ -553,6 +543,17 @@ const AppAdminSettingsContainersRoute =
     path: '/containers',
     getParentRoute: () => AppAdminSettingsRoute,
   } as any)
+const AppAdminSettingsMailRoute = AppAdminSettingsMailRouteImport.update({
+  id: '/mail',
+  path: '/mail',
+  getParentRoute: () => AppAdminSettingsRoute,
+} as any)
+const AppAdminSettingsSocialLoginsRoute =
+  AppAdminSettingsSocialLoginsRouteImport.update({
+    id: '/social-logins',
+    path: '/social-logins',
+    getParentRoute: () => AppAdminSettingsRoute,
+  } as any)
 const AppAdminSettingsVirtualizationRoute =
   AppAdminSettingsVirtualizationRouteImport.update({
     id: '/virtualization',
@@ -647,7 +648,6 @@ export interface FileRoutesByFullPath {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
-  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/admin': typeof AppAdminRouteWithChildren
   '/organization': typeof AppOrganizationRouteWithChildren
@@ -675,7 +675,6 @@ export interface FileRoutesByFullPath {
   '/admin/databases': typeof AppAdminDatabasesRoute
   '/admin/dns': typeof AppAdminDnsRoute
   '/admin/eggs': typeof AppAdminEggsRoute
-  '/admin/extensions': typeof AppAdminExtensionsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
   '/admin/health': typeof AppAdminHealthRoute
   '/admin/logs': typeof AppAdminLogsRoute
@@ -723,6 +722,8 @@ export interface FileRoutesByFullPath {
   '/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/admin/settings/mail': typeof AppAdminSettingsMailRoute
+  '/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
@@ -748,7 +749,6 @@ export interface FileRoutesByTo {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
-  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -773,7 +773,6 @@ export interface FileRoutesByTo {
   '/admin/databases': typeof AppAdminDatabasesRoute
   '/admin/dns': typeof AppAdminDnsRoute
   '/admin/eggs': typeof AppAdminEggsRoute
-  '/admin/extensions': typeof AppAdminExtensionsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
   '/admin/health': typeof AppAdminHealthRoute
   '/admin/logs': typeof AppAdminLogsRoute
@@ -818,6 +817,8 @@ export interface FileRoutesByTo {
   '/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/admin/settings/mail': typeof AppAdminSettingsMailRoute
+  '/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
@@ -846,7 +847,6 @@ export interface FileRoutesById {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
-  '/_app/$': typeof AppSplatRoute
   '/_app/account': typeof AppAccountRoute
   '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/organization': typeof AppOrganizationRouteWithChildren
@@ -875,7 +875,6 @@ export interface FileRoutesById {
   '/_app/admin/databases': typeof AppAdminDatabasesRoute
   '/_app/admin/dns': typeof AppAdminDnsRoute
   '/_app/admin/eggs': typeof AppAdminEggsRoute
-  '/_app/admin/extensions': typeof AppAdminExtensionsRoute
   '/_app/admin/firewall': typeof AppAdminFirewallRoute
   '/_app/admin/health': typeof AppAdminHealthRoute
   '/_app/admin/logs': typeof AppAdminLogsRoute
@@ -923,6 +922,8 @@ export interface FileRoutesById {
   '/_app/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/_app/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/_app/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/_app/admin/settings/mail': typeof AppAdminSettingsMailRoute
+  '/_app/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/_app/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
   '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/_app/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
@@ -952,7 +953,6 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
-    | '/$'
     | '/account'
     | '/admin'
     | '/organization'
@@ -980,7 +980,6 @@ export interface FileRouteTypes {
     | '/admin/databases'
     | '/admin/dns'
     | '/admin/eggs'
-    | '/admin/extensions'
     | '/admin/firewall'
     | '/admin/health'
     | '/admin/logs'
@@ -1028,6 +1027,8 @@ export interface FileRouteTypes {
     | '/admin/servers/vms'
     | '/admin/settings/access-controls'
     | '/admin/settings/containers'
+    | '/admin/settings/mail'
+    | '/admin/settings/social-logins'
     | '/admin/settings/virtualization'
     | '/organization/$slug/$view'
     | '/servers/$serverId/access-control'
@@ -1053,7 +1054,6 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
-    | '/$'
     | '/account'
     | '/auth/accept-invitation'
     | '/auth/callback'
@@ -1078,7 +1078,6 @@ export interface FileRouteTypes {
     | '/admin/databases'
     | '/admin/dns'
     | '/admin/eggs'
-    | '/admin/extensions'
     | '/admin/firewall'
     | '/admin/health'
     | '/admin/logs'
@@ -1123,6 +1122,8 @@ export interface FileRouteTypes {
     | '/admin/servers/vms'
     | '/admin/settings/access-controls'
     | '/admin/settings/containers'
+    | '/admin/settings/mail'
+    | '/admin/settings/social-logins'
     | '/admin/settings/virtualization'
     | '/organization/$slug/$view'
     | '/servers/$serverId/access-control'
@@ -1150,7 +1151,6 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
-    | '/_app/$'
     | '/_app/account'
     | '/_app/admin'
     | '/_app/organization'
@@ -1179,7 +1179,6 @@ export interface FileRouteTypes {
     | '/_app/admin/databases'
     | '/_app/admin/dns'
     | '/_app/admin/eggs'
-    | '/_app/admin/extensions'
     | '/_app/admin/firewall'
     | '/_app/admin/health'
     | '/_app/admin/logs'
@@ -1227,6 +1226,8 @@ export interface FileRouteTypes {
     | '/_app/admin/servers/vms'
     | '/_app/admin/settings/access-controls'
     | '/_app/admin/settings/containers'
+    | '/_app/admin/settings/mail'
+    | '/_app/admin/settings/social-logins'
     | '/_app/admin/settings/virtualization'
     | '/_app/organization/$slug/$view'
     | '/_app/servers/$serverId/access-control'
@@ -1299,13 +1300,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/$': {
-      id: '/_app/$'
-      path: '/$'
-      fullPath: '/$'
-      preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account': {
@@ -1502,13 +1496,6 @@ declare module '@tanstack/react-router' {
       path: '/eggs'
       fullPath: '/admin/eggs'
       preLoaderRoute: typeof AppAdminEggsRouteImport
-      parentRoute: typeof AppAdminRoute
-    }
-    '/_app/admin/extensions': {
-      id: '/_app/admin/extensions'
-      path: '/extensions'
-      fullPath: '/admin/extensions'
-      preLoaderRoute: typeof AppAdminExtensionsRouteImport
       parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/firewall': {
@@ -1868,6 +1855,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminSettingsContainersRouteImport
       parentRoute: typeof AppAdminSettingsRoute
     }
+    '/_app/admin/settings/mail': {
+      id: '/_app/admin/settings/mail'
+      path: '/mail'
+      fullPath: '/admin/settings/mail'
+      preLoaderRoute: typeof AppAdminSettingsMailRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
+    '/_app/admin/settings/social-logins': {
+      id: '/_app/admin/settings/social-logins'
+      path: '/social-logins'
+      fullPath: '/admin/settings/social-logins'
+      preLoaderRoute: typeof AppAdminSettingsSocialLoginsRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
     '/_app/admin/settings/virtualization': {
       id: '/_app/admin/settings/virtualization'
       path: '/virtualization'
@@ -2021,6 +2022,8 @@ const AppAdminServersRouteWithChildren = AppAdminServersRoute._addFileChildren(
 interface AppAdminSettingsRouteChildren {
   AppAdminSettingsAccessControlsRoute: typeof AppAdminSettingsAccessControlsRoute
   AppAdminSettingsContainersRoute: typeof AppAdminSettingsContainersRoute
+  AppAdminSettingsMailRoute: typeof AppAdminSettingsMailRoute
+  AppAdminSettingsSocialLoginsRoute: typeof AppAdminSettingsSocialLoginsRoute
   AppAdminSettingsVirtualizationRoute: typeof AppAdminSettingsVirtualizationRoute
   AppAdminSettingsIndexRoute: typeof AppAdminSettingsIndexRoute
 }
@@ -2028,6 +2031,8 @@ interface AppAdminSettingsRouteChildren {
 const AppAdminSettingsRouteChildren: AppAdminSettingsRouteChildren = {
   AppAdminSettingsAccessControlsRoute: AppAdminSettingsAccessControlsRoute,
   AppAdminSettingsContainersRoute: AppAdminSettingsContainersRoute,
+  AppAdminSettingsMailRoute: AppAdminSettingsMailRoute,
+  AppAdminSettingsSocialLoginsRoute: AppAdminSettingsSocialLoginsRoute,
   AppAdminSettingsVirtualizationRoute: AppAdminSettingsVirtualizationRoute,
   AppAdminSettingsIndexRoute: AppAdminSettingsIndexRoute,
 }
@@ -2046,7 +2051,6 @@ interface AppAdminRouteChildren {
   AppAdminDatabasesRoute: typeof AppAdminDatabasesRoute
   AppAdminDnsRoute: typeof AppAdminDnsRoute
   AppAdminEggsRoute: typeof AppAdminEggsRoute
-  AppAdminExtensionsRoute: typeof AppAdminExtensionsRoute
   AppAdminFirewallRoute: typeof AppAdminFirewallRoute
   AppAdminHealthRoute: typeof AppAdminHealthRoute
   AppAdminLogsRoute: typeof AppAdminLogsRoute
@@ -2084,7 +2088,6 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminDatabasesRoute: AppAdminDatabasesRoute,
   AppAdminDnsRoute: AppAdminDnsRoute,
   AppAdminEggsRoute: AppAdminEggsRoute,
-  AppAdminExtensionsRoute: AppAdminExtensionsRoute,
   AppAdminFirewallRoute: AppAdminFirewallRoute,
   AppAdminHealthRoute: AppAdminHealthRoute,
   AppAdminLogsRoute: AppAdminLogsRoute,
@@ -2193,7 +2196,6 @@ const AppServersServerIdRouteWithChildren =
   AppServersServerIdRoute._addFileChildren(AppServersServerIdRouteChildren)
 
 interface AppRouteChildren {
-  AppSplatRoute: typeof AppSplatRoute
   AppAccountRoute: typeof AppAccountRoute
   AppAdminRoute: typeof AppAdminRouteWithChildren
   AppOrganizationRoute: typeof AppOrganizationRouteWithChildren
@@ -2206,7 +2208,6 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
-  AppSplatRoute: AppSplatRoute,
   AppAccountRoute: AppAccountRoute,
   AppAdminRoute: AppAdminRouteWithChildren,
   AppOrganizationRoute: AppOrganizationRouteWithChildren,

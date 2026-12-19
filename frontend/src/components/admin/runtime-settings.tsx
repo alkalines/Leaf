@@ -12,18 +12,6 @@ import { toApiError } from "@/lib/api"
 import { ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 
-type MailDraft = {
-  enabled: boolean
-  accountCreated: boolean
-  subuserAdded: boolean
-  subuserRemoved: boolean
-  installCompleted: boolean
-  reinstallCompleted: boolean
-  backupCompleted: boolean
-  restoreCompleted: boolean
-  restoreFailed: boolean
-}
-
 type RateLimitDraft = {
   limit: string
   periodSeconds: string
@@ -43,7 +31,6 @@ type RuntimeDraft = {
   editableServerDescriptions: boolean
   fileEditLimitBytes: string
   transferBatchTimeoutMinutes: string
-  mail: MailDraft
   backupThrottleLimit: string
   backupThrottlePeriodMinutes: string
   avatarProvider: string
@@ -57,35 +44,7 @@ type RuntimeDraft = {
   rateLimits: Record<string, RateLimitDraft>
 }
 
-const MAIL_TOGGLES = [
-  ["enabled", "Master toggle", "mail_notifications.enabled"],
-  ["accountCreated", "Account created", "mail_notifications.account_created"],
-  ["subuserAdded", "Subuser added", "mail_notifications.subuser_added"],
-  ["subuserRemoved", "Subuser removed", "mail_notifications.subuser_removed"],
-  [
-    "installCompleted",
-    "Install completed",
-    "mail_notifications.install_completed",
-  ],
-  [
-    "reinstallCompleted",
-    "Reinstall completed",
-    "mail_notifications.reinstall_completed",
-  ],
-  [
-    "backupCompleted",
-    "Backup completed",
-    "mail_notifications.backup_completed",
-  ],
-  [
-    "restoreCompleted",
-    "Restore completed",
-    "mail_notifications.restore_completed",
-  ],
-  ["restoreFailed", "Restore failed", "mail_notifications.restore_failed"],
-] as const
-
-/// Runtime panel settings grouped by area: display, mail, backup, captcha,
+/// Runtime panel settings grouped by area: display, backup, captcha,
 /// operations, and rate limits.
 export function PanelRuntimeSettings() {
   const queryClient = useQueryClient()
@@ -134,17 +93,6 @@ export function PanelRuntimeSettings() {
       transferBatchTimeoutMinutes: String(
         data.general.transfer_batch_timeout_minutes,
       ),
-      mail: {
-        enabled: data.mail.enabled,
-        accountCreated: data.mail.account_created,
-        subuserAdded: data.mail.subuser_added,
-        subuserRemoved: data.mail.subuser_removed,
-        installCompleted: data.mail.install_completed,
-        reinstallCompleted: data.mail.reinstall_completed,
-        backupCompleted: data.mail.backup_completed,
-        restoreCompleted: data.mail.restore_completed,
-        restoreFailed: data.mail.restore_failed,
-      },
       backupThrottleLimit: String(data.backup.backup_throttle_limit),
       backupThrottlePeriodMinutes: String(
         data.backup.backup_throttle_period_minutes,
@@ -182,17 +130,6 @@ export function PanelRuntimeSettings() {
           transfer_batch_timeout_minutes: Number(
             input.transferBatchTimeoutMinutes,
           ),
-          mail_notifications: {
-            enabled: input.mail.enabled,
-            account_created: input.mail.accountCreated,
-            subuser_added: input.mail.subuserAdded,
-            subuser_removed: input.mail.subuserRemoved,
-            install_completed: input.mail.installCompleted,
-            reinstall_completed: input.mail.reinstallCompleted,
-            backup_completed: input.mail.backupCompleted,
-            restore_completed: input.mail.restoreCompleted,
-            restore_failed: input.mail.restoreFailed,
-          },
           backup_throttle_limit: Number(input.backupThrottleLimit),
           backup_throttle_period_minutes: Number(
             input.backupThrottlePeriodMinutes,
@@ -234,14 +171,6 @@ export function PanelRuntimeSettings() {
 
   function update(patch: Partial<RuntimeDraft>) {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous))
-  }
-
-  function updateMail(patch: Partial<MailDraft>) {
-    setDraft((previous) =>
-      previous
-        ? { ...previous, mail: { ...previous.mail, ...patch } }
-        : previous,
-    )
   }
 
   function updateRateLimit(action: string, patch: Partial<RateLimitDraft>) {
@@ -471,26 +400,6 @@ export function PanelRuntimeSettings() {
                 }
               />
             </SettingsRow>
-          </SettingsGroup>
-
-          <SettingsGroup
-            title="Mail notifications"
-            description="Which events send notification mail."
-          >
-            {MAIL_TOGGLES.map(([key, title, lockKey]) => (
-              <SettingsRow
-                key={key}
-                title={title}
-                htmlFor={`runtime-mail-${key}`}
-              >
-                <Switch
-                  id={`runtime-mail-${key}`}
-                  checked={draft.mail[key]}
-                  disabled={isLocked(lockKey)}
-                  onCheckedChange={(checked) => updateMail({ [key]: checked })}
-                />
-              </SettingsRow>
-            ))}
           </SettingsGroup>
 
           <SettingsGroup

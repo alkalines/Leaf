@@ -57,7 +57,11 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Categories group related sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls appear together under that category
+- **THEN** Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls appear together under that category
+
+#### Scenario: Only the active settings section is selected
+- **WHEN** an administrator opens a Settings subpage such as Container Settings
+- **THEN** that subpage's link is active and Panel Settings is not active
 
 #### Scenario: Servers category groups server sections
 - **WHEN** an administrator opens the Servers category
@@ -330,7 +334,7 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 
 #### Scenario: General Settings has no tabs
 - **WHEN** an administrator opens Panel Settings
-- **THEN** branding, authentication providers, LDAP, login throttling, support access, and panel operations are all reachable without a tab bar
+- **THEN** branding, appearance, LDAP, login throttling, notices, credentials, and panel operations are all reachable without a tab bar
 
 #### Scenario: Platform has no tabs
 - **WHEN** an administrator opens Virtualization Settings

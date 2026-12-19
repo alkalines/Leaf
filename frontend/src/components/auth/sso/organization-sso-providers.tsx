@@ -16,7 +16,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
+import { errorMessage, useSession } from "@/features/sessions/hooks"
 import {
   useCreateSsoProvider,
   useDeleteSsoProvider,
@@ -37,6 +37,11 @@ export function OrganizationSsoProviders({
   const providers = useSsoProviders()
   const create = useCreateSsoProvider()
   const remove = useDeleteSsoProvider()
+  const account = useSession().data
+  const permissions = account?.permissions ?? []
+  const rootAdmin = permissions.includes("root admin")
+  const canCreate = rootAdmin || permissions.includes("sso create")
+  const canDelete = rootAdmin || permissions.includes("sso delete")
   const [providerId, setProviderId] = useState("")
   const [issuer, setIssuer] = useState("")
   const [clientId, setClientId] = useState("")
@@ -83,7 +88,11 @@ export function OrganizationSsoProviders({
 
   return (
     <div className={className}>
-      <h2 className="mb-3 text-sm font-semibold">SSO providers</h2>
+      <h2 className="mb-1 text-sm font-semibold">Organization SSO</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Members sign in by entering their email; the panel redirects them to
+        this organization's identity provider when SSO is configured.
+      </p>
       <Card className="p-0">
         <CardContent className="p-0">
           {providers.isPending ? (
@@ -119,77 +128,85 @@ export function OrganizationSsoProviders({
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${provider.provider_id}`}
-                      disabled={remove.isPending}
-                      onClick={() => void removeOne(provider.id)}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
+                    {canDelete ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Remove ${provider.provider_id}`}
+                        disabled={remove.isPending}
+                        onClick={() => void removeOne(provider.id)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    ) : null}
                   </ItemActions>
                 </Item>
               ))}
             </div>
           )}
         </CardContent>
-        <CardFooter>
-          <form
-            onSubmit={submit}
-            className="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
-          >
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-provider-id">Provider id</FieldLabel>
-              <Input
-                id="sso-provider-id"
-                value={providerId}
-                onChange={(event) => setProviderId(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-issuer">Issuer</FieldLabel>
-              <Input
-                id="sso-issuer"
-                value={issuer}
-                onChange={(event) => setIssuer(event.target.value)}
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-id">Client id</FieldLabel>
-              <Input
-                id="sso-client-id"
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-secret">Client secret</FieldLabel>
-              <Input
-                id="sso-client-secret"
-                type="password"
-                value={clientSecret}
-                onChange={(event) => setClientSecret(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-callback">Callback URL</FieldLabel>
-              <Input
-                id="sso-callback"
-                value={callbackUrl}
-                onChange={(event) => setCallbackUrl(event.target.value)}
-                required
-              />
-            </Field>
-            <Button type="submit" size="sm" disabled={create.isPending}>
-              Add provider
-            </Button>
-          </form>
-        </CardFooter>
+        {canCreate ? (
+          <CardFooter>
+            <form
+              onSubmit={submit}
+              className="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
+            >
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-provider-id">Provider id</FieldLabel>
+                <Input
+                  id="sso-provider-id"
+                  value={providerId}
+                  onChange={(event) => setProviderId(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-issuer">Issuer</FieldLabel>
+                <Input
+                  id="sso-issuer"
+                  required
+                  placeholder="https://idp.example.com"
+                  value={issuer}
+                  onChange={(event) => setIssuer(event.target.value)}
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-client-id">Client id</FieldLabel>
+                <Input
+                  id="sso-client-id"
+                  value={clientId}
+                  onChange={(event) => setClientId(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-client-secret">
+                  Client secret
+                </FieldLabel>
+                <Input
+                  id="sso-client-secret"
+                  type="password"
+                  value={clientSecret}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-callback">Callback URL</FieldLabel>
+                <Input
+                  id="sso-callback"
+                  value={callbackUrl}
+                  onChange={(event) => setCallbackUrl(event.target.value)}
+                  required
+                />
+              </Field>
+              <Button type="submit" size="sm" disabled={create.isPending}>
+                Add provider
+              </Button>
+            </form>
+          </CardFooter>
+        ) : null}
       </Card>
     </div>
   )

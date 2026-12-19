@@ -7,8 +7,6 @@ import {
 import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
 import { BrandingProvider, useBranding } from "@/lib/branding"
-import { ExtensionPointsProvider } from "@/lib/extensions"
-import { RenderHookProvider } from "@/lib/render-hooks"
 import { PanelThemeProvider } from "@/lib/theme"
 
 /// What every route receives: the query client, so the guard reads the session
@@ -25,14 +23,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 function RootLayout() {
   return (
     <BrandingProvider>
-      <ExtensionPointsProvider>
-        <RenderHookProvider>
-          <ThemedShell>
-            <Outlet />
-            <Toaster />
-          </ThemedShell>
-        </RenderHookProvider>
-      </ExtensionPointsProvider>
+      <ThemedShell>
+        <Outlet />
+        <Toaster />
+      </ThemedShell>
     </BrandingProvider>
   )
 }

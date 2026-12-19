@@ -2,16 +2,9 @@ import { useEffect, useState } from "react"
 import {
   getLdapSettings,
   getLoginThrottle,
-  getSupportAccess,
-  grantSupportAccess,
-  revokeSupportAccess,
   saveLdapSettings,
   saveLoginThrottle,
 } from "@/client"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import {
   Field,
@@ -196,73 +189,6 @@ export function LoginThrottleSettingsTab() {
           required
         />
       </FormRow>
-    </Section>
-  )
-}
-
-/// Support access grants for the panel.
-export function SupportAccessSettingsTab() {
-  const support = useList(["admin-settings", "support"], async () => {
-    const { data } = await getSupportAccess({ throwOnError: true })
-
-    return data ? [data] : []
-  })
-  const invalidate = [["admin-settings", "support"]]
-  const [hours, setHours] = useText("24")
-  const grantSupport = useAction(async () => {
-    await grantSupportAccess({
-      body: { hours: Number(hours) },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const revokeSupport = useAction(async () => {
-    await revokeSupportAccess({ throwOnError: true })
-  }, invalidate)
-  const record = support.data?.[0]
-
-  return (
-    <Section
-      title="Support access"
-      error={support.error ?? grantSupport.error ?? revokeSupport.error}
-    >
-      {record ? (
-        <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <Badge variant={record.active ? "default" : "outline"}>
-            {record.active ? "Active" : "Inactive"}
-          </Badge>
-          {record.revoked ? "revoked · " : ""}
-          expires {record.expires_at}
-        </p>
-      ) : null}
-      {record?.token ? (
-        <p className="text-xs break-all text-muted-foreground">
-          {record.token}
-        </p>
-      ) : null}
-      <FormRow
-        submit="Grant access"
-        pending={grantSupport.isPending}
-        onSubmit={() => grantSupport.mutate(undefined)}
-      >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="support-hours">Hours</Label>
-          <Input
-            id="support-hours"
-            type="number"
-            required
-            value={hours}
-            onChange={(event) => setHours(event.target.value)}
-          />
-        </div>
-      </FormRow>
-      <Button
-        variant="destructive"
-        size="sm"
-        disabled={revokeSupport.isPending}
-        onClick={() => revokeSupport.mutate(undefined)}
-      >
-        Revoke access
-      </Button>
     </Section>
   )
 }

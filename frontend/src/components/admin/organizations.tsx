@@ -15,6 +15,7 @@ import {
   updateOrganizationMember,
 } from "@/client"
 import { OrganizationLogo } from "@/components/auth/organization/organization-logo"
+import { OrganizationSsoProviders } from "@/components/auth/sso/organization-sso-providers"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -52,7 +53,7 @@ import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
-import { hasPermission } from "./permissions"
+import { hasAnyPermission, hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 
 const MEMBER_ROLES = ["owner", "admin", "member"] as const
@@ -66,6 +67,9 @@ export function AdminOrganizationsScreen() {
     : false
   const canDelete = account
     ? hasPermission(account, "organization delete")
+    : false
+  const canSso = account
+    ? hasAnyPermission(account, ["sso list", "sso view"])
     : false
   const [selected, setSelected] = useState<OrganizationView | null>(null)
   const [draft, setDraft] = useState({ name: "", slug: "" })
@@ -324,7 +328,7 @@ export function AdminOrganizationsScreen() {
     <div className="flex flex-col gap-4">
       <AdminPageHeader
         title="Organizations"
-        description="Inspect organizations, their members, and their invitations."
+        description="Inspect organizations, their members, invitations, and SSO providers."
       />
 
       <ErrorAlert error={failure} />
@@ -377,7 +381,8 @@ export function AdminOrganizationsScreen() {
             <SheetHeader>
               <SheetTitle>{selected.name}</SheetTitle>
               <SheetDescription>
-                Update the organization and manage its memberships.
+                Update the organization and manage its memberships, invitations,
+                and SSO providers.
               </SheetDescription>
             </SheetHeader>
 
@@ -491,6 +496,13 @@ export function AdminOrganizationsScreen() {
                 searchPlaceholder="Search invitations…"
                 showRowActions={false}
               />
+
+              {canSso ? (
+                <OrganizationSsoProviders
+                  organizationId={selected.id}
+                  organizationSlug={selected.slug}
+                />
+              ) : null}
             </div>
           </SheetContent>
         </Sheet>

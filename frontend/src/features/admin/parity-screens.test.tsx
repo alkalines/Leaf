@@ -11,7 +11,6 @@ import type {
   PanelLogView,
   PublicBrandingView,
   UserView,
-  WebhookView,
 } from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
@@ -91,20 +90,6 @@ const databaseHost = {
   has_credentials: true,
   nodes: [],
 } satisfies DatabaseHostView
-
-const webhook = {
-  id: "webhook-1",
-  name: "Power events",
-  description: null,
-  endpoint: "https://hooks.example.com/leaf",
-  events: ["server:power.start"],
-  type: "generic",
-  payload_template: null,
-  headers: {},
-  scope: "global",
-  server_id: null,
-  deleted: false,
-} satisfies WebhookView
 
 const activity = {
   id: "activity-1",
@@ -314,47 +299,21 @@ describe("the admin database hosts screen", () => {
 })
 
 describe("the admin webhooks screen", () => {
-  it("lists webhooks and queues a test delivery", async () => {
-    panel.on("GET /api/v1/webhooks", () => json(page([webhook])))
-    panel.on("GET /api/v1/webhooks/types", () =>
-      json(page([{ name: "generic", payload_template: null, max_retries: 3 }])),
-    )
-    panel.on("GET /api/v1/webhooks/events", () =>
-      json(page([{ name: "server:power.start", label: "Power start" }])),
-    )
-    panel.on("POST /api/v1/webhooks/webhook-1/test", () =>
-      json(
-        {
-          id: "delivery-1",
-          event: "server:power.start",
-          endpoint_host: "hooks.example.com",
-          payload: {},
-          success: true,
-          status: 200,
-          error: null,
-          attempted_at: "2026-12-18T10:00:00Z",
-        },
-        202,
-      ),
-    )
-
+  it("shows a to-be-constructed placeholder without API calls", {
+    timeout: 60_000,
+  }, async () => {
     renderApp("/admin/webhooks")
 
-    expect(await screen.findByText("Power events")).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for Power events" }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Test" }))
-
-    await waitFor(() => {
-      expect(
-        panel.calls.some(
-          (call) =>
-            call.method === "POST" &&
-            call.url.endsWith("/api/v1/webhooks/webhook-1/test"),
-        ),
-      ).toBe(true)
-    })
+    expect(
+      await screen.findByRole("heading", { name: "Webhooks" }, SLOW),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("To be constructed")).toBeInTheDocument()
+    expect(
+      document.querySelector('[data-slot="table-placeholder"]'),
+    ).not.toBeNull()
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/webhooks")),
+    ).toBe(false)
   })
 })
 
