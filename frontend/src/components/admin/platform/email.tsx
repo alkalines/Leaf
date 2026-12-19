@@ -26,7 +26,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { fetchArrayPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const templatesKey = ["platform", "email-templates"] as const
 
@@ -148,28 +148,8 @@ export function EmailSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.kind}
-            actions={[
-              {
-                label: "Reset",
-                disabled: resetTemplate.isPending,
-                onSelect: () => resetTemplate.mutate(row.original.id),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [resetTemplate.isPending, resetTemplate.mutate],
+    [],
   )
 
   return (
@@ -181,6 +161,7 @@ export function EmailSettings() {
         description="Templates used for outgoing mail."
         columns={columns}
         getRowId={(template) => template.id}
+        getRowLabel={(template) => template.kind}
         queryKey={templatesKey}
         query={(request) =>
           fetchArrayPage<EmailTemplateView>(
@@ -190,16 +171,25 @@ export function EmailSettings() {
           )
         }
         searchPlaceholder="Search templates…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(template) => {
+          const actions: RowAction[] = [
+            {
+              label: "Reset",
+              disabled: resetTemplate.isPending,
+              onSelect: () => resetTemplate.mutate(template.id),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add template",
+            onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)
-            }}
-          >
-            Add template
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

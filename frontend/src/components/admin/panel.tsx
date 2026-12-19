@@ -36,6 +36,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { filterItems } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 export function AdminPanelSections() {
   const hostname = useList(["panel", "hostname"], async () => {
@@ -412,14 +413,19 @@ export function AdminPanelSections() {
             query: { q: term },
             throwOnError: true,
           })
-          const hits = data ?? []
+          const hits = filterItems(data ?? [], request.filter)
+          const start = (request.page - 1) * request.perPage
           return {
-            data: hits,
-            meta: { page: 1, per_page: request.perPage, total: hits.length },
+            data: hits.slice(start, start + request.perPage),
+            meta: {
+              page: request.page,
+              per_page: request.perPage,
+              total: hits.length,
+            },
           }
         }}
         searchPlaceholder="Search panel resources…"
-        empty="Type a search term."
+        showRowActions={false}
       />
 
       <Section title="License" error={license.error ?? saveLicenseAction.error}>

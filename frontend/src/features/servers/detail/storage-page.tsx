@@ -11,8 +11,12 @@ import { ErrorAlert } from "@/components/admin/common"
 import { hasPermission } from "@/components/admin/permissions"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import type { Page, PageRequest } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import {
+  filterItems,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { useServer } from "./server"
@@ -62,11 +66,12 @@ async function fetchStoragePage(
         format: disk.format,
       })),
     ]
+    const filteredRows = filterItems(rows, request.filter)
     const term = request.search?.trim().toLowerCase() ?? ""
     const filtered =
       term === ""
-        ? rows
-        : rows.filter((row) =>
+        ? filteredRows
+        : filteredRows.filter((row) =>
             [row.name, row.kind, row.pool_id, row.format].some((value) =>
               value.toLowerCase().includes(term),
             ),
@@ -165,36 +170,8 @@ export function StoragePage({ serverId }: { serverId: string }) {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={
-              row.original.volumeId
-                ? [
-                    {
-                      label: "Detach",
-                      disabled: detach.isPending,
-                      onSelect: () => {
-                        if (row.original.volumeId) {
-                          detach.mutate(row.original.volumeId)
-                        }
-                      },
-                    },
-                  ]
-                : []
-            }
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [detach.isPending, detach.mutate],
+    [],
   )
 
   if (server.isError) {
@@ -217,10 +194,30 @@ export function StoragePage({ serverId }: { serverId: string }) {
         description="Volumes and disks attached to this server."
         columns={columns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["server", serverId, "storage"]}
         query={(request) => fetchStoragePage(serverId, canViewDisks, request)}
         searchPlaceholder="Search volumes and disks…"
-        empty="No volumes or disks attached."
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "pool_id", label: "Pool", type: "text" },
+          { key: "size_gb", label: "Size GB", type: "text" },
+          { key: "format", label: "Format", type: "text" },
+        ]}
+        rowActions={(row) => {
+          if (!row.volumeId) {
+            return []
+          }
+          const actions: RowAction[] = [
+            {
+              label: "Detach",
+              disabled: detach.isPending,
+              onSelect: () => detach.mutate(row.volumeId ?? ""),
+            },
+          ]
+          return actions
+        }}
       />
     </div>
   )

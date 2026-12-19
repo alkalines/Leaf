@@ -13,8 +13,6 @@ function ServerActivityRoute() {
       scope={{ kind: "server", serverId }}
       title="Activity Log"
       description="Audit entries recorded for this server."
-      emptyTitle="No activity yet"
-      emptyDescription="Actions on this server will appear here."
     />
   )
 }

@@ -15,12 +15,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const recipesKey = ["platform", "recipes"] as const
 
@@ -103,29 +102,8 @@ export function RecipesSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: remove.isPending,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [remove.isPending],
+    [],
   )
 
   return (
@@ -137,19 +115,30 @@ export function RecipesSettings() {
         description="Post-install scripts available to servers."
         columns={columns}
         getRowId={(recipe) => recipe.id}
+        getRowLabel={(recipe) => recipe.name}
         queryKey={recipesKey}
         query={(request) => fetchPage<RecipeView>("/api/v1/recipes", request)}
         searchPlaceholder="Search recipes…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(recipe) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeleting(recipe),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add recipe",
+            onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)
-            }}
-          >
-            Add recipe
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

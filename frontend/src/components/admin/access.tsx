@@ -26,9 +26,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -198,40 +197,8 @@ export function AdminAccessScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              ...(canUpdate && !row.original.built_in
-                ? [
-                    {
-                      label: "Edit",
-                      onSelect: () => setEditor({ role: row.original }),
-                    },
-                  ]
-                : []),
-              ...(canDelete && !row.original.built_in
-                ? [
-                    {
-                      label: "Delete",
-                      destructive: true,
-                      onSelect: () => setDeleting(row.original),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [canUpdate, canDelete],
+    [],
   )
 
   return (
@@ -248,13 +215,37 @@ export function AdminAccessScreen() {
         description="Assign roles to accounts from the Users screen."
         columns={roleColumns}
         getRowId={(role) => role.id}
+        getRowLabel={(role) => role.name}
         queryKey={adminKeys.roles}
         query={(request) => fetchPage<RoleRow>("/api/v1/roles", request)}
         searchPlaceholder="Search roles…"
+        filters={[
+          { key: "name", label: "Role", type: "text" },
+          { key: "permissions", label: "Permissions", type: "text" },
+          { key: "assigned_users", label: "Users", type: "text" },
+          { key: "node_ids", label: "Nodes", type: "text" },
+        ]}
+        rowActions={(role) => {
+          const actions: RowAction[] = []
+          if (canUpdate && !role.built_in) {
+            actions.push({
+              label: "Edit",
+              onSelect: () => setEditor({ role }),
+            })
+          }
+          if (canDelete && !role.built_in) {
+            actions.push({
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeleting(role),
+            })
+          }
+          return actions
+        }}
         actions={
-          canCreate ? (
-            <Button onClick={() => setEditor({ role: null })}>New role</Button>
-          ) : null
+          canCreate
+            ? [{ label: "New role", onClick: () => setEditor({ role: null }) }]
+            : undefined
         }
       />
 

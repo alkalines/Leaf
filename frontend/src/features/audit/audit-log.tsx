@@ -1,14 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table"
-import { ScrollText } from "lucide-react"
 import type { ReactNode } from "react"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import type {
   AuditChangeView,
   AuditEntryView,
   AuditSubjectView,
 } from "@/client"
-import { DataGridCard } from "@/components/data-grid"
-import { EmptyState } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge, type BadgeVariant } from "@/components/ui/badge"
@@ -20,8 +17,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import type { FilterGroup } from "@/features/admin/query"
+import {
+  ResourceTable,
+  type ResourceTableFilter,
+} from "@/features/admin/resource-table"
 import { errorMessage } from "@/features/sessions/hooks"
 import {
   type AuditFilters,
@@ -31,29 +31,87 @@ import {
   useAuditFeed,
 } from "./hooks"
 
-const FILTER_FIELDS: readonly {
-  key: keyof AuditFilters
-  label: string
-  placeholder: string
-}[] = [
-  { key: "category", label: "Category", placeholder: "admin, organization, …" },
-  { key: "event", label: "Event", placeholder: "organization.updated" },
-  { key: "outcome", label: "Outcome", placeholder: "success, failure, …" },
-  { key: "actor_id", label: "Actor", placeholder: "Actor id" },
+const AUDIT_FILTERS: ResourceTableFilter[] = [
+  {
+    key: "category",
+    label: "Category",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "admin, organization, …",
+  },
+  {
+    key: "event",
+    label: "Event",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "organization.updated",
+  },
+  {
+    key: "outcome",
+    label: "Outcome",
+    type: "select",
+    operators: ["eq"],
+    options: [
+      { value: "success", label: "success" },
+      { value: "failure", label: "failure" },
+      { value: "denied", label: "denied" },
+      { value: "interrupted", label: "interrupted" },
+      { value: "pending", label: "pending" },
+    ],
+  },
+  {
+    key: "actor_id",
+    label: "Actor",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "Actor id",
+  },
   {
     key: "organization_id",
     label: "Organization",
+    type: "text",
+    operators: ["eq"],
     placeholder: "Organization id",
   },
   {
     key: "subject_type",
     label: "Subject type",
+    type: "text",
+    operators: ["eq"],
     placeholder: "server, user, …",
   },
-  { key: "subject_id", label: "Subject id", placeholder: "Subject id" },
-  { key: "from", label: "From", placeholder: "RFC 3339 instant" },
-  { key: "to", label: "To", placeholder: "RFC 3339 instant" },
+  {
+    key: "subject_id",
+    label: "Subject id",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "Subject id",
+  },
+  {
+    key: "from",
+    label: "From",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "RFC 3339 instant",
+  },
+  {
+    key: "to",
+    label: "To",
+    type: "text",
+    operators: ["eq"],
+    placeholder: "RFC 3339 instant",
+  },
 ]
+
+function auditFiltersFromGroup(filter: FilterGroup | undefined): AuditFilters {
+  const next: AuditFilters = { ...EMPTY_AUDIT_FILTERS }
+  for (const rule of filter?.rules ?? []) {
+    if (rule.field in next) {
+      next[rule.field as keyof AuditFilters] = rule.value
+    }
+  }
+  return normalizeAuditFilters(next)
+}
 
 function auditOutcomeTone(outcome: string): BadgeVariant {
   switch (outcome) {
@@ -291,17 +349,12 @@ export function AuditLogView({
   title,
   description,
   detailLoader,
-  emptyTitle = "No audit entries",
-  emptyDescription = "No entries match the current filters.",
 }: {
   scope: AuditScope
   title: string
   description?: string
   detailLoader?: (entry: AuditEntryView) => Promise<AuditEntryView>
-  emptyTitle?: string
-  emptyDescription?: string
 }) {
-  const [draft, setDraft] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS)
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS)
   const feed = useAuditFeed(scope, filters)
   const [selected, setSelected] = useState<AuditEntryView | null>(null)
@@ -327,157 +380,108 @@ export function AuditLogView({
       setDetailPending(false)
     }
   }
-
-  function applyFilters() {
-    setFilters(normalizeAuditFilters(draft))
-  }
-
-  function clearFilters() {
-    setDraft(EMPTY_AUDIT_FILTERS)
-    setFilters(EMPTY_AUDIT_FILTERS)
-  }
-
-  const columns: ColumnDef<DataGridFeatures, AuditEntryView>[] = [
-    {
-      accessorKey: "occurred_at",
-      id: "occurred_at",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Time" column={column} visibility />
-      ),
-      cell: ({ row }) => formatTimestamp(row.original.occurred_at),
-      minSize: 170,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      accessorKey: "event",
-      id: "event",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Event" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <span className="font-medium">{row.original.event}</span>
-      ),
-      minSize: 180,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "category",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Category" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <Badge variant="secondary">{row.original.category}</Badge>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actor",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Actor" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate">
-            {row.original.actor.label || row.original.actor.kind}
-          </span>
-          <span className="truncate text-xs text-muted-foreground">
-            {row.original.actor.kind}
-            {row.original.actor.role ? ` · ${row.original.actor.role}` : ""}
-          </span>
-        </div>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "outcome",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Outcome" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <Badge variant={auditOutcomeTone(row.original.outcome)}>
-          {row.original.outcome}
-        </Badge>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "organization",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Organization" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.organization_id ?? "—",
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "subjects",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Subjects" column={column} visibility />
-      ),
-      cell: ({ row }) => subjectSummary(row.original.subjects),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={detailPending}
-          onClick={() => void inspect(row.original)}
-        >
-          Details
-        </Button>
-      ),
-      size: 100,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+  const columns = useMemo<ColumnDef<DataGridFeatures, AuditEntryView>[]>(
+    () => [
+      {
+        accessorKey: "occurred_at",
+        id: "occurred_at",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Time" column={column} visibility />
+        ),
+        cell: ({ row }) => formatTimestamp(row.original.occurred_at),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "event",
+        id: "event",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Event" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.event}</span>
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "category",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Category" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant="secondary">{row.original.category}</Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actor",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Actor" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate">
+              {row.original.actor.label || row.original.actor.kind}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {row.original.actor.kind}
+              {row.original.actor.role ? ` · ${row.original.actor.role}` : ""}
+            </span>
+          </div>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "outcome",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Outcome" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant={auditOutcomeTone(row.original.outcome)}>
+            {row.original.outcome}
+          </Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "organization",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Organization"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => row.original.organization_id ?? "—",
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "subjects",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Subjects" column={column} visibility />
+        ),
+        cell: ({ row }) => subjectSummary(row.original.subjects),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-4">
-      <form
-        className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          applyFilters()
-        }}
-      >
-        {FILTER_FIELDS.map((field) => (
-          <div key={field.key} className="flex flex-col gap-1.5">
-            <Label htmlFor={`audit-${field.key}-filter`}>{field.label}</Label>
-            <Input
-              id={`audit-${field.key}-filter`}
-              placeholder={field.placeholder}
-              value={draft[field.key]}
-              onChange={(event) =>
-                setDraft({ ...draft, [field.key]: event.target.value })
-              }
-            />
-          </div>
-        ))}
-        <Button type="submit">Filter</Button>
-        <Button type="button" variant="outline" onClick={clearFilters}>
-          Clear
-        </Button>
-      </form>
-
       {feed.error ? (
         <p role="alert" className="text-sm text-destructive">
           {errorMessage(feed.error)}
@@ -491,20 +495,47 @@ export function AuditLogView({
 
       {feed.isPending ? (
         <p className="text-sm text-muted-foreground">Loading audit entries…</p>
-      ) : feed.isError ? null : entries.length === 0 ? (
-        <EmptyState
-          icon={ScrollText}
-          title={emptyTitle}
-          description={emptyDescription}
-        />
-      ) : (
+      ) : feed.isError ? null : (
         <>
-          <DataGridCard
+          <ResourceTable
             title={title}
             description={description}
             columns={columns}
-            data={entries}
             getRowId={(entry) => entry.id}
+            getRowLabel={(entry) => entry.event}
+            queryKey={["audit", "table", entries.length, filters]}
+            query={async (request) => {
+              const term = request.search?.trim().toLowerCase() ?? ""
+              const matching =
+                term === ""
+                  ? entries
+                  : entries.filter((entry) =>
+                      `${entry.event} ${entry.category} ${entry.outcome} ${entry.actor.label}`
+                        .toLowerCase()
+                        .includes(term),
+                    )
+              const start = (request.page - 1) * request.perPage
+
+              return {
+                data: matching.slice(start, start + request.perPage),
+                meta: {
+                  page: request.page,
+                  per_page: request.perPage,
+                  total: matching.length,
+                },
+              }
+            }}
+            filters={AUDIT_FILTERS}
+            onFilterChange={(filter) =>
+              setFilters(auditFiltersFromGroup(filter))
+            }
+            rowActions={(entry) => [
+              {
+                label: "Details",
+                disabled: detailPending,
+                onSelect: () => void inspect(entry),
+              },
+            ]}
           />
           {feed.hasNextPage ? (
             <div className="flex justify-end">

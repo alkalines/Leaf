@@ -299,6 +299,7 @@ describe("the admin user screen", () => {
     await screen.findByText("user@example.com")
     expect(screen.getByText("1 - 50 of 120")).toBeInTheDocument()
 
+    await userEvent.click(screen.getByRole("button", { name: "Search" }))
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search Accounts" }),
       "user",
@@ -1204,8 +1205,17 @@ describe("the admin audit logs screen", () => {
     ).toHaveAttribute("href", "/admin/audit-logs")
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
 
-    await userEvent.type(screen.getByLabelText("Category"), "security")
-    await userEvent.click(screen.getByRole("button", { name: "Filter" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Advanced search" }),
+    )
+    const filters = await screen.findByRole("dialog")
+    await userEvent.type(
+      within(filters).getByRole("textbox", { name: "Value 1" }),
+      "security",
+    )
+    await userEvent.click(
+      within(filters).getByRole("button", { name: "Apply filters" }),
+    )
 
     expect(await screen.findByText("security.login.failed")).toBeInTheDocument()
     expect(screen.queryByText("server.updated")).not.toBeInTheDocument()
@@ -1259,7 +1269,10 @@ describe("the admin audit logs screen", () => {
     renderApp("/admin/audit-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Details" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for server.updated" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Details" }))
 
     const dialog = await screen.findByRole("dialog")
     expect(within(dialog).getByText("admin@example.com")).toBeInTheDocument()

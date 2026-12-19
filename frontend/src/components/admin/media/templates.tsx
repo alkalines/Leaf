@@ -23,13 +23,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { OsArtwork } from "./os-artwork"
 
 type TemplateDraft = {
@@ -257,26 +256,6 @@ export function AdminMediaTemplatesSections({
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingTemplate(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [groups],
   )
@@ -333,26 +312,6 @@ export function AdminMediaTemplatesSections({
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingDistribution(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -364,21 +323,40 @@ export function AdminMediaTemplatesSections({
         description="OS templates used to create and rebuild servers."
         columns={templateColumns}
         getRowId={(template) => template.id}
+        getRowLabel={(template) => template.name}
         queryKey={["media", "templates"]}
         query={(request) =>
           fetchPage<TemplateView>("/api/v1/templates", request)
         }
         searchPlaceholder="Search templates…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "distribution", label: "Distribution", type: "text" },
+          { key: "version", label: "Version", type: "text" },
+          { key: "architecture", label: "Architecture", type: "text" },
+          { key: "format", label: "Format", type: "text" },
+          { key: "media_group", label: "Media group", type: "text" },
+          { key: "status", label: "Status", type: "text" },
+        ]}
+        rowActions={(template) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingTemplate(template),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add template",
+            onClick: () => {
               setTemplateDraft(emptyTemplateDraft)
               setCreatingTemplate(true)
-            }}
-          >
-            Add template
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -386,21 +364,31 @@ export function AdminMediaTemplatesSections({
         description="Distribution metadata attached to templates."
         columns={distributionColumns}
         getRowId={(distribution) => distribution.id}
+        getRowLabel={(distribution) => distribution.name}
         queryKey={["media", "distributions"]}
         query={(request) =>
           fetchPage<DistributionView>("/api/v1/distributions", request)
         }
         searchPlaceholder="Search distributions…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(distribution) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingDistribution(distribution),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add distribution",
+            onClick: () => {
               setDistDraft(emptyDistributionDraft)
               setCreatingDistribution(true)
-            }}
-          >
-            Add distribution
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

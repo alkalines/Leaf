@@ -16,12 +16,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchArrayPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const noticesKey = ["platform", "notices"] as const
 
@@ -108,29 +107,8 @@ export function NoticesSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.title}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: remove.isPending,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [remove.isPending],
+    [],
   )
 
   return (
@@ -142,6 +120,7 @@ export function NoticesSettings() {
         description="Notices shown in the panel."
         columns={columns}
         getRowId={(notice) => notice.id}
+        getRowLabel={(notice) => notice.title}
         queryKey={noticesKey}
         query={(request) =>
           fetchArrayPage<NoticeView>(
@@ -151,16 +130,26 @@ export function NoticesSettings() {
           )
         }
         searchPlaceholder="Search notices…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(notice) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeleting(notice),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add notice",
+            onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)
-            }}
-          >
-            Add notice
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

@@ -56,7 +56,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { ErrorAlert } from "./common"
@@ -361,58 +361,8 @@ export function AdminGeneralSettingsSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.provider_id}
-            actions={[
-              ...(canSsoUpdate
-                ? [
-                    {
-                      label: row.original.enabled ? "Disable" : "Enable",
-                      disabled: toggleProvider.isPending,
-                      onSelect: () => {
-                        toggleProvider.mutate({
-                          id: row.original.id,
-                          enabled: !row.original.enabled,
-                        })
-                      },
-                    },
-                    {
-                      label: "Edit",
-                      onSelect: () => {
-                        setProviderEditor({ provider: row.original })
-                        setProviderForm(providerDraft(row.original))
-                      },
-                    },
-                  ]
-                : []),
-              ...(canSsoDelete
-                ? [
-                    {
-                      label: "Remove",
-                      destructive: true,
-                      onSelect: () => setDeletingProvider(row.original),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [
-      canSsoUpdate,
-      canSsoDelete,
-      toggleProvider.isPending,
-      toggleProvider.mutate,
-    ],
+    [],
   )
 
   return (
@@ -650,25 +600,60 @@ export function AdminGeneralSettingsSections() {
           description="Configure OIDC, social, and organization-scoped sign-in providers."
           columns={providerColumns}
           getRowId={(provider) => provider.id}
+          getRowLabel={(provider) => provider.provider_id}
           queryKey={adminKeys.ssoProviders}
           query={(request) =>
             fetchPage<ProviderView>("/api/v1/sso/providers", request)
           }
           searchPlaceholder="Search providers…"
-          empty="No authentication providers configured."
+          filters={[
+            { key: "provider_id", label: "Provider", type: "text" },
+            { key: "kind", label: "Kind", type: "text" },
+            { key: "enabled", label: "Status", type: "text" },
+          ]}
+          rowActions={(provider) => {
+            const actions: RowAction[] = []
+            if (canSsoUpdate) {
+              actions.push({
+                label: provider.enabled ? "Disable" : "Enable",
+                disabled: toggleProvider.isPending,
+                onSelect: () => {
+                  toggleProvider.mutate({
+                    id: provider.id,
+                    enabled: !provider.enabled,
+                  })
+                },
+              })
+              actions.push({
+                label: "Edit",
+                onSelect: () => {
+                  setProviderEditor({ provider })
+                  setProviderForm(providerDraft(provider))
+                },
+              })
+            }
+            if (canSsoDelete) {
+              actions.push({
+                label: "Remove",
+                destructive: true,
+                onSelect: () => setDeletingProvider(provider),
+              })
+            }
+            return actions
+          }}
           actions={
-            canSsoCreate ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setProviderEditor({ provider: null })
-                  setProviderForm(providerDraft(null))
-                }}
-              >
-                Add provider
-              </Button>
-            ) : null
+            canSsoCreate
+              ? [
+                  {
+                    label: "Add provider",
+                    variant: "outline",
+                    onClick: () => {
+                      setProviderEditor({ provider: null })
+                      setProviderForm(providerDraft(null))
+                    },
+                  },
+                ]
+              : undefined
           }
         />
       ) : null}

@@ -29,12 +29,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
 import { fetchArrayPage, fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { ErrorAlert } from "./common"
 
 const clusteringKeys = [
@@ -247,29 +246,8 @@ export function AdminClusteringSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: removeNodeGroup.isPending,
-                onSelect: () => setDeletingNodeGroup(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [removeNodeGroup.isPending],
+    [],
   )
 
   const serverGroupColumns = useMemo<
@@ -300,29 +278,8 @@ export function AdminClusteringSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: removeServerGroup.isPending,
-                onSelect: () => setDeletingServerGroup(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [removeServerGroup.isPending],
+    [],
   )
 
   const importColumns = useMemo<
@@ -591,6 +548,7 @@ export function AdminClusteringSections() {
         description="Groups of nodes that schedule together."
         columns={nodeGroupColumns}
         getRowId={(group) => group.id}
+        getRowLabel={(group) => group.name}
         queryKey={["clustering", "node-groups"]}
         query={(request) =>
           fetchArrayPage<NodeGroupView>(
@@ -600,30 +558,35 @@ export function AdminClusteringSections() {
           )
         }
         searchPlaceholder="Search node groups…"
-        actions={
-          <>
-            <Button
-              size="sm"
-              onClick={() => {
-                setNodeGroupName("")
-                setCreatingNodeGroup(true)
-              }}
-            >
-              Add node group
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setNodeGroupPick("")
-                setNodeId("")
-                setAddingNodeToGroup(true)
-              }}
-            >
-              Add node
-            </Button>
-          </>
-        }
+        rowActions={(group) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: removeNodeGroup.isPending,
+              onSelect: () => setDeletingNodeGroup(group),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add node group",
+            onClick: () => {
+              setNodeGroupName("")
+              setCreatingNodeGroup(true)
+            },
+          },
+          {
+            label: "Add node",
+            variant: "outline",
+            onClick: () => {
+              setNodeGroupPick("")
+              setNodeId("")
+              setAddingNodeToGroup(true)
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -631,6 +594,7 @@ export function AdminClusteringSections() {
         description="Groups of servers managed as a unit."
         columns={serverGroupColumns}
         getRowId={(group) => group.id}
+        getRowLabel={(group) => group.name}
         queryKey={["clustering", "server-groups"]}
         query={(request) =>
           fetchArrayPage<ServerGroupView>(
@@ -640,30 +604,35 @@ export function AdminClusteringSections() {
           )
         }
         searchPlaceholder="Search server groups…"
-        actions={
-          <>
-            <Button
-              size="sm"
-              onClick={() => {
-                setServerGroupName("")
-                setCreatingServerGroup(true)
-              }}
-            >
-              Add server group
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setServerGroupPick("")
-                setServerId("")
-                setAddingServerToGroup(true)
-              }}
-            >
-              Add server
-            </Button>
-          </>
-        }
+        rowActions={(group) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: removeServerGroup.isPending,
+              onSelect: () => setDeletingServerGroup(group),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add server group",
+            onClick: () => {
+              setServerGroupName("")
+              setCreatingServerGroup(true)
+            },
+          },
+          {
+            label: "Add server",
+            variant: "outline",
+            onClick: () => {
+              setServerGroupPick("")
+              setServerId("")
+              setAddingServerToGroup(true)
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -680,17 +649,22 @@ export function AdminClusteringSections() {
           )
         }
         searchPlaceholder="Search import sources…"
-        actions={
-          <Button
-            size="sm"
-            onClick={() => {
+        filters={[
+          { key: "platform", label: "Platform", type: "text" },
+          { key: "address", label: "Address", type: "text" },
+          { key: "has_credentials", label: "Credentials", type: "text" },
+          { key: "discovered", label: "Discovered", type: "text" },
+        ]}
+        showRowActions={false}
+        actions={[
+          {
+            label: "Mark discovered empty",
+            onClick: () => {
               setImportSourceId("")
               setMarkingDiscovered(true)
-            }}
-          >
-            Mark discovered empty
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -703,6 +677,15 @@ export function AdminClusteringSections() {
           fetchPage<BaremetalView>("/api/v1/baremetal", request)
         }
         searchPlaceholder="Search baremetal servers…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "controller", label: "Controller", type: "text" },
+          { key: "management_address", label: "Address", type: "text" },
+          { key: "hardware", label: "Hardware", type: "text" },
+          { key: "health", label: "Health", type: "text" },
+          { key: "powered_on", label: "Power", type: "text" },
+        ]}
+        showRowActions={false}
       />
 
       <ResourceTable
@@ -715,6 +698,15 @@ export function AdminClusteringSections() {
           fetchPage<LoadBalancerView>("/api/v1/load-balancers", request)
         }
         searchPlaceholder="Search load balancers…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "address", label: "Address", type: "text" },
+          { key: "algorithm", label: "Algorithm", type: "text" },
+          { key: "mode", label: "Mode", type: "text" },
+          { key: "members", label: "Members", type: "text" },
+          { key: "requests_per_second", label: "Requests", type: "text" },
+        ]}
+        showRowActions={false}
       />
 
       <ResourceTable
@@ -732,17 +724,24 @@ export function AdminClusteringSections() {
           )
         }
         searchPlaceholder="Search passthrough devices…"
-        actions={
-          <Button
-            size="sm"
-            onClick={() => {
+        filters={[
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "vendor_id", label: "Device", type: "text" },
+          { key: "product_id", label: "Product", type: "text" },
+          { key: "node_id", label: "Node", type: "text" },
+          { key: "assigned_to", label: "Assigned", type: "text" },
+          { key: "vga_controller", label: "VGA", type: "text" },
+        ]}
+        showRowActions={false}
+        actions={[
+          {
+            label: "Refresh node devices",
+            onClick: () => {
               setRefreshTarget("")
               setRefreshingPassthrough(true)
-            }}
-          >
-            Refresh node devices
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

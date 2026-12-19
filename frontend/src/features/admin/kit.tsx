@@ -1,23 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  type ColumnDef,
-  type PaginationState,
-  type SortingState,
-  useTable,
-} from "@tanstack/react-table"
 import { cn } from "cn"
 import type * as React from "react"
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { Surface } from "@/components/interface/primitives"
-import {
-  DataGrid,
-  DataGridContainer,
-  type DataGridFeatures,
-  dataGridFeatures,
-} from "@/components/reui/data-grid/data-grid"
-import { DataGridPagination } from "@/components/reui/data-grid/data-grid-pagination"
-import { DataGridScrollArea } from "@/components/reui/data-grid/data-grid-scroll-area"
-import { DataGridTable } from "@/components/reui/data-grid/data-grid-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -30,12 +15,6 @@ import {
 } from "@/components/ui/select"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-
-/// One column of a table screen.
-export type Column<T> = {
-  header: string
-  render: (row: T) => React.ReactNode
-}
 
 /// A titled surface holding one group of controls with an optional action row
 /// and an error line.
@@ -76,70 +55,6 @@ export function Section({
         {children}
       </Surface>
     </section>
-  )
-}
-
-/// A read-only ReUI data grid for simple row lists inside a section surface.
-export function DataTable<T extends object>({
-  columns,
-  rows,
-  rowKey,
-  empty = "Nothing yet.",
-}: {
-  columns: Column<T>[]
-  rows: T[]
-  rowKey: (row: T, index: number) => string
-  empty?: string
-}) {
-  const [pagination, setPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: 20,
-  })
-  const [sorting, setSorting] = useState<SortingState>([])
-  const tableColumns = useMemo<ColumnDef<DataGridFeatures, T>[]>(
-    () =>
-      columns.map((column, index) => ({
-        id: `data-table-${index}-${column.header || "actions"}`,
-        header: column.header,
-        cell: ({ row }) => column.render(row.original),
-        enableSorting: false,
-      })),
-    [columns],
-  )
-  const table = useTable({
-    features: dataGridFeatures,
-    columns: tableColumns,
-    data: rows,
-    pageCount: Math.max(1, Math.ceil(rows.length / pagination.pageSize)),
-    getRowId: (row, index) => rowKey(row, index),
-    state: { pagination, sorting },
-    onPaginationChange: setPagination,
-    onSortingChange: setSorting,
-  })
-
-  if (rows.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>
-  }
-
-  return (
-    <DataGrid
-      table={table}
-      recordCount={rows.length}
-      tableClassNames={{ edgeCell: "px-3" }}
-      tableLayout={{
-        columnsResizable: true,
-        columnsVisibility: true,
-      }}
-    >
-      <DataGridContainer className="rounded-lg border">
-        <DataGridScrollArea>
-          <DataGridTable />
-        </DataGridScrollArea>
-      </DataGridContainer>
-      <div className="flex justify-end">
-        <DataGridPagination />
-      </div>
-    </DataGrid>
   )
 }
 

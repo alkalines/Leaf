@@ -20,7 +20,7 @@ use domain_servers::{
     PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner, ServerSpec,
 };
 use futures::{SinkExt, StreamExt};
-use http_core::{ApiError, AppState, CurrentUser, Page, SearchPageQuery};
+use http_core::{ApiError, AppState, CurrentUser, FilterOperator, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
@@ -334,9 +334,11 @@ pub async fn list(
         })
         .collect();
 
+    let filter = query.page.filter_group()?;
     let views: Vec<ServerView> = matching.iter().map(view).collect();
+    let views = apply_filter(views, filter.as_ref())?;
 
-    Ok(Json(query.page.filter_and_paginate(views, |view| {
+    let matching = query.page.matching(views, |view| {
         format!(
             "{} {} {} {}",
             view.name,
@@ -344,7 +346,44 @@ pub async fn list(
             view.owner_id,
             view.organization_id.as_deref().unwrap_or_default()
         )
-    })))
+    });
+    Ok(Json(query.page.page_query().paginate(matching)))
+}
+
+const SERVER_FILTER_FIELDS: &[(&str, &[FilterOperator])] = &[
+    ("owner_id", &[FilterOperator::Eq]),
+    ("organization_id", &[FilterOperator::Eq]),
+    ("state", &[FilterOperator::Eq]),
+    ("kind", &[FilterOperator::Eq]),
+    ("tag", &[FilterOperator::Eq]),
+];
+
+fn apply_filter(
+    views: Vec<ServerView>,
+    filter: Option<&http_core::FilterGroup>,
+) -> Result<Vec<ServerView>, ApiError> {
+    let Some(group) = filter else {
+        return Ok(views);
+    };
+    group.validate(SERVER_FILTER_FIELDS)?;
+
+    Ok(views
+        .into_iter()
+        .filter(|view| {
+            group.matches(|rule| match rule.field.as_str() {
+                "owner_id" => Some(view.owner_id.clone()),
+                "organization_id" => view.organization_id.clone(),
+                "state" => Some(view.status.clone()),
+                "kind" => Some(view.kind.clone()),
+                "tag" => view
+                    .tags
+                    .iter()
+                    .find(|tag| tag.as_str() == rule.value.as_str())
+                    .cloned(),
+                _ => None,
+            })
+        })
+        .collect())
 }
 
 /// `GET /api/v1/admin/servers`: every server, for administration.
@@ -394,9 +433,11 @@ pub async fn admin_list(
         .await
         .map_err(ApiError::from)?;
 
+    let filter = query.page.filter_group()?;
     let views: Vec<ServerView> = servers.iter().map(view).collect();
+    let views = apply_filter(views, filter.as_ref())?;
 
-    Ok(Json(query.page.filter_and_paginate(views, |view| {
+    let matching = query.page.matching(views, |view| {
         format!(
             "{} {} {} {}",
             view.name,
@@ -404,7 +445,8 @@ pub async fn admin_list(
             view.owner_id,
             view.organization_id.as_deref().unwrap_or_default()
         )
-    })))
+    });
+    Ok(Json(query.page.page_query().paginate(matching)))
 }
 
 /// The list filters of `GET /admin/servers`.

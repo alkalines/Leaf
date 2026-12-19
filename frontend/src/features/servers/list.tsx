@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { useNavigate } from "@tanstack/react-router"
+import type { ColumnDef } from "@tanstack/react-table"
 import { useEffect, useState } from "react"
 import {
   attachVpcServer,
   createServer,
   listIsos,
   listPlacement,
-  listServers,
   listTemplates,
   listVpcs,
   listVpsPlans,
+  type ServerView,
 } from "@/client"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,7 +23,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -31,17 +33,63 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
 import { errorMessage } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
+import { keys } from "@/lib/api"
+
+const SERVER_STATES = [
+  "provisioning",
+  "running",
+  "stopped",
+  "error",
+  "deleting",
+  "rebuilding",
+  "cloning",
+  "migrating",
+  "resizing",
+  "rescuing",
+  "restoring_backup",
+]
+
+const serverColumns: ColumnDef<DataGridFeatures, ServerView>[] = [
+  {
+    accessorKey: "name",
+    id: "name",
+    header: ({ column }) => (
+      <DataGridColumnHeader title="Name" column={column} visibility />
+    ),
+    cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+  },
+  {
+    id: "status",
+    header: ({ column }) => (
+      <DataGridColumnHeader title="Status" column={column} visibility />
+    ),
+    cell: ({ row }) => (
+      <Badge variant={serverStatusTone(row.original.status)}>
+        {row.original.status}
+      </Badge>
+    ),
+  },
+  {
+    accessorKey: "cores",
+    id: "cores",
+    header: ({ column }) => (
+      <DataGridColumnHeader title="Cores" column={column} visibility />
+    ),
+    cell: ({ row }) => row.original.cores,
+  },
+  {
+    accessorKey: "memory_mb",
+    id: "memory",
+    header: ({ column }) => (
+      <DataGridColumnHeader title="Memory" column={column} visibility />
+    ),
+    cell: ({ row }) => `${row.original.memory_mb} MB`,
+  },
+]
 
 type ServerKind = "vm" | "container"
 
@@ -54,6 +102,7 @@ const titles: Record<ServerKind, string> = {
 /// kind, so there is no kind column or filter.
 export function ServersList({ kind }: { kind: ServerKind }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [nodeId, setNodeId] = useState("")
@@ -65,39 +114,6 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [planId, setPlanId] = useState("")
   const [ipv6, setIpv6] = useState("no")
   const [vpcId, setVpcId] = useState("")
-  const [tagFilter, setTagFilter] = useState("")
-  const [stateFilter, setStateFilter] = useState("")
-
-  const filters = {
-    kind,
-    ...(tagFilter === "" ? {} : { tag: tagFilter }),
-    ...(stateFilter === "" ? {} : { state: stateFilter }),
-  }
-
-  const servers = useQuery({
-    queryKey: [...keys.servers, filters],
-    queryFn: async () => {
-      try {
-        const { data } = await listServers({
-          query: filters,
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-    // A new server moves provisioning → running on the worker, so the list
-    // keeps asking until it settles instead of showing a stale state.
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some(
-        (server) =>
-          server.status === "provisioning" || server.status === "deleting",
-      )
-        ? 1_000
-        : false,
-  })
 
   // The placement read is open to any session and carries no node address, so a
   // regular user can choose where their server goes without administering the
@@ -235,204 +251,158 @@ export function ServersList({ kind }: { kind: ServerKind }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">{titles[kind]}</h1>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button disabled={online.length === 0}>New server</Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>New server</DialogTitle>
-              <DialogDescription>
-                It is created on the node you pick and provisioned by the
-                worker.
-              </DialogDescription>
-            </DialogHeader>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New server</DialogTitle>
+            <DialogDescription>
+              It is created on the node you pick and provisioned by the worker.
+            </DialogDescription>
+          </DialogHeader>
 
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(event) => {
-                event.preventDefault()
-                create.mutate()
-              }}
-            >
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="name">Name</Label>
-                <Input
-                  id="name"
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="node">Node</Label>
-                <Select
-                  value={nodeId === "" ? undefined : nodeId}
-                  onValueChange={setNodeId}
-                >
-                  <SelectTrigger id="node" className="w-full">
-                    <SelectValue placeholder="Pick a node" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {online.map((node) => (
-                      <SelectItem key={node.id} value={node.id}>
-                        {node.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="template">Template</Label>
-                <SelectInput
-                  id="template"
-                  value={templateId}
-                  onChange={setTemplateId}
-                >
-                  <SelectOption value="">None</SelectOption>
-                  {(templates.data ?? [])
-                    .filter((template) => template.enabled)
-                    .map((template) => (
-                      <SelectOption key={template.id} value={template.id}>
-                        {template.name}
-                      </SelectOption>
-                    ))}
-                </SelectInput>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="iso">ISO</Label>
-                <SelectInput id="iso" value={isoId} onChange={setIsoId}>
-                  <SelectOption value="">None</SelectOption>
-                  {(isos.data ?? []).map((iso) => (
-                    <SelectOption key={iso.id} value={iso.id}>
-                      {iso.name}
-                    </SelectOption>
-                  ))}
-                </SelectInput>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="plan">Plan</Label>
-                <SelectInput id="plan" value={planId} onChange={setPlanId}>
-                  <SelectOption value="">None</SelectOption>
-                  {(plans.data ?? []).map((plan) => (
-                    <SelectOption key={plan.id} value={plan.id}>
-                      {plan.name}
-                    </SelectOption>
-                  ))}
-                </SelectInput>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="vpc">VPC</Label>
-                <SelectInput id="vpc" value={vpcId} onChange={setVpcId}>
-                  <SelectOption value="">None</SelectOption>
-                  {(vpcs.data ?? []).map((vpc) => (
-                    <SelectOption key={vpc.id} value={vpc.id}>
-                      {vpc.name}
-                    </SelectOption>
-                  ))}
-                </SelectInput>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="ipv6">IPv6</Label>
-                <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
-                  <SelectOption value="no">No</SelectOption>
-                  <SelectOption value="yes">Yes</SelectOption>
-                </SelectInput>
-              </div>
-              {planChosen ? null : (
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="cores">Cores</Label>
-                    <Input
-                      id="cores"
-                      type="number"
-                      min="1"
-                      value={cores}
-                      onChange={(event) => setCores(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="memory">Memory MB</Label>
-                    <Input
-                      id="memory"
-                      type="number"
-                      min="128"
-                      value={memory}
-                      onChange={(event) => setMemory(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="disk">Disk GB</Label>
-                    <Input
-                      id="disk"
-                      type="number"
-                      min="1"
-                      value={disk}
-                      onChange={(event) => setDisk(event.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {create.isError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(create.error)}
-                </p>
-              ) : null}
-
-              <DialogFooter>
-                <Button
-                  type="submit"
-                  disabled={create.isPending || nodeId === ""}
-                >
-                  {create.isPending ? "Creating" : "Create"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="filter-tag">Tag</Label>
-          <Input
-            id="filter-tag"
-            placeholder="Any tag"
-            value={tagFilter}
-            onChange={(event) => setTagFilter(event.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="filter-state">State</Label>
-          <SelectInput
-            id="filter-state"
-            value={stateFilter}
-            onChange={setStateFilter}
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              create.mutate()
+            }}
           >
-            <SelectOption value="">Any state</SelectOption>
-            {[
-              "provisioning",
-              "running",
-              "stopped",
-              "error",
-              "deleting",
-              "rebuilding",
-              "cloning",
-              "migrating",
-              "resizing",
-              "rescuing",
-              "restoring_backup",
-            ].map((state) => (
-              <SelectOption key={state} value={state}>
-                {state}
-              </SelectOption>
-            ))}
-          </SelectInput>
-        </div>
-      </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="name">Name</Label>
+              <Input
+                id="name"
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="node">Node</Label>
+              <Select
+                value={nodeId === "" ? undefined : nodeId}
+                onValueChange={setNodeId}
+              >
+                <SelectTrigger id="node" className="w-full">
+                  <SelectValue placeholder="Pick a node" />
+                </SelectTrigger>
+                <SelectContent>
+                  {online.map((node) => (
+                    <SelectItem key={node.id} value={node.id}>
+                      {node.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="template">Template</Label>
+              <SelectInput
+                id="template"
+                value={templateId}
+                onChange={setTemplateId}
+              >
+                <SelectOption value="">None</SelectOption>
+                {(templates.data ?? [])
+                  .filter((template) => template.enabled)
+                  .map((template) => (
+                    <SelectOption key={template.id} value={template.id}>
+                      {template.name}
+                    </SelectOption>
+                  ))}
+              </SelectInput>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="iso">ISO</Label>
+              <SelectInput id="iso" value={isoId} onChange={setIsoId}>
+                <SelectOption value="">None</SelectOption>
+                {(isos.data ?? []).map((iso) => (
+                  <SelectOption key={iso.id} value={iso.id}>
+                    {iso.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="plan">Plan</Label>
+              <SelectInput id="plan" value={planId} onChange={setPlanId}>
+                <SelectOption value="">None</SelectOption>
+                {(plans.data ?? []).map((plan) => (
+                  <SelectOption key={plan.id} value={plan.id}>
+                    {plan.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="vpc">VPC</Label>
+              <SelectInput id="vpc" value={vpcId} onChange={setVpcId}>
+                <SelectOption value="">None</SelectOption>
+                {(vpcs.data ?? []).map((vpc) => (
+                  <SelectOption key={vpc.id} value={vpc.id}>
+                    {vpc.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="ipv6">IPv6</Label>
+              <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
+                <SelectOption value="no">No</SelectOption>
+                <SelectOption value="yes">Yes</SelectOption>
+              </SelectInput>
+            </div>
+            {planChosen ? null : (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="cores">Cores</Label>
+                  <Input
+                    id="cores"
+                    type="number"
+                    min="1"
+                    value={cores}
+                    onChange={(event) => setCores(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="memory">Memory MB</Label>
+                  <Input
+                    id="memory"
+                    type="number"
+                    min="128"
+                    value={memory}
+                    onChange={(event) => setMemory(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="disk">Disk GB</Label>
+                  <Input
+                    id="disk"
+                    type="number"
+                    min="1"
+                    value={disk}
+                    onChange={(event) => setDisk(event.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {create.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage(create.error)}
+              </p>
+            ) : null}
+
+            <DialogFooter>
+              <Button
+                type="submit"
+                disabled={create.isPending || nodeId === ""}
+              >
+                {create.isPending ? "Creating" : "Create"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {online.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -441,40 +411,63 @@ export function ServersList({ kind }: { kind: ServerKind }) {
         </p>
       ) : null}
 
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Cores</TableHead>
-            <TableHead>Memory</TableHead>
-            <TableHead />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(servers.data ?? []).map((server) => (
-            <TableRow key={server.id}>
-              <TableCell className="font-medium">{server.name}</TableCell>
-              <TableCell>
-                <Badge variant={serverStatusTone(server.status)}>
-                  {server.status}
-                </Badge>
-              </TableCell>
-              <TableCell>{server.cores}</TableCell>
-              <TableCell>{server.memory_mb} MB</TableCell>
-              <TableCell>
-                <Link
-                  to="/servers/$serverId"
-                  params={{ serverId: server.id }}
-                  className="text-sm underline underline-offset-4"
-                >
-                  Open
-                </Link>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ResourceTable
+        title={titles[kind]}
+        columns={serverColumns}
+        getRowId={(server) => server.id}
+        getRowLabel={(server) => server.name}
+        queryKey={[...keys.servers, kind]}
+        query={(request) =>
+          fetchPage<ServerView>("/api/v1/servers", {
+            ...request,
+            filters: { kind },
+          })
+        }
+        searchPlaceholder={`Search ${titles[kind].toLowerCase()}…`}
+        filters={[
+          {
+            key: "state",
+            label: "State",
+            type: "select",
+            operators: ["eq"],
+            options: SERVER_STATES.map((state) => ({
+              value: state,
+              label: state,
+            })),
+          },
+          {
+            key: "tag",
+            label: "Tag",
+            type: "text",
+            operators: ["eq"],
+          },
+        ]}
+        rowActions={(server) => [
+          {
+            label: "Open",
+            onSelect: () =>
+              navigate({
+                to: "/servers/$serverId",
+                params: { serverId: server.id },
+              }),
+          },
+        ]}
+        actions={[
+          {
+            label: "New server",
+            disabled: online.length === 0,
+            onClick: () => setOpen(true),
+          },
+        ]}
+        refetchInterval={(page) =>
+          (page?.data ?? []).some(
+            (server) =>
+              server.status === "provisioning" || server.status === "deleting",
+          )
+            ? 1_000
+            : false
+        }
+      />
     </div>
   )
 }

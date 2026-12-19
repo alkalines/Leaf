@@ -16,12 +16,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge, nodeStatusTone } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { formatAge } from "@/lib/time"
@@ -196,61 +195,8 @@ export function AdminNodesScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              ...(canUpdate
-                ? [
-                    {
-                      label:
-                        row.original.status === "maintenance"
-                          ? "Resume"
-                          : "Maintenance",
-                      disabled: setStatus.isPending,
-                      onSelect: () => {
-                        setStatus.mutate({
-                          id: row.original.id,
-                          status:
-                            row.original.status === "maintenance"
-                              ? "online"
-                              : "maintenance",
-                        })
-                      },
-                    },
-                    {
-                      label: "Edit",
-                      onSelect: () => {
-                        setEditing(row.original)
-                        setEditDraft(draftFromNode(row.original))
-                      },
-                    },
-                  ]
-                : []),
-              ...(canDelete
-                ? [
-                    {
-                      label: "Remove",
-                      destructive: true,
-                      onSelect: () => {
-                        setDeleting(row.original)
-                      },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [canUpdate, canDelete, setStatus.isPending, setStatus.mutate],
+    [],
   )
 
   return (
@@ -263,25 +209,66 @@ export function AdminNodesScreen() {
         description="Every agent registered with the panel."
         columns={columns}
         getRowId={(node) => node.id}
+        getRowLabel={(node) => node.name}
         queryKey={keys.nodes}
         query={(request) => fetchPage<NodeView>("/api/v1/nodes", request)}
         searchPlaceholder="Search nodes…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "hostname", label: "Address", type: "text" },
+          { key: "port", label: "Port", type: "text" },
+          { key: "location", label: "Location", type: "text" },
+          { key: "status", label: "Status", type: "text" },
+          { key: "last_seen", label: "Last seen", type: "text" },
+        ]}
         refetchInterval={(page) =>
           (page?.data ?? []).some((node) => node.status !== "online")
             ? 1_000
             : false
         }
+        rowActions={(node) => {
+          const actions: RowAction[] = []
+          if (canUpdate) {
+            actions.push({
+              label: node.status === "maintenance" ? "Resume" : "Maintenance",
+              disabled: setStatus.isPending,
+              onSelect: () => {
+                setStatus.mutate({
+                  id: node.id,
+                  status:
+                    node.status === "maintenance" ? "online" : "maintenance",
+                })
+              },
+            })
+            actions.push({
+              label: "Edit",
+              onSelect: () => {
+                setEditing(node)
+                setEditDraft(draftFromNode(node))
+              },
+            })
+          }
+          if (canDelete) {
+            actions.push({
+              label: "Remove",
+              destructive: true,
+              onSelect: () => setDeleting(node),
+            })
+          }
+          return actions
+        }}
         actions={
-          canCreate ? (
-            <Button
-              onClick={() => {
-                setDraft(emptyDraft)
-                setCreating(true)
-              }}
-            >
-              Add node
-            </Button>
-          ) : null
+          canCreate
+            ? [
+                {
+                  label: "Add node",
+                  onClick: () => {
+                    setDraft(emptyDraft)
+                    setCreating(true)
+                  },
+                },
+              ]
+            : undefined
         }
       />
 

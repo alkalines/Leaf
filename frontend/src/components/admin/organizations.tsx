@@ -47,7 +47,7 @@ import {
 } from "@/components/ui/sheet"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -234,44 +234,8 @@ export function AdminOrganizationsScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Inspect",
-                onSelect: () => {
-                  setSelected(row.original)
-                  setDraft({
-                    name: row.original.name,
-                    slug: row.original.slug,
-                  })
-                },
-              },
-              ...(canDelete
-                ? [
-                    {
-                      label: "Delete",
-                      destructive: true,
-                      onSelect: () => {
-                        setDeleting(row.original)
-                      },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [canDelete],
+    [],
   )
 
   const memberColumns = useMemo<ColumnDef<DataGridFeatures, MemberView>[]>(
@@ -321,56 +285,8 @@ export function AdminOrganizationsScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.user_id}
-            actions={[
-              ...MEMBER_ROLES.filter((role) => role !== row.original.role).map(
-                (role) => ({
-                  label: `Make ${role}`,
-                  disabled: changeMemberRole.isPending,
-                  onSelect: () => {
-                    if (!selected) return
-                    changeMemberRole.mutate({
-                      organizationId: selected.id,
-                      userId: row.original.user_id,
-                      role,
-                    })
-                  },
-                }),
-              ),
-              {
-                label: "Remove",
-                destructive: true,
-                disabled: removeMember.isPending,
-                onSelect: () => {
-                  if (!selected) return
-                  removeMember.mutate({
-                    organizationId: selected.id,
-                    userId: row.original.user_id,
-                  })
-                },
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [
-      users.data,
-      selected,
-      changeMemberRole.isPending,
-      changeMemberRole.mutate,
-      removeMember.isPending,
-      removeMember.mutate,
-    ],
+    [users.data],
   )
 
   const invitationColumns = useMemo<
@@ -417,11 +333,34 @@ export function AdminOrganizationsScreen() {
         description="Every organization in the installation."
         columns={organizationColumns}
         getRowId={(organization) => organization.id}
+        getRowLabel={(organization) => organization.name}
         queryKey={adminKeys.organizations}
         query={(request) =>
           fetchPage<OrganizationView>("/api/v1/admin/organizations", request)
         }
         searchPlaceholder="Search organizations…"
+        rowActions={(organization) => {
+          const actions: RowAction[] = [
+            {
+              label: "Inspect",
+              onSelect: () => {
+                setSelected(organization)
+                setDraft({
+                  name: organization.name,
+                  slug: organization.slug,
+                })
+              },
+            },
+          ]
+          if (canDelete) {
+            actions.push({
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeleting(organization),
+            })
+          }
+          return actions
+        }}
       />
 
       {selected ? (
@@ -481,6 +420,7 @@ export function AdminOrganizationsScreen() {
                 description="Accounts with access to this organization."
                 columns={memberColumns}
                 getRowId={(member) => member.user_id}
+                getRowLabel={(member) => member.user_id}
                 queryKey={adminKeys.organizationMembers(selected.id)}
                 query={(request) =>
                   fetchPage<MemberView>(
@@ -489,17 +429,45 @@ export function AdminOrganizationsScreen() {
                   )
                 }
                 searchPlaceholder="Search members…"
-                actions={
-                  <Button
-                    size="sm"
-                    onClick={() => {
+                filters={[
+                  { key: "user_id", label: "User", type: "text" },
+                  { key: "role", label: "Role", type: "text" },
+                ]}
+                rowActions={(member) => [
+                  ...MEMBER_ROLES.filter((role) => role !== member.role).map(
+                    (role) => ({
+                      label: `Make ${role}`,
+                      disabled: changeMemberRole.isPending,
+                      onSelect: () => {
+                        changeMemberRole.mutate({
+                          organizationId: selected.id,
+                          userId: member.user_id,
+                          role,
+                        })
+                      },
+                    }),
+                  ),
+                  {
+                    label: "Remove",
+                    destructive: true,
+                    disabled: removeMember.isPending,
+                    onSelect: () => {
+                      removeMember.mutate({
+                        organizationId: selected.id,
+                        userId: member.user_id,
+                      })
+                    },
+                  },
+                ]}
+                actions={[
+                  {
+                    label: "Add member",
+                    onClick: () => {
                       setMemberUserId("")
                       setAddingMember(true)
-                    }}
-                  >
-                    Add member
-                  </Button>
-                }
+                    },
+                  },
+                ]}
               />
 
               <ResourceTable
@@ -515,7 +483,7 @@ export function AdminOrganizationsScreen() {
                   )
                 }
                 searchPlaceholder="Search invitations…"
-                empty="No pending invitations."
+                showRowActions={false}
               />
             </div>
           </SheetContent>

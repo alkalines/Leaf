@@ -45,7 +45,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 /// DNS servers, plans, zones, records, reverse DNS, and domain forwarding,
 /// stacked for the Network screen.
@@ -278,33 +278,8 @@ export function AdminDnsSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Test",
-                disabled: testServer.isPending,
-                onSelect: () => testServer.mutate(row.original.id),
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingServer(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [testServer.isPending, testServer.mutate],
+    [],
   )
 
   const planColumns = useMemo<ColumnDef<DataGridFeatures, DnsPlanView>[]>(
@@ -426,26 +401,6 @@ export function AdminDnsSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.domain}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingZone(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [removeRecord.isPending, removeRecord.mutate],
   )
@@ -488,26 +443,6 @@ export function AdminDnsSections() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.domain}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingForwarding(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -518,21 +453,40 @@ export function AdminDnsSections() {
         title="DNS servers"
         columns={serverColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["dns", "servers"]}
         query={(request) =>
           fetchPage<DnsServerView>("/api/v1/dns-servers", request)
         }
         searchPlaceholder="Search DNS servers…"
-        actions={
-          <Button
-            size="sm"
-            onClick={() => {
-              setCreatingServer(true)
-            }}
-          >
-            Add server
-          </Button>
-        }
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "address", label: "Address", type: "text" },
+          { key: "port", label: "Port", type: "text" },
+          { key: "role", label: "Role", type: "text" },
+          { key: "has_credentials", label: "Credentials", type: "text" },
+        ]}
+        rowActions={(server) => {
+          const actions: RowAction[] = [
+            {
+              label: "Test",
+              disabled: testServer.isPending,
+              onSelect: () => testServer.mutate(server.id),
+            },
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingServer(server),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add server",
+            onClick: () => setCreatingServer(true),
+          },
+        ]}
       />
 
       <ResourceTable
@@ -544,27 +498,47 @@ export function AdminDnsSections() {
           fetchPage<DnsPlanView>("/api/v1/dns-plans", request)
         }
         searchPlaceholder="Search DNS plans…"
-        actions={
-          <Button size="sm" onClick={() => setCreatingPlan(true)}>
-            Add plan
-          </Button>
-        }
+        showRowActions={false}
+        actions={[
+          {
+            label: "Add plan",
+            onClick: () => setCreatingPlan(true),
+          },
+        ]}
       />
 
       <ResourceTable
         title="Zones"
         columns={zoneColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.domain}
         queryKey={["dns", "zones"]}
         query={(request) =>
           fetchPage<DnsZoneView>("/api/v1/dns-zones", request)
         }
         searchPlaceholder="Search zones…"
-        actions={
-          <Button size="sm" onClick={() => setCreatingZone(true)}>
-            Add zone
-          </Button>
-        }
+        filters={[
+          { key: "domain", label: "Domain", type: "text" },
+          { key: "ttl", label: "TTL", type: "text" },
+          { key: "reverse", label: "Kind", type: "text" },
+          { key: "records", label: "Records", type: "text" },
+        ]}
+        rowActions={(zone) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingZone(zone),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add zone",
+            onClick: () => setCreatingZone(true),
+          },
+        ]}
       />
 
       <Section title="Records" error={addRecordAction.error}>
@@ -674,16 +648,28 @@ export function AdminDnsSections() {
         title="Domain forwarding"
         columns={forwardingColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.domain}
         queryKey={["dns", "forwardings"]}
         query={(request) =>
           fetchPage<ForwardingView>("/api/v1/domain-forwardings", request)
         }
         searchPlaceholder="Search forwardings…"
-        actions={
-          <Button size="sm" onClick={() => setCreatingForwarding(true)}>
-            Add forwarding
-          </Button>
-        }
+        rowActions={(forwarding) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingForwarding(forwarding),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add forwarding",
+            onClick: () => setCreatingForwarding(true),
+          },
+        ]}
       />
 
       <FormSheet

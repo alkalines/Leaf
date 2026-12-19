@@ -31,7 +31,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -40,11 +39,7 @@ import {
   useAction,
 } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
-import {
-  ResourceTable,
-  type RowAction,
-  RowActions,
-} from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
@@ -256,26 +251,6 @@ function StorageScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingPool(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -392,52 +367,8 @@ function StorageScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => {
-          const actions: RowAction[] = []
-
-          if (row.original.server_id) {
-            actions.push({
-              label: "Detach",
-              disabled: detach.isPending,
-              onSelect: () => detach.mutate(row.original.id),
-            })
-          } else {
-            actions.push({
-              label: "Attach",
-              disabled: attach.isPending,
-              onSelect: () => {
-                setAttachServer("")
-                setAttaching(row.original)
-              },
-            })
-          }
-
-          actions.push({
-            label: "Resize",
-            disabled: resize.isPending,
-            onSelect: () => {
-              setResizeSize("")
-              setResizing(row.original)
-            },
-          })
-          actions.push({
-            label: "Delete",
-            destructive: true,
-            onSelect: () => setDeletingVolume(row.original),
-          })
-
-          return <RowActions label={row.original.name} actions={actions} />
-        },
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [attach.isPending, detach.isPending, detach.mutate, resize.isPending],
+    [],
   )
 
   const orphanColumns = useMemo<ColumnDef<DataGridFeatures, OrphanView>[]>(
@@ -496,26 +427,6 @@ function StorageScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Remove",
-                destructive: true,
-                onSelect: () => setRemovingOrphan(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -543,21 +454,35 @@ function StorageScreen() {
         title="Storage pools"
         columns={poolColumns}
         getRowId={(pool) => pool.id}
+        getRowLabel={(pool) => pool.name}
         queryKey={["storage", "pools"]}
         query={(request) =>
           fetchPage<PoolView>("/api/v1/storage/pools", request)
         }
         searchPlaceholder="Search pools…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "path", label: "Path", type: "text" },
+          { key: "used_bytes", label: "Used", type: "text" },
+          { key: "total_bytes", label: "Total", type: "text" },
+        ]}
+        rowActions={(pool) => [
+          {
+            label: "Delete",
+            destructive: true,
+            onSelect: () => setDeletingPool(pool),
+          },
+        ]}
+        actions={[
+          {
+            label: "Add pool",
+            onClick: () => {
               setPoolDraft(emptyPoolDraft)
               setCreatingPool(true)
-            }}
-          >
-            Add pool
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -569,46 +494,107 @@ function StorageScreen() {
           fetchPage<StorageServerView>("/api/v1/storage/servers", request)
         }
         searchPlaceholder="Search storage servers…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "address", label: "Address", type: "text" },
+          { key: "has_credentials", label: "Credentials", type: "text" },
+        ]}
+        showRowActions={false}
+        actions={[
+          {
+            label: "Add storage server",
+            onClick: () => {
               setServerDraft(emptyServerDraft)
               setCreatingServer(true)
-            }}
-          >
-            Add storage server
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
         title="Volumes"
         columns={volumeColumns}
         getRowId={(volume) => volume.id}
+        getRowLabel={(volume) => volume.name}
         queryKey={["storage", "volumes"]}
         query={(request) => fetchPage<VolumeView>("/api/v1/volumes", request)}
         searchPlaceholder="Search volumes…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "pool_id", label: "Pool", type: "text" },
+          { key: "size_gb", label: "Size GB", type: "text" },
+          { key: "format", label: "Format", type: "text" },
+          { key: "server_id", label: "Server", type: "text" },
+        ]}
+        rowActions={(volume) => {
+          const actions: RowAction[] = []
+          if (volume.server_id) {
+            actions.push({
+              label: "Detach",
+              disabled: detach.isPending,
+              onSelect: () => detach.mutate(volume.id),
+            })
+          } else {
+            actions.push({
+              label: "Attach",
+              disabled: attach.isPending,
+              onSelect: () => {
+                setAttachServer("")
+                setAttaching(volume)
+              },
+            })
+          }
+          actions.push({
+            label: "Resize",
+            disabled: resize.isPending,
+            onSelect: () => {
+              setResizeSize("")
+              setResizing(volume)
+            },
+          })
+          actions.push({
+            label: "Delete",
+            destructive: true,
+            onSelect: () => setDeletingVolume(volume),
+          })
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add volume",
+            onClick: () => {
               setVolumeDraft(emptyVolumeDraft)
               setCreatingVolume(true)
-            }}
-          >
-            Add volume
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
         title="Orphaned disks"
         columns={orphanColumns}
         getRowId={(orphan) => orphan.id}
+        getRowLabel={(orphan) => orphan.name}
         queryKey={["storage", "orphans"]}
         query={(request) =>
           fetchPage<OrphanView>("/api/v1/storage/orphans", request)
         }
         searchPlaceholder="Search orphaned disks…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "node_id", label: "Node", type: "text" },
+          { key: "pool_id", label: "Pool", type: "text" },
+          { key: "size_gb", label: "Size GB", type: "text" },
+          { key: "format", label: "Format", type: "text" },
+        ]}
+        rowActions={(orphan) => [
+          {
+            label: "Remove",
+            destructive: true,
+            onSelect: () => setRemovingOrphan(orphan),
+          },
+        ]}
       />
 
       <FormSheet

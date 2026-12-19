@@ -21,13 +21,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchArrayPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const credentialsKey = ["platform", "credentials"] as const
 
@@ -145,36 +144,8 @@ export function ApiCredentialsSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.key_id}
-            actions={[
-              {
-                label: "Edit memo",
-                onSelect: () => {
-                  setEditing(row.original)
-                  setEditMemo(row.original.memo)
-                },
-              },
-              {
-                label: "Revoke",
-                destructive: true,
-                disabled: revoke.isPending,
-                onSelect: () => setRevoking(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [revoke.isPending],
+    [],
   )
 
   return (
@@ -186,6 +157,7 @@ export function ApiCredentialsSettings() {
         description="Credential pairs used to call the panel API."
         columns={columns}
         getRowId={(credential) => credential.id}
+        getRowLabel={(credential) => credential.key_id}
         queryKey={credentialsKey}
         query={(request) =>
           fetchArrayPage<CredentialView>(
@@ -196,16 +168,39 @@ export function ApiCredentialsSettings() {
           )
         }
         searchPlaceholder="Search credentials…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "key_id", label: "Key id", type: "text" },
+          { key: "scope", label: "Scope", type: "text" },
+          { key: "memo", label: "Memo", type: "text" },
+          { key: "revoked", label: "Status", type: "text" },
+        ]}
+        rowActions={(credential) => {
+          const actions: RowAction[] = [
+            {
+              label: "Edit memo",
+              onSelect: () => {
+                setEditing(credential)
+                setEditMemo(credential.memo)
+              },
+            },
+            {
+              label: "Revoke",
+              destructive: true,
+              disabled: revoke.isPending,
+              onSelect: () => setRevoking(credential),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add credential",
+            onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)
-            }}
-          >
-            Add credential
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

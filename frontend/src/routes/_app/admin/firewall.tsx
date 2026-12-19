@@ -24,7 +24,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -33,7 +32,7 @@ import {
   useAction,
 } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 export const Route = createFileRoute("/_app/admin/firewall")({
   beforeLoad: async ({ context }) => {
@@ -199,47 +198,6 @@ function FirewallScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Apply to server",
-                onSelect: () => {
-                  setApplyDraft({ planId: row.original.id, serverId: "" })
-                  setApplying(row.original)
-                },
-              },
-              {
-                label: "Bulk apply",
-                onSelect: () => {
-                  setBulkDraft({ planId: row.original.id, servers: "" })
-                  setBulkApplying(row.original)
-                },
-              },
-              {
-                label: "Replace rules",
-                onSelect: () => {
-                  setRulesDraft({ ...emptyRulesDraft, planId: row.original.id })
-                  setEditingRules(row.original)
-                },
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -263,21 +221,52 @@ function FirewallScreen() {
         title="Firewall plans"
         columns={columns}
         getRowId={(plan) => plan.id}
+        getRowLabel={(plan) => plan.name}
         queryKey={["firewall", "plans"]}
         query={(request) =>
           fetchPage<FirewallPlanView>("/api/v1/firewall/plans", request)
         }
         searchPlaceholder="Search plans…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(plan) => {
+          const actions: RowAction[] = [
+            {
+              label: "Apply to server",
+              onSelect: () => {
+                setApplyDraft({ planId: plan.id, serverId: "" })
+                setApplying(plan)
+              },
+            },
+            {
+              label: "Bulk apply",
+              onSelect: () => {
+                setBulkDraft({ planId: plan.id, servers: "" })
+                setBulkApplying(plan)
+              },
+            },
+            {
+              label: "Replace rules",
+              onSelect: () => {
+                setRulesDraft({ ...emptyRulesDraft, planId: plan.id })
+                setEditingRules(plan)
+              },
+            },
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeleting(plan),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add plan",
+            onClick: () => {
               setPlanDraft(emptyPlanDraft)
               setCreating(true)
-            }}
-          >
-            Add plan
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

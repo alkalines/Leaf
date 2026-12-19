@@ -297,7 +297,7 @@ describe("the server sidebar", () => {
       screen.getByRole("heading", { name: "Organizations" }),
     ).toBeInTheDocument()
     expect(screen.getByText("root")).toBeInTheDocument()
-    expect(screen.getByText("No organization access.")).toBeInTheDocument()
+    expect(screen.getByText("This table has no data.")).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Add subuser" }))
     const sheet = await screen.findByRole("dialog")

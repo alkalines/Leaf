@@ -17,7 +17,7 @@ Resources are plural nouns; the action is the HTTP method. Actions that are not 
 
 - `/api/v1` prefix. Lowercase, plural, `kebab-case` URLs. UUID v7 ids in the path. Alias `me` for the logged-in user.
 - At most 1 level of nesting (`/nodes/{id}/allocations`); beyond that, use the resource directly with a filter.
-- Lists: `?page=1&per_page=25` (max 100), filter by field (`?status=running`), sorting `?sort=-created_at,name`. Response `{ "data": [...], "meta": { "page", "per_page", "total" } }`. Single item: the object directly.
+- Lists: `?page=1&per_page=25` (max 200), filter by field (`?status=running`), sorting `?sort=-created_at,name`. Response `{ "data": [...], "meta": { "page", "per_page", "total" } }`. Structured advanced search uses one URL-encoded JSON `filter` query parameter carrying `{ "combinator": "and" | "or", "rules": [{ "field", "op", "value" }] }`; each endpoint validates the field/operator allowlist, parses values to its domain types, rejects unknown fields or operators with `422`, and applies filters only inside the caller's existing permission and visibility scope. Single item: the object directly.
 - `snake_case` JSON, RFC 3339 UTC dates.
 - Errors in RFC 9457 (`application/problem+json`): `{ type, title, status, detail, errors: { field: [msgs] } }`. Codes: `400` malformed, `401` not logged in, `403` no permission, `404` nonexistent or invisible to the user, `409` conflict or invalid transition, `422` validation, `429` rate limit.
 - A long operation returns `202` with the resource in an intermediate status; the client follows up via `GET` or WebSocket.

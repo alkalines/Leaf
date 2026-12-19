@@ -124,3 +124,11 @@
 - [x] 20.3 Lay out the SFTP card as IP, Username, and Password boxes above a URL box with a side Connect to SFTP button, masking the username in the URL while hidden; update the settings tests, servers delta spec, and design, and run the frontend checks and `openspec validate --all --strict`.
 
 - [x] 20.4 Move the SFTP actions into the card header corner using a shadcn ButtonGroup with a loop-icon Generate/Regenerate button and an eye-icon Show/Hide toggle; update the settings tests, servers delta spec, and design, and run the frontend checks and `openspec validate --all --strict`.
+
+## 21. ResourceTable behavior and advanced search
+
+- [x] 21.1 Add red component tests for the shared table behavior: fit layout without horizontal scroll, empty body text with footer present, consistent footer, generated pinned row-actions column with opt-out, column visibility menu, header actions button group, built-in search button, and advanced search rules sent as structured filters.
+- [x] 21.2 Rebuild `ResourceTable` with the shared shell: fit column sizing and truncation, always-rendered footer, empty state inside the table body, generated `rowActions` column with `showRowActions`, `actions` array rendered in a `ButtonGroup`, built-in Search/Advanced search/Columns toolbar, applied-filter chips, and filter schema builder.
+- [ ] 21.3 Extend the page request and `fetchPage` with the structured `filter` query parameter, and add the shared backend filter parser with allowlisted fields/operators, typed value parsing, and `422` rejection of unknown fields or operators; write red backend tests first.
+- [x] 21.4 Migrate every frontend table to the shared shell: replace manual `actions` columns with `rowActions`, replace header action fragments with arrays, remove fixed column sizes and custom empty copy, move filter forms into filter schemas, delete `DataGridCard`, `DataTable`, and `UserRowActions`, and convert the server list table to `ResourceTable`.
+- [x] 21.5 Update the interface spec, design, and interface/rest-api agent docs, run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`; report backend checks as blocked when Docker is unreachable.

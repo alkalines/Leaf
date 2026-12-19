@@ -1439,7 +1439,10 @@ async fn paged_server_lists_accept_query_string_page_numbers() {
     let app = app(&fixture.harness);
 
     for (path, cookie) in [
-        ("/api/v1/admin/servers?page=1&per_page=25", fixture.admin.as_str()),
+        (
+            "/api/v1/admin/servers?page=1&per_page=25",
+            fixture.admin.as_str(),
+        ),
         ("/api/v1/servers?page=1&per_page=25", fixture.owner.as_str()),
     ] {
         let response = send(
@@ -1460,4 +1463,44 @@ async fn paged_server_lists_accept_query_string_page_numbers() {
         assert_eq!(page["meta"]["page"], 1, "{page}");
         assert_eq!(page["meta"]["per_page"], 25, "{page}");
     }
+}
+
+#[tokio::test]
+async fn structured_filters_narrow_servers_and_reject_unknown_fields() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let matching = format!(
+        "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22owner_id%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22{}%22%7D%5D%7D",
+        fixture.owner_id
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(matching)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "mine");
+
+    let unknown = "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22password%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22secret%22%7D%5D%7D";
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(unknown)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

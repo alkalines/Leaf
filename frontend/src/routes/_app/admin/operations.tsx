@@ -14,8 +14,13 @@ import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge } from "@/components/ui/badge"
 import { useAction } from "@/features/admin/kit"
-import { fetchPage, type Page, type PageRequest } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import {
+  fetchPage,
+  filterItems,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/operations")({
@@ -33,11 +38,12 @@ async function fetchAlertsPage(request: PageRequest): Promise<Page<AlertView>> {
   try {
     const { data } = await listAlerts({ throwOnError: true })
     const alerts = data ?? []
+    const filteredRows = filterItems(alerts, request.filter)
     const term = request.search?.trim().toLowerCase() ?? ""
     const filtered =
       term === ""
-        ? alerts
-        : alerts.filter((alert) =>
+        ? filteredRows
+        : filteredRows.filter((alert) =>
             [alert.kind, alert.severity, alert.message].some((value) =>
               value.toLowerCase().includes(term),
             ),
@@ -136,28 +142,8 @@ function OperationsScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.task_type}
-            actions={[
-              {
-                label: "Cancel task",
-                disabled: cancel.isPending,
-                onSelect: () => cancel.mutate(row.original.id),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [cancel.isPending, cancel.mutate],
+    [],
   )
 
   const alertColumns = useMemo<ColumnDef<DataGridFeatures, AlertView>[]>(
@@ -214,28 +200,8 @@ function OperationsScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.kind}
-            actions={[
-              {
-                label: "Acknowledge alert",
-                disabled: acknowledge.isPending || !row.original.active,
-                onSelect: () => acknowledge.mutate(row.original.id),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [acknowledge.isPending, acknowledge.mutate],
+    [],
   )
 
   return (
@@ -247,18 +213,40 @@ function OperationsScreen() {
         title="Tasks"
         columns={taskColumns}
         getRowId={(task) => task.id}
+        getRowLabel={(task) => task.task_type}
         queryKey={["operations", "tasks"]}
         query={(request) => fetchPage<TaskView>("/api/v1/tasks", request)}
         searchPlaceholder="Search tasks…"
+        rowActions={(task) => {
+          const actions: RowAction[] = [
+            {
+              label: "Cancel task",
+              disabled: cancel.isPending,
+              onSelect: () => cancel.mutate(task.id),
+            },
+          ]
+          return actions
+        }}
       />
 
       <ResourceTable
         title="Alerts"
         columns={alertColumns}
         getRowId={(alert) => alert.id}
+        getRowLabel={(alert) => alert.kind}
         queryKey={["operations", "alerts"]}
         query={fetchAlertsPage}
         searchPlaceholder="Search alerts…"
+        rowActions={(alert) => {
+          const actions: RowAction[] = [
+            {
+              label: "Acknowledge alert",
+              disabled: acknowledge.isPending || !alert.active,
+              onSelect: () => acknowledge.mutate(alert.id),
+            },
+          ]
+          return actions
+        }}
       />
     </div>
   )

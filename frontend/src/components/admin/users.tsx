@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { KeyRound, Pencil, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -23,19 +24,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
-import { UserRowActions } from "./user-actions"
+
 import { EditUserDialog } from "./user-edit-dialog"
 
 const userId = (user: UserView) => user.id
@@ -209,33 +209,8 @@ export function AdminUsersScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <UserRowActions
-            user={row.original}
-            canEdit={canEdit}
-            canReset={canReset}
-            canDelete={canDelete}
-            onEdit={(user) => {
-              setEditing(user)
-            }}
-            onReset={(user) => {
-              reset.mutate(user.id)
-            }}
-            onDelete={(user) => {
-              setDeleting(user)
-            }}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [canEdit, canReset, canDelete, reset.mutate],
+    [],
   )
 
   return (
@@ -251,20 +226,56 @@ export function AdminUsersScreen() {
         description="Every account in the installation."
         columns={columns}
         getRowId={userId}
+        getRowLabel={(user) => user.email}
         queryKey={keys.users}
         query={(request) => fetchPage<UserView>("/api/v1/users", request)}
         searchPlaceholder="Search accounts…"
+        filters={[
+          { key: "email", label: "Account", type: "text" },
+          { key: "username", label: "Username", type: "text" },
+          { key: "roles", label: "Roles", type: "text" },
+          { key: "two_factor_active", label: "2FA", type: "text" },
+          { key: "is_admin", label: "Administrator", type: "text" },
+          { key: "externally_managed", label: "Managed", type: "text" },
+        ]}
+        rowActions={(user) => {
+          const actions: RowAction[] = []
+          if (canEdit) {
+            actions.push({
+              label: "Edit",
+              icon: Pencil,
+              onSelect: () => setEditing(user),
+            })
+          }
+          if (canReset) {
+            actions.push({
+              label: "Reset password",
+              icon: KeyRound,
+              onSelect: () => reset.mutate(user.id),
+            })
+          }
+          if (canDelete) {
+            actions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setDeleting(user),
+            })
+          }
+          return actions
+        }}
         actions={
-          canCreate ? (
-            <Button
-              onClick={() => {
-                setCreateDraft(emptyCreateDraft)
-                setCreating(true)
-              }}
-            >
-              Add user
-            </Button>
-          ) : null
+          canCreate
+            ? [
+                {
+                  label: "Add user",
+                  onClick: () => {
+                    setCreateDraft(emptyCreateDraft)
+                    setCreating(true)
+                  },
+                },
+              ]
+            : undefined
         }
       />
 

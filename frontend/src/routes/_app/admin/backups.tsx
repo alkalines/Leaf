@@ -28,11 +28,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction } from "@/features/admin/kit"
-import { fetchPage, type Page, type PageRequest } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import {
+  fetchPage,
+  filterItems,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/backups")({
@@ -88,11 +92,12 @@ async function fetchPanelBackupsPage(
   try {
     const { data } = await listPanelBackups({ throwOnError: true })
     const backups = data ?? []
+    const filteredRows = filterItems(backups, request.filter)
     const term = request.search?.trim().toLowerCase() ?? ""
     const filtered =
       term === ""
-        ? backups
-        : backups.filter((backup) =>
+        ? filteredRows
+        : filteredRows.filter((backup) =>
             [
               backup.location,
               backup.created_at,
@@ -248,33 +253,8 @@ function BackupsScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Test",
-                disabled: testDestination.isPending,
-                onSelect: () => testDestination.mutate(row.original.id),
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingDestination(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [testDestination.isPending, testDestination.mutate],
+    [],
   )
 
   const planColumns = useMemo<ColumnDef<DataGridFeatures, BackupPlanView>[]>(
@@ -341,26 +321,6 @@ function BackupsScreen() {
         cell: ({ row }) => row.original.rotation,
         enableSorting: false,
         enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeletingPlan(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
         enableResizing: false,
       },
     ],
@@ -487,42 +447,74 @@ function BackupsScreen() {
         title="Destinations"
         columns={destinationColumns}
         getRowId={(destination) => destination.id}
+        getRowLabel={(destination) => destination.name}
         queryKey={["backups", "destinations"]}
         query={(request) =>
           fetchPage<DestinationView>("/api/v1/backups/servers", request)
         }
         searchPlaceholder="Search destinations…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "directory", label: "Directory", type: "text" },
+          { key: "bucket", label: "Bucket", type: "text" },
+          { key: "has_credentials", label: "Credentials", type: "text" },
+        ]}
+        rowActions={(destination) => {
+          const actions: RowAction[] = [
+            {
+              label: "Test",
+              disabled: testDestination.isPending,
+              onSelect: () => testDestination.mutate(destination.id),
+            },
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingDestination(destination),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add destination",
+            onClick: () => {
               setDestinationDraft(emptyDestinationDraft)
               setCreatingDestination(true)
-            }}
-          >
-            Add destination
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
         title="Backup plans"
         columns={planColumns}
         getRowId={(plan) => plan.id}
+        getRowLabel={(plan) => plan.name}
         queryKey={["backups", "plans"]}
         query={(request) =>
           fetchPage<BackupPlanView>("/api/v1/backups/plans", request)
         }
         searchPlaceholder="Search backup plans…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(plan) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeletingPlan(plan),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add plan",
+            onClick: () => {
               setPlanDraft(emptyPlanDraft)
               setCreatingPlan(true)
-            }}
-          >
-            Add plan
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ResourceTable
@@ -536,6 +528,14 @@ function BackupsScreen() {
           fetchPage<HistoryView>("/api/v1/backups/history", request)
         }
         searchPlaceholder="Search backup history…"
+        filters={[
+          { key: "server_name", label: "Server", type: "text" },
+          { key: "backup.backup_type", label: "Type", type: "text" },
+          { key: "backup.status", label: "Status", type: "text" },
+          { key: "backup.created_at", label: "Created", type: "text" },
+          { key: "backup.size_bytes", label: "Size", type: "text" },
+        ]}
+        showRowActions={false}
       />
 
       <ResourceTable
@@ -547,16 +547,16 @@ function BackupsScreen() {
         queryKey={["backups", "panel"]}
         query={fetchPanelBackupsPage}
         searchPlaceholder="Search panel backups…"
-        actions={
-          <Button
-            onClick={() => {
+        showRowActions={false}
+        actions={[
+          {
+            label: "Record backup",
+            onClick: () => {
               setPanelDraft(emptyPanelDraft)
               setRecordingPanel(true)
-            }}
-          >
-            Record backup
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

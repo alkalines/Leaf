@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -15,6 +16,8 @@ import {
   type PermissionGroup,
   PermissionList,
 } from "@/components/interface/permission-list"
+import { PageHeader } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,14 +29,16 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { type Column, DataTable, Section } from "@/features/admin/kit"
-import { fetchAllPages } from "@/features/admin/query"
-import { RowActions } from "@/features/admin/resource-table"
-import { useSession } from "@/features/sessions/hooks"
+import {
+  fetchAllPages,
+  filterItems,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { useOrganizations } from "@/features/settings/hooks"
 import { toApiError } from "@/lib/api"
 
@@ -201,107 +206,157 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
     ]
   }, [ownerIsOrganization, ownerId, organizationName])
 
-  const userColumns = useMemo<Column<UserAccessRow>[]>(
+  const userColumns = useMemo<ColumnDef<DataGridFeatures, UserAccessRow>[]>(
     () => [
       {
+        id: "account",
         header: "Account",
-        render: (row) => <span className="font-medium">{row.label}</span>,
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.label}</span>
+        ),
       },
       {
+        id: "permissions",
         header: "Permissions",
-        render: (row) => {
-          if (row.root) {
+        cell: ({ row }) => {
+          if (row.original.root) {
             return <Badge variant="outline">root</Badge>
           }
 
-          const count = row.subuser?.permissions.length ?? 0
+          const count = row.original.subuser?.permissions.length ?? 0
 
           return `${count} ${count === 1 ? "permission" : "permissions"}`
         },
       },
-      {
-        header: "",
-        render: (row) => {
-          const subuser = row.subuser
-          if (!subuser) {
-            return null
-          }
-
-          return (
-            <RowActions
-              label={row.label}
-              actions={[
-                {
-                  label: "Edit permissions",
-                  onSelect: () => {
-                    setEditing(subuser)
-                    setEditPermissions(subuser.permissions)
-                  },
-                },
-                {
-                  label: "Remove",
-                  destructive: true,
-                  onSelect: () => setDeleting(subuser),
-                },
-              ]}
-            />
-          )
-        },
-      },
     ],
     [],
   )
 
-  const organizationColumns = useMemo<Column<OrganizationAccessRow>[]>(
+  const organizationColumns = useMemo<
+    ColumnDef<DataGridFeatures, OrganizationAccessRow>[]
+  >(
     () => [
       {
+        id: "organization",
         header: "Organization",
-        render: (row) => <span className="font-medium">{row.label}</span>,
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.label}</span>
+        ),
       },
       {
+        id: "permissions",
         header: "Permissions",
-        render: (row) => <Badge variant="outline">{row.permission}</Badge>,
+        cell: ({ row }) => (
+          <Badge variant="outline">{row.original.permission}</Badge>
+        ),
       },
     ],
     [],
   )
 
-  return (
-    <Section
-      title="Access Control"
-      description="Accounts and organizations with access to this server."
-      actions={
-        <Button
-          onClick={() => {
-            setNewEmail("")
-            setNewPermissions(DEFAULT_PERMISSIONS)
-            setAdding(true)
-          }}
-        >
-          Add subuser
-        </Button>
-      }
-      error={subusers.error ?? catalog.error}
-    >
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Users</h3>
-        <DataTable
-          rows={userRows}
-          rowKey={(row) => row.id}
-          columns={userColumns}
-          empty="No user access."
-        />
-      </div>
+  const localPage = <T extends object>(
+    items: T[],
+    request: PageRequest,
+    label: (item: T) => string,
+  ) => {
+    const filtered = filterItems(items, request.filter)
+    const term = request.search?.trim().toLowerCase() ?? ""
+    const matching =
+      term === ""
+        ? filtered
+        : filtered.filter((item) => label(item).toLowerCase().includes(term))
+    const start = (request.page - 1) * request.perPage
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Organizations</h3>
-        <DataTable
-          rows={organizationRows}
-          rowKey={(row) => row.id}
-          columns={organizationColumns}
-          empty="No organization access."
-        />
-      </div>
+    return {
+      data: matching.slice(start, start + request.perPage),
+      meta: {
+        page: request.page,
+        per_page: request.perPage,
+        total: matching.length,
+      },
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="Access Control"
+        description="Accounts and organizations with access to this server."
+      />
+      {subusers.error || catalog.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage(subusers.error ?? catalog.error)}
+        </p>
+      ) : null}
+      <ResourceTable
+        title="Users"
+        description="The owner and accounts granted access to this server."
+        columns={userColumns}
+        getRowId={(row) => row.id}
+        getRowLabel={(row) => row.label}
+        queryKey={[
+          "server",
+          server.id,
+          "subusers",
+          "table",
+          userRows.map((row) => row.id).join(","),
+        ]}
+        query={async (request) =>
+          localPage(userRows, request, (row) => row.label)
+        }
+        filters={[
+          { key: "label", label: "Account", type: "text" },
+          { key: "root", label: "Root", type: "text" },
+          { key: "subuser.permissions", label: "Permissions", type: "text" },
+        ]}
+        rowActions={(row) => {
+          const subuser = row.subuser
+          if (!subuser) {
+            return []
+          }
+          const actions: RowAction[] = [
+            {
+              label: "Edit permissions",
+              onSelect: () => {
+                setEditing(subuser)
+                setEditPermissions(subuser.permissions)
+              },
+            },
+            {
+              label: "Remove",
+              destructive: true,
+              onSelect: () => setDeleting(subuser),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add subuser",
+            onClick: () => {
+              setNewEmail("")
+              setNewPermissions(DEFAULT_PERMISSIONS)
+              setAdding(true)
+            },
+          },
+        ]}
+      />
+
+      <ResourceTable
+        title="Organizations"
+        description="The organization that owns this server."
+        columns={organizationColumns}
+        getRowId={(row) => row.id}
+        queryKey={["server", server.id, "organizations", "table"]}
+        query={async (request) =>
+          localPage(organizationRows, request, (row) => row.label)
+        }
+        filters={[
+          { key: "label", label: "Organization", type: "text" },
+          { key: "permission", label: "Permissions", type: "text" },
+        ]}
+        showRowActions={false}
+      />
 
       <FormSheet
         open={adding}
@@ -403,6 +458,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Section>
+    </div>
   )
 }

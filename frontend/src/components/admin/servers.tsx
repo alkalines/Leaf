@@ -1,12 +1,8 @@
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
 import type { ServerView } from "@/client"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { AdminPageHeader } from "./common"
@@ -81,77 +77,40 @@ const columns: ColumnDef<DataGridFeatures, ServerView>[] = [
 ]
 
 export function AdminServersScreen() {
-  const [ownerInput, setOwnerInput] = useState("")
-  const [organizationInput, setOrganizationInput] = useState("")
-  const [filters, setFilters] = useState({ ownerId: "", organizationId: "" })
-
-  const applyFilters = () => {
-    setFilters({
-      ownerId: ownerInput.trim(),
-      organizationId: organizationInput.trim(),
-    })
-  }
-
-  const clearFilters = () => {
-    setOwnerInput("")
-    setOrganizationInput("")
-    setFilters({ ownerId: "", organizationId: "" })
-  }
-
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="VMs"
         description="Virtual machines across owners and organizations."
       />
-      <form
-        className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          applyFilters()
-        }}
-      >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="server-owner-filter">Owner</Label>
-          <Input
-            id="server-owner-filter"
-            placeholder="Owner id"
-            value={ownerInput}
-            onChange={(event) => setOwnerInput(event.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="server-organization-filter">Organization</Label>
-          <Input
-            id="server-organization-filter"
-            placeholder="Organization id"
-            value={organizationInput}
-            onChange={(event) => setOrganizationInput(event.target.value)}
-          />
-        </div>
-        <Button type="submit">Filter</Button>
-        <Button type="button" variant="outline" onClick={clearFilters}>
-          Clear
-        </Button>
-      </form>
 
       <ResourceTable
-        key={`${filters.ownerId}:${filters.organizationId}`}
         title="VM inventory"
         description="Filter by owner or organization to narrow the list."
         columns={columns}
         getRowId={serverId}
-        queryKey={adminKeys.servers(filters.ownerId, filters.organizationId)}
+        queryKey={adminKeys.servers}
         query={(request) =>
-          fetchPage<ServerView>("/api/v1/admin/servers", {
-            ...request,
-            filters: {
-              owner_id: filters.ownerId,
-              organization_id: filters.organizationId,
-            },
-          })
+          fetchPage<ServerView>("/api/v1/admin/servers", request)
         }
         searchPlaceholder="Search VMs…"
+        filters={[
+          {
+            key: "owner_id",
+            label: "Owner",
+            type: "text",
+            operators: ["eq"],
+          },
+          {
+            key: "organization_id",
+            label: "Organization",
+            type: "text",
+            operators: ["eq"],
+          },
+          { key: "state", label: "State", type: "text", operators: ["eq"] },
+          { key: "kind", label: "Kind", type: "text", operators: ["eq"] },
+        ]}
+        showRowActions={false}
       />
     </div>
   )

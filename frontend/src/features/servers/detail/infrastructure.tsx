@@ -1,12 +1,13 @@
+import type { ColumnDef } from "@tanstack/react-table"
 import type { ServerView } from "@/client"
 import {
   getServerFirewall,
   removeServerFirewall,
   setServerFirewallRules,
 } from "@/client"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Button } from "@/components/ui/button"
 import {
-  DataTable,
   Field,
   FormRow,
   Section,
@@ -14,6 +15,33 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { filterItems } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
+
+type FirewallRuleRow = {
+  id: string
+  action: string
+  source: string
+  destination: string
+  ports: string
+  protocol: string
+}
+
+const ruleColumns: ColumnDef<DataGridFeatures, FirewallRuleRow>[] = [
+  { id: "action", header: "Action", cell: ({ row }) => row.original.action },
+  { id: "source", header: "Source", cell: ({ row }) => row.original.source },
+  {
+    id: "destination",
+    header: "Destination",
+    cell: ({ row }) => row.original.destination,
+  },
+  { id: "ports", header: "Ports", cell: ({ row }) => row.original.ports },
+  {
+    id: "protocol",
+    header: "Protocol",
+    cell: ({ row }) => row.original.protocol,
+  },
+]
 
 /// The server firewall and its rules.
 export function FirewallPanel({ server }: { server: ServerView }) {
@@ -50,71 +78,96 @@ export function FirewallPanel({ server }: { server: ServerView }) {
     })
   }, [["server", server.id, "firewall"]])
 
+  const rules: FirewallRuleRow[] = (firewall.data?.[0]?.rules ?? []).map(
+    (rule, index) => ({ ...rule, id: `${rule.action}-${index}` }),
+  )
+
   return (
-    <Section
-      title="Firewall"
-      error={firewall.error ?? saveRules.error ?? clear.error}
-    >
-      <FormRow
-        submit="Add rule"
-        pending={saveRules.isPending}
-        onSubmit={() => saveRules.mutate(undefined)}
+    <div className="flex flex-col gap-4">
+      <Section
+        title="Firewall"
+        error={firewall.error ?? saveRules.error ?? clear.error}
       >
-        <Field
-          id="firewall-rule-action"
-          label="Action"
-          value={ruleAction}
-          onChange={setRuleAction}
-          required
-        />
-        <Field
-          id="firewall-rule-source"
-          label="Source"
-          value={source}
-          onChange={setSource}
-          required
-        />
-        <Field
-          id="firewall-rule-destination"
-          label="Destination"
-          value={destination}
-          onChange={setDestination}
-          required
-        />
-        <Field
-          id="firewall-rule-ports"
-          label="Ports"
-          value={ports}
-          onChange={setPorts}
-          required
-        />
-        <Field
-          id="firewall-rule-protocol"
-          label="Protocol"
-          value={protocol}
-          onChange={setProtocol}
-          required
-        />
-      </FormRow>
-      <DataTable
-        rows={firewall.data?.[0]?.rules ?? []}
-        rowKey={(row, index) => `${row.action}-${index}`}
-        columns={[
-          { header: "Action", render: (row) => row.action },
-          { header: "Source", render: (row) => row.source },
-          { header: "Destination", render: (row) => row.destination },
-          { header: "Ports", render: (row) => row.ports },
-          { header: "Protocol", render: (row) => row.protocol },
-        ]}
+        <FormRow
+          submit="Add rule"
+          pending={saveRules.isPending}
+          onSubmit={() => saveRules.mutate(undefined)}
+        >
+          <Field
+            id="firewall-rule-action"
+            label="Action"
+            value={ruleAction}
+            onChange={setRuleAction}
+            required
+          />
+          <Field
+            id="firewall-rule-source"
+            label="Source"
+            value={source}
+            onChange={setSource}
+            required
+          />
+          <Field
+            id="firewall-rule-destination"
+            label="Destination"
+            value={destination}
+            onChange={setDestination}
+            required
+          />
+          <Field
+            id="firewall-rule-ports"
+            label="Ports"
+            value={ports}
+            onChange={setPorts}
+            required
+          />
+          <Field
+            id="firewall-rule-protocol"
+            label="Protocol"
+            value={protocol}
+            onChange={setProtocol}
+            required
+          />
+        </FormRow>
+        <Button
+          variant="destructive"
+          size="sm"
+          disabled={clear.isPending}
+          onClick={() => clear.mutate(undefined)}
+        >
+          Clear firewall
+        </Button>
+      </Section>
+      <ResourceTable
+        title="Rules"
+        description="Rules applied to this server."
+        columns={ruleColumns}
+        getRowId={(row) => row.id}
+        queryKey={["server", server.id, "firewall", "table", rules.length]}
+        query={async (request) => {
+          const filtered = filterItems(rules, request.filter)
+          const term = request.search?.trim().toLowerCase() ?? ""
+          const matching =
+            term === ""
+              ? filtered
+              : filtered.filter((rule) =>
+                  `${rule.action} ${rule.source} ${rule.destination} ${rule.ports} ${rule.protocol}`
+                    .toLowerCase()
+                    .includes(term),
+                )
+          const start = (request.page - 1) * request.perPage
+
+          return {
+            data: matching.slice(start, start + request.perPage),
+            meta: {
+              page: request.page,
+              per_page: request.perPage,
+              total: matching.length,
+            },
+          }
+        }}
+        showRowActions={false}
       />
-      <Button
-        variant="destructive"
-        size="sm"
-        disabled={clear.isPending}
-        onClick={() => clear.mutate(undefined)}
-      >
-        Clear firewall
-      </Button>
-    </Section>
+    </div>
   )
 }

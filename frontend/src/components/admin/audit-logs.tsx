@@ -37,8 +37,6 @@ export function AdminAuditLogsScreen() {
         title="Audit entries"
         description="Newest first. Filters and cursor paging are applied by the API."
         detailLoader={canViewDetail ? loadEntry : undefined}
-        emptyTitle="No audit entries"
-        emptyDescription="No entries match the current filters."
       />
     </div>
   )

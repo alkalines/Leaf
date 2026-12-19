@@ -32,7 +32,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 type GroupDraft = {
   name: string
@@ -153,37 +153,6 @@ function MediaGroupsSheetBody({
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Edit",
-                onSelect: () =>
-                  setEditor({
-                    id: row.original.id,
-                    draft: {
-                      name: row.original.name,
-                      artwork: row.original.artwork ?? "",
-                    },
-                  }),
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [],
   )
@@ -258,19 +227,44 @@ function MediaGroupsSheetBody({
             title="Groups"
             columns={columns}
             getRowId={(group) => group.id}
+            getRowLabel={(group) => group.name}
             queryKey={["media", "groups"]}
             query={(request) =>
               fetchPage<MediaGroupView>("/api/v1/media-groups", request)
             }
             searchPlaceholder="Search groups…"
-            actions={
-              <Button
-                size="sm"
-                onClick={() => setEditor({ id: null, draft: emptyDraft })}
-              >
-                Add group
-              </Button>
-            }
+            filters={[
+              { key: "name", label: "Name", type: "text" },
+              { key: "artwork", label: "Artwork", type: "text" },
+              { key: "member_count", label: "Members", type: "text" },
+            ]}
+            rowActions={(group) => {
+              const actions: RowAction[] = [
+                {
+                  label: "Edit",
+                  onSelect: () =>
+                    setEditor({
+                      id: group.id,
+                      draft: {
+                        name: group.name,
+                        artwork: group.artwork ?? "",
+                      },
+                    }),
+                },
+                {
+                  label: "Delete",
+                  destructive: true,
+                  onSelect: () => setDeleting(group),
+                },
+              ]
+              return actions
+            }}
+            actions={[
+              {
+                label: "Add group",
+                onClick: () => setEditor({ id: null, draft: emptyDraft }),
+              },
+            ]}
           />
         )}
 

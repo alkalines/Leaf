@@ -13,12 +13,15 @@ import { ErrorAlert } from "@/components/admin/common"
 import { hasAnyPermission } from "@/components/admin/permissions"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
-import type { Page, PageRequest } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import {
+  filterItems,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { useServer } from "./server"
@@ -36,11 +39,12 @@ async function fetchBackupsPage(
       throwOnError: true,
     })
     const backups = data ?? []
+    const filteredRows = filterItems(backups, request.filter)
     const term = request.search?.trim().toLowerCase() ?? ""
     const filtered =
       term === ""
-        ? backups
-        : backups.filter((backup) =>
+        ? filteredRows
+        : filteredRows.filter((backup) =>
             [backup.backup_type, backup.status, backup.created_at].some(
               (value) => value.toLowerCase().includes(term),
             ),
@@ -168,28 +172,8 @@ export function BackupsPage({ serverId }: { serverId: string }) {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.id}
-            actions={[
-              {
-                label: "Restore",
-                disabled: restore.isPending,
-                onSelect: () => restore.mutate(row.original.id),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [restore.isPending, restore.mutate],
+    [],
   )
 
   if (server.isError) {
@@ -212,20 +196,36 @@ export function BackupsPage({ serverId }: { serverId: string }) {
         description="Backups recorded for this server."
         columns={columns}
         getRowId={(backup) => backup.id}
+        getRowLabel={(backup) => backup.id}
         queryKey={backupsKey(serverId)}
         query={(request) => fetchBackupsPage(serverId, request)}
         searchPlaceholder="Search backups…"
-        empty="No backups yet."
+        filters={[
+          { key: "backup_type", label: "Type", type: "text" },
+          { key: "status", label: "Status", type: "text" },
+          { key: "created_at", label: "Created", type: "text" },
+          { key: "size_bytes", label: "Size", type: "text" },
+        ]}
+        rowActions={(backup) => {
+          const actions: RowAction[] = [
+            {
+              label: "Restore",
+              disabled: restore.isPending,
+              onSelect: () => restore.mutate(backup.id),
+            },
+          ]
+          return actions
+        }}
         actions={
-          canCreate ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setCreating(true)}
-            >
-              Create backup
-            </Button>
-          ) : null
+          canCreate
+            ? [
+                {
+                  label: "Create backup",
+                  variant: "outline",
+                  onClick: () => setCreating(true),
+                },
+              ]
+            : undefined
         }
       />
 

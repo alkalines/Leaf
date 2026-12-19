@@ -1,17 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { fetchPage } from "./query"
-import { ResourceTable, RowActions } from "./resource-table"
+import { ResourceTable, type ResourceTableProps } from "./resource-table"
 
 let panel: Panel
 
-type Row = { id: string; name: string }
+type Row = { id: string; name: string; status: string }
 
 const columns: ColumnDef<DataGridFeatures, Row>[] = [
   {
@@ -23,21 +23,21 @@ const columns: ColumnDef<DataGridFeatures, Row>[] = [
     cell: ({ row }) => row.original.name,
   },
   {
-    id: "actions",
-    header: () => null,
-    cell: ({ row }) => (
-      <RowActions
-        label={row.original.name}
-        actions={[
-          { label: "Edit", onSelect: () => {} },
-          { label: "Delete", onSelect: () => {}, destructive: true },
-        ]}
-      />
+    accessorKey: "status",
+    id: "status",
+    header: ({ column }) => (
+      <DataGridColumnHeader title="Status" column={column} visibility />
     ),
+    cell: ({ row }) => row.original.status,
   },
 ]
 
-function renderTable() {
+const rowActions = () => [
+  { label: "Edit", onSelect: () => {} },
+  { label: "Delete", onSelect: () => {}, destructive: true },
+]
+
+function renderTable(overrides: Partial<ResourceTableProps<Row>> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -49,8 +49,11 @@ function renderTable() {
         description="A paged list."
         columns={columns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["things"]}
         query={(request) => fetchPage<Row>("/api/v1/things", request)}
+        rowActions={rowActions}
+        {...overrides}
       />
     </QueryClientProvider>,
   )
@@ -64,7 +67,7 @@ describe("the resource table", () => {
   it("requests the first server page with the default size and renders the rows", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
-        data: [{ id: "1", name: "Alpha" }],
+        data: [{ id: "1", name: "Alpha", status: "active" }],
         meta: { page: 1, per_page: 50, total: 41 },
       }),
     )
@@ -105,7 +108,7 @@ describe("the resource table", () => {
 
     resolve(
       json({
-        data: [{ id: "1", name: "Alpha" }],
+        data: [{ id: "1", name: "Alpha", status: "active" }],
         meta: { page: 1, per_page: 50, total: 1 },
       }),
     )
@@ -116,15 +119,9 @@ describe("the resource table", () => {
     panel.on("GET /api/v1/things", () =>
       json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),
     )
-    panel.on("GET /api/v1/things", () =>
-      json({
-        data: [{ id: "1", name: "Alpha" }],
-        meta: { page: 1, per_page: 50, total: 1 },
-      }),
-    )
 
     renderTable()
-    await screen.findByText("Alpha")
+    await screen.findByText("This table has no data.")
 
     await userEvent.click(
       screen.getByRole("combobox", { name: "Rows per page" }),
@@ -138,7 +135,7 @@ describe("the resource table", () => {
   it("applies a custom page size", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
-        data: [{ id: "1", name: "Alpha" }],
+        data: [{ id: "1", name: "Alpha", status: "active" }],
         meta: { page: 1, per_page: 50, total: 1 },
       }),
     )
@@ -163,17 +160,37 @@ describe("the resource table", () => {
     })
   })
 
-  it("sends the search term to the endpoint", async () => {
+  it("keeps the empty message in the table body and the footer visible", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),
+    )
+
+    renderTable()
+
+    const message = await screen.findByText("This table has no data.")
+    const table = screen.getByRole("table")
+    expect(
+      within(table).getByText("This table has no data."),
+    ).toBeInTheDocument()
+    expect(message).toBeInTheDocument()
+    expect(
+      screen.getByRole("combobox", { name: "Rows per page" }),
+    ).toBeInTheDocument()
+  })
+
+  it("reveals the search input from the toolbar button and sends the term", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
-        data: [{ id: "1", name: "Alpha" }],
-        meta: { page: 1, per_page: 20, total: 1 },
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
       }),
     )
 
     renderTable()
     await screen.findByText("Alpha")
 
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Search" }))
     await userEvent.type(screen.getByRole("searchbox"), "alp")
 
     await waitFor(() => {
@@ -184,29 +201,10 @@ describe("the resource table", () => {
     })
   })
 
-  it("opens a row overflow menu with Delete last", async () => {
+  it("generates the overflow menu column without a pinned separator", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
-        data: [{ id: "1", name: "Alpha" }],
-        meta: { page: 1, per_page: 20, total: 1 },
-      }),
-    )
-
-    renderTable()
-    await screen.findByText("Alpha")
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for Alpha" }),
-    )
-
-    const items = screen.getAllByRole("menuitem")
-    expect(items.map((item) => item.textContent)).toEqual(["Edit", "Delete"])
-  })
-
-  it("pins the actions column to the right and stretches a data column", async () => {
-    panel.on("GET /api/v1/things", () =>
-      json({
-        data: [{ id: "1", name: "Alpha" }],
+        data: [{ id: "1", name: "Alpha", status: "active" }],
         meta: { page: 1, per_page: 50, total: 1 },
       }),
     )
@@ -215,12 +213,162 @@ describe("the resource table", () => {
     await screen.findByText("Alpha")
 
     const actionsHeader = document.querySelector('th[data-col-id="actions"]')
-    expect(actionsHeader?.getAttribute("data-pinned")).toBe("end")
-    const table = document.querySelector<HTMLTableElement>(
-      'table[data-slot="data-grid-table"]',
+    expect(actionsHeader?.getAttribute("data-pinned")).toBeNull()
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Alpha" }),
     )
-    expect(table?.style.getPropertyValue("--col-name-size")).toContain(
-      "var(--data-grid-fill",
+    const items = screen.getAllByRole("menuitem")
+    expect(items.map((item) => item.textContent)).toEqual(["Edit", "Delete"])
+  })
+
+  it("disables the overflow column when asked", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
     )
+
+    renderTable({ showRowActions: false })
+    await screen.findByText("Alpha")
+
+    expect(document.querySelector('th[data-col-id="actions"]')).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "Actions for Alpha" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("toggles a column from the columns menu", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable()
+    await screen.findByText("Alpha")
+
+    await userEvent.click(screen.getByRole("button", { name: "Columns" }))
+    await userEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Status" }),
+    )
+
+    expect(document.querySelector('th[data-col-id="status"]')).toBeNull()
+  })
+
+  it("renders header actions in one button group", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({
+      actions: [
+        { label: "Add thing", onClick: () => {} },
+        { label: "Export", onClick: () => {}, variant: "outline" },
+      ],
+    })
+    await screen.findByText("Alpha")
+
+    const group = screen.getByRole("group", { name: "Table actions" })
+    expect(
+      within(group).getByRole("button", { name: "Search" }),
+    ).toBeInTheDocument()
+    expect(
+      within(group).getByRole("button", { name: "Advanced search" }),
+    ).toBeInTheDocument()
+    expect(
+      within(group).getByRole("button", { name: "Add thing" }),
+    ).toBeInTheDocument()
+    expect(
+      within(group).getByRole("button", { name: "Export" }),
+    ).toBeInTheDocument()
+  })
+
+  it("sends advanced search rules as a structured filter and resets the page", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({
+      filters: [
+        {
+          key: "status",
+          label: "Status",
+          type: "select",
+          options: [
+            { value: "active", label: "Active" },
+            { value: "disabled", label: "Disabled" },
+          ],
+        },
+        { key: "name", label: "Name", type: "text" },
+      ],
+    })
+    await screen.findByText("Alpha")
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Advanced search" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.click(
+      within(dialog).getByRole("combobox", { name: "Field 1" }),
+    )
+    await userEvent.click(await screen.findByRole("option", { name: "Status" }))
+    await userEvent.click(
+      within(dialog).getByRole("combobox", { name: "Value 1" }),
+    )
+    await userEvent.click(await screen.findByRole("option", { name: "Active" }))
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Apply filters" }),
+    )
+
+    await waitFor(() => {
+      const filtered = panel.calls.find((call) => {
+        const url = new URL(call.url)
+        return url.searchParams.get("filter") !== null
+      })
+      expect(filtered).toBeDefined()
+      const url = new URL(filtered?.url ?? "")
+      expect(JSON.parse(url.searchParams.get("filter") ?? "{}")).toEqual({
+        combinator: "and",
+        rules: [{ field: "status", op: "eq", value: "active" }],
+      })
+      expect(url.searchParams.get("page")).toBe("1")
+    })
+
+    expect(screen.getByText("Status is active")).toBeInTheDocument()
+  })
+
+  it("does not scroll horizontally and truncates long cells", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [
+          {
+            id: "1",
+            name: "A very long value that should truncate",
+            status: "active",
+          },
+        ],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable()
+    await screen.findByText("A very long value that should truncate")
+
+    expect(
+      document.querySelector(
+        '[data-slot="data-grid-scrollbar"][data-orientation="horizontal"]',
+      ),
+    ).toBeNull()
+    const cell = document.querySelector("tbody td")
+    expect(cell?.className).toContain("truncate")
   })
 })

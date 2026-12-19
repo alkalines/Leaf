@@ -15,12 +15,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchArrayPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const hooksKey = ["platform", "hooks"] as const
 const hookPoint = "pre_create_server"
@@ -113,29 +112,8 @@ export function HooksSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.extension}
-            actions={[
-              {
-                label: "Unregister",
-                destructive: true,
-                disabled: remove.isPending,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [remove.isPending],
+    [],
   )
 
   return (
@@ -147,6 +125,7 @@ export function HooksSettings() {
         description="Extension hooks registered at lifecycle points."
         columns={columns}
         getRowId={(hook) => `${hook.point}-${hook.extension}`}
+        getRowLabel={(hook) => hook.extension}
         queryKey={hooksKey}
         query={(request) =>
           fetchArrayPage<HookView>(
@@ -156,16 +135,26 @@ export function HooksSettings() {
           )
         }
         searchPlaceholder="Search hooks…"
-        actions={
-          <Button
-            onClick={() => {
+        rowActions={(hook) => {
+          const actions: RowAction[] = [
+            {
+              label: "Unregister",
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeleting(hook),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add hook",
+            onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)
-            }}
-          >
-            Add hook
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

@@ -9,8 +9,7 @@ export const adminKeys = {
     ["admin", "organizations", id, "members"] as const,
   organizationInvitations: (id: string) =>
     ["admin", "organizations", id, "invitations"] as const,
-  servers: (ownerId: string, organizationId: string) =>
-    ["admin", "servers", ownerId, organizationId] as const,
+  servers: ["admin", "servers"] as const,
   branding: ["admin", "branding"] as const,
   ssoProviders: ["admin", "sso-providers"] as const,
 }

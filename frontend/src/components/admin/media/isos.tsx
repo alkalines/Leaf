@@ -20,13 +20,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { OsArtwork } from "./os-artwork"
 
 type IsoDraft = {
@@ -170,26 +169,6 @@ export function AdminMediaIsosSections({
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                onSelect: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
     [groups],
   )
@@ -201,19 +180,36 @@ export function AdminMediaIsosSections({
         description="Installable ISO images available to virtual machines."
         columns={columns}
         getRowId={(iso) => iso.id}
+        getRowLabel={(iso) => iso.name}
         queryKey={["media", "isos"]}
         query={(request) => fetchPage<IsoView>("/api/v1/isos", request)}
         searchPlaceholder="Search ISOs…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "distribution", label: "Distribution", type: "text" },
+          { key: "architecture", label: "Architecture", type: "text" },
+          { key: "media_group", label: "Media group", type: "text" },
+          { key: "status", label: "Status", type: "text" },
+        ]}
+        rowActions={(iso) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              onSelect: () => setDeleting(iso),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add ISO",
+            onClick: () => {
               setDraft(emptyIsoDraft)
               setCreating(true)
-            }}
-          >
-            Add ISO
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet

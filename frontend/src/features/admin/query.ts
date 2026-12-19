@@ -15,16 +15,96 @@ export type Page<T> = {
   meta: PageMeta
 }
 
-/// The page and search a table asks its endpoint for.
+/// The filter operators a table may ask an endpoint for.
+export type FilterOperator =
+  "eq" | "ne" | "contains" | "starts_with" | "gt" | "gte" | "lt" | "lte"
+
+/// One validated filter rule a table sends to its endpoint.
+export type FilterRule = {
+  field: string
+  op: FilterOperator
+  value: string
+}
+
+/// A group of filter rules combined with one combinator.
+export type FilterGroup = {
+  combinator: "and" | "or"
+  rules: FilterRule[]
+}
+
+/// The page, search, and structured filter a table asks its endpoint for.
 export type PageRequest = {
   page: number
   perPage: number
   search?: string
+  filter?: FilterGroup
 }
 
 /// A page request with the resource's own string filters.
 export type PageParams = PageRequest & {
   filters?: Record<string, string>
+}
+
+function valueAtPath(item: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((current, part) => {
+    if (current && typeof current === "object" && part in current) {
+      return (current as Record<string, unknown>)[part]
+    }
+
+    return undefined
+  }, item)
+}
+
+function matchesRuleValue(value: unknown, rule: FilterRule): boolean {
+  if (value === null || value === undefined) {
+    return false
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => matchesRuleValue(entry, rule))
+  }
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some((entry) =>
+      matchesRuleValue(entry, rule),
+    )
+  }
+
+  const actual = String(value).toLowerCase()
+  const expected = rule.value.toLowerCase()
+  switch (rule.op) {
+    case "eq":
+      return actual === expected
+    case "ne":
+      return actual !== expected
+    case "contains":
+      return actual.includes(expected)
+    case "starts_with":
+      return actual.startsWith(expected)
+    case "gt":
+      return actual > expected
+    case "gte":
+      return actual >= expected
+    case "lt":
+      return actual < expected
+    case "lte":
+      return actual <= expected
+  }
+}
+
+/// Narrow an already-authorized list with a structured filter.
+export function filterItems<T>(items: T[], filter?: FilterGroup): T[] {
+  if (!filter || filter.rules.length === 0) {
+    return items
+  }
+
+  return items.filter((item) => {
+    const results = filter.rules.map((rule) =>
+      matchesRuleValue(valueAtPath(item, rule.field), rule),
+    )
+
+    return filter.combinator === "and"
+      ? results.every(Boolean)
+      : results.some(Boolean)
+  })
 }
 
 function buildQuery(params: PageParams, includePage: boolean) {
@@ -38,6 +118,10 @@ function buildQuery(params: PageParams, includePage: boolean) {
   const search = params.search?.trim()
   if (search) {
     query.search = search
+  }
+
+  if (params.filter && params.filter.rules.length > 0) {
+    query.filter = JSON.stringify(params.filter)
   }
 
   for (const [key, value] of Object.entries(params.filters ?? {})) {
@@ -106,10 +190,11 @@ export async function fetchArrayPage<T>(
     throw toApiError(error)
   }
 
+  const filtered = filterItems(items, params.filter)
   const term = params.search?.trim().toLowerCase()
   const matching = term
-    ? items.filter((item) => label(item).toLowerCase().includes(term))
-    : items
+    ? filtered.filter((item) => label(item).toLowerCase().includes(term))
+    : filtered
   const start = (params.page - 1) * params.perPage
 
   return {

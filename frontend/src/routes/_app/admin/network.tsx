@@ -42,11 +42,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
-import { fetchPage, type PageRequest } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import {
+  fetchPage,
+  filterItems,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/admin/network")({
@@ -384,7 +387,7 @@ function NetworkScreen() {
       path: { id: selectedPool },
       throwOnError: true,
     })
-    const rows = data ?? []
+    const rows = filterItems(data ?? [], request.filter)
     const term = (request.search ?? "").trim().toLowerCase()
     const matches =
       term === ""
@@ -490,28 +493,8 @@ function NetworkScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: selectedPool === row.original.id ? "Selected" : "Select",
-                disabled: selectedPool === row.original.id,
-                onSelect: () => setSelectedPool(row.original.id),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [selectedPool],
+    [],
   )
 
   const addressColumns = useMemo<ColumnDef<DataGridFeatures, PoolIpView>[]>(
@@ -574,30 +557,8 @@ function NetworkScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.address}
-            actions={[
-              {
-                label: "Set PTR",
-                onSelect: () => {
-                  setPtrAddress(row.original.address)
-                  setCreatingPtr(true)
-                },
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [setPtrAddress],
+    [],
   )
 
   const subnetColumns = useMemo<ColumnDef<DataGridFeatures, Ipv6SubnetView>[]>(
@@ -689,50 +650,8 @@ function NetworkScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Add subnet",
-                onSelect: () => {
-                  setSubnetVpc(row.original.id)
-                  setCreatingSubnet(true)
-                },
-              },
-              {
-                label: "Attach server",
-                onSelect: () => {
-                  setAttachVpcId(row.original.id)
-                  setCreatingAttach(true)
-                },
-              },
-              {
-                label: "Enable NAT",
-                onSelect: () => {
-                  setNatVpcId(row.original.id)
-                  setCreatingNat(true)
-                },
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: removeVpc.isPending,
-                onSelect: () => setDeletingVpc(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [removeVpc.isPending],
+    [],
   )
 
   const groupColumns = useMemo<
@@ -779,36 +698,8 @@ function NetworkScreen() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Add rule",
-                onSelect: () => {
-                  setRuleGroup(row.original.id)
-                  setCreatingRule(true)
-                },
-              },
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: removeGroup.isPending,
-                onSelect: () => setDeletingGroup(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [removeGroup.isPending],
+    [],
   )
 
   return (
@@ -823,14 +714,32 @@ function NetworkScreen() {
         description="Named IP groups with gateway, netmask, nameservers, node scope, and address ranges."
         columns={poolColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["network", "pools"]}
         query={(request) => fetchPage<IpPoolView>("/api/v1/ip-pools", request)}
         searchPlaceholder="Search IP groups…"
-        actions={
-          <Button size="sm" onClick={() => setCreatingPool(true)}>
-            Add IP group
-          </Button>
-        }
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "cidr", label: "CIDR", type: "text" },
+          { key: "gateway", label: "Gateway", type: "text" },
+          { key: "netmask", label: "Netmask", type: "text" },
+          { key: "dns_servers", label: "Nameservers", type: "text" },
+          { key: "nodes", label: "Nodes", type: "text" },
+          { key: "address_count", label: "Addresses", type: "text" },
+        ]}
+        rowActions={(pool) => [
+          {
+            label: selectedPool === pool.id ? "Selected" : "Select",
+            disabled: selectedPool === pool.id,
+            onSelect: () => setSelectedPool(pool.id),
+          },
+        ]}
+        actions={[
+          {
+            label: "Add IP group",
+            onClick: () => setCreatingPool(true),
+          },
+        ]}
       />
 
       {selectedPool !== "" ? (
@@ -840,34 +749,43 @@ function NetworkScreen() {
           description="Addresses in the selected IP group."
           columns={addressColumns}
           getRowId={(row) => row.id}
+          getRowLabel={(row) => row.address}
           queryKey={["network", "pool-addresses", selectedPool]}
           query={loadPoolAddresses}
           searchPlaceholder="Search addresses…"
-          actions={
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setCreatingAddress(true)}
-              >
-                Add address
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setCreatingRange(true)}
-              >
-                Add range
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setCreatingAllocate(true)}
-              >
-                Allocate IP
-              </Button>
-            </>
-          }
+          filters={[
+            { key: "address", label: "Address", type: "text" },
+            { key: "state", label: "State", type: "text" },
+            { key: "primary", label: "Primary", type: "text" },
+            { key: "server_id", label: "Server", type: "text" },
+            { key: "ptr", label: "PTR", type: "text" },
+          ]}
+          rowActions={(address) => [
+            {
+              label: "Set PTR",
+              onSelect: () => {
+                setPtrAddress(address.address)
+                setCreatingPtr(true)
+              },
+            },
+          ]}
+          actions={[
+            {
+              label: "Add address",
+              variant: "outline",
+              onClick: () => setCreatingAddress(true),
+            },
+            {
+              label: "Add range",
+              variant: "outline",
+              onClick: () => setCreatingRange(true),
+            },
+            {
+              label: "Allocate IP",
+              variant: "outline",
+              onClick: () => setCreatingAllocate(true),
+            },
+          ]}
         />
       ) : null}
 
@@ -880,45 +798,96 @@ function NetworkScreen() {
           fetchPage<Ipv6SubnetView>("/api/v1/ipv6-subnets", request)
         }
         searchPlaceholder="Search IPv6 subnets…"
+        showRowActions={false}
       />
 
       <ResourceTable
         title="VPCs"
         columns={vpcColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["network", "vpcs"]}
         query={(request) => fetchPage<VpcView>("/api/v1/vpcs", request)}
         searchPlaceholder="Search VPCs…"
-        actions={
-          <>
-            <Button size="sm" onClick={() => setCreatingVpc(true)}>
-              Add VPC
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setCreatingPeering(true)}
-            >
-              Request peering
-            </Button>
-          </>
-        }
+        rowActions={(vpc) => {
+          const actions: RowAction[] = [
+            {
+              label: "Add subnet",
+              onSelect: () => {
+                setSubnetVpc(vpc.id)
+                setCreatingSubnet(true)
+              },
+            },
+            {
+              label: "Attach server",
+              onSelect: () => {
+                setAttachVpcId(vpc.id)
+                setCreatingAttach(true)
+              },
+            },
+            {
+              label: "Enable NAT",
+              onSelect: () => {
+                setNatVpcId(vpc.id)
+                setCreatingNat(true)
+              },
+            },
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: removeVpc.isPending,
+              onSelect: () => setDeletingVpc(vpc),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add VPC",
+            onClick: () => setCreatingVpc(true),
+          },
+          {
+            label: "Request peering",
+            variant: "outline",
+            onClick: () => setCreatingPeering(true),
+          },
+        ]}
       />
 
       <ResourceTable
         title="Security groups"
         columns={groupColumns}
         getRowId={(row) => row.id}
+        getRowLabel={(row) => row.name}
         queryKey={["network", "groups"]}
         query={(request) =>
           fetchPage<SecurityGroupView>("/api/v1/security-groups", request)
         }
         searchPlaceholder="Search security groups…"
-        actions={
-          <Button size="sm" onClick={() => setCreatingGroup(true)}>
-            Add group
-          </Button>
-        }
+        rowActions={(group) => {
+          const actions: RowAction[] = [
+            {
+              label: "Add rule",
+              onSelect: () => {
+                setRuleGroup(group.id)
+                setCreatingRule(true)
+              },
+            },
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: removeGroup.isPending,
+              onSelect: () => setDeletingGroup(group),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add group",
+            onClick: () => setCreatingGroup(true),
+          },
+        ]}
       />
 
       {canDns ? <AdminDnsSections /> : null}

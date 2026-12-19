@@ -16,8 +16,6 @@ export function ActivitySettings({ className }: ActivitySettingsProps) {
         scope={ACCOUNT_SCOPE}
         title="Activity"
         description="Your own actions recorded by the panel."
-        emptyTitle="No activity yet"
-        emptyDescription="Your actions in the panel will appear here."
       />
     </div>
   )

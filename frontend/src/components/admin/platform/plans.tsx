@@ -22,12 +22,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { fetchPage } from "@/features/admin/query"
-import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 const vpsPlansKey = ["platform", "vps-plans"] as const
 const userPlansKey = ["platform", "user-plans"] as const
@@ -182,29 +181,8 @@ export function PlansSettings() {
         enableHiding: true,
         enableResizing: false,
       },
-      {
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) => (
-          <RowActions
-            label={row.original.name}
-            actions={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: removeVps.isPending,
-                onSelect: () => setDeletingVps(row.original),
-              },
-            ]}
-          />
-        ),
-        size: 56,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
     ],
-    [removeVps.isPending],
+    [],
   )
 
   const userColumns = useMemo<ColumnDef<DataGridFeatures, UserPlanView>[]>(
@@ -250,21 +228,39 @@ export function PlansSettings() {
         description="Resource packages offered when creating VPS servers."
         columns={vpsColumns}
         getRowId={(plan) => plan.id}
+        getRowLabel={(plan) => plan.name}
         queryKey={vpsPlansKey}
         query={(request) =>
           fetchPage<VpsPlanView>("/api/v1/plans/vps", request)
         }
         searchPlaceholder="Search VPS plans…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "resources.cores", label: "Cores", type: "text" },
+          { key: "resources.memory_mb", label: "Memory", type: "text" },
+          { key: "resources.disk_gb", label: "Disk", type: "text" },
+          { key: "enabled", label: "Enabled", type: "text" },
+        ]}
+        rowActions={(plan) => {
+          const actions: RowAction[] = [
+            {
+              label: "Delete",
+              destructive: true,
+              disabled: removeVps.isPending,
+              onSelect: () => setDeletingVps(plan),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add VPS plan",
+            onClick: () => {
               setVpsDraft(emptyVpsPlanDraft)
               setCreatingVps(true)
-            }}
-          >
-            Add VPS plan
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <ErrorAlert error={userFailure} />
@@ -279,16 +275,20 @@ export function PlansSettings() {
           fetchPage<UserPlanView>("/api/v1/plans/user", request)
         }
         searchPlaceholder="Search user plans…"
-        actions={
-          <Button
-            onClick={() => {
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "caps.max_servers", label: "Max servers", type: "text" },
+        ]}
+        showRowActions={false}
+        actions={[
+          {
+            label: "Add user plan",
+            onClick: () => {
               setUserDraft(emptyUserPlanDraft)
               setCreatingUser(true)
-            }}
-          >
-            Add user plan
-          </Button>
-        }
+            },
+          },
+        ]}
       />
 
       <FormSheet
