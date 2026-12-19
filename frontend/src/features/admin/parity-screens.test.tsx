@@ -205,14 +205,12 @@ describe("the admin eggs screen", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create egg" }))
     const sheet = await screen.findByRole("dialog")
     await userEvent.type(within(sheet).getByLabelText("Name"), "Paper")
-    await userEvent.type(
-      within(sheet).getByLabelText("Docker images (comma-separated)"),
-      "ghcr.io/paper:1",
-    )
-    await userEvent.type(
-      within(sheet).getByLabelText("Startup commands (comma-separated)"),
-      "java -jar paper.jar",
-    )
+    const images = within(sheet).getByLabelText("Docker images")
+    await userEvent.type(images, "ghcr.io/paper:1{Enter}")
+    expect(within(sheet).getByText("ghcr.io/paper:1")).toBeInTheDocument()
+    const startups = within(sheet).getByLabelText("Startup commands")
+    await userEvent.type(startups, "java -jar paper.jar{Enter}")
+    expect(within(sheet).getByText("java -jar paper.jar")).toBeInTheDocument()
     await userEvent.click(
       within(sheet).getByRole("button", { name: "Create egg" }),
     )
@@ -281,6 +279,7 @@ describe("the admin database hosts screen", () => {
       created = await request.json()
       return json(databaseHost, 201)
     })
+    panel.on("GET /api/v1/nodes", () => json(page([])))
 
     renderApp("/admin/databases")
 

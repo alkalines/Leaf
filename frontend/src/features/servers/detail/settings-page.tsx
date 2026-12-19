@@ -12,6 +12,7 @@ import {
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
 import { hasPermission } from "@/components/admin/permissions"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { EmptyState } from "@/components/interface/primitives"
 import {
   AlertDialog,
@@ -90,7 +91,7 @@ function ServerSettings({ server }: { server: ServerView }) {
   const navigate = useNavigate()
   const [name, setName] = useState(server.name)
   const [description, setDescription] = useState(server.notes)
-  const [tags, setTags] = useState(server.tags.join(", "))
+  const [tags, setTags] = useState<string[]>(server.tags)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const invalidate = () => {
@@ -109,10 +110,7 @@ function ServerSettings({ server }: { server: ServerView }) {
         path: { id: server.id },
         body: {
           notes: description,
-          tags: tags
-            .split(",")
-            .map((value) => value.trim())
-            .filter((value) => value !== ""),
+          tags,
         },
         throwOnError: true,
       })
@@ -184,14 +182,13 @@ function ServerSettings({ server }: { server: ServerView }) {
                 onChange={(event) => setDescription(event.target.value)}
               />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="server-tags">Tags (comma separated)</Label>
-              <Input
-                id="server-tags"
-                value={tags}
-                onChange={(event) => setTags(event.target.value)}
-              />
-            </div>
+            <MultiValueInput
+              id="server-tags"
+              label="Tags"
+              value={tags}
+              onChange={setTags}
+              placeholder="Add tag…"
+            />
             <ErrorAlert error={save.error} />
             <div className="flex justify-end">
               <Button type="submit" disabled={save.isPending}>

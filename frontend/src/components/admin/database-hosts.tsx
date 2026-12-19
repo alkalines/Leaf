@@ -5,8 +5,10 @@ import {
   createDatabaseHost,
   type DatabaseHostView,
   deleteDatabaseHost,
+  type NodeView,
   updateDatabaseHost,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -21,8 +23,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, useAction } from "@/features/admin/kit"
-import { fetchPage } from "@/features/admin/query"
+import { Field, useAction, useList } from "@/features/admin/kit"
+import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -35,7 +37,7 @@ type HostDraft = {
   username: string
   password: string
   maxDatabases: string
-  nodes: string
+  nodes: string[]
 }
 
 const emptyHostDraft: HostDraft = {
@@ -45,7 +47,7 @@ const emptyHostDraft: HostDraft = {
   username: "",
   password: "",
   maxDatabases: "0",
-  nodes: "",
+  nodes: [],
 }
 
 function draftFromHost(host: DatabaseHostView): HostDraft {
@@ -56,15 +58,8 @@ function draftFromHost(host: DatabaseHostView): HostDraft {
     username: host.username,
     password: "",
     maxDatabases: String(host.max_databases),
-    nodes: host.nodes.join(", "),
+    nodes: host.nodes,
   }
-}
-
-function splitNodes(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
 }
 
 /// Database hosts where servers' databases are provisioned.
@@ -79,6 +74,16 @@ export function DatabaseHostsScreen() {
   } | null>(null)
   const [draft, setDraft] = useState<HostDraft>(emptyHostDraft)
   const [deleting, setDeleting] = useState<DatabaseHostView | null>(null)
+  const canReadNodes = account ? hasPermission(account, "node list") : false
+  const nodes = useList(
+    ["admin", "database-hosts", "node-options"],
+    () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
+    editor !== null && canReadNodes,
+  )
+  const nodeOptions = (nodes.data ?? []).map((node) => ({
+    value: node.id,
+    label: node.name,
+  }))
 
   const invalidate = [["admin", "database-hosts"]]
   const create = useAction(async (input: HostDraft) => {
@@ -90,7 +95,7 @@ export function DatabaseHostsScreen() {
         username: input.username,
         password: input.password,
         max_databases: Number(input.maxDatabases),
-        nodes: splitNodes(input.nodes),
+        nodes: input.nodes,
       },
       throwOnError: true,
     })
@@ -106,7 +111,7 @@ export function DatabaseHostsScreen() {
         password:
           input.draft.password.trim() === "" ? undefined : input.draft.password,
         max_databases: Number(input.draft.maxDatabases),
-        nodes: splitNodes(input.draft.nodes),
+        nodes: input.draft.nodes,
       },
       throwOnError: true,
     })
@@ -324,11 +329,14 @@ export function DatabaseHostsScreen() {
           value={draft.maxDatabases}
           onChange={(maxDatabases) => setDraft({ ...draft, maxDatabases })}
         />
-        <Field
+        <MultiValueInput
           id="db-host-nodes"
-          label="Node ids (comma-separated)"
+          label="Nodes"
           value={draft.nodes}
           onChange={(nodes) => setDraft({ ...draft, nodes })}
+          options={nodeOptions}
+          allowCustom={!canReadNodes}
+          placeholder="Add node…"
         />
       </FormSheet>
 

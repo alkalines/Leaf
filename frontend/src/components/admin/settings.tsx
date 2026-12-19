@@ -13,6 +13,7 @@ import {
   updateBranding,
   updateSsoProvider,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -90,7 +91,7 @@ type ProviderDraft = {
   issuer: string
   clientId: string
   clientSecret: string
-  scopes: string
+  scopes: string[]
   callbackUrl: string
   enabled: boolean
   organizationId: string
@@ -123,7 +124,7 @@ function providerDraft(provider: ProviderView | null): ProviderDraft {
     issuer: provider?.issuer ?? "",
     clientId: provider?.client_id ?? "",
     clientSecret: "",
-    scopes: (provider?.scopes ?? []).join(", "),
+    scopes: provider?.scopes ?? [],
     callbackUrl: provider?.callback_url ?? "",
     enabled: provider?.enabled ?? false,
     organizationId: provider?.organization_id ?? "",
@@ -256,10 +257,7 @@ export function AdminGeneralSettingsSections() {
         issuer: input.draft.issuer.trim() === "" ? null : input.draft.issuer,
         client_id: input.draft.clientId,
         client_secret: input.draft.clientSecret,
-        scopes: input.draft.scopes
-          .split(",")
-          .map((scope) => scope.trim())
-          .filter((scope) => scope !== ""),
+        scopes: input.draft.scopes,
         callback_url: input.draft.callbackUrl,
         enabled: input.draft.enabled,
         organization_id:
@@ -777,19 +775,13 @@ export function AdminGeneralSettingsSections() {
             }
           />
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="provider-scopes">Scopes (comma-separated)</Label>
-          <Input
-            id="provider-scopes"
-            value={providerForm.scopes}
-            onChange={(event) =>
-              setProviderForm({
-                ...providerForm,
-                scopes: event.target.value,
-              })
-            }
-          />
-        </div>
+        <MultiValueInput
+          id="provider-scopes"
+          label="Scopes"
+          value={providerForm.scopes}
+          onChange={(scopes) => setProviderForm({ ...providerForm, scopes })}
+          placeholder="Add scope…"
+        />
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="provider-organization">
             Organization id (for organization-scoped providers)

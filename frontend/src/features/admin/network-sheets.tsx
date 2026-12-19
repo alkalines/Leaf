@@ -15,6 +15,7 @@ import {
   updateIpPool,
   updateIpv6Subnet,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,7 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, MultiCombobox } from "@/features/admin/kit"
+import { Field } from "@/features/admin/kit"
 import {
   expandIpv4Range,
   netmaskFromCidr,
@@ -312,21 +313,23 @@ export function IpGroupSheet({
         value={dns2}
         onChange={setDns2}
       />
-      <MultiCombobox
+      <MultiValueInput
         id="pool-nodes"
         label="Nodes"
         options={nodeOptions}
         value={nodes}
         onChange={setNodes}
-        placeholder="Select nodes"
+        allowCustom={false}
+        placeholder="Add node…"
       />
-      <MultiCombobox
+      <MultiValueInput
         id="pool-node-groups"
         label="Node groups"
         options={groupOptions}
         value={nodeGroups}
         onChange={setNodeGroups}
-        placeholder="Select node groups"
+        allowCustom={false}
+        placeholder="Add node group…"
       />
 
       <div className="flex flex-col gap-2">
@@ -579,21 +582,23 @@ export function Ipv6SubnetSheet({
         value={dns2}
         onChange={setDns2}
       />
-      <MultiCombobox
+      <MultiValueInput
         id="subnet-nodes"
         label="Nodes"
         options={nodeOptions}
         value={nodes}
         onChange={setNodes}
-        placeholder="Select nodes"
+        allowCustom={false}
+        placeholder="Add node…"
       />
-      <MultiCombobox
+      <MultiValueInput
         id="subnet-node-groups"
         label="Node groups"
         options={groupOptions}
         value={nodeGroups}
         onChange={setNodeGroups}
-        placeholder="Select node groups"
+        allowCustom={false}
+        placeholder="Add node group…"
       />
 
       {subnet !== null ? (

@@ -218,3 +218,9 @@
 - [x] 33.3 Regenerate `backend/openapi.json` and the frontend TypeScript client, and add the shadcn Base UI combobox primitive plus the admin `MultiCombobox` form field.
 - [x] 33.4 Write red frontend tests: node and node-group multiple comboboxes with chips and no server group field, IP group sheet staging range and manual addresses with per-row removal, edit sheet live addresses with remove for free addresses only, IPv6 subnet form parity fields and read-only allocated addresses, and updated table columns; verify they fail first.
 - [x] 33.5 Rebuild the admin Network screen and its IP group and IPv6 subnet sheets, then run the frontend tests, `bun run lint`, `bun run build`, backend checks where the toolchain is reachable, and `openspec validate --all --strict`.
+
+## 34. Unified multi-value input
+
+- [x] 34.1 Write a red component test for the shared multi-value input: chips for each value, comma and newline paste splitting, Enter and blur commit, Backspace removal, option suggestions, and custom-entry gating; verify it fails first.
+- [x] 34.2 Add the shared `MultiValueInput` in `frontend/src/components/interface/multi-value-input.tsx` and migrate every comma-separated input and multiple-selection control to it: backup and database host nodes, egg images, startup commands, features, tags, and rules, SSO scopes, webhook events, API key permissions, server tags, file compress sources, network IP group and IPv6 node and node-group scope, and role node restrictions; remove `MultiCombobox` and the dropdown-based node restriction UI; verify the focused component tests pass.
+- [x] 34.3 Update the interface delta spec, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

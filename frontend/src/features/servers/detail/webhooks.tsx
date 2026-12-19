@@ -9,6 +9,7 @@ import {
   type WebhookView,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -31,13 +32,6 @@ import {
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { toApiError } from "@/lib/api"
-
-function splitEvents(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
-}
 
 function localPage<T extends object>(
   items: T[],
@@ -77,7 +71,7 @@ export function ServerWebhooksCard({
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState("")
   const [endpoint, setEndpoint] = useState("")
-  const [events, setEvents] = useState("server:power.start")
+  const [events, setEvents] = useState<string[]>(["server:power.start"])
   const [secret, setSecret] = useState("")
   const [deleting, setDeleting] = useState<WebhookView | null>(null)
 
@@ -93,7 +87,7 @@ export function ServerWebhooksCard({
         body: {
           name,
           endpoint,
-          events: splitEvents(events),
+          events,
           secret,
           scope: "server",
           server_id: serverId,
@@ -105,7 +99,7 @@ export function ServerWebhooksCard({
       setCreating(false)
       setName("")
       setEndpoint("")
-      setEvents("server:power.start")
+      setEvents(["server:power.start"])
       setSecret("")
       invalidate()
     },
@@ -258,11 +252,12 @@ export function ServerWebhooksCard({
           onChange={setEndpoint}
           required
         />
-        <Field
+        <MultiValueInput
           id="server-webhook-events"
-          label="Events (comma-separated)"
+          label="Events"
           value={events}
           onChange={setEvents}
+          placeholder="Add event…"
           required
         />
         <Field

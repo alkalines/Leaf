@@ -21,6 +21,7 @@ import {
   type WebhookTypeView,
   type WebhookView,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -55,7 +56,7 @@ type WebhookDraft = {
   scope: string
   serverId: string
   type: string
-  events: string
+  events: string[]
   secret: string
   payloadTemplate: string
   headers: string
@@ -68,17 +69,10 @@ const emptyWebhookDraft: WebhookDraft = {
   scope: "global",
   serverId: "",
   type: "generic",
-  events: "",
+  events: [],
   secret: "",
   payloadTemplate: "",
   headers: "",
-}
-
-function splitEvents(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
 }
 
 function parseHeaders(value: string): Record<string, string> {
@@ -118,6 +112,10 @@ export function WebhooksScreen() {
       }),
     creating,
   )
+  const eventOptions = (catalogEvents.data ?? []).map((event) => ({
+    value: event.name,
+    label: event.label || event.name,
+  }))
 
   const invalidate = [["admin", "webhooks"]]
   const create = useAction(async (input: WebhookDraft) => {
@@ -126,7 +124,7 @@ export function WebhooksScreen() {
         name: input.name,
         description: input.description.trim() === "" ? null : input.description,
         endpoint: input.endpoint,
-        events: splitEvents(input.events),
+        events: input.events,
         type: input.type,
         payload_template:
           input.payloadTemplate.trim() === "" ? null : input.payloadTemplate,
@@ -458,11 +456,13 @@ export function WebhooksScreen() {
           onChange={(endpoint) => setDraft({ ...draft, endpoint })}
           required
         />
-        <Field
+        <MultiValueInput
           id="webhook-events"
-          label="Events (comma-separated)"
+          label="Events"
           value={draft.events}
           onChange={(events) => setDraft({ ...draft, events })}
+          options={eventOptions}
+          placeholder="Add event…"
           required
         />
         <Field
@@ -529,12 +529,6 @@ export function WebhooksScreen() {
             }
           />
         </div>
-        <p className="text-sm text-muted-foreground">
-          Catalog events:{" "}
-          {(catalogEvents.data ?? [])
-            .map((event) => `${event.name} (${event.label})`)
-            .join(", ") || "none"}
-        </p>
       </FormSheet>
 
       <AlertDialog

@@ -18,6 +18,7 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 - **`EmptyState`:** inert empty and placeholder surfaces; an empty state exposes no controls beyond an explicit action.
 - **`StatCard`:** summary metric card; the tone colors only the value text and the small icon.
 - **`Badge`:** compact status label (`rounded-sm border px-1.5 text-xs`); use the semantic variants (`success`, `warning`, `info`, `destructive`) for status and `outline`/`secondary` for neutral metadata. Never use filled pills.
+- **`MultiValueInput`:** the only multi-value field: removable chips in one bordered input with optional filtered suggestions and free-form entry; never ask for comma-separated text or build a separate checkbox dropdown.
 
 ## Forbidden utilities
 

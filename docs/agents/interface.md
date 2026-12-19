@@ -22,6 +22,7 @@ Import primitives from `@/components/interface/primitives` instead of recreating
 - `EmptyState` — a centered icon, title, description, and optional action for a missing list or unconfigured feature.
 - `StatCard` — a compact summary card whose semantic tone (`neutral`, `accent`, `info`, `success`, `warning`, `destructive`) is reserved for the key detail.
 - `PermissionList` — a nested permission checklist grouped by resource or server permission area, with a category toggle-all checkbox and selected-count badge, shared by the admin role sheet and the server subuser sheets.
+- `MultiValueInput` — the single multi-value field: removable chips in a bordered input, Enter or blur commit, comma and newline splitting, optional filtered suggestions, and free-form entry; use it instead of comma-separated text inputs or dropdown checkbox menus.
 
 Keep most surfaces neutral and use color for status, primary values, and key actions. Use the semantic tokens from `frontend/src/index.css` (`success`, `warning`, `info`, `destructive`, `accent`) rather than hard-coded palette colors; installation branding owns `primary` and `accent`. The style guard in `frontend/scripts/check-interface-style.ts` runs as part of `bun run lint` and rejects the forbidden utilities listed in [the interface design contract](interface-design.md); use the per-line `// interface-style: allowed — <reason>` escape only for a legitimate floating overlay or other documented exception. `components/ui` is customized to the same tokens, so re-check it after adding a shadcn component.
 

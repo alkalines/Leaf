@@ -32,6 +32,7 @@ import {
   uploadServerFile,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import {
   EmptyState,
   PageHeader,
@@ -68,13 +69,6 @@ import {
   type RowAction,
 } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-
-function splitList(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
-}
 
 function localPage<T extends object>(
   items: T[],
@@ -167,7 +161,7 @@ export function ServerFileTools({
   const [directoryPath, setDirectoryPath] = useState("")
   const [copyFrom, setCopyFrom] = useState("")
   const [copyTo, setCopyTo] = useState("")
-  const [compressSources, setCompressSources] = useState("")
+  const [compressSources, setCompressSources] = useState<string[]>([])
   const [compressDestination, setCompressDestination] = useState("")
   const [compressFormat, setCompressFormat] = useState("tar.gz")
   const [decompressSource, setDecompressSource] = useState("")
@@ -234,7 +228,7 @@ export function ServerFileTools({
       await compressServerFiles({
         path: { id: server.id },
         body: {
-          sources: splitList(compressSources),
+          sources: compressSources,
           destination: compressDestination,
           format: compressFormat,
         },
@@ -605,11 +599,12 @@ export function ServerFileTools({
         ) : null}
         {tool === "compress" ? (
           <>
-            <Field
+            <MultiValueInput
               id="file-compress-sources"
-              label="Sources (comma-separated)"
+              label="Sources"
               value={compressSources}
               onChange={setCompressSources}
+              placeholder="Add source path…"
               required
             />
             <Field

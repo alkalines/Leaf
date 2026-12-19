@@ -736,15 +736,11 @@ describe("the admin access control screen", () => {
       within(serverGroup).getByRole("checkbox", { name: "Create" }),
     )
 
+    await userEvent.click(within(sheet).getByLabelText("Node restriction"))
     await userEvent.click(
-      within(sheet).getByRole("button", { name: "Add node" }),
+      await screen.findByRole("option", { name: "Europe (2 nodes)" }),
     )
-    await userEvent.click(
-      await screen.findByRole("menuitemcheckbox", {
-        name: /Region · Europe/,
-      }),
-    )
-    await userEvent.keyboard("{Escape}")
+
     expect(
       within(sheet).getByRole("button", { name: "Remove eu-1" }),
     ).toBeInTheDocument()

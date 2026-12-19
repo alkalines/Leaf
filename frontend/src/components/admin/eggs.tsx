@@ -27,6 +27,7 @@ import {
   refreshEggCatalog,
   type VariableView,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { Surface } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -57,11 +58,11 @@ type EggDraft = {
   identifier: string
   author: string
   description: string
-  images: string
-  startups: string
+  images: string[]
+  startups: string[]
   updateUrl: string
-  features: string
-  tags: string
+  features: string[]
+  tags: string[]
 }
 
 const emptyEggDraft: EggDraft = {
@@ -69,32 +70,25 @@ const emptyEggDraft: EggDraft = {
   identifier: "",
   author: "",
   description: "",
-  images: "",
-  startups: "",
+  images: [],
+  startups: [],
   updateUrl: "",
-  features: "",
-  tags: "",
+  features: [],
+  tags: [],
 }
 
 type VariableDraft = {
   name: string
   envVariable: string
   defaultValue: string
-  rules: string
+  rules: string[]
 }
 
 const emptyVariableDraft: VariableDraft = {
   name: "",
   envVariable: "",
   defaultValue: "",
-  rules: "",
-}
-
-function splitList(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
+  rules: [],
 }
 
 /// Egg templates, their variables, document import and export, and the
@@ -134,10 +128,10 @@ export function EggsScreen() {
         identifier: input.identifier,
         author: input.author,
         description: input.description,
-        docker_images: splitList(input.images),
-        startup_commands: splitList(input.startups),
-        features: splitList(input.features),
-        tags: splitList(input.tags),
+        docker_images: input.images,
+        startup_commands: input.startups,
+        features: input.features,
+        tags: input.tags,
         update_url: input.updateUrl.trim() === "" ? null : input.updateUrl,
       },
       throwOnError: true,
@@ -205,7 +199,7 @@ export function EggsScreen() {
           name: input.name,
           env_variable: input.envVariable,
           default_value: input.defaultValue,
-          rules: splitList(input.rules),
+          rules: input.rules,
         },
         throwOnError: true,
       })
@@ -646,18 +640,20 @@ export function EggsScreen() {
           value={draft.description}
           onChange={(description) => setDraft({ ...draft, description })}
         />
-        <Field
+        <MultiValueInput
           id="egg-images"
-          label="Docker images (comma-separated)"
+          label="Docker images"
           value={draft.images}
           onChange={(images) => setDraft({ ...draft, images })}
+          placeholder="Add image…"
           required
         />
-        <Field
+        <MultiValueInput
           id="egg-startups"
-          label="Startup commands (comma-separated)"
+          label="Startup commands"
           value={draft.startups}
           onChange={(startups) => setDraft({ ...draft, startups })}
+          placeholder="Add command…"
           required
         />
         <Field
@@ -666,17 +662,19 @@ export function EggsScreen() {
           value={draft.updateUrl}
           onChange={(updateUrl) => setDraft({ ...draft, updateUrl })}
         />
-        <Field
+        <MultiValueInput
           id="egg-features"
-          label="Features (comma-separated)"
+          label="Features"
           value={draft.features}
           onChange={(features) => setDraft({ ...draft, features })}
+          placeholder="Add feature…"
         />
-        <Field
+        <MultiValueInput
           id="egg-tags"
-          label="Tags (comma-separated)"
+          label="Tags"
           value={draft.tags}
           onChange={(tags) => setDraft({ ...draft, tags })}
+          placeholder="Add tag…"
         />
       </FormSheet>
 
@@ -721,11 +719,12 @@ export function EggsScreen() {
             setVariableDraft({ ...variableDraft, defaultValue })
           }
         />
-        <Field
+        <MultiValueInput
           id="variable-rules"
-          label="Rules (comma-separated)"
+          label="Rules"
           value={variableDraft.rules}
           onChange={(rules) => setVariableDraft({ ...variableDraft, rules })}
+          placeholder="Add rule…"
         />
       </FormSheet>
 

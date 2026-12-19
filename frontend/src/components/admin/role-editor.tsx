@@ -90,8 +90,9 @@ export function RoleEditorSheet({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label>Node restriction</Label>
         <NodeRestrictionField
+          id="role-node-restriction"
+          label="Node restriction"
           nodes={nodes}
           selected={nodeIds}
           onChange={setNodeIds}

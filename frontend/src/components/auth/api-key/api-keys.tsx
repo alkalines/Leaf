@@ -1,7 +1,7 @@
 import { Key, Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -51,7 +51,7 @@ export function ApiKeys({
   const revoke = useRevokeApiKey(organizationId)
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState("")
-  const [scope, setScope] = useState("")
+  const [scope, setScope] = useState<string[]>([])
   const [secret, setSecret] = useState<string | null>(null)
 
   const list = keys.data ?? []
@@ -62,15 +62,12 @@ export function ApiKeys({
     try {
       const created = await create.mutateAsync({
         name: name.trim(),
-        scope: scope
-          .split(",")
-          .map((value) => value.trim())
-          .filter(Boolean),
+        scope,
         allowed_ips: [],
       })
       setSecret(created.secret)
       setName("")
-      setScope("")
+      setScope([])
       setCopied(false)
       toast.success("API key created.")
     } catch (error) {
@@ -102,7 +99,7 @@ export function ApiKeys({
     if (!next) {
       setSecret(null)
       setName("")
-      setScope("")
+      setScope([])
       setCopied(false)
     }
   }
@@ -220,18 +217,14 @@ export function ApiKeys({
                   required
                 />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="api-key-scope">
-                  Permissions (comma separated)
-                </FieldLabel>
-                <Input
-                  id="api-key-scope"
-                  value={scope}
-                  disabled={create.isPending}
-                  onChange={(event) => setScope(event.target.value)}
-                  placeholder="server list, server power"
-                />
-              </Field>
+              <MultiValueInput
+                id="api-key-scope"
+                label="Permissions"
+                value={scope}
+                onChange={setScope}
+                disabled={create.isPending}
+                placeholder="Add permission…"
+              />
               <DialogFooter>
                 <DialogClose asChild>
                   <Button type="button" variant="outline">

@@ -11,8 +11,10 @@ import {
   createServerFromBackup,
   deleteBackupHost,
   getBackupSettings,
+  type NodeView,
   saveBackupSettings,
 } from "@/client"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -49,14 +51,14 @@ import { hasPermission } from "./permissions"
 type BackupHostDraft = {
   name: string
   schema: string
-  nodes: string
+  nodes: string[]
   configuration: string
 }
 
 const emptyHostDraft: BackupHostDraft = {
   name: "",
   schema: "node_local",
-  nodes: "",
+  nodes: [],
   configuration: "",
 }
 
@@ -88,6 +90,16 @@ export function BackupHostsSection() {
       perPage: 200,
     }),
   )
+  const canReadNodes = account ? hasPermission(account, "node list") : false
+  const nodes = useList(
+    ["backups", "node-options"],
+    () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
+    creating && canReadNodes,
+  )
+  const nodeOptions = (nodes.data ?? []).map((node) => ({
+    value: node.id,
+    label: node.name,
+  }))
 
   const invalidate = [["backups", "hosts"]]
   const create = useAction(async (input: BackupHostDraft) => {
@@ -95,10 +107,7 @@ export function BackupHostsSection() {
       body: {
         name: input.name,
         schema: input.schema,
-        nodes: input.nodes
-          .split(",")
-          .map((item) => item.trim())
-          .filter((item) => item !== ""),
+        nodes: input.nodes,
         configuration: parseConfiguration(input.configuration),
       },
       throwOnError: true,
@@ -229,11 +238,14 @@ export function BackupHostsSection() {
           onChange={(name) => setDraft({ ...draft, name })}
           required
         />
-        <Field
+        <MultiValueInput
           id="backup-host-nodes"
-          label="Node ids (comma-separated, empty = global)"
+          label="Nodes (empty = global)"
           value={draft.nodes}
           onChange={(nodes) => setDraft({ ...draft, nodes })}
+          options={nodeOptions}
+          allowCustom={!canReadNodes}
+          placeholder="Add node…"
         />
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="backup-host-schema">Schema</Label>

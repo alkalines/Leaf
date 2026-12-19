@@ -686,7 +686,7 @@ describe("the server settings page", () => {
     ).not.toBeInTheDocument()
     expect(screen.getByLabelText("Name")).toHaveValue(vm.name)
     expect(screen.getByLabelText("Description")).toHaveValue(vm.notes)
-    expect(screen.getByLabelText("Tags (comma separated)")).toHaveValue("")
+    expect(screen.getByLabelText("Tags")).toHaveValue("")
     await waitFor(() => {
       expect(screen.getByTestId("sftp-ip")).toHaveTextContent("203.0.113.10")
     })
@@ -966,10 +966,9 @@ describe("the server settings page", () => {
     await userEvent.clear(name)
     await userEvent.type(name, "web-2")
     await userEvent.type(screen.getByLabelText("Description"), "Primary web")
-    await userEvent.type(
-      screen.getByLabelText("Tags (comma separated)"),
-      "prod, web",
-    )
+    await userEvent.type(screen.getByLabelText("Tags"), "prod, web{Enter}")
+    expect(screen.getByText("prod")).toBeInTheDocument()
+    expect(screen.getByText("web")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await waitFor(() => {

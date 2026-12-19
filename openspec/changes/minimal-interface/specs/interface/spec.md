@@ -247,6 +247,36 @@ Administration lists SHALL place row-specific actions in a per-row overflow menu
 - **WHEN** an administrator lacks the permission for an action
 - **THEN** that action is not offered in the row menu or the list header
 
+### Requirement: Unified multi-value inputs
+Every control that collects multiple values SHALL use the same chip input with removable chips in one bordered field. Typing a value and pressing Enter or leaving the field SHALL add a chip, comma- and newline-separated input SHALL split into chips without duplicates, and Backspace in an empty input SHALL remove the last chip. Labels SHALL NOT include comma-separated instructions, and screens SHALL NOT render a separate multiple-selection dropdown menu.
+
+#### Scenario: Values become chips
+- **WHEN** a user types a value and presses Enter or leaves the field
+- **THEN** the value appears as a removable chip inside the field and the raw comma-separated string is no longer shown
+
+#### Scenario: Pasted lists split into chips
+- **WHEN** a user types or pastes comma- or newline-separated values
+- **THEN** each trimmed non-empty value becomes its own chip without duplicates
+
+#### Scenario: Chips can be removed
+- **WHEN** a user activates a chip's remove button or presses Backspace in an empty input
+- **THEN** that value is removed from the field
+
+### Requirement: Multi-value suggestions
+Option-backed multi-value fields SHALL offer filtered suggestions in a dropdown and hide already selected options; free-form fields SHALL accept any non-empty value.
+
+#### Scenario: Option-backed fields suggest choices
+- **WHEN** a user focuses a field with known options such as nodes, node groups, or webhook events
+- **THEN** a filtered option list appears, selecting an option adds its value as a chip, and already selected options are not offered again
+
+#### Scenario: Free-form fields accept custom values
+- **WHEN** a user types a value that is not in the suggestions of a free-form field such as tags or scopes
+- **THEN** the typed value is accepted as a chip
+
+#### Scenario: Node restriction keeps region selection
+- **WHEN** an administrator chooses a region option in the role node restriction field
+- **THEN** every node in that region becomes a chip and the saved value remains the node id list
+
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated application shell
