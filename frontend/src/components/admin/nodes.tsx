@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil, Play, Plus, Trash2, Wrench } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { type NodeView, registerNode, removeNode, updateNode } from "@/client"
@@ -231,6 +232,7 @@ export function AdminNodesScreen() {
           if (canUpdate) {
             actions.push({
               label: node.status === "maintenance" ? "Resume" : "Maintenance",
+              icon: node.status === "maintenance" ? Play : Wrench,
               disabled: setStatus.isPending,
               onSelect: () => {
                 setStatus.mutate({
@@ -242,6 +244,7 @@ export function AdminNodesScreen() {
             })
             actions.push({
               label: "Edit",
+              icon: Pencil,
               onSelect: () => {
                 setEditing(node)
                 setEditDraft(draftFromNode(node))
@@ -251,6 +254,7 @@ export function AdminNodesScreen() {
           if (canDelete) {
             actions.push({
               label: "Remove",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(node),
             })
@@ -262,6 +266,7 @@ export function AdminNodesScreen() {
             ? [
                 {
                   label: "Add node",
+                  icon: Plus,
                   onClick: () => {
                     setDraft(emptyDraft)
                     setCreating(true)

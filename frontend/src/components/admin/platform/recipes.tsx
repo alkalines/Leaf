@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { createRecipe, deleteRecipe, type RecipeView } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
@@ -123,6 +124,7 @@ export function RecipesSettings() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: remove.isPending,
               onSelect: () => setDeleting(recipe),
@@ -133,6 +135,7 @@ export function RecipesSettings() {
         actions={[
           {
             label: "Add recipe",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)

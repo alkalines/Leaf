@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { CircleSlash, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   addNodeToGroup,
@@ -562,6 +563,7 @@ export function AdminClusteringSections() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: removeNodeGroup.isPending,
               onSelect: () => setDeletingNodeGroup(group),
@@ -572,6 +574,7 @@ export function AdminClusteringSections() {
         actions={[
           {
             label: "Add node group",
+            icon: Plus,
             onClick: () => {
               setNodeGroupName("")
               setCreatingNodeGroup(true)
@@ -579,6 +582,7 @@ export function AdminClusteringSections() {
           },
           {
             label: "Add node",
+            icon: Plus,
             variant: "outline",
             onClick: () => {
               setNodeGroupPick("")
@@ -608,6 +612,7 @@ export function AdminClusteringSections() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: removeServerGroup.isPending,
               onSelect: () => setDeletingServerGroup(group),
@@ -618,6 +623,7 @@ export function AdminClusteringSections() {
         actions={[
           {
             label: "Add server group",
+            icon: Plus,
             onClick: () => {
               setServerGroupName("")
               setCreatingServerGroup(true)
@@ -625,6 +631,7 @@ export function AdminClusteringSections() {
           },
           {
             label: "Add server",
+            icon: Plus,
             variant: "outline",
             onClick: () => {
               setServerGroupPick("")
@@ -659,6 +666,7 @@ export function AdminClusteringSections() {
         actions={[
           {
             label: "Mark discovered empty",
+            icon: CircleSlash,
             onClick: () => {
               setImportSourceId("")
               setMarkingDiscovered(true)
@@ -736,6 +744,7 @@ export function AdminClusteringSections() {
         actions={[
           {
             label: "Refresh node devices",
+            icon: RefreshCw,
             onClick: () => {
               setRefreshTarget("")
               setRefreshingPassthrough(true)

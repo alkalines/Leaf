@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Check, CircleX } from "lucide-react"
 import { useMemo } from "react"
 import {
   type AlertView,
@@ -221,6 +222,7 @@ function OperationsScreen() {
           const actions: RowAction[] = [
             {
               label: "Cancel task",
+              icon: CircleX,
               disabled: cancel.isPending,
               onSelect: () => cancel.mutate(task.id),
             },
@@ -241,6 +243,7 @@ function OperationsScreen() {
           const actions: RowAction[] = [
             {
               label: "Acknowledge alert",
+              icon: Check,
               disabled: acknowledge.isPending || !alert.active,
               onSelect: () => acknowledge.mutate(alert.id),
             },

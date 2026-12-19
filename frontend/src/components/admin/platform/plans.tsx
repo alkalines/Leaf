@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   createUserPlan,
@@ -245,6 +246,7 @@ export function PlansSettings() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: removeVps.isPending,
               onSelect: () => setDeletingVps(plan),
@@ -255,6 +257,7 @@ export function PlansSettings() {
         actions={[
           {
             label: "Add VPS plan",
+            icon: Plus,
             onClick: () => {
               setVpsDraft(emptyVpsPlanDraft)
               setCreatingVps(true)
@@ -283,6 +286,7 @@ export function PlansSettings() {
         actions={[
           {
             label: "Add user plan",
+            icon: Plus,
             onClick: () => {
               setUserDraft(emptyUserPlanDraft)
               setCreatingUser(true)

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, RotateCcw } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   type BackupView,
@@ -210,6 +211,7 @@ export function BackupsPage({ serverId }: { serverId: string }) {
           const actions: RowAction[] = [
             {
               label: "Restore",
+              icon: RotateCcw,
               disabled: restore.isPending,
               onSelect: () => restore.mutate(backup.id),
             },
@@ -221,6 +223,7 @@ export function BackupsPage({ serverId }: { serverId: string }) {
             ? [
                 {
                   label: "Create backup",
+                  icon: Plus,
                   variant: "outline",
                   onClick: () => setCreating(true),
                 },

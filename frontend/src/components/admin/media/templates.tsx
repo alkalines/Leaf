@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   createDistribution,
@@ -342,6 +343,7 @@ export function AdminMediaTemplatesSections({
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingTemplate(template),
             },
@@ -351,6 +353,7 @@ export function AdminMediaTemplatesSections({
         actions={[
           {
             label: "Add template",
+            icon: Plus,
             onClick: () => {
               setTemplateDraft(emptyTemplateDraft)
               setCreatingTemplate(true)
@@ -374,6 +377,7 @@ export function AdminMediaTemplatesSections({
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingDistribution(distribution),
             },
@@ -383,6 +387,7 @@ export function AdminMediaTemplatesSections({
         actions={[
           {
             label: "Add distribution",
+            icon: Plus,
             onClick: () => {
               setDistDraft(emptyDistributionDraft)
               setCreatingDistribution(true)

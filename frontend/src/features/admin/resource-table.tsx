@@ -20,7 +20,9 @@ import {
 import { cn } from "cn"
 import type { LucideIcon } from "lucide-react"
 import {
+  Check,
   Columns3,
+  Eraser,
   MoreHorizontal,
   Plus,
   Search,
@@ -83,16 +85,16 @@ import type {
 export type RowAction = {
   label: string
   onSelect: () => void
-  icon?: LucideIcon
+  icon: LucideIcon
   destructive?: boolean
   disabled?: boolean
 }
 
-/// One button in the table header's action button group.
+/// One button in the table header's action button group; defaults to the neutral outline style.
 export type ResourceTableAction = {
   label: string
   onClick: () => void
-  icon?: LucideIcon
+  icon: LucideIcon
 
   variant?: "default" | "outline" | "ghost" | "destructive"
   disabled?: boolean
@@ -193,7 +195,7 @@ function RowActions({
               disabled={action.disabled}
               onClick={action.onSelect}
             >
-              {Icon ? <Icon className="text-muted-foreground" /> : null}
+              <Icon className="text-muted-foreground" />
               {action.label}
             </DropdownMenuItem>
           )
@@ -818,6 +820,7 @@ export function ResourceTable<TData extends object>({
                           size="sm"
                           onClick={clearFilters}
                         >
+                          <Eraser className="size-3.5" />
                           Clear
                         </Button>
                         <div className="flex items-center gap-2">
@@ -826,9 +829,11 @@ export function ResourceTable<TData extends object>({
                             size="sm"
                             onClick={() => setAdvancedOpen(false)}
                           >
+                            <X className="size-3.5" />
                             Cancel
                           </Button>
                           <Button size="sm" onClick={applyDraft}>
+                            <Check className="size-3.5" />
                             Apply filters
                           </Button>
                         </div>
@@ -878,12 +883,12 @@ export function ResourceTable<TData extends object>({
                     return (
                       <Button
                         key={action.label}
-                        variant={action.variant ?? "default"}
+                        variant={action.variant ?? "outline"}
                         size="sm"
                         disabled={action.disabled}
                         onClick={action.onClick}
                       >
-                        {Icon ? <Icon className="size-3.5" /> : null}
+                        <Icon className="size-3.5" />
                         {action.label}
                       </Button>
                     )
@@ -917,6 +922,7 @@ export function ResourceTable<TData extends object>({
               )
             })}
             <Button variant="ghost" size="xs" onClick={clearFilters}>
+              <Eraser className="size-3" />
               Clear all
             </Button>
           </div>

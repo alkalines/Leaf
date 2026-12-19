@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { FlaskConical, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   addDnsRecord,
@@ -470,11 +471,13 @@ export function AdminDnsSections() {
           const actions: RowAction[] = [
             {
               label: "Test",
+              icon: FlaskConical,
               disabled: testServer.isPending,
               onSelect: () => testServer.mutate(server.id),
             },
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingServer(server),
             },
@@ -484,6 +487,7 @@ export function AdminDnsSections() {
         actions={[
           {
             label: "Add server",
+            icon: Plus,
             onClick: () => setCreatingServer(true),
           },
         ]}
@@ -502,6 +506,7 @@ export function AdminDnsSections() {
         actions={[
           {
             label: "Add plan",
+            icon: Plus,
             onClick: () => setCreatingPlan(true),
           },
         ]}
@@ -527,6 +532,7 @@ export function AdminDnsSections() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingZone(zone),
             },
@@ -536,6 +542,7 @@ export function AdminDnsSections() {
         actions={[
           {
             label: "Add zone",
+            icon: Plus,
             onClick: () => setCreatingZone(true),
           },
         ]}
@@ -658,6 +665,7 @@ export function AdminDnsSections() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingForwarding(forwarding),
             },
@@ -667,6 +675,7 @@ export function AdminDnsSections() {
         actions={[
           {
             label: "Add forwarding",
+            icon: Plus,
             onClick: () => setCreatingForwarding(true),
           },
         ]}

@@ -190,6 +190,23 @@ Every data table SHALL use the shared table component, which owns its card heade
 - **WHEN** a request names a field or operator the endpoint's explicit allowlist does not allow
 - **THEN** the endpoint rejects it with a validation error instead of applying it
 
+### Requirement: Table action icons
+Every data table header action and row overflow action SHALL render an icon before its label.
+
+#### Scenario: Header actions show icons
+- **WHEN** a table defines header actions
+- **THEN** each action button shows an icon before its label
+
+#### Scenario: Row actions show icons
+- **WHEN** a user opens a row's overflow menu
+- **THEN** every menu item shows an icon before its label
+
+### Requirement: Neutral table actions
+Data table header actions SHALL use the neutral outline button style by default; only an explicitly primary action SHALL use the accent style.
+
+#### Scenario: Add actions are neutral
+- **WHEN** a table defines header actions without an explicit variant
+- **THEN** each action button renders in the neutral outline style rather than the accent color
 
 ### Requirement: Row actions and sheet forms
 Administration lists SHALL place row-specific actions in a per-row overflow menu and SHALL place create and edit forms in a side sheet opened from an add button in the list header. Deleting SHALL ask for confirmation in a dialog before the request is sent. A list SHALL NOT render a row of inline action buttons or an always-visible add form above the grid.

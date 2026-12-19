@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Ban, Pencil, Plus } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   type CredentialView,
@@ -178,6 +179,7 @@ export function ApiCredentialsSettings() {
           const actions: RowAction[] = [
             {
               label: "Edit memo",
+              icon: Pencil,
               onSelect: () => {
                 setEditing(credential)
                 setEditMemo(credential.memo)
@@ -185,6 +187,7 @@ export function ApiCredentialsSettings() {
             },
             {
               label: "Revoke",
+              icon: Ban,
               destructive: true,
               disabled: revoke.isPending,
               onSelect: () => setRevoking(credential),
@@ -195,6 +198,7 @@ export function ApiCredentialsSettings() {
         actions={[
           {
             label: "Add credential",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)

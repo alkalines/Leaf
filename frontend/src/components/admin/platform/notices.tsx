@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { createNotice, deleteNotice, type NoticeView } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
@@ -134,6 +135,7 @@ export function NoticesSettings() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: remove.isPending,
               onSelect: () => setDeleting(notice),
@@ -144,6 +146,7 @@ export function NoticesSettings() {
         actions={[
           {
             label: "Add notice",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)

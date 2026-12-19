@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   createIso,
@@ -195,6 +196,7 @@ export function AdminMediaIsosSections({
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(iso),
             },
@@ -204,6 +206,7 @@ export function AdminMediaIsosSections({
         actions={[
           {
             label: "Add ISO",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyIsoDraft)
               setCreating(true)

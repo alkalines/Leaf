@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { KeyRound, Pencil, Trash2 } from "lucide-react"
+import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -269,6 +269,7 @@ export function AdminUsersScreen() {
             ? [
                 {
                   label: "Add user",
+                  icon: Plus,
                   onClick: () => {
                     setCreateDraft(emptyCreateDraft)
                     setCreating(true)

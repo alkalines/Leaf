@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import {
+  Check,
+  Globe,
+  Link2,
+  Network,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   addPoolAddress,
@@ -730,6 +739,7 @@ function NetworkScreen() {
         rowActions={(pool) => [
           {
             label: selectedPool === pool.id ? "Selected" : "Select",
+            icon: Check,
             disabled: selectedPool === pool.id,
             onSelect: () => setSelectedPool(pool.id),
           },
@@ -737,6 +747,7 @@ function NetworkScreen() {
         actions={[
           {
             label: "Add IP group",
+            icon: Plus,
             onClick: () => setCreatingPool(true),
           },
         ]}
@@ -763,6 +774,7 @@ function NetworkScreen() {
           rowActions={(address) => [
             {
               label: "Set PTR",
+              icon: Pencil,
               onSelect: () => {
                 setPtrAddress(address.address)
                 setCreatingPtr(true)
@@ -772,16 +784,19 @@ function NetworkScreen() {
           actions={[
             {
               label: "Add address",
+              icon: Plus,
               variant: "outline",
               onClick: () => setCreatingAddress(true),
             },
             {
               label: "Add range",
+              icon: Plus,
               variant: "outline",
               onClick: () => setCreatingRange(true),
             },
             {
               label: "Allocate IP",
+              icon: Network,
               variant: "outline",
               onClick: () => setCreatingAllocate(true),
             },
@@ -813,6 +828,7 @@ function NetworkScreen() {
           const actions: RowAction[] = [
             {
               label: "Add subnet",
+              icon: Plus,
               onSelect: () => {
                 setSubnetVpc(vpc.id)
                 setCreatingSubnet(true)
@@ -820,6 +836,7 @@ function NetworkScreen() {
             },
             {
               label: "Attach server",
+              icon: Link2,
               onSelect: () => {
                 setAttachVpcId(vpc.id)
                 setCreatingAttach(true)
@@ -827,6 +844,7 @@ function NetworkScreen() {
             },
             {
               label: "Enable NAT",
+              icon: Globe,
               onSelect: () => {
                 setNatVpcId(vpc.id)
                 setCreatingNat(true)
@@ -834,6 +852,7 @@ function NetworkScreen() {
             },
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: removeVpc.isPending,
               onSelect: () => setDeletingVpc(vpc),
@@ -844,10 +863,12 @@ function NetworkScreen() {
         actions={[
           {
             label: "Add VPC",
+            icon: Plus,
             onClick: () => setCreatingVpc(true),
           },
           {
             label: "Request peering",
+            icon: Link2,
             variant: "outline",
             onClick: () => setCreatingPeering(true),
           },
@@ -868,6 +889,7 @@ function NetworkScreen() {
           const actions: RowAction[] = [
             {
               label: "Add rule",
+              icon: Plus,
               onSelect: () => {
                 setRuleGroup(group.id)
                 setCreatingRule(true)
@@ -875,6 +897,7 @@ function NetworkScreen() {
             },
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               disabled: removeGroup.isPending,
               onSelect: () => setDeletingGroup(group),
@@ -885,6 +908,7 @@ function NetworkScreen() {
         actions={[
           {
             label: "Add group",
+            icon: Plus,
             onClick: () => setCreatingGroup(true),
           },
         ]}

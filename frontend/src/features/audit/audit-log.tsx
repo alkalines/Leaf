@@ -1,4 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table"
+import { Eye } from "lucide-react"
 import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type {
@@ -532,6 +533,7 @@ export function AuditLogView({
             rowActions={(entry) => [
               {
                 label: "Details",
+                icon: Eye,
                 disabled: detailPending,
                 onSelect: () => void inspect(entry),
               },

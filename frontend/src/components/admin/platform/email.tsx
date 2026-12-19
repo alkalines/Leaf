@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, RotateCcw } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   createEmailTemplate,
@@ -175,6 +176,7 @@ export function EmailSettings() {
           const actions: RowAction[] = [
             {
               label: "Reset",
+              icon: RotateCcw,
               disabled: resetTemplate.isPending,
               onSelect: () => resetTemplate.mutate(template.id),
             },
@@ -184,6 +186,7 @@ export function EmailSettings() {
         actions={[
           {
             label: "Add template",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)

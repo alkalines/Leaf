@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -230,12 +231,14 @@ export function AdminAccessScreen() {
           if (canUpdate && !role.built_in) {
             actions.push({
               label: "Edit",
+              icon: Pencil,
               onSelect: () => setEditor({ role }),
             })
           }
           if (canDelete && !role.built_in) {
             actions.push({
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(role),
             })
@@ -244,7 +247,13 @@ export function AdminAccessScreen() {
         }}
         actions={
           canCreate
-            ? [{ label: "New role", onClick: () => setEditor({ role: null }) }]
+            ? [
+                {
+                  label: "New role",
+                  icon: Plus,
+                  onClick: () => setEditor({ role: null }),
+                },
+              ]
             : undefined
         }
       />

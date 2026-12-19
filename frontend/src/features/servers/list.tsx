@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import { ExternalLink, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import {
   attachVpcServer,
@@ -445,6 +446,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
         rowActions={(server) => [
           {
             label: "Open",
+            icon: ExternalLink,
             onSelect: () =>
               navigate({
                 to: "/servers/$serverId",
@@ -455,6 +457,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
         actions={[
           {
             label: "New server",
+            icon: Plus,
             disabled: online.length === 0,
             onClick: () => setOpen(true),
           },

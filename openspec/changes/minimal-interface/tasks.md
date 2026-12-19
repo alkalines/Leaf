@@ -159,3 +159,13 @@
 - [x] 25.1 Add red tests for the icon mode button group, Disable firewall beside it in the page header, and disabling the firewall from Advanced mode; verify red then green.
 - [x] 25.2 Replace the Simple/Advanced fieldset with a shadcn `ButtonGroup` with icons, move Disable firewall beside it in the page header for both modes, and keep the Are you sure? `AlertDialog`.
 - [x] 25.3 Update the servers delta spec, design, and frontend docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 26. Table action icons
+
+- [x] 26.1 Require an icon on every `ResourceTable` header action and row action, render it before the label, and add icons to every table action across the administration and server screens; write the red resource table assertions first.
+- [x] 26.2 Update the interface delta spec, design, and interface agent doc, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 27. Neutral table actions
+
+- [x] 27.1 Default `ResourceTable` header actions to the neutral outline variant, keep the firewall Save action primary, and add a red assertion for the default action variant; verify red then green.
+- [x] 27.2 Update the interface delta spec, design, and interface agent doc, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

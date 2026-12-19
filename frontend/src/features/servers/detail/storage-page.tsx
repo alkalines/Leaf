@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Unlink } from "lucide-react"
 import { useMemo } from "react"
 import {
   detachVolume,
@@ -212,6 +213,7 @@ export function StoragePage({ serverId }: { serverId: string }) {
           const actions: RowAction[] = [
             {
               label: "Detach",
+              icon: Unlink,
               disabled: detach.isPending,
               onSelect: () => detach.mutate(row.volumeId ?? ""),
             },

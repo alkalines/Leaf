@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Check, Layers, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   applyFirewallPlan,
@@ -231,6 +232,7 @@ function FirewallScreen() {
           const actions: RowAction[] = [
             {
               label: "Apply to server",
+              icon: Check,
               onSelect: () => {
                 setApplyDraft({ planId: plan.id, serverId: "" })
                 setApplying(plan)
@@ -238,6 +240,7 @@ function FirewallScreen() {
             },
             {
               label: "Bulk apply",
+              icon: Layers,
               onSelect: () => {
                 setBulkDraft({ planId: plan.id, servers: "" })
                 setBulkApplying(plan)
@@ -245,6 +248,7 @@ function FirewallScreen() {
             },
             {
               label: "Replace rules",
+              icon: RefreshCw,
               onSelect: () => {
                 setRulesDraft({ ...emptyRulesDraft, planId: plan.id })
                 setEditingRules(plan)
@@ -252,6 +256,7 @@ function FirewallScreen() {
             },
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(plan),
             },
@@ -261,6 +266,7 @@ function FirewallScreen() {
         actions={[
           {
             label: "Add plan",
+            icon: Plus,
             onClick: () => {
               setPlanDraft(emptyPlanDraft)
               setCreating(true)

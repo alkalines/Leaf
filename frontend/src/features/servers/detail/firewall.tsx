@@ -2,9 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
   type LucideIcon,
+  Pencil,
+  Plus,
+  Save,
   Shield,
   ShieldOff,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
@@ -478,6 +482,7 @@ export function FirewallPanel({ server }: { server: ServerView }) {
   const simpleRowActions = (row: FirewallRuleRow): RowAction[] => [
     {
       label: "Remove",
+      icon: Trash2,
       destructive: true,
       disabled: saveRules.isPending,
       onSelect: () => removePort(row.id),
@@ -487,6 +492,7 @@ export function FirewallPanel({ server }: { server: ServerView }) {
   const advancedRowActions = (row: FirewallRuleRow): RowAction[] => [
     {
       label: "Remove",
+      icon: Trash2,
       destructive: true,
       disabled: saveRules.isPending,
       onSelect: () => removeRule(row.id),
@@ -562,6 +568,7 @@ export function FirewallPanel({ server }: { server: ServerView }) {
           actions={[
             {
               label: "Add rule",
+              icon: Plus,
               variant: "outline",
               onClick: openAddRule,
             },
@@ -589,12 +596,15 @@ export function FirewallPanel({ server }: { server: ServerView }) {
               ? [
                   {
                     label: "Add rule",
+                    icon: Plus,
                     variant: "outline",
                     disabled: saveRules.isPending,
                     onClick: () => addRule(allowRule(DEFAULT_PORT)),
                   },
                   {
                     label: "Save",
+                    icon: Save,
+                    variant: "default",
                     disabled: saveRules.isPending,
                     onClick: () =>
                       commitRules(rowsRef.current, () => setEditing(false)),
@@ -603,6 +613,7 @@ export function FirewallPanel({ server }: { server: ServerView }) {
               : [
                   {
                     label: "Edit",
+                    icon: Pencil,
                     variant: "outline",
                     onClick: () => {
                       resetSaveRules()

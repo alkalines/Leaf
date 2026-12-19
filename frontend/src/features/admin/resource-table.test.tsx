@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { Download, Pencil, Plus, Trash2 } from "lucide-react"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -33,8 +34,8 @@ const columns: ColumnDef<DataGridFeatures, Row>[] = [
 ]
 
 const rowActions = () => [
-  { label: "Edit", onSelect: () => {} },
-  { label: "Delete", onSelect: () => {}, destructive: true },
+  { label: "Edit", icon: Pencil, onSelect: () => {} },
+  { label: "Delete", icon: Trash2, onSelect: () => {}, destructive: true },
 ]
 
 function renderTable(overrides: Partial<ResourceTableProps<Row>> = {}) {
@@ -220,6 +221,9 @@ describe("the resource table", () => {
     )
     const items = screen.getAllByRole("menuitem")
     expect(items.map((item) => item.textContent)).toEqual(["Edit", "Delete"])
+    for (const item of items) {
+      expect(item.querySelector("svg")).not.toBeNull()
+    }
   })
 
   it("disables the overflow column when asked", async () => {
@@ -268,8 +272,13 @@ describe("the resource table", () => {
 
     renderTable({
       actions: [
-        { label: "Add thing", onClick: () => {} },
-        { label: "Export", onClick: () => {}, variant: "outline" },
+        { label: "Add thing", icon: Plus, onClick: () => {} },
+        {
+          label: "Export",
+          icon: Download,
+          onClick: () => {},
+          variant: "outline",
+        },
       ],
     })
     await screen.findByText("Alpha")
@@ -284,6 +293,21 @@ describe("the resource table", () => {
     expect(
       within(group).getByRole("button", { name: "Add thing" }),
     ).toBeInTheDocument()
+    expect(
+      within(group)
+        .getByRole("button", { name: "Add thing" })
+        .getAttribute("data-variant"),
+    ).toBe("outline")
+    expect(
+      within(group)
+        .getByRole("button", { name: "Add thing" })
+        .querySelector("svg"),
+    ).not.toBeNull()
+    expect(
+      within(group)
+        .getByRole("button", { name: "Export" })
+        .querySelector("svg"),
+    ).not.toBeNull()
     expect(
       within(group).getByRole("button", { name: "Export" }),
     ).toBeInTheDocument()

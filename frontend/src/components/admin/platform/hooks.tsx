@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { type HookView, registerHook, unregisterHook } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
@@ -139,6 +140,7 @@ export function HooksSettings() {
           const actions: RowAction[] = [
             {
               label: "Unregister",
+              icon: Trash2,
               destructive: true,
               disabled: remove.isPending,
               onSelect: () => setDeleting(hook),
@@ -149,6 +151,7 @@ export function HooksSettings() {
         actions={[
           {
             label: "Add hook",
+            icon: Plus,
             onClick: () => {
               setDraft(emptyDraft)
               setCreating(true)

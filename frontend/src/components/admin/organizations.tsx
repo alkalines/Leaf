@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Eye, ShieldCheck, Trash2, UserPlus } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -343,6 +344,7 @@ export function AdminOrganizationsScreen() {
           const actions: RowAction[] = [
             {
               label: "Inspect",
+              icon: Eye,
               onSelect: () => {
                 setSelected(organization)
                 setDraft({
@@ -355,6 +357,7 @@ export function AdminOrganizationsScreen() {
           if (canDelete) {
             actions.push({
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(organization),
             })
@@ -437,6 +440,7 @@ export function AdminOrganizationsScreen() {
                   ...MEMBER_ROLES.filter((role) => role !== member.role).map(
                     (role) => ({
                       label: `Make ${role}`,
+                      icon: ShieldCheck,
                       disabled: changeMemberRole.isPending,
                       onSelect: () => {
                         changeMemberRole.mutate({
@@ -449,6 +453,7 @@ export function AdminOrganizationsScreen() {
                   ),
                   {
                     label: "Remove",
+                    icon: Trash2,
                     destructive: true,
                     disabled: removeMember.isPending,
                     onSelect: () => {
@@ -462,6 +467,7 @@ export function AdminOrganizationsScreen() {
                 actions={[
                   {
                     label: "Add member",
+                    icon: UserPlus,
                     onClick: () => {
                       setMemberUserId("")
                       setAddingMember(true)

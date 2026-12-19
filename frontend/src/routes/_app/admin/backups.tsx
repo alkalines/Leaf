@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Archive, FlaskConical, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   type BackupPlanView,
@@ -464,11 +465,13 @@ function BackupsScreen() {
           const actions: RowAction[] = [
             {
               label: "Test",
+              icon: FlaskConical,
               disabled: testDestination.isPending,
               onSelect: () => testDestination.mutate(destination.id),
             },
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingDestination(destination),
             },
@@ -478,6 +481,7 @@ function BackupsScreen() {
         actions={[
           {
             label: "Add destination",
+            icon: Plus,
             onClick: () => {
               setDestinationDraft(emptyDestinationDraft)
               setCreatingDestination(true)
@@ -500,6 +504,7 @@ function BackupsScreen() {
           const actions: RowAction[] = [
             {
               label: "Delete",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeletingPlan(plan),
             },
@@ -509,6 +514,7 @@ function BackupsScreen() {
         actions={[
           {
             label: "Add plan",
+            icon: Plus,
             onClick: () => {
               setPlanDraft(emptyPlanDraft)
               setCreatingPlan(true)
@@ -551,6 +557,7 @@ function BackupsScreen() {
         actions={[
           {
             label: "Record backup",
+            icon: Archive,
             onClick: () => {
               setPanelDraft(emptyPanelDraft)
               setRecordingPanel(true)

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   createMediaGroup,
@@ -242,6 +243,7 @@ function MediaGroupsSheetBody({
               const actions: RowAction[] = [
                 {
                   label: "Edit",
+                  icon: Pencil,
                   onSelect: () =>
                     setEditor({
                       id: group.id,
@@ -253,6 +255,7 @@ function MediaGroupsSheetBody({
                 },
                 {
                   label: "Delete",
+                  icon: Trash2,
                   destructive: true,
                   onSelect: () => setDeleting(group),
                 },
@@ -262,6 +265,7 @@ function MediaGroupsSheetBody({
             actions={[
               {
                 label: "Add group",
+                icon: Plus,
                 onClick: () => setEditor({ id: null, draft: emptyDraft }),
               },
             ]}

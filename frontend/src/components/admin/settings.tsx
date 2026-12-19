@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { CircleCheck, CircleX, Pencil, Plus, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -616,6 +617,7 @@ export function AdminGeneralSettingsSections() {
             if (canSsoUpdate) {
               actions.push({
                 label: provider.enabled ? "Disable" : "Enable",
+                icon: provider.enabled ? CircleX : CircleCheck,
                 disabled: toggleProvider.isPending,
                 onSelect: () => {
                   toggleProvider.mutate({
@@ -626,6 +628,7 @@ export function AdminGeneralSettingsSections() {
               })
               actions.push({
                 label: "Edit",
+                icon: Pencil,
                 onSelect: () => {
                   setProviderEditor({ provider })
                   setProviderForm(providerDraft(provider))
@@ -635,6 +638,7 @@ export function AdminGeneralSettingsSections() {
             if (canSsoDelete) {
               actions.push({
                 label: "Remove",
+                icon: Trash2,
                 destructive: true,
                 onSelect: () => setDeletingProvider(provider),
               })
@@ -646,6 +650,7 @@ export function AdminGeneralSettingsSections() {
               ? [
                   {
                     label: "Add provider",
+                    icon: Plus,
                     variant: "outline",
                     onClick: () => {
                       setProviderEditor({ provider: null })

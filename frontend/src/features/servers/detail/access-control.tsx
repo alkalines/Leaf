@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Building2, User } from "lucide-react"
+import { Building2, Pencil, Trash2, User, UserPlus } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -314,6 +314,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           const actions: RowAction[] = [
             {
               label: "Edit permissions",
+              icon: Pencil,
               onSelect: () => {
                 setEditing(subuser)
                 setEditPermissions(subuser.permissions)
@@ -321,6 +322,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
             },
             {
               label: "Remove",
+              icon: Trash2,
               destructive: true,
               onSelect: () => setDeleting(subuser),
             },
@@ -330,6 +332,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         actions={[
           {
             label: "Add subuser",
+            icon: UserPlus,
             onClick: () => {
               setNewEmail("")
               setNewPermissions(DEFAULT_PERMISSIONS)

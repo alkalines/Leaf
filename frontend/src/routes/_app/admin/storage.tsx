@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Link2, Plus, Scaling, Trash2, Unlink } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   attachVolume,
@@ -470,6 +471,7 @@ function StorageScreen() {
         rowActions={(pool) => [
           {
             label: "Delete",
+            icon: Trash2,
             destructive: true,
             onSelect: () => setDeletingPool(pool),
           },
@@ -477,6 +479,7 @@ function StorageScreen() {
         actions={[
           {
             label: "Add pool",
+            icon: Plus,
             onClick: () => {
               setPoolDraft(emptyPoolDraft)
               setCreatingPool(true)
@@ -504,6 +507,7 @@ function StorageScreen() {
         actions={[
           {
             label: "Add storage server",
+            icon: Plus,
             onClick: () => {
               setServerDraft(emptyServerDraft)
               setCreatingServer(true)
@@ -532,12 +536,14 @@ function StorageScreen() {
           if (volume.server_id) {
             actions.push({
               label: "Detach",
+              icon: Unlink,
               disabled: detach.isPending,
               onSelect: () => detach.mutate(volume.id),
             })
           } else {
             actions.push({
               label: "Attach",
+              icon: Link2,
               disabled: attach.isPending,
               onSelect: () => {
                 setAttachServer("")
@@ -547,6 +553,7 @@ function StorageScreen() {
           }
           actions.push({
             label: "Resize",
+            icon: Scaling,
             disabled: resize.isPending,
             onSelect: () => {
               setResizeSize("")
@@ -555,6 +562,7 @@ function StorageScreen() {
           })
           actions.push({
             label: "Delete",
+            icon: Trash2,
             destructive: true,
             onSelect: () => setDeletingVolume(volume),
           })
@@ -563,6 +571,7 @@ function StorageScreen() {
         actions={[
           {
             label: "Add volume",
+            icon: Plus,
             onClick: () => {
               setVolumeDraft(emptyVolumeDraft)
               setCreatingVolume(true)
@@ -591,6 +600,7 @@ function StorageScreen() {
         rowActions={(orphan) => [
           {
             label: "Remove",
+            icon: Trash2,
             destructive: true,
             onSelect: () => setRemovingOrphan(orphan),
           },
