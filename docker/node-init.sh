@@ -143,6 +143,7 @@ system:
 docker:
   network:
     name: leaf-wings0
+    network_mode: leaf-wings0
     interface: 172.18.0.1
     ispn: false
     driver: bridge
