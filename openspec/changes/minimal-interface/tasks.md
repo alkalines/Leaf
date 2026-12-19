@@ -132,3 +132,10 @@
 - [ ] 21.3 Extend the page request and `fetchPage` with the structured `filter` query parameter, and add the shared backend filter parser with allowlisted fields/operators, typed value parsing, and `422` rejection of unknown fields or operators; write red backend tests first.
 - [x] 21.4 Migrate every frontend table to the shared shell: replace manual `actions` columns with `rowActions`, replace header action fragments with arrays, remove fixed column sizes and custom empty copy, move filter forms into filter schemas, delete `DataGridCard`, `DataTable`, and `UserRowActions`, and convert the server list table to `ResourceTable`.
 - [x] 21.5 Update the interface spec, design, and interface/rest-api agent docs, run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`; report backend checks as blocked when Docker is unreachable.
+
+## 22. Server access merge and power controls
+
+- [x] 22.1 Merge the server Access Control users and organizations into one Accounts ResourceTable with a Type column showing a User or Org badge and icon; write red component tests first, then verify they pass.
+- [x] 22.2 Build a dynamic shadcn ButtonGroup power control (Start with Play when stopped, Stop with Pause and Restart when running, destructive Kill while a stop is pending), move the server header to the Console page, and place the power group in the sidebar between the server name and usage tiles; write red component tests first, then verify they pass.
+- [x] 22.3 Update the interface and servers delta specs, design, and agent docs, then run the frontend checks and `openspec validate --all --strict`.
+- [x] 22.4 Make the power button group controls equal width and neutral gray (outline), leaving only Kill destructive; write red tests first, then verify.

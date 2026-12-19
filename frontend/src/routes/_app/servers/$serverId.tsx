@@ -1,33 +1,17 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Outlet } from "@tanstack/react-router"
-import { requestPower } from "@/client"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { useServer } from "@/features/servers/detail/server"
 import { errorMessage } from "@/features/sessions/hooks"
-import { keys } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/servers/$serverId")({
   component: ServerLayout,
 })
 
+/// The server detail layout: loading and error handling shared by every server
+/// page. The server header lives on the Console page and the sidebar carries
+/// the name, status, and power controls.
 function ServerLayout() {
   const { serverId } = Route.useParams()
-  const queryClient = useQueryClient()
   const server = useServer(serverId)
-
-  const power = useMutation({
-    mutationFn: async (action: string) => {
-      await requestPower({
-        path: { id: serverId },
-        body: { action },
-        throwOnError: true,
-      })
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: keys.server(serverId) })
-    },
-  })
 
   if (server.isError) {
     return (
@@ -41,46 +25,5 @@ function ServerLayout() {
     return <p className="text-sm text-muted-foreground">Loading</p>
   }
 
-  const detail = server.data
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">{detail.name}</h1>
-          <Badge variant={serverStatusTone(detail.status)}>
-            {detail.status}
-          </Badge>
-          {detail.locked ? <Badge variant="secondary">locked</Badge> : null}
-          {detail.rescue_enabled ? (
-            <Badge variant="secondary">rescue</Badge>
-          ) : null}
-          {detail.suspended ? (
-            <Badge variant="destructive">suspended</Badge>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {(["start", "stop", "restart", "kill"] as const).map((action) => (
-            <Button
-              key={action}
-              variant={action === "kill" ? "destructive" : "outline"}
-              size="sm"
-              disabled={power.isPending}
-              onClick={() => power.mutate(action)}
-            >
-              {action}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      {power.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(power.error)}
-        </p>
-      ) : null}
-
-      <Outlet />
-    </div>
-  )
+  return <Outlet />
 }

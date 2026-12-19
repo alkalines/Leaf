@@ -16,6 +16,7 @@ import { OrganizationSwitcher } from "@/components/auth/organization/organizatio
 import { UserButton } from "@/components/auth/user/user-button"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { useServer } from "@/features/servers/detail/server"
+import { ServerPowerActions } from "@/features/servers/power-actions"
 import { SidebarUsage } from "@/features/servers/sidebar-usage"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 
@@ -23,8 +24,8 @@ const navClass =
   "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
 /// The shell for server detail routes: a server-scoped sidebar whose pages
-/// follow the server's kind, with live usage under the server name and the
-/// organization switcher at the bottom.
+/// follow the server's kind, with power controls and live usage under the
+/// server name and the organization switcher at the bottom.
 export function ServerShell({
   serverId,
   children,
@@ -118,6 +119,7 @@ export function ServerShell({
                 {detail.status}
               </Badge>
             </div>
+            <ServerPowerActions server={detail} className="w-full" />
             <SidebarUsage serverId={serverId} />
           </div>
         ) : null}

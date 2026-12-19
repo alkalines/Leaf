@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Building2, User } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -49,17 +50,12 @@ const DEFAULT_PERMISSIONS = [
   "control.restart",
 ]
 
-type UserAccessRow = {
+type AccessRow = {
   id: string
   label: string
+  type: "user" | "org"
   root: boolean
   subuser: SubuserView | null
-}
-
-type OrganizationAccessRow = {
-  id: string
-  label: string
-  permission: string
 }
 
 /// Per-server access management for the owner, user subusers, and organizations.
@@ -168,45 +164,46 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
     [catalog.data],
   )
 
-  const userRows = useMemo<UserAccessRow[]>(() => {
-    const rows: UserAccessRow[] = []
-
-    if (!ownerIsOrganization) {
-      rows.push({
-        id: `root-${server.owner_id}`,
-        label: userOwnerLabel,
-        root: true,
-        subuser: null,
-      })
-    }
+  const rows = useMemo<AccessRow[]>(() => {
+    const next: AccessRow[] = [
+      ownerIsOrganization
+        ? {
+            id: `root-${ownerId}`,
+            label: organizationName,
+            type: "org",
+            root: true,
+            subuser: null,
+          }
+        : {
+            id: `root-${server.owner_id}`,
+            label: userOwnerLabel,
+            type: "user",
+            root: true,
+            subuser: null,
+          },
+    ]
 
     for (const subuser of subusers.data ?? []) {
-      rows.push({
+      next.push({
         id: subuser.user_id,
         label: subuser.email,
+        type: "user",
         root: false,
         subuser,
       })
     }
 
-    return rows
-  }, [ownerIsOrganization, server.owner_id, userOwnerLabel, subusers.data])
+    return next
+  }, [
+    ownerIsOrganization,
+    ownerId,
+    organizationName,
+    server.owner_id,
+    userOwnerLabel,
+    subusers.data,
+  ])
 
-  const organizationRows = useMemo<OrganizationAccessRow[]>(() => {
-    if (!ownerIsOrganization) {
-      return []
-    }
-
-    return [
-      {
-        id: `root-${ownerId}`,
-        label: organizationName,
-        permission: "root",
-      },
-    ]
-  }, [ownerIsOrganization, ownerId, organizationName])
-
-  const userColumns = useMemo<ColumnDef<DataGridFeatures, UserAccessRow>[]>(
+  const columns = useMemo<ColumnDef<DataGridFeatures, AccessRow>[]>(
     () => [
       {
         id: "account",
@@ -214,6 +211,21 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         cell: ({ row }) => (
           <span className="font-medium">{row.original.label}</span>
         ),
+      },
+      {
+        id: "type",
+        header: "Type",
+        cell: ({ row }) => {
+          const isOrganization = row.original.type === "org"
+          const Icon = isOrganization ? Building2 : User
+
+          return (
+            <Badge variant="outline">
+              <Icon />
+              {isOrganization ? "Org" : "User"}
+            </Badge>
+          )
+        },
       },
       {
         id: "permissions",
@@ -227,28 +239,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
 
           return `${count} ${count === 1 ? "permission" : "permissions"}`
         },
-      },
-    ],
-    [],
-  )
-
-  const organizationColumns = useMemo<
-    ColumnDef<DataGridFeatures, OrganizationAccessRow>[]
-  >(
-    () => [
-      {
-        id: "organization",
-        header: "Organization",
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.label}</span>
-        ),
-      },
-      {
-        id: "permissions",
-        header: "Permissions",
-        cell: ({ row }) => (
-          <Badge variant="outline">{row.original.permission}</Badge>
-        ),
       },
     ],
     [],
@@ -289,9 +279,9 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         </p>
       ) : null}
       <ResourceTable
-        title="Users"
-        description="The owner and accounts granted access to this server."
-        columns={userColumns}
+        title="Accounts"
+        description="Users and organizations with access to this server."
+        columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.label}
         queryKey={[
@@ -299,14 +289,21 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           server.id,
           "subusers",
           "table",
-          userRows.map((row) => row.id).join(","),
+          rows.map((row) => row.id).join(","),
         ]}
-        query={async (request) =>
-          localPage(userRows, request, (row) => row.label)
-        }
+        query={async (request) => localPage(rows, request, (row) => row.label)}
         filters={[
           { key: "label", label: "Account", type: "text" },
-          { key: "root", label: "Root", type: "text" },
+          {
+            key: "type",
+            label: "Type",
+            type: "select",
+            options: [
+              { value: "user", label: "User" },
+              { value: "org", label: "Org" },
+            ],
+          },
+          { key: "root", label: "Root", type: "boolean" },
           { key: "subuser.permissions", label: "Permissions", type: "text" },
         ]}
         rowActions={(row) => {
@@ -340,22 +337,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
             },
           },
         ]}
-      />
-
-      <ResourceTable
-        title="Organizations"
-        description="The organization that owns this server."
-        columns={organizationColumns}
-        getRowId={(row) => row.id}
-        queryKey={["server", server.id, "organizations", "table"]}
-        query={async (request) =>
-          localPage(organizationRows, request, (row) => row.label)
-        }
-        filters={[
-          { key: "label", label: "Organization", type: "text" },
-          { key: "permission", label: "Permissions", type: "text" },
-        ]}
-        showRowActions={false}
       />
 
       <FormSheet

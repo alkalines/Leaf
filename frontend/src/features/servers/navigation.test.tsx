@@ -117,6 +117,9 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on(`GET /api/v1/servers/${server("vm").id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server("vm").id}/power-actions`, () =>
+    json([]),
+  )
   panel.on(`GET /api/v1/servers/${server("vm").id}/sftp/credentials`, () =>
     json(null),
   )
@@ -292,12 +295,21 @@ describe("the server sidebar", () => {
     ).toBeInTheDocument()
     expect(await screen.findByText("bob@example.com")).toBeInTheDocument()
     expect(screen.getByText("2 permissions")).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "Organizations" }),
+      screen.getByRole("heading", { name: "Accounts" }),
     ).toBeInTheDocument()
+    expect(screen.getAllByRole("table")).toHaveLength(1)
+    expect(
+      screen.queryByRole("heading", { name: "Organizations" }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText("root")).toBeInTheDocument()
-    expect(screen.getByText("This table has no data.")).toBeInTheDocument()
+    expect(screen.getAllByText("User")).toHaveLength(2)
+    const bobRow = screen.getByText("bob@example.com").closest("tr")
+    expect(bobRow).not.toBeNull()
+    if (bobRow) {
+      const type = within(bobRow).getByText("User")
+      expect(type.querySelector("svg")).toHaveClass("lucide-user")
+    }
 
     await userEvent.click(screen.getByRole("button", { name: "Add subuser" }))
     const sheet = await screen.findByRole("dialog")
@@ -445,8 +457,19 @@ describe("the server sidebar", () => {
     expect(await screen.findByText("Acme")).toBeInTheDocument()
     expect(screen.getByText("root")).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "Organizations" }),
+      screen.getByRole("heading", { name: "Accounts" }),
     ).toBeInTheDocument()
+    expect(screen.getAllByRole("table")).toHaveLength(1)
+    expect(
+      screen.queryByRole("heading", { name: "Organizations" }),
+    ).not.toBeInTheDocument()
+    const acmeRow = screen.getByText("Acme").closest("tr")
+    expect(acmeRow).not.toBeNull()
+    if (acmeRow) {
+      const type = within(acmeRow).getByText("Org")
+      expect(type.querySelector("svg")).toHaveClass("lucide-building-2")
+      expect(within(acmeRow).getByText("root")).toBeInTheDocument()
+    }
   })
 
   it("returns a wrong-kind page to the server Console", async () => {
@@ -474,7 +497,17 @@ describe("the Monitoring page", () => {
     expect(
       await screen.findByRole("heading", { name: "Monitoring" }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "web-1" }),
+    ).not.toBeInTheDocument()
     const main = screen.getByRole("main")
+    expect(
+      within(main).queryByRole("group", { name: "Power actions" }),
+    ).not.toBeInTheDocument()
+    const sidebar = screen.getByRole("complementary")
+    expect(
+      within(sidebar).getByRole("group", { name: "Power actions" }),
+    ).toBeInTheDocument()
     for (const title of ["CPU", "RAM", "Disk usage", "Network"]) {
       expect(within(main).getByText(title)).toBeInTheDocument()
     }

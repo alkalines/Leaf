@@ -76,11 +76,11 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 - **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
 
 ### Requirement: Server-scoped navigation
-Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, four live usage tiles, the server's page links, and the organization switcher. The sidebar SHALL NOT show the normal Servers and Settings links. Server pages SHALL be routes selected from the sidebar rather than tabs, and a kind-only route opened on the wrong kind SHALL return to the server's Console.
+Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, a dynamic power button group, four live usage tiles, the server's page links, and the organization switcher. The sidebar SHALL NOT show the normal Servers and Settings links. Server pages SHALL be routes selected from the sidebar rather than tabs, and a kind-only route opened on the wrong kind SHALL return to the server's Console.
 
 #### Scenario: Virtual machine sidebar
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, and Rescue, does not show Containers, and shows the four usage tiles below the name and status
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, and Rescue, does not show Containers, and shows the power button group and four usage tiles below the name and status
 
 #### Scenario: Container sidebar
 - **WHEN** a user opens a container
@@ -90,9 +90,13 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **WHEN** a user opens any server
 - **THEN** Servers and Settings are not shown in the server sidebar, and the organization switcher remains at the bottom
 
+#### Scenario: Power controls sit above usage tiles
+- **WHEN** a user opens any server
+- **THEN** the power button group appears below the server name and status and above the four usage tiles
+
 #### Scenario: Usage tiles follow the live view
 - **WHEN** a user opens any server
-- **THEN** CPU, RAM, Disk usage, and Network in/out tiles appear below the server name and status and show the same values as the Monitoring page's live view
+- **THEN** CPU, RAM, Disk usage, and Network in/out tiles appear below the power button group and show the same values as the Monitoring page's live view
 
 #### Scenario: Server pages are routes
 - **WHEN** a user opens a server's Firewall or Server settings page
@@ -103,11 +107,11 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **THEN** the server's Console opens
 
 ### Requirement: Server page set
-Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings pages; a virtual machine SHALL also have Rescue. A container SHALL NOT have a Containers page. The Console page SHALL be the server index and SHALL contain only the console.
+Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings pages; a virtual machine SHALL also have Rescue. A container SHALL NOT have a Containers page. The Console page SHALL be the server index and SHALL contain the server header (name, status badges, and power button group) and the console, without usage charts or a specification summary.
 
 #### Scenario: Console is the server index
 - **WHEN** a user opens a server
-- **THEN** the Console page renders the console without usage charts or a specification summary
+- **THEN** the Console page renders the server header and the console without usage charts or a specification summary
 
 #### Scenario: Monitoring is a server page
 - **WHEN** a user opens a server

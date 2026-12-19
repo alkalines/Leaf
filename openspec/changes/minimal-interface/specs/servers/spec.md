@@ -41,15 +41,15 @@ The server detail SHALL present its pages as routes reached from a server-scoped
 - **THEN** the server's Console opens
 
 ### Requirement: Server access control
-Access Control for a server SHALL show access from both Users and Organizations. The owning user SHALL appear in the Users section with the root permission when the server is user-owned, and the owning organization SHALL appear in the Organizations section with the root permission when organization-owned. Subusers SHALL appear in the Users section with their permission counts.
+Access Control for a server SHALL show users and organizations in one table with Account, Type, and Permissions columns. The Type column SHALL show a User or Org badge with a matching icon. The owning user SHALL appear as a User row with the root permission when the server is user-owned, and the owning organization SHALL appear as an Org row with the root permission when organization-owned. Subusers SHALL appear as User rows with their permission counts.
 
 #### Scenario: User owner and subusers show access
 - **WHEN** a user opens the Access Control page of a user-owned server
-- **THEN** the Users section shows the owning user with the root permission and each subuser with their permission count, and the Organizations section shows no organization access
+- **THEN** one table shows the owning user with the User type and the root permission and each subuser with the User type and their permission count, and no organization row appears
 
 #### Scenario: Organization owner shows root access
 - **WHEN** a user opens the Access Control page of an organization-owned server
-- **THEN** the Organizations section shows the owning organization with the root permission
+- **THEN** the same table shows the owning organization with the Org type and the root permission
 
 ### Requirement: Server subuser management
 The owner or a permitted manager SHALL add subusers by email, edit their permissions, and remove them after confirmation. Adding or editing a subuser SHALL open a side sheet whose nested permission list groups the server permission catalog by area, shows each area's selected count, and offers a toggle-all checkbox per area.
@@ -63,7 +63,7 @@ The owner or a permitted manager SHALL add subusers by email, edit their permiss
 - **THEN** the change is saved through the subuser endpoint and the list reflects it
 
 ### Requirement: Server monitoring
-The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer a range selector with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name and status whose values match the Monitoring page's live view.
+The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer a range selector with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name, status, and power controls whose values match the Monitoring page's live view.
 
 #### Scenario: Monitoring stacks the usage charts
 - **WHEN** a user opens the server Monitoring page
@@ -150,11 +150,27 @@ The interface SHALL list the user's servers with their state in a virtual machin
 - **THEN** only their servers appear
 
 ### Requirement: Server detail with power and charts
-The server detail SHALL show the server's state, offer start, stop, restart, and kill, and chart live stats on the Monitoring page. State shown follows the API, never a client-side guess.
+The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page; the sidebar SHALL show the power group below the name and above the usage tiles. State follows the API, never a client-side guess.
 
 #### Scenario: Power from the detail screen
-- **WHEN** the user presses stop on a running server
-- **THEN** the detail reflects the stop once the API reports it
+- **WHEN** the user presses Stop on a running server
+- **THEN** the detail sends the stop request and shows Kill while the stop is pending, and reflects the stopped state once the API reports it
+
+#### Scenario: Stopped server offers Start
+- **WHEN** the user opens a stopped server
+- **THEN** the power button group shows Start with a play icon
+
+#### Scenario: Running server offers Stop and Restart
+- **WHEN** the user opens a running server
+- **THEN** the power button group shows Stop with a pause icon and Restart
+
+#### Scenario: Shutting down server offers Kill
+- **WHEN** a stop request for a running server is still pending
+- **THEN** the power button group shows a destructive Kill button instead of Stop and Restart
+
+#### Scenario: Header only on the Console page
+- **WHEN** the user opens a server page other than Console
+- **THEN** the page body has no server name, status badges, or power header, and the sidebar keeps the name, status, and power button group
 
 #### Scenario: Charts update live
 - **WHEN** the Monitoring page is open for a running server
