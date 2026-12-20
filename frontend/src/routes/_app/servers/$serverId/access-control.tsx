@@ -1,8 +1,8 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
 import { useServerAccess } from "@/features/servers/access"
 import { AccessControlPanel } from "@/features/servers/detail/access-control"
 import { useServer } from "@/features/servers/detail/server"
-import { errorMessage } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/servers/$serverId/access-control")({
   component: ServerAccessControlRoute,
@@ -14,15 +14,11 @@ function ServerAccessControlRoute() {
   const access = useServerAccess()
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   if (!access.can("user.read")) {

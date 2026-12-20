@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import { Bell, BellRing, Cpu, Server, TriangleAlert } from "lucide-react"
 import { adminListServers, listAlerts, listNodes, listNotices } from "@/client"
@@ -6,8 +5,9 @@ import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminAccess } from "@/components/admin/guard"
 import { hasPermission } from "@/components/admin/permissions"
 import { StatCard } from "@/components/interface/primitives"
+import { useQueryData } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
+import { keys } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/")({
   beforeLoad: async ({ context }) => {
@@ -25,59 +25,36 @@ function AdminOverview() {
     ? hasPermission(account, "monitoring view")
     : false
 
-  const servers = useQuery({
-    queryKey: ["admin", "servers", "overview"],
-    enabled: canListServers,
-    queryFn: async () => {
-      try {
-        const { data } = await adminListServers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const servers = useQueryData(
+    ["admin", "servers", "overview"],
+    async () => {
+      const { data } = await adminListServers({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canListServers },
+  )
 
-  const nodes = useQuery({
-    queryKey: keys.nodes,
-    enabled: canListNodes,
-    queryFn: async () => {
-      try {
-        const { data } = await listNodes({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const nodes = useQueryData(
+    keys.nodes,
+    async () => {
+      const { data } = await listNodes({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canListNodes },
+  )
 
-  const alerts = useQuery({
-    queryKey: ["operations", "alerts"],
-    enabled: canViewMonitoring,
-    queryFn: async () => {
-      try {
-        const { data } = await listAlerts({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const alerts = useQueryData(
+    ["operations", "alerts"],
+    async () => {
+      const { data } = await listAlerts({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canViewMonitoring },
+  )
 
-  const notices = useQuery({
-    queryKey: keys.resource("notices"),
-    queryFn: async () => {
-      try {
-        const { data } = await listNotices({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const notices = useQueryData(keys.resource("notices"), async () => {
+    const { data } = await listNotices({ throwOnError: true })
+    return data?.data ?? []
   })
 
   const serverList = servers.data ?? []

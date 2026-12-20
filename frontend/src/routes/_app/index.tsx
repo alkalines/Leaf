@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { Bell, CirclePlay, Server, Square, TriangleAlert } from "lucide-react"
 import { dismissNotice, listNotices, listServers } from "@/client"
@@ -8,9 +8,10 @@ import {
   StatCard,
   Surface,
 } from "@/components/interface/primitives"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { keys, toApiError } from "@/lib/api"
+import { useQueryData } from "@/features/admin/kit"
+import { keys } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/")({
   component: Dashboard,
@@ -27,30 +28,14 @@ function Dashboard() {
     },
   })
 
-  const servers = useQuery({
-    queryKey: keys.servers,
-    queryFn: async () => {
-      try {
-        const { data } = await listServers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const servers = useQueryData(keys.servers, async () => {
+    const { data } = await listServers({ throwOnError: true })
+    return data?.data ?? []
   })
 
-  const notices = useQuery({
-    queryKey: keys.resource("notices"),
-    queryFn: async () => {
-      try {
-        const { data } = await listNotices({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const notices = useQueryData(keys.resource("notices"), async () => {
+    const { data } = await listNotices({ throwOnError: true })
+    return data?.data ?? []
   })
 
   const items = servers.data ?? []
@@ -161,9 +146,9 @@ function Dashboard() {
                 className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted"
               >
                 <span className="truncate font-medium">{server.name}</span>
-                <Badge variant={serverStatusTone(server.status)}>
+                <StatusBadge tone={serverStatusTone(server.status)}>
                   {server.status}
-                </Badge>
+                </StatusBadge>
               </Link>
             ))}
           </div>

@@ -1,10 +1,10 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
 import {
   ServerAccessProvider,
   useServerAccessQuery,
 } from "@/features/servers/access"
 import { useServer } from "@/features/servers/detail/server"
-import { errorMessage } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/servers/$serverId")({
   component: ServerLayout,
@@ -20,15 +20,11 @@ function ServerLayout() {
   const access = useServerAccessQuery(serverId)
 
   if (server.isError || access.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error ?? access.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error ?? access.error} />
   }
 
   if (!server.data || !access.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   return (

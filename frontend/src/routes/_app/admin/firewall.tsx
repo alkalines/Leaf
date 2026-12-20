@@ -6,7 +6,7 @@ import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { EmptyState } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import { tableColumns } from "@/features/admin/columns"
 import type { Page } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 
@@ -35,41 +35,26 @@ const emptyFirewallPage = async (): Promise<Page<FirewallRow>> => ({
 /// remain visible behind the empty state, and no API request is made.
 function FirewallScreen() {
   const columns = useMemo<ColumnDef<DataGridFeatures, FirewallRow>[]>(
-    () => [
-      {
-        accessorKey: "node",
-        id: "node",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Node" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.node}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "rules",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Rules" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.rules,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<FirewallRow>([
+        {
+          id: "node",
+          accessorKey: "node",
+          title: "Node",
+          cell: (row) => <span className="font-medium">{row.node}</span>,
+          primary: true,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => row.status,
+        },
+        {
+          id: "rules",
+          title: "Rules",
+          cell: (row) => row.rules,
+        },
+      ]),
     [],
   )
 
