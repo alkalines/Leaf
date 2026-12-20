@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
   type LucideIcon,
@@ -18,19 +18,10 @@ import {
   type ServerView,
   setServerFirewallRules,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Input } from "@/components/ui/input"
@@ -41,15 +32,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field } from "@/features/admin/kit"
-import {
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { Field, useQueryData } from "@/features/admin/kit"
+import { clientPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { toApiError } from "@/lib/api"
 
 type FirewallMode = "simple" | "advanced"
 type FirewallRuleRow = RuleView & { id: string }
@@ -91,39 +78,6 @@ function allowRule(ports: string): RuleView {
     source: DEFAULT_SOURCE,
     destination: DEFAULT_DESTINATION,
     ports,
-  }
-}
-
-function pageRules(
-  rows: FirewallRuleRow[],
-  request: PageRequest,
-): Page<FirewallRuleRow> {
-  const filtered = filterItems(rows, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((rule) =>
-          [
-            rule.action,
-            rule.source,
-            rule.destination,
-            rule.ports,
-            rule.protocol,
-          ]
-            .join(" ")
-            .toLowerCase()
-            .includes(term),
-        )
-  const start = (request.page - 1) * request.perPage
-
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
   }
 }
 
@@ -199,20 +153,12 @@ export function FirewallPanel({ server }: { server: ServerView }) {
     () => ["server", server.id, "firewall"] as const,
     [server.id],
   )
-  const firewall = useQuery({
-    queryKey: firewallKey,
-    queryFn: async () => {
-      try {
-        const { data } = await getServerFirewall({
-          path: { id: server.id },
-          throwOnError: true,
-        })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const firewall = useQueryData(firewallKey, async () => {
+    const { data } = await getServerFirewall({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+    return data
   })
   const [mode, setMode] = useState<FirewallMode>("simple")
   const [editing, setEditing] = useState(false)
@@ -342,139 +288,104 @@ export function FirewallPanel({ server }: { server: ServerView }) {
   }
 
   const simpleColumns = useMemo<ColumnDef<DataGridFeatures, FirewallRuleRow>[]>(
-    () => [
-      {
-        accessorKey: "ports",
-        id: "ports",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Port" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.ports,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<FirewallRuleRow>([
+        {
+          id: "ports",
+          accessorKey: "ports",
+          title: "Port",
+          cell: (row) => row.ports,
+          hideable: false,
+        },
+      ]),
     [],
   )
 
   const advancedColumns = useMemo<
     ColumnDef<DataGridFeatures, FirewallRuleRow>[]
   >(
-    () => [
-      {
-        accessorKey: "action",
-        id: "action",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Action" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          editing ? (
-            <RuleSelectCell
-              label="Action"
-              value={row.original.action}
-              options={ACTION_OPTIONS}
-              onChange={(action) => updateRule(row.original.id, { action })}
-            />
-          ) : (
-            (ACTION_OPTIONS.find(
-              (option) => option.value === row.original.action,
-            )?.label ?? row.original.action)
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "source",
-        id: "source",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Source" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          editing ? (
-            <RuleTextCell
-              label="Source"
-              value={row.original.source}
-              onCommit={(source) => updateRule(row.original.id, { source })}
-            />
-          ) : (
-            row.original.source
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "destination",
-        id: "destination",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Destination"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) =>
-          editing ? (
-            <RuleTextCell
-              label="Destination"
-              value={row.original.destination}
-              onCommit={(destination) =>
-                updateRule(row.original.id, { destination })
-              }
-            />
-          ) : (
-            row.original.destination
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "ports",
-        id: "ports",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Ports" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          editing ? (
-            <RuleTextCell
-              label="Ports"
-              value={row.original.ports}
-              onCommit={(ports) => updateRule(row.original.id, { ports })}
-            />
-          ) : (
-            row.original.ports
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "protocol",
-        id: "protocol",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Protocol" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          editing ? (
-            <RuleSelectCell
-              label="Protocol"
-              value={row.original.protocol}
-              options={PROTOCOL_OPTIONS}
-              onChange={(protocol) => updateRule(row.original.id, { protocol })}
-            />
-          ) : (
-            (PROTOCOL_OPTIONS.find(
-              (option) => option.value === row.original.protocol,
-            )?.label ?? row.original.protocol)
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<FirewallRuleRow>([
+        {
+          id: "action",
+          accessorKey: "action",
+          title: "Action",
+          cell: (row) =>
+            editing ? (
+              <RuleSelectCell
+                label="Action"
+                value={row.action}
+                options={ACTION_OPTIONS}
+                onChange={(action) => updateRule(row.id, { action })}
+              />
+            ) : (
+              (ACTION_OPTIONS.find((option) => option.value === row.action)
+                ?.label ?? row.action)
+            ),
+        },
+        {
+          id: "source",
+          accessorKey: "source",
+          title: "Source",
+          cell: (row) =>
+            editing ? (
+              <RuleTextCell
+                label="Source"
+                value={row.source}
+                onCommit={(source) => updateRule(row.id, { source })}
+              />
+            ) : (
+              row.source
+            ),
+        },
+        {
+          id: "destination",
+          accessorKey: "destination",
+          title: "Destination",
+          cell: (row) =>
+            editing ? (
+              <RuleTextCell
+                label="Destination"
+                value={row.destination}
+                onCommit={(destination) => updateRule(row.id, { destination })}
+              />
+            ) : (
+              row.destination
+            ),
+        },
+        {
+          id: "ports",
+          accessorKey: "ports",
+          title: "Ports",
+          cell: (row) =>
+            editing ? (
+              <RuleTextCell
+                label="Ports"
+                value={row.ports}
+                onCommit={(ports) => updateRule(row.id, { ports })}
+              />
+            ) : (
+              row.ports
+            ),
+        },
+        {
+          id: "protocol",
+          accessorKey: "protocol",
+          title: "Protocol",
+          cell: (row) =>
+            editing ? (
+              <RuleSelectCell
+                label="Protocol"
+                value={row.protocol}
+                options={PROTOCOL_OPTIONS}
+                onChange={(protocol) => updateRule(row.id, { protocol })}
+              />
+            ) : (
+              (PROTOCOL_OPTIONS.find((option) => option.value === row.protocol)
+                ?.label ?? row.protocol)
+            ),
+        },
+      ]),
     [editing, updateRule],
   )
 
@@ -548,7 +459,7 @@ export function FirewallPanel({ server }: { server: ServerView }) {
     <div className="flex flex-col gap-4">
       <ErrorAlert error={error} />
       {loading ? (
-        <p className="text-sm text-muted-foreground">Loading</p>
+        <LoadingText />
       ) : rows === null ? null : mode === "simple" ? (
         <ResourceTable
           title="Firewall"
@@ -558,7 +469,17 @@ export function FirewallPanel({ server }: { server: ServerView }) {
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.ports}
           queryKey={["server", server.id, "firewall", "rules", rowsKey]}
-          query={async (request) => pageRules(ruleRows, request)}
+          query={async (request) =>
+            clientPage(ruleRows, request, (rule) =>
+              [
+                rule.action,
+                rule.source,
+                rule.destination,
+                rule.ports,
+                rule.protocol,
+              ].join(" "),
+            )
+          }
           searchPlaceholder="Search ports…"
           rowActions={simpleRowActions}
           actions={[
@@ -583,7 +504,17 @@ export function FirewallPanel({ server }: { server: ServerView }) {
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.ports}
           queryKey={["server", server.id, "firewall", "rules", rowsKey]}
-          query={async (request) => pageRules(ruleRows, request)}
+          query={async (request) =>
+            clientPage(ruleRows, request, (rule) =>
+              [
+                rule.action,
+                rule.source,
+                rule.destination,
+                rule.ports,
+                rule.protocol,
+              ].join(" "),
+            )
+          }
           searchPlaceholder="Search rules…"
           rowActions={advancedRowActions}
           showRowActions={editing}
@@ -662,30 +593,21 @@ export function FirewallPanel({ server }: { server: ServerView }) {
           </div>
         </div>
       </FormSheet>
-      <AlertDialog open={confirmingDisable} onOpenChange={setConfirmingDisable}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disable firewall</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure? This removes every firewall rule from this server.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={disable.isPending}
-              onClick={() =>
-                disable.mutate(undefined, {
-                  onSuccess: () => setConfirmingDisable(false),
-                })
-              }
-            >
-              Disable firewall
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmingDisable}
+        onOpenChange={setConfirmingDisable}
+        title="Disable firewall"
+        description={
+          "Are you sure? This removes every firewall rule from this server."
+        }
+        confirmLabel="Disable firewall"
+        pending={disable.isPending}
+        onConfirm={() =>
+          disable.mutate(undefined, {
+            onSuccess: () => setConfirmingDisable(false),
+          })
+        }
+      />
     </div>
   )
 }
