@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
   CalendarClock,
@@ -23,60 +23,30 @@ import {
   type TaskTypeView,
   updateServerSchedule,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
-import { PageHeader, Surface } from "@/components/interface/primitives"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+
+import {
+  ErrorAlert,
+  PageHeader,
+  Surface,
+} from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import {
-  fetchAllPages,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+  Field,
+  SelectInput,
+  SelectOption,
+  useQueryData,
+} from "@/features/admin/kit"
+import { clientPage, fetchAllPages } from "@/features/admin/query"
 import {
   ResourceTable,
   type ResourceTableAction,
   type RowAction,
 } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { toApiError } from "@/lib/api"
-
-function localPage<T extends object>(
-  items: T[],
-  request: PageRequest,
-  label: (item: T) => string,
-): Page<T> {
-  const filtered = filterItems(items, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((item) => label(item).toLowerCase().includes(term))
-  const start = (request.page - 1) * request.perPage
-
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
-  }
-}
 
 /// Per-server cron schedules and their tasks.
 export function SchedulesPage({ serverId }: { serverId: string }) {
@@ -105,31 +75,20 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
   const [taskPayload, setTaskPayload] = useState("")
   const [taskOffset, setTaskOffset] = useState("0")
 
-  const schedules = useQuery({
-    queryKey: ["server", serverId, "schedules"],
-    queryFn: async () => {
-      try {
-        return await fetchAllPages<ScheduleView>(
-          `/api/v1/servers/${serverId}/schedules`,
-          { perPage: 200 },
-        )
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const schedules = useQueryData(
+    ["server", serverId, "schedules"],
+    async () => {
+      return await fetchAllPages<ScheduleView>(
+        `/api/v1/servers/${serverId}/schedules`,
+        { perPage: 200 },
+      )
     },
-  })
+  )
 
-  const taskTypes = useQuery({
-    queryKey: ["task-types"],
-    queryFn: async () => {
-      try {
-        return await fetchAllPages<TaskTypeView>("/api/v1/task-types", {
-          perPage: 200,
-        })
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const taskTypes = useQueryData(["task-types"], async () => {
+    return await fetchAllPages<TaskTypeView>("/api/v1/task-types", {
+      perPage: 200,
+    })
   })
 
   const scheduleRows = schedules.data ?? []
@@ -283,113 +242,70 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
   })
 
   const scheduleColumns = useMemo<ColumnDef<DataGridFeatures, ScheduleView>[]>(
-    () => [
-      {
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        id: "cron",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Cron" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          `${row.original.minute} ${row.original.hour} ${row.original.day_of_month} ${row.original.month} ${row.original.day_of_week}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "timezone",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Timezone" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.timezone,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "next_run_at",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Next run" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.next_run_at,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "active",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="State" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant="outline">
-            {row.original.active ? "Active" : "Inactive"}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ScheduleView>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+          minSize: 140,
+        },
+        {
+          id: "cron",
+          title: "Cron",
+          cell: (row) =>
+            `${row.minute} ${row.hour} ${row.day_of_month} ${row.month} ${row.day_of_week}`,
+        },
+        {
+          id: "timezone",
+          title: "Timezone",
+          cell: (row) => row.timezone,
+        },
+        {
+          id: "next_run_at",
+          title: "Next run",
+          cell: (row) => row.next_run_at,
+        },
+        {
+          id: "active",
+          title: "State",
+          cell: (row) => (
+            <Badge variant="outline">
+              {row.active ? "Active" : "Inactive"}
+            </Badge>
+          ),
+        },
+      ]),
     [],
   )
 
   const taskColumns = useMemo<ColumnDef<DataGridFeatures, ScheduleTaskView>[]>(
-    () => [
-      {
-        id: "sequence",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Sequence" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.sequence,
-        minSize: 80,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "action",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Action" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.action,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "payload",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Payload" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.payload,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "offset",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Offset" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.offset,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ScheduleTaskView>([
+        {
+          id: "sequence",
+          title: "Sequence",
+          cell: (row) => row.sequence,
+          primary: true,
+          minSize: 80,
+        },
+        {
+          id: "action",
+          title: "Action",
+          cell: (row) => row.action,
+        },
+        {
+          id: "payload",
+          title: "Payload",
+          cell: (row) => row.payload,
+        },
+        {
+          id: "offset",
+          title: "Offset",
+          cell: (row) => row.offset,
+        },
+      ]),
     [],
   )
 
@@ -453,7 +369,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
             .join(","),
         ]}
         query={async (request) =>
-          localPage(
+          clientPage(
             scheduleRows,
             request,
             (schedule) =>
@@ -538,7 +454,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
               .join(","),
           ]}
           query={async (request) =>
-            localPage(
+            clientPage(
               tasks,
               request,
               (task) => `${task.action} ${task.payload}`,
@@ -671,8 +587,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
         error={createTask.error}
         onSubmit={() => createTask.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="schedule-task-action">Action</Label>
+        <Field id="schedule-task-action" label="Action">
           <SelectInput
             id="schedule-task-action"
             value={selectedTaskAction}
@@ -685,7 +600,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="schedule-task-payload"
           label="Payload"
@@ -701,70 +616,47 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingSchedule !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeletingSchedule(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete schedule</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingSchedule?.name}? Its tasks are removed too.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deletingSchedule) {
-                  remove.mutate(deletingSchedule.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete schedule"
+        description={
+          <>Delete {deletingSchedule?.name}? Its tasks are removed too.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deletingSchedule) {
+            remove.mutate(deletingSchedule.id)
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingTask !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeletingTask(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete task</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete task {deletingTask?.action}? The remaining tasks shift
-              down.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeTask.isPending}
-              onClick={() => {
-                if (deletingTask) {
-                  removeTask.mutate(deletingTask.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete task"
+        description={
+          <>
+            Delete task {deletingTask?.action}? The remaining tasks shift down.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeTask.isPending}
+        onConfirm={() => {
+          if (deletingTask) {
+            removeTask.mutate(deletingTask.id)
+          }
+        }}
+      />
     </div>
   )
 }
