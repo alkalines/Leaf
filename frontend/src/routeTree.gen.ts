@@ -95,6 +95,7 @@ import { Route as AppAdminSettingsIndexRouteImport } from './routes/_app/admin/s
 import { Route as AppAdminSettingsAccessControlsRouteImport } from './routes/_app/admin/settings/access-controls'
 import { Route as AppAdminSettingsApiCredentialsRouteImport } from './routes/_app/admin/settings/api-credentials'
 import { Route as AppAdminSettingsAuthenticationRouteImport } from './routes/_app/admin/settings/authentication'
+import { Route as AppAdminSettingsBackupsRouteImport } from './routes/_app/admin/settings/backups'
 import { Route as AppAdminSettingsContainersRouteImport } from './routes/_app/admin/settings/containers'
 import { Route as AppAdminSettingsLimitsRouteImport } from './routes/_app/admin/settings/limits'
 import { Route as AppAdminSettingsMailRouteImport } from './routes/_app/admin/settings/mail'
@@ -552,6 +553,11 @@ const AppAdminSettingsAuthenticationRoute =
     path: '/authentication',
     getParentRoute: () => AppAdminSettingsRoute,
   } as any)
+const AppAdminSettingsBackupsRoute = AppAdminSettingsBackupsRouteImport.update({
+  id: '/backups',
+  path: '/backups',
+  getParentRoute: () => AppAdminSettingsRoute,
+} as any)
 const AppAdminSettingsContainersRoute =
   AppAdminSettingsContainersRouteImport.update({
     id: '/containers',
@@ -743,6 +749,7 @@ export interface FileRoutesByFullPath {
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
   '/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
+  '/admin/settings/backups': typeof AppAdminSettingsBackupsRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
   '/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/admin/settings/mail': typeof AppAdminSettingsMailRoute
@@ -841,6 +848,7 @@ export interface FileRoutesByTo {
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
   '/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
+  '/admin/settings/backups': typeof AppAdminSettingsBackupsRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
   '/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/admin/settings/mail': typeof AppAdminSettingsMailRoute
@@ -949,6 +957,7 @@ export interface FileRoutesById {
   '/_app/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
   '/_app/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
   '/_app/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
+  '/_app/admin/settings/backups': typeof AppAdminSettingsBackupsRoute
   '/_app/admin/settings/containers': typeof AppAdminSettingsContainersRoute
   '/_app/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/_app/admin/settings/mail': typeof AppAdminSettingsMailRoute
@@ -1057,6 +1066,7 @@ export interface FileRouteTypes {
     | '/admin/settings/access-controls'
     | '/admin/settings/api-credentials'
     | '/admin/settings/authentication'
+    | '/admin/settings/backups'
     | '/admin/settings/containers'
     | '/admin/settings/limits'
     | '/admin/settings/mail'
@@ -1155,6 +1165,7 @@ export interface FileRouteTypes {
     | '/admin/settings/access-controls'
     | '/admin/settings/api-credentials'
     | '/admin/settings/authentication'
+    | '/admin/settings/backups'
     | '/admin/settings/containers'
     | '/admin/settings/limits'
     | '/admin/settings/mail'
@@ -1262,6 +1273,7 @@ export interface FileRouteTypes {
     | '/_app/admin/settings/access-controls'
     | '/_app/admin/settings/api-credentials'
     | '/_app/admin/settings/authentication'
+    | '/_app/admin/settings/backups'
     | '/_app/admin/settings/containers'
     | '/_app/admin/settings/limits'
     | '/_app/admin/settings/mail'
@@ -1900,6 +1912,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminSettingsAuthenticationRouteImport
       parentRoute: typeof AppAdminSettingsRoute
     }
+    '/_app/admin/settings/backups': {
+      id: '/_app/admin/settings/backups'
+      path: '/backups'
+      fullPath: '/admin/settings/backups'
+      preLoaderRoute: typeof AppAdminSettingsBackupsRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
     '/_app/admin/settings/containers': {
       id: '/_app/admin/settings/containers'
       path: '/containers'
@@ -2082,6 +2101,7 @@ interface AppAdminSettingsRouteChildren {
   AppAdminSettingsAccessControlsRoute: typeof AppAdminSettingsAccessControlsRoute
   AppAdminSettingsApiCredentialsRoute: typeof AppAdminSettingsApiCredentialsRoute
   AppAdminSettingsAuthenticationRoute: typeof AppAdminSettingsAuthenticationRoute
+  AppAdminSettingsBackupsRoute: typeof AppAdminSettingsBackupsRoute
   AppAdminSettingsContainersRoute: typeof AppAdminSettingsContainersRoute
   AppAdminSettingsLimitsRoute: typeof AppAdminSettingsLimitsRoute
   AppAdminSettingsMailRoute: typeof AppAdminSettingsMailRoute
@@ -2094,6 +2114,7 @@ const AppAdminSettingsRouteChildren: AppAdminSettingsRouteChildren = {
   AppAdminSettingsAccessControlsRoute: AppAdminSettingsAccessControlsRoute,
   AppAdminSettingsApiCredentialsRoute: AppAdminSettingsApiCredentialsRoute,
   AppAdminSettingsAuthenticationRoute: AppAdminSettingsAuthenticationRoute,
+  AppAdminSettingsBackupsRoute: AppAdminSettingsBackupsRoute,
   AppAdminSettingsContainersRoute: AppAdminSettingsContainersRoute,
   AppAdminSettingsLimitsRoute: AppAdminSettingsLimitsRoute,
   AppAdminSettingsMailRoute: AppAdminSettingsMailRoute,

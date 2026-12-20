@@ -29,17 +29,18 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   for (const [category, links] of [
     [
       "Infrastructure",
-      ["Network", "Firewalls", "Storage", "Nodes", "Backups", "Databases"],
+      ["Network", "Firewalls", "Storage", "Nodes", "Databases"],
     ],
     ["Monitoring", ["Monitoring", "Activity Logs", "Health", "Webhooks"]],
-    ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems"]],
+    ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems", "Backups"]],
     ["Directory", ["Users", "Organizations"]],
     [
       "Settings",
       [
         "Panel Settings",
-        "Social Logins",
+        "Authentication",
         "Mail",
+        "Backup Settings",
         "Virtualization Settings",
         "Container Settings",
         "Limits & Security",

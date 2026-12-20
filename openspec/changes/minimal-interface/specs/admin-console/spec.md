@@ -11,11 +11,11 @@ The administration navigation SHALL show permission-filtered categories as colla
 
 #### Scenario: Related sections share a category
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls are listed together
+- **THEN** Panel Settings, Backup Settings, Virtualization Settings, Container Settings, and Access Controls are listed together
 
 #### Scenario: Servers category groups server sections
 - **WHEN** an administrator opens the Servers category
-- **THEN** VMs, Containers, Eggs, and Operating Systems are listed together
+- **THEN** VMs, Containers, Eggs, Operating Systems, and Backups are listed together
 
 #### Scenario: Section gated by permission
 - **WHEN** an administrator lacks permission for a section
@@ -26,11 +26,11 @@ The administration navigation SHALL show permission-filtered categories as colla
 - **THEN** every section appears inside a category and no Audit Logs root link is rendered
 
 ### Requirement: Infrastructure category sections
-The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, Backups, and Databases. Servers SHALL NOT appear under Infrastructure, DNS SHALL NOT be a separate administration section, and Mounts SHALL NOT be a separate section because mounts live in Storage. Nodes SHALL open a node detail screen at `/admin/nodes/$nodeId`.
+The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, and Databases. Servers SHALL NOT appear under Infrastructure, Backups SHALL live under Servers, DNS SHALL NOT be a separate administration section, and Mounts SHALL NOT be a separate section because mounts live in Storage. Nodes SHALL open a node detail screen at `/admin/nodes/$nodeId`.
 
 #### Scenario: Infrastructure lists low-level resources
 - **WHEN** an administrator opens the Infrastructure category
-- **THEN** Network, Firewalls, Storage, Nodes, Backups, and Databases appear as its sections and Mounts does not
+- **THEN** Network, Firewalls, Storage, Nodes, and Databases appear as its sections and Backups and Mounts do not
 
 #### Scenario: Node opens its detail screen
 - **WHEN** an administrator chooses a node from the Nodes list
@@ -76,11 +76,11 @@ The admin Storage screen SHALL list storage pools, storage servers, volumes, and
 - **THEN** the interface redirects to `/admin/storage`
 
 ### Requirement: Servers category sections
-The Servers category SHALL contain VMs, Containers, Eggs, and Operating Systems. Containers SHALL be a to-be-constructed placeholder; Eggs SHALL replace the Docker Images placeholder with the game-server template catalog.
+The Servers category SHALL contain VMs, Containers, Eggs, Operating Systems, and Backups. Containers SHALL be a to-be-constructed placeholder; Eggs SHALL replace the Docker Images placeholder with the game-server template catalog. Backups SHALL open the unified server backups and backend DB backups screen.
 
 #### Scenario: Servers category lists server management
 - **WHEN** an administrator opens the Servers category
-- **THEN** VMs, Containers, Eggs, and Operating Systems appear as its sections
+- **THEN** VMs, Containers, Eggs, Operating Systems, and Backups appear as its sections
 
 #### Scenario: Containers remains a placeholder
 - **WHEN** an administrator opens Containers
@@ -102,15 +102,53 @@ The Directory category SHALL contain only Users and Organizations. It SHALL NOT 
 - **THEN** Access Control is not listed
 
 ### Requirement: Settings category sections
-The Settings category SHALL contain Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-extensions` change. No System category SHALL be offered.
+The Settings category SHALL contain Panel Settings, Authentication, Mail, Backup Settings, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-extensions` change. No System category SHALL be offered.
 
 #### Scenario: Settings lists configuration sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear as its sections and Extensions does not
+- **THEN** Panel Settings, Authentication, Mail, Backup Settings, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear as its sections and Extensions does not
 
 #### Scenario: System category is gone
 - **WHEN** an administrator opens the administration navigation
 - **THEN** no System category is offered
+
+### Requirement: Backups screen
+The admin Backups screen at `/admin/backups` SHALL stack Server backups and Backend DB backups as two `ResourceTable` sections without tabs. Server backups SHALL unify backup hosts, destinations, history, and orphaned backups with a Type column and per-type row actions. The screen SHALL NOT show backup plans or backup settings, and SHALL NOT request `/api/v1/backups/plans` or `/api/v1/backups/settings`.
+
+#### Scenario: Server backups unify hosts, destinations, history, and orphaned backups
+- **WHEN** an administrator opens Backups
+- **THEN** one Server backups table lists backup hosts, destinations, backup history, and orphaned backups with a Type badge and per-type row actions, and no separate Destinations, Backup history, Backup hosts, or Orphaned backups tables render
+
+#### Scenario: Orphaned backups appear once
+- **WHEN** an orphaned backup also appears in the master backup history
+- **THEN** the Server backups table lists it once as an Orphaned backup row with the Create server action
+
+#### Scenario: Backup plans are removed
+- **WHEN** an administrator opens Backups
+- **THEN** no Backup plans table, Add plan action, or request to `/api/v1/backups/plans` appears
+
+#### Scenario: Backend DB backups stay separate
+- **WHEN** an administrator opens Backups
+- **THEN** a Backend DB backups table lists panel database backups separately from the Server backups table and Record backup opens its sheet for callers with `backup create`
+
+#### Scenario: Backup settings are not on Backups
+- **WHEN** an administrator opens Backups
+- **THEN** no backup settings fields render and no request to `/api/v1/backups/settings` is made
+
+### Requirement: Backup Settings screen
+The Backup Settings screen at `/admin/settings/backups` SHALL edit backup host selection, creation throttling, and in-progress prune age through the backup settings API under one Save action, gated by `backup list` with save controls requiring `backup update`.
+
+#### Scenario: Backup Settings appears under Settings
+- **WHEN** an administrator holding `backup list` opens the Settings category
+- **THEN** Backup Settings is listed and opens `/admin/settings/backups`
+
+#### Scenario: Backup settings save
+- **WHEN** an administrator changes the prune age, random host selection, throttle limit, or throttle period and saves
+- **THEN** `PUT /api/v1/backups/settings` persists the four fields and the saved values appear
+
+#### Scenario: Backup settings follow permission
+- **WHEN** a caller without `backup update` opens Backup Settings
+- **THEN** the fields and Save button are disabled
 
 ### Requirement: Billing category sidebar mock
 The Billing category SHALL list Invoices, Expenses, Products, Payment Gateways, and Custom Integrations as to-be-constructed sidebar entries. Each entry SHALL render an inert empty state until the billing capability lands.

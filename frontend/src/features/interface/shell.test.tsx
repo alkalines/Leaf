@@ -430,13 +430,15 @@ describe("the administration shell", () => {
       ["Firewalls", "/admin/firewall"],
       ["Storage", "/admin/storage"],
       ["Nodes", "/admin/nodes"],
-      ["Backups", "/admin/backups"],
       ["Databases", "/admin/databases"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
+    expect(
+      within(adminNav).queryByRole("link", { name: "Backups" }),
+    ).not.toBeInTheDocument()
 
     // System and Media are gone; the Settings and Servers categories replace them.
     expect(
@@ -471,6 +473,7 @@ describe("the administration shell", () => {
       ["Panel Settings", "/admin/settings"],
       ["Authentication", "/admin/settings/authentication"],
       ["Mail", "/admin/settings/mail"],
+      ["Backup Settings", "/admin/settings/backups"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Limits & Security", "/admin/settings/limits"],
@@ -489,6 +492,7 @@ describe("the administration shell", () => {
       ["Containers", "/admin/servers/containers"],
       ["Eggs", "/admin/eggs"],
       ["Operating Systems", "/admin/servers/operating-systems"],
+      ["Backups", "/admin/backups"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),

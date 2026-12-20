@@ -105,36 +105,39 @@ Replace `ADMIN_CATEGORIES`/`ADMIN_SECTIONS` in `frontend/src/components/admin/pe
 
 | Category | Section | Route | Permission gate |
 |---|---|---|---|
-| Infrastructure | Network | `/admin/network` | `network list`, `ip-pool list`, `dns list` |
-| Infrastructure | Firewalls | `/admin/firewall` | `firewall list` |
-| Infrastructure | Storage | `/admin/storage` | `storage list`, `volume list` |
+| Infrastructure | Network | `/admin/network` | `network list`, `ip-pool list` |
+| Infrastructure | Firewalls | `/admin/firewall` | `firewall list` (placeholder) |
+| Infrastructure | Storage | `/admin/storage` | `storage list`, `volume list`, `mount list`, `mount view` |
 | Infrastructure | Nodes | `/admin/nodes` | `node list` |
-| Infrastructure | Backups | `/admin/backups` | `backup list` |
+| Infrastructure | Databases | `/admin/databases` | `database list`, `database view` |
 | Monitoring | Monitoring | `/admin/monitoring` | `monitoring view` (placeholder) |
-| Monitoring | Operations | `/admin/operations` | `monitoring view`, `log list` |
+| Monitoring | Activity Logs | `/admin/activity-logs` | `log list`, `log view`, `monitoring view` |
+| Monitoring | Health | `/admin/health` | `health view` |
+| Monitoring | Webhooks | `/admin/webhooks` | `log list` (placeholder) |
 | Servers | VMs | `/admin/servers/vms` | `server list` |
 | Servers | Containers | `/admin/servers/containers` | `root admin` (placeholder) |
-| Servers | Docker Images | `/admin/servers/images` | `root admin` (placeholder) |
+| Servers | Eggs | `/admin/eggs` | `egg list`, `egg view` |
 | Servers | Operating Systems | `/admin/servers/operating-systems` | `media list` |
+| Servers | Backups | `/admin/backups` | `backup list` |
 | Directory | Users | `/admin/users` | `user list` |
 | Directory | Organizations | `/admin/organizations` | `organization list` |
 | Settings | Panel Settings | `/admin/settings` | `settings view`, `settings list`, `notice list` |
 | Settings | Authentication | `/admin/settings/authentication` | `sso list`, `sso view`, `sso create`, `sso update` |
 | Settings | Mail | `/admin/settings/mail` | `email list`, `email view`, `settings view`, `settings list` |
-| Settings | Virtualization Settings | `/admin/settings/virtualization` | `plan list`, `recipe list`, `clustering list`, `import list`, `baremetal list`, `load-balancer list`, `passthrough list`, `node list` |
+| Settings | Backup Settings | `/admin/settings/backups` | `backup list` |
+| Settings | Virtualization Settings | `/admin/settings/virtualization` | `plan list`, `recipe list`, `panel view`, `clustering list`, `import list`, `baremetal list`, `load-balancer list`, `passthrough list`, `node list` |
 | Settings | Container Settings | `/admin/settings/containers` | `settings view`, `settings list` |
 | Settings | Limits & Security | `/admin/settings/limits` | `settings view`, `settings list`, `panel view`, `panel update` |
-| Settings | API Credentials | `/admin/settings/api-credentials` | `api-credential list` |
+| Settings | API Credentials | `/admin/settings/api-credentials` | `api-credential list` (placeholder) |
 | Settings | Access Controls | `/admin/settings/access-controls` | `role list` |
 | Billing | Invoices | `/admin/billing/invoices` | `root admin` (placeholder) |
 | Billing | Expenses | `/admin/billing/expenses` | `root admin` (placeholder) |
 | Billing | Products | `/admin/billing/products` | `root admin` (placeholder) |
 | Billing | Payment Gateways | `/admin/billing/payment-gateways` | `root admin` (placeholder) |
 | Billing | Custom Integrations | `/admin/billing/integrations` | `root admin` (placeholder) |
-| Root link | Audit Logs | `/admin/audit-logs` | `log list` |
 
 - The category formerly named Access is renamed **Directory**: it contains only Users and Organizations; admin role management moves to Settings > Access Controls.
-- Audit Logs is a root navigation link outside every category, shown only with `log list`.
+- Activity Logs is a section of Monitoring and Audit Logs is not a root link outside every category.
 - Old paths redirect to their new homes: `/admin/servers` -> `/admin/servers/vms`, `/admin/media/templates|isos|groups` -> `/admin/servers/operating-systems`, `/admin/dns` -> `/admin/network`, `/admin/panel` -> `/admin/settings`, `/admin/platform` and `/admin/clustering` -> `/admin/settings/virtualization`, `/admin/access` -> `/admin/settings/access-controls`, and `/admin/networking`/`/admin/volumes` keep their existing redirects.
 - Route files for `/admin/servers` and `/admin/settings` become layout routes with an `index` redirect and child routes, matching TanStack file routing.
 - Placeholders carry `root admin` until their owning capability defines a permission; Monitoring uses the existing `monitoring view` permission. This keeps every navigation entry permission-gated without inventing permissions ahead of the API.
@@ -237,7 +240,7 @@ Activity Log replaces Power history. It reads the audit ledger through a new ser
 
 Root password and hostname changes use the Incus exec path today: on a VM the guest needs the QEMU guest agent and a running instance, hostname change is refused for VMs by the Incus provider, and cloud-init is not implemented yet. The interface no longer shows hostname, root password, reinstall, resize, self-shutdown, files, terminal, installers, VM configuration, or console settings in Server settings; exposing agent availability requires a backend capability field, which is out of scope here.
 
-Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` query in `frontend/src/features/servers/monitoring.ts`. Until the backend exposes usage history, that hook returns mock series seeded from the server id and refreshes every second; replacing its query function with the real endpoint changes no component. The page stacks four gradient area charts built on the shadcn `components/ui/chart` wrapper in the ReUI `c-chart-13` style, with chart color tokens `--chart-1` through `--chart-5` added to `index.css`. The range selector is a row of buttons with `aria-pressed`, not tabs. The sidebar tiles use the same snapshot as the Monitoring page's live view, so both always agree.
+Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` query in `frontend/src/features/servers/monitoring.ts`. Until the backend exposes usage history, that hook returns mock series seeded from the server id and refreshes every second; replacing its query function with the real endpoint changes no component. The page stacks four gradient area charts built on the shadcn `components/ui/chart` wrapper in the ReUI `c-chart-13` style, with chart color tokens `--chart-1` through `--chart-5` added to `index.css`. The range selector is a shadcn `Select` labelled Time range, not a row of buttons or tabs. The sidebar tiles use the same snapshot as the Monitoring page's live view, so both always agree.
 
 ### 15. Access control remake
 
@@ -437,3 +440,11 @@ This is a pure refactor: no screen behavior, route, permission, or copy changes.
 - **Extracted components:** the guard found repeated blocks in the installer (`HostPortFields`), mounts (`AssociationSection`), the user edit dialog (`SwitchSettingRow`), panel logs (`LogPanelHeader`), and the invitation list and row (`InvitationSummary`); those components replace the copies, and the redundant SelectInput wrappers in VirtAI are gone.
 - **Why:** the duplicated blocks had drifted and hid shared fixes (pending state, destructive variant, paging order, header defaults, error formatting) in dozens of copies. One module plus a lint guard keeps new screens on the same contract.
 - **Alternative rejected:** leaving the patterns to convention alone. The existing style guard exists because prose rules drift; the same reasoning applies to the component patterns.
+
+### 42. Monitoring range Select and unified Backups
+
+- **Monitoring range:** the Monitoring page renders Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view in a shadcn `Select` labelled Time range instead of a row of `aria-pressed` buttons; the selected range still drives the shared mock series.
+- **Backups navigation:** Backups moves from Infrastructure to the Servers category because it owns server backups and backend DB backups. Backup settings moves to its own page at `/admin/settings/backups` under Settings, gated by `backup list` with controls disabled without `backup update`.
+- **Unified Server backups table:** `/admin/backups` stacks Server backups above Backend DB backups. Server backups merges backup hosts, backup destinations, master backup history, and orphaned backups into one client-paged `ResourceTable` with a Type column (`Host`, `Destination`, `Backup`, `Orphaned backup`) and per-type row actions (Delete host; Test and Delete destination; Create server from an orphaned backup). Orphaned backups are removed from the history rows by backup id so each appears once. The Backend DB backups table lists panel database backups with Record backup.
+- **Backup plans removed from the interface:** the Backup plans table, Add plan sheet, and `/api/v1/backups/plans` requests are removed from the admin screen; the backend plan endpoints and scheduled-backup service remain unchanged because the backend container toolchain is unavailable to regenerate the OpenAPI client and scheduled backups depend on plans.
+- **Why:** the user asked for the monitoring ranges to use the shadcn Select, for backup plans to leave the admin screen, for server backups and backend DB backups to be distinguished, for Backups to sit under Servers, for backup settings to have their own Settings page, and for destinations, history, orphaned backups, and backup hosts to share one table.

@@ -71,14 +71,14 @@ The owner or a permitted manager SHALL add subusers by email, edit their permiss
 - **THEN** the change is saved through the subuser endpoint and the list reflects it
 
 ### Requirement: Server monitoring
-The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer a range selector with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name, status, and power controls whose values match the Monitoring page's live view.
+The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer the ranges in a shadcn `Select` labelled Time range with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name, status, and power controls whose values match the Monitoring page's live view.
 
 #### Scenario: Monitoring stacks the usage charts
 - **WHEN** a user opens the server Monitoring page
-- **THEN** CPU, RAM, Disk usage, and Network charts are stacked and the range selector offers all five ranges
+- **THEN** CPU, RAM, Disk usage, and Network charts are stacked and the Time range Select offers all five ranges
 
 #### Scenario: Selecting a range updates the charts
-- **WHEN** the user selects Second live view
+- **WHEN** the user chooses Second live view in the Time range Select
 - **THEN** Second live view becomes the selected range and the charts show the live series
 
 #### Scenario: Sidebar tiles match the live view

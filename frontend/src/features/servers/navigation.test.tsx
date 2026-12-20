@@ -574,6 +574,11 @@ describe("the Monitoring page", () => {
     for (const title of ["CPU", "RAM", "Disk usage", "Network"]) {
       expect(within(main).getByText(title)).toBeInTheDocument()
     }
+    const range = screen.getByRole("combobox", { name: "Time range" })
+    expect(range).toHaveTextContent("Hourly Average")
+
+    await userEvent.click(range)
+
     for (const label of [
       "Monthly Average",
       "Weekly Average",
@@ -581,22 +586,16 @@ describe("the Monitoring page", () => {
       "Minute Average",
       "Second live view",
     ]) {
-      expect(screen.getByRole("button", { name: label })).toBeInTheDocument()
+      expect(
+        await screen.findByRole("option", { name: label }),
+      ).toBeInTheDocument()
     }
-    expect(
-      screen.getByRole("button", { name: "Hourly Average" }),
-    ).toHaveAttribute("aria-pressed", "true")
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Second live view" }),
+      screen.getByRole("option", { name: "Second live view" }),
     )
 
-    expect(
-      screen.getByRole("button", { name: "Second live view" }),
-    ).toHaveAttribute("aria-pressed", "true")
-    expect(
-      screen.getByRole("button", { name: "Hourly Average" }),
-    ).toHaveAttribute("aria-pressed", "false")
+    expect(range).toHaveTextContent("Second live view")
   })
 })
 

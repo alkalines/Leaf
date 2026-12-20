@@ -90,6 +90,7 @@ export type AdminSection = {
     | "panel-settings"
     | "authentication"
     | "mail"
+    | "backup-settings"
     | "virtualization-settings"
     | "container-settings"
     | "limits-security"
@@ -121,6 +122,7 @@ export type AdminSection = {
     | "/admin/settings"
     | "/admin/settings/authentication"
     | "/admin/settings/mail"
+    | "/admin/settings/backups"
     | "/admin/settings/virtualization"
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
@@ -266,6 +268,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["email list", "email view", "settings view", "settings list"],
   },
   {
+    key: "backup-settings",
+    label: "Backup Settings",
+    to: "/admin/settings/backups",
+    permissions: ["backup list"],
+  },
+  {
     key: "virtualization-settings",
     label: "Virtualization Settings",
     to: "/admin/settings/virtualization",
@@ -362,7 +370,6 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("firewall"),
       section("storage"),
       section("nodes"),
-      section("backups"),
       section("databases"),
     ],
   },
@@ -384,6 +391,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("containers"),
       section("eggs"),
       section("operating-systems"),
+      section("backups"),
     ],
   },
   {
@@ -398,6 +406,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("panel-settings"),
       section("authentication"),
       section("mail"),
+      section("backup-settings"),
       section("virtualization-settings"),
       section("container-settings"),
       section("limits-security"),

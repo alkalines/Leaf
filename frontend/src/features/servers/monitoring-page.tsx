@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { LoadingText } from "@/components/interface/primitives"
-import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   type ChartConfig,
@@ -9,6 +8,13 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   formatNetwork,
   formatPercent,
@@ -28,6 +34,10 @@ const chartConfig = {
 
 type MetricKey = keyof typeof chartConfig
 
+function isMonitoringRange(value: string): value is MonitoringRange {
+  return MONITORING_RANGES.some((option) => option.value === value)
+}
+
 /// The server Monitoring page: stacked usage charts over a selectable range.
 /// The data is mock until the backend exposes usage history.
 export function MonitoringPage({ serverId }: { serverId: string }) {
@@ -45,23 +55,25 @@ export function MonitoringPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">Monitoring</h2>
-        <fieldset
-          aria-label="Time range"
-          className="m-0 flex flex-wrap gap-1 border-0 p-0"
+        <Select
+          value={range}
+          onValueChange={(value) => {
+            if (isMonitoringRange(value)) {
+              setRange(value)
+            }
+          }}
         >
-          {MONITORING_RANGES.map((option) => (
-            <Button
-              key={option.value}
-              type="button"
-              size="sm"
-              variant={range === option.value ? "default" : "outline"}
-              aria-pressed={range === option.value}
-              onClick={() => setRange(option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </fieldset>
+          <SelectTrigger aria-label="Time range" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {MONITORING_RANGES.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       <div className="flex flex-col gap-4">

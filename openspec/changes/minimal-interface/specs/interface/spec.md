@@ -57,7 +57,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Categories group related sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear together under that category
+- **THEN** Panel Settings, Authentication, Mail, Backup Settings, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear together under that category
 
 #### Scenario: Only the active settings section is selected
 - **WHEN** an administrator opens a Settings subpage such as Container Settings
@@ -65,7 +65,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Servers category groups server sections
 - **WHEN** an administrator opens the Servers category
-- **THEN** VMs, Containers, Eggs, and Operating Systems appear as its sections
+- **THEN** VMs, Containers, Eggs, Operating Systems, and Backups appear as its sections
 
 #### Scenario: Categories follow permissions
 - **WHEN** an administrator lacks permission for every section of a category
@@ -146,7 +146,7 @@ Every server SHALL have Console, Monitoring, Activity Log, Network, Access Contr
 
 #### Scenario: Monitoring is a server page
 - **WHEN** a user opens a server
-- **THEN** Monitoring is offered in the sidebar and opens stacked usage charts with a range selector
+- **THEN** Monitoring is offered in the sidebar and opens stacked usage charts with a Time range Select
 
 #### Scenario: Storage and backups are server pages
 - **WHEN** a user opens a server

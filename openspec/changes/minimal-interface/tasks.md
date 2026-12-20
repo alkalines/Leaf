@@ -284,3 +284,10 @@
 - [x] 41.3 Move LDAP directory authentication into the rebranded Authentication page alongside social providers, rename the route to `/admin/settings/authentication`, and redirect `/admin/settings/social-logins`.
 - [x] 41.4 Move activity retention and hide administrator activity into Limits & Security, add the Maintenance toggle there, and remove all update controls and update status requests.
 - [x] 41.5 Update the interface, admin-console, and sso delta specs, design, proposal, and agent docs, then run focused frontend tests, the full frontend test suite, lint, format check, build, and OpenSpec validation.
+
+## 42. Monitoring range Select and unified Backups
+
+- [x] 42.1 Update the monitoring test and replace the range button row with a shadcn Select labelled Time range, then verify the focused test passes.
+- [x] 42.2 Update the navigation and backups tests for Backups under Servers, Backup Settings under Settings, the unified Server backups table, Backend DB backups, and no backup plans or settings requests on Backups; verify they fail first and pass after the implementation.
+- [x] 42.3 Move Backups to the Servers category, add Backup Settings at `/admin/settings/backups`, rebuild `/admin/backups` as unified Server backups and Backend DB backups tables, delete the obsolete backup extra sections, and update the e2e parity navigation.
+- [x] 42.4 Update the minimal-interface delta specs, design, proposal, tasks, and agent docs, then run focused frontend tests, lint, format check, build, and OpenSpec validation.

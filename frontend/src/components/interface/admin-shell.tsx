@@ -72,6 +72,7 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   "limits-security": Gauge,
   "api-credentials": KeyRound,
   "access-controls": KeyRound,
+  "backup-settings": Archive,
   authentication: KeyRound,
   mail: Mail,
   "billing-invoices": Receipt,
