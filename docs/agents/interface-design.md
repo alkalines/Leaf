@@ -1,6 +1,6 @@
 # Interface design
 
-The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. `frontend/scripts/check-interface-style.ts` enforces the forbidden-utility list through `bun run lint`.
+The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. `frontend/scripts/check-interface-style.ts` enforces the forbidden-utility list, `frontend/scripts/check-shared-components.ts` enforces the shared building blocks, and `frontend/scripts/check-component-duplication.ts` rejects repeated JSX blocks, all through `bun run lint`.
 
 ## Token roles
 
@@ -30,6 +30,31 @@ The style guard rejects these in application source unless the line carries an e
 - `shadow-*` outside floating overlays; prefer borders over shadows. When a floating overlay needs separation, escape that line with a reason.
 - Tinted semantic backgrounds such as `bg-success/5` or `bg-destructive/10`; use `text-*` and `border-*/40` for status.
 
+## Shared component guard
+
+The shared component guard rejects hand-rolled copies of the building blocks below. A legitimate exception carries `// shared-components: allowed — <reason>` on the line or directly above it.
+
+- **Confirmation dialogs:** use `ConfirmDialog` (`frontend/src/components/interface/confirm-dialog.tsx`) for destructive and release/remove confirmations; raw `<AlertDialog` stays in the two-factor dialogs that need a code field or media icon.
+- **Data-grid columns:** build columns with `tableColumns` / `tableColumn` (`frontend/src/features/admin/columns.tsx`); screens never render `DataGridColumnHeader` directly. A column with a custom header stays a raw `ColumnDef` beside the `tableColumns` call.
+- **Client-side paging:** use `clientPage` (`frontend/src/features/admin/query.ts`) for arrays already loaded in memory; never copy a local page slicer.
+- **Password fields:** use `PasswordInput` (`frontend/src/components/auth/password-input.tsx`) for the show/hide toggle.
+- **Form fields:** use `Field` (`frontend/src/features/admin/kit.tsx`) for one label and one control, including selects and textareas passed as its child.
+- **Feedback lines:** use `ErrorAlert` / `ErrorText` and `LoadingText` (`frontend/src/components/interface/primitives.tsx`) instead of raw alert and loading paragraphs.
+- **Settings cards:** use `SettingsCard` for the account and organization cards, and `SettingsGroup` (with `error` and `surfaceClassName` when needed) for grouped settings rows.
+- **Status labels:** use `StatusBadge` with the tone helpers in `frontend/src/components/ui/badge.tsx`; raw `<Badge variant={…}>` with a computed variant is rejected.
+- **Query errors:** wrap fetcher failures through `useQueryData` or `useList` (`frontend/src/features/admin/kit.tsx`); no local `try/catch` with `toApiError` inside a `queryFn`.
+- **Create/edit sheets:** use `useDraftSheet` (`frontend/src/features/admin/use-draft-sheet.ts`) for the open state and draft value, so closing resets the draft.
+
+## Component duplication guard
+
+`frontend/scripts/check-component-duplication.ts` runs in `bun run lint`. It parses every application `.tsx` file and rejects the same non-trivial JSX block (four or more elements) appearing in two or more places, in one file or across files. Repeated markup is a component waiting to be extracted.
+
+- The signature keeps tag names, attribute names, normalized `className` tokens, and child structure. Text children and expression contents become placeholders, so copies with different data still match; other string attribute values normalize to `"str"`.
+- Repeated blocks rooted at a shared primitive (`Field`, `FormSheet`, `SettingsRow`, `SettingsGroup`, `SettingsCard`, `DialogHeader`, `DialogFooter`, `SheetHeader`, `SheetFooter`, `CardHeader`, `CardFooter`, `AlertDialogHeader`, `AlertDialogFooter`, `Select`, `SelectContent`, `PageHeader`, `AdminPageHeader`, `ResourceTable`, `ConfirmDialog`) are ordinary composition and ignored.
+- Only the outermost repeated block is reported when a nested block repeats too.
+- A legitimate exception carries `// component-duplication: allowed — <reason>` on the line of the JSX opening tag or directly above it.
+- Extract a local component when the copy stays in one file; promote it to a shared module when a second file needs it.
+
 ## Composition rules
 
 - One bordered surface per region: do not nest cards inside cards or wrap a `Surface` in another bordered container.
@@ -41,6 +66,7 @@ The style guard rejects these in application source unless the line carries an e
 ## Review checklist
 
 - Run `bun run lint` and fix every `check-interface-style.ts` violation instead of adding escapes.
+- When `check-component-duplication.ts` reports a repeated JSX block, extract the component instead of adding an escape.
 - Check every new screen composes `PageHeader` and `Surface`/`SettingsGroup` instead of hand-built cards.
 - Check status colors appear only on text, compact badges, dots, or metric values.
 - Check there are no nested bordered surfaces and no page-level tabs.
