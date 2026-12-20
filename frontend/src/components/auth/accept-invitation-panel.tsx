@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { BriefcaseBusiness } from "lucide-react"
 import { acceptInvitation, listMyInvitations, rejectInvitation } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -13,7 +14,6 @@ import {
 } from "@/components/ui/card"
 import { FieldDescription } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 
 export type AcceptInvitationPanelProps = {
   className?: string
@@ -96,11 +96,7 @@ export function AcceptInvitationPanel({
                 {invitation.email} · expires{" "}
                 {new Date(invitation.expires_at).toLocaleString()}
               </FieldDescription>
-              {failure ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(failure)}
-                </p>
-              ) : null}
+              {failure ? <ErrorAlert error={failure} /> : null}
               <div className="flex flex-col gap-3 sm:flex-row">
                 <Button
                   disabled={pending}
@@ -119,11 +115,7 @@ export function AcceptInvitationPanel({
             </>
           ) : (
             <>
-              {failure ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(failure)}
-                </p>
-              ) : null}
+              {failure ? <ErrorAlert error={failure} /> : null}
               <Button asChild variant="outline">
                 <Link to="/auth/sign-in">Back to sign in</Link>
               </Button>

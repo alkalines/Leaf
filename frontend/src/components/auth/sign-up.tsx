@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { checkUsername } from "@/client"
+import { ErrorAlert, ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
@@ -14,17 +14,12 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import {
-  errorMessage,
   isChallengeView,
   useLogin,
   useRegister,
 } from "@/features/sessions/hooks"
+
+import { PasswordInput } from "./password-input"
 import { PasswordStrengthMeter } from "./password-strength-meter"
 import { storeChallengeToken } from "./two-factor/challenge-storage"
 
@@ -47,7 +42,6 @@ export function SignUp({
   const [username, setUsername] = useState("")
   const [displayName, setDisplayName] = useState("")
   const [password, setPassword] = useState("")
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false)
   const [submitted, setSubmitted] = useState(false)
 
   const target = redirectTo ?? "/"
@@ -155,14 +149,14 @@ export function SignUp({
               {submitted &&
               normalizedUsername !== "" &&
               !usernameFormatValid ? (
-                <p role="alert" className="text-sm text-destructive">
+                <ErrorText>
                   Use 3–32 lowercase letters, digits, hyphens, or underscores.
-                </p>
+                </ErrorText>
               ) : null}
               {availability.data && !availability.data.available ? (
-                <p role="alert" className="text-sm text-destructive">
+                <ErrorText>
                   Username is already taken. Please try another.
-                </p>
+                </ErrorText>
               ) : null}
             </Field>
 
@@ -182,40 +176,19 @@ export function SignUp({
 
             <Field>
               <FieldLabel htmlFor="password">Password</FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="password"
-                  name="password"
-                  type={isPasswordVisible ? "text" : "password"}
-                  autoComplete="new-password"
-                  required
-                  disabled={pending}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={
-                      isPasswordVisible ? "Hide password" : "Show password"
-                    }
-                    title={
-                      isPasswordVisible ? "Hide password" : "Show password"
-                    }
-                    onClick={() => setIsPasswordVisible((visible) => !visible)}
-                  >
-                    {isPasswordVisible ? <EyeOff /> : <Eye />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+              <PasswordInput
+                id="password"
+                name="password"
+                autoComplete="new-password"
+                required
+                disabled={pending}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
               <PasswordStrengthMeter password={password} />
             </Field>
 
-            {failure ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(failure)}
-              </p>
-            ) : null}
+            {failure ? <ErrorAlert error={failure} /> : null}
 
             <Button type="submit" disabled={pending}>
               {pending ? "Creating" : "Create account"}

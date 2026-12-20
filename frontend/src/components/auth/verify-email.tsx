@@ -2,12 +2,12 @@ import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { FieldDescription } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import {
-  errorMessage,
   useSendVerificationEmail,
   useVerifyEmail,
 } from "@/features/sessions/hooks"
@@ -64,9 +64,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
           </FieldDescription>
 
           {verifyEmail.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {errorMessage(verifyEmail.error)}
-            </p>
+            <ErrorAlert error={verifyEmail.error} />
           ) : null}
 
           {token && verifyEmail.isPending ? <Spinner /> : null}
@@ -74,9 +72,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
           {!token ? (
             <>
               {sendVerification.isError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(sendVerification.error)}
-                </p>
+                <ErrorAlert error={sendVerification.error} />
               ) : null}
               <Button
                 type="button"

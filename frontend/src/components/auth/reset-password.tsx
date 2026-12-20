@@ -1,8 +1,8 @@
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
+import { ErrorAlert, ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
@@ -11,13 +11,9 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import { errorMessage, useResetPassword } from "@/features/sessions/hooks"
+import { useResetPassword } from "@/features/sessions/hooks"
+
+import { PasswordInput } from "./password-input"
 import { PasswordStrengthMeter } from "./password-strength-meter"
 
 export type ResetPasswordProps = {
@@ -36,9 +32,6 @@ export function ResetPassword({
   const resetPassword = useResetPassword()
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false)
-  const [isConfirmPasswordVisible, setIsConfirmPasswordVisible] =
-    useState(false)
 
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -74,9 +67,7 @@ export function ResetPassword({
           <h1 className="text-xl font-semibold">Reset Password</h1>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <p role="alert" className="text-sm text-destructive">
-            Invalid reset password token
-          </p>
+          <ErrorText>Invalid reset password token</ErrorText>
           <Button asChild variant="outline">
             <Link to="/auth/sign-in">Back to sign in</Link>
           </Button>
@@ -96,29 +87,15 @@ export function ResetPassword({
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="password">New password</FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="password"
-                  name="password"
-                  type={isPasswordVisible ? "text" : "password"}
-                  autoComplete="new-password"
-                  required
-                  disabled={resetPassword.isPending}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={
-                      isPasswordVisible ? "Hide password" : "Show password"
-                    }
-                    onClick={() => setIsPasswordVisible((visible) => !visible)}
-                  >
-                    {isPasswordVisible ? <EyeOff /> : <Eye />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+              <PasswordInput
+                id="password"
+                name="password"
+                autoComplete="new-password"
+                required
+                disabled={resetPassword.isPending}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
               <PasswordStrengthMeter password={password} />
             </Field>
 
@@ -126,39 +103,19 @@ export function ResetPassword({
               <FieldLabel htmlFor="confirmPassword">
                 Confirm password
               </FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  type={isConfirmPasswordVisible ? "text" : "password"}
-                  autoComplete="new-password"
-                  required
-                  disabled={resetPassword.isPending}
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={
-                      isConfirmPasswordVisible
-                        ? "Hide password"
-                        : "Show password"
-                    }
-                    onClick={() =>
-                      setIsConfirmPasswordVisible((visible) => !visible)
-                    }
-                  >
-                    {isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+              <PasswordInput
+                id="confirmPassword"
+                name="confirmPassword"
+                autoComplete="new-password"
+                required
+                disabled={resetPassword.isPending}
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
             </Field>
 
             {resetPassword.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(resetPassword.error)}
-              </p>
+              <ErrorAlert error={resetPassword.error} />
             ) : null}
 
             <Button type="submit" disabled={resetPassword.isPending}>

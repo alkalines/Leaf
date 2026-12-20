@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { discoverSso, listSignInProviders, startSsoSignIn } from "@/client"
+import { ErrorAlert, ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -15,17 +15,9 @@ import {
   FieldSeparator,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import {
-  errorMessage,
-  isChallengeView,
-  useLogin,
-} from "@/features/sessions/hooks"
+import { isChallengeView, useLogin } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
+import { PasswordInput } from "./password-input"
 import { storeChallengeToken } from "./two-factor/challenge-storage"
 
 export type SignInProps = {
@@ -52,7 +44,6 @@ export function SignIn({ className, redirectTo }: SignInProps) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [rememberMe, setRememberMe] = useState(false)
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false)
   const [discovering, setDiscovering] = useState(false)
   const [ssoError, setSsoError] = useState<string | undefined>(undefined)
 
@@ -167,11 +158,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                   />
                 </Field>
 
-                {ssoError ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    {ssoError}
-                  </p>
-                ) : null}
+                {ssoError ? <ErrorText>{ssoError}</ErrorText> : null}
 
                 <Button type="submit" disabled={pending}>
                   {discovering ? "Checking sign-in…" : "Continue"}
@@ -204,38 +191,15 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                 <FieldGroup>
                   <Field>
                     <FieldLabel htmlFor="password">Password</FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id="password"
-                        name="password"
-                        type={isPasswordVisible ? "text" : "password"}
-                        autoComplete="current-password"
-                        required
-                        disabled={login.isPending}
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                      />
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupButton
-                          size="icon-xs"
-                          aria-label={
-                            isPasswordVisible
-                              ? "Hide password"
-                              : "Show password"
-                          }
-                          title={
-                            isPasswordVisible
-                              ? "Hide password"
-                              : "Show password"
-                          }
-                          onClick={() =>
-                            setIsPasswordVisible((visible) => !visible)
-                          }
-                        >
-                          {isPasswordVisible ? <EyeOff /> : <Eye />}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
+                    <PasswordInput
+                      id="password"
+                      name="password"
+                      autoComplete="current-password"
+                      required
+                      disabled={login.isPending}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
                   </Field>
 
                   <Field className="my-1">
@@ -258,17 +222,9 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                     </div>
                   </Field>
 
-                  {login.isError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {errorMessage(login.error)}
-                    </p>
-                  ) : null}
+                  {login.isError ? <ErrorAlert error={login.error} /> : null}
 
-                  {ssoError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {ssoError}
-                    </p>
-                  ) : null}
+                  {ssoError ? <ErrorText>{ssoError}</ErrorText> : null}
 
                   <Button type="submit" disabled={login.isPending}>
                     Sign in

@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { useState } from "react"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
@@ -10,10 +11,8 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  errorMessage,
-  useRequestPasswordReset,
-} from "@/features/sessions/hooks"
+import { useRequestPasswordReset } from "@/features/sessions/hooks"
+
 import { RESET_LINK_SENT_STORAGE_KEY } from "./reset-link-sent"
 
 export type ForgotPasswordProps = {
@@ -67,9 +66,7 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
             </Field>
 
             {requestReset.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(requestReset.error)}
-              </p>
+              <ErrorAlert error={requestReset.error} />
             ) : null}
 
             <Button type="submit" disabled={requestReset.isPending}>
