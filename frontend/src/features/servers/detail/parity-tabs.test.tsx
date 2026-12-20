@@ -211,428 +211,486 @@ beforeEach(() => {
 })
 
 describe("the server parity pages", () => {
-  it("shows schedules, databases, mounts, startup, and activity on their routes", {
-    timeout: 60_000,
-  }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
-      json(page([schedule])),
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
-      json(page([database])),
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
-    panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
-    panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
-      json(page([mount])),
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
-    panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
-      json(page([activity])),
-    )
+  it(
+    "shows schedules, databases, mounts, startup, and activity on their routes",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
+        json(page([schedule])),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
+        json(page([database])),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
+      panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
+      panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
+        json(page([mount])),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
+      panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
+        json(page([activity])),
+      )
 
-    renderApp(`/servers/${server.id}`)
+      renderApp(`/servers/${server.id}`)
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    const nav = await screen.findByRole("navigation", { name: "Server" })
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Schedules" }))
-    expect(await screen.findByText("Nightly restart")).toBeInTheDocument()
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Schedules" }),
+      )
+      expect(await screen.findByText("Nightly restart")).toBeInTheDocument()
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Databases" }))
-    expect(await screen.findByText("s1_app")).toBeInTheDocument()
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Databases" }),
+      )
+      expect(await screen.findByText("s1_app")).toBeInTheDocument()
 
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Volumes & Disks" }),
-    )
-    expect(await screen.findByText("Shared data")).toBeInTheDocument()
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Volumes & Disks" }),
+      )
+      expect(await screen.findByText("Shared data")).toBeInTheDocument()
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Startup" }))
-    expect(
-      (await screen.findAllByText(/java -jar server.jar/)).length,
-    ).toBeGreaterThan(0)
+      await userEvent.click(within(nav).getByRole("link", { name: "Startup" }))
+      expect(
+        (await screen.findAllByText(/java -jar server.jar/)).length,
+      ).toBeGreaterThan(0)
 
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Activity Log" }),
-    )
-    expect(await screen.findByText("server:power.start")).toBeInTheDocument()
-    expect(
-      panel.calls.some(
-        (call) =>
-          new URL(call.url).pathname ===
-          `/api/v1/servers/${server.id}/activity`,
-      ),
-    ).toBe(true)
-    expect(
-      panel.calls.some(
-        (call) =>
-          new URL(call.url).pathname ===
-          `/api/v1/servers/${server.id}/audit-logs`,
-      ),
-    ).toBe(false)
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
-  })
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Activity Log" }),
+      )
+      expect(await screen.findByText("server:power.start")).toBeInTheDocument()
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/activity`,
+        ),
+      ).toBe(true)
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/audit-logs`,
+        ),
+      ).toBe(false)
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+    },
+  )
 
-  it("offers extension task types and extension subuser permissions", {
-    timeout: 60_000,
-  }, async () => {
-    const taskTypes = [
-      {
-        action: "power",
-        permissions: ["control.start", "control.stop", "control.restart"],
-        extension: null,
-      },
-      {
-        action: "announce",
-        permissions: ["control.console"],
-        extension: "my-ext",
-      },
-    ] satisfies TaskTypeView[]
-    const permissionCatalog = {
-      groups: [
+  it(
+    "offers extension task types and extension subuser permissions",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      const taskTypes = [
         {
-          area: "control",
+          action: "power",
           permissions: ["control.start", "control.stop", "control.restart"],
+          extension: null,
         },
-        { area: "moderation", permissions: ["moderation.announce"] },
-      ],
-    } satisfies ServerPermissionCatalogView
-    const subuser = {
-      user_id: "subuser-1",
-      email: "new@example.com",
-      permissions: ["websocket.connect", "moderation.announce"],
-    } satisfies SubuserView
-    let addedTask: unknown
-    let addedSubuser: unknown
-
-    panel.on("GET /api/v1/task-types", () => json(page(taskTypes)))
-    panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
-      json(page([schedule])),
-    )
-    panel.on(
-      `POST /api/v1/servers/${server.id}/schedules/${schedule.id}/tasks`,
-      async (request) => {
-        addedTask = await request.json()
-
-        return json({}, 201)
-      },
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/subusers`, () =>
-      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
-    )
-    panel.on("GET /api/v1/server-permissions", () => json(permissionCatalog))
-    panel.on(`POST /api/v1/servers/${server.id}/subusers`, async (request) => {
-      addedSubuser = await request.json()
-
-      return json(subuser, 201)
-    })
-
-    renderApp(`/servers/${server.id}`)
-
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    const nav = await screen.findByRole("navigation", { name: "Server" })
-
-    await userEvent.click(within(nav).getByRole("link", { name: "Schedules" }))
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: "Actions for Nightly restart",
-      }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Tasks" }))
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Add task" }),
-    )
-    const taskSheet = await screen.findByRole("dialog")
-    await userEvent.click(
-      within(taskSheet).getByRole("combobox", { name: "Action" }),
-    )
-    await userEvent.click(
-      await screen.findByRole("option", { name: "announce (my-ext)" }),
-    )
-    await userEvent.click(
-      within(taskSheet).getByRole("button", { name: "Add task" }),
-    )
-    await waitFor(() => {
-      expect(addedTask).toMatchObject({ action: "announce" })
-    })
-
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Access Control" }),
-    )
-    expect(
-      await screen.findByRole("heading", { name: "Access Control" }),
-    ).toBeInTheDocument()
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Add subuser" }),
-    )
-    const subuserSheet = await screen.findByRole("dialog")
-    const moderation = within(subuserSheet).getByRole("group", {
-      name: "Moderation",
-    })
-    await userEvent.click(
-      within(moderation).getByRole("checkbox", { name: "Announce" }),
-    )
-    await userEvent.type(
-      within(subuserSheet).getByLabelText("Email"),
-      "new@example.com",
-    )
-    await userEvent.click(
-      within(subuserSheet).getByRole("button", { name: "Add" }),
-    )
-    await waitFor(() => {
-      expect(addedSubuser).toMatchObject({
+        {
+          action: "announce",
+          permissions: ["control.console"],
+          extension: "my-ext",
+        },
+      ] satisfies TaskTypeView[]
+      const permissionCatalog = {
+        groups: [
+          {
+            area: "control",
+            permissions: ["control.start", "control.stop", "control.restart"],
+          },
+          { area: "moderation", permissions: ["moderation.announce"] },
+        ],
+      } satisfies ServerPermissionCatalogView
+      const subuser = {
+        user_id: "subuser-1",
         email: "new@example.com",
-        permissions: expect.arrayContaining(["moderation.announce"]),
+        permissions: ["websocket.connect", "moderation.announce"],
+      } satisfies SubuserView
+      let addedTask: unknown
+      let addedSubuser: unknown
+
+      panel.on("GET /api/v1/task-types", () => json(page(taskTypes)))
+      panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
+        json(page([schedule])),
+      )
+      panel.on(
+        `POST /api/v1/servers/${server.id}/schedules/${schedule.id}/tasks`,
+        async (request) => {
+          addedTask = await request.json()
+
+          return json({}, 201)
+        },
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/subusers`, () =>
+        json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+      )
+      panel.on("GET /api/v1/server-permissions", () => json(permissionCatalog))
+      panel.on(
+        `POST /api/v1/servers/${server.id}/subusers`,
+        async (request) => {
+          addedSubuser = await request.json()
+
+          return json(subuser, 201)
+        },
+      )
+
+      renderApp(`/servers/${server.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Schedules" }),
+      )
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "Actions for Nightly restart",
+        }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Tasks" }))
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Add task" }),
+      )
+      const taskSheet = await screen.findByRole("dialog")
+      await userEvent.click(
+        within(taskSheet).getByRole("combobox", { name: "Action" }),
+      )
+      await userEvent.click(
+        await screen.findByRole("option", { name: "announce (my-ext)" }),
+      )
+      await userEvent.click(
+        within(taskSheet).getByRole("button", { name: "Add task" }),
+      )
+      await waitFor(() => {
+        expect(addedTask).toMatchObject({ action: "announce" })
       })
-    })
-  })
 
-  it("creates, rotates, and deletes a server database", {
-    timeout: 60_000,
-  }, async () => {
-    let created: unknown
-    let rotated = false
-    let deleted = false
-    panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
-      json(page([database])),
-    )
-    panel.on(`POST /api/v1/servers/${server.id}/databases`, async (request) => {
-      created = await request.json()
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Access Control" }),
+      )
+      expect(
+        await screen.findByRole("heading", { name: "Access Control" }),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Add subuser" }),
+      )
+      const subuserSheet = await screen.findByRole("dialog")
+      const moderation = within(subuserSheet).getByRole("group", {
+        name: "Moderation",
+      })
+      await userEvent.click(
+        within(moderation).getByRole("checkbox", { name: "Announce" }),
+      )
+      await userEvent.type(
+        within(subuserSheet).getByLabelText("Email"),
+        "new@example.com",
+      )
+      await userEvent.click(
+        within(subuserSheet).getByRole("button", { name: "Add" }),
+      )
+      await waitFor(() => {
+        expect(addedSubuser).toMatchObject({
+          email: "new@example.com",
+          permissions: expect.arrayContaining(["moderation.announce"]),
+        })
+      })
+    },
+  )
 
-      return json(database, 201)
-    })
-    panel.on(
-      `POST /api/v1/servers/${server.id}/databases/${database.id}/rotate-password`,
-      () => {
-        rotated = true
+  it(
+    "creates, rotates, and deletes a server database",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let created: unknown
+      let rotated = false
+      let deleted = false
+      panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
+        json(page([database])),
+      )
+      panel.on(
+        `POST /api/v1/servers/${server.id}/databases`,
+        async (request) => {
+          created = await request.json()
 
-        return json({ ...database, password: "secret" })
-      },
-    )
-    panel.on(
-      `DELETE /api/v1/servers/${server.id}/databases/${database.id}`,
-      () => {
-        deleted = true
+          return json(database, 201)
+        },
+      )
+      panel.on(
+        `POST /api/v1/servers/${server.id}/databases/${database.id}/rotate-password`,
+        () => {
+          rotated = true
+
+          return json({ ...database, password: "secret" })
+        },
+      )
+      panel.on(
+        `DELETE /api/v1/servers/${server.id}/databases/${database.id}`,
+        () => {
+          deleted = true
+
+          return new Response(null, { status: 204 })
+        },
+      )
+
+      renderApp(`/servers/${server.id}/databases`)
+
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: "Databases", level: 1 },
+          SLOW,
+        ),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("s1_app")).toBeInTheDocument()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Create database" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(
+        within(sheet).getByLabelText("Name (optional)"),
+        "app",
+      )
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Create database" }),
+      )
+      await waitFor(() => {
+        expect(created).toMatchObject({ name: "app", remote: "%" })
+      })
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for s1_app" }),
+      )
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Rotate password" }),
+      )
+      await waitFor(() => {
+        expect(rotated).toBe(true)
+      })
+      expect(
+        await screen.findByText("New password: secret"),
+      ).toBeInTheDocument()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for s1_app" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
+      const dialog = await screen.findByRole("alertdialog")
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Delete" }),
+      )
+      await waitFor(() => {
+        expect(deleted).toBe(true)
+      })
+    },
+  )
+
+  it(
+    "attaches and detaches a mount on the Volumes & Disks page",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let attached: unknown
+      let detached = false
+      panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
+      panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
+      panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
+        json(page([mount])),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/mounts`, async (request) => {
+        attached = await request.json()
 
         return new Response(null, { status: 204 })
-      },
-    )
-
-    renderApp(`/servers/${server.id}/databases`)
-
-    expect(
-      await screen.findByRole("heading", { name: "Databases", level: 1 }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("s1_app")).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create database" }),
-    )
-    const sheet = await screen.findByRole("dialog")
-    await userEvent.type(within(sheet).getByLabelText("Name (optional)"), "app")
-    await userEvent.click(
-      within(sheet).getByRole("button", { name: "Create database" }),
-    )
-    await waitFor(() => {
-      expect(created).toMatchObject({ name: "app", remote: "%" })
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for s1_app" }),
-    )
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: "Rotate password" }),
-    )
-    await waitFor(() => {
-      expect(rotated).toBe(true)
-    })
-    expect(await screen.findByText("New password: secret")).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for s1_app" }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
-    const dialog = await screen.findByRole("alertdialog")
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Delete" }),
-    )
-    await waitFor(() => {
-      expect(deleted).toBe(true)
-    })
-  })
-
-  it("attaches and detaches a mount on the Volumes & Disks page", {
-    timeout: 60_000,
-  }, async () => {
-    let attached: unknown
-    let detached = false
-    panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
-    panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
-    panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
-      json(page([mount])),
-    )
-    panel.on(`POST /api/v1/servers/${server.id}/mounts`, async (request) => {
-      attached = await request.json()
-
-      return new Response(null, { status: 204 })
-    })
-    panel.on(`DELETE /api/v1/servers/${server.id}/mounts/${mount.id}`, () => {
-      detached = true
-
-      return new Response(null, { status: 204 })
-    })
-
-    renderApp(`/servers/${server.id}/storage`)
-
-    expect(
-      await screen.findByRole("heading", { name: "Volumes & Disks" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("Shared data")).toBeInTheDocument()
-
-    await userEvent.click(screen.getByRole("button", { name: "Attach mount" }))
-    const sheet = await screen.findByRole("dialog")
-    await userEvent.type(within(sheet).getByLabelText("Mount id"), "mount-2")
-    await userEvent.click(
-      within(sheet).getByRole("button", { name: "Attach mount" }),
-    )
-    await waitFor(() => {
-      expect(attached).toMatchObject({ mount_id: "mount-2" })
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for Shared data" }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Detach" }))
-    const dialog = await screen.findByRole("alertdialog")
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Detach" }),
-    )
-    await waitFor(() => {
-      expect(detached).toBe(true)
-    })
-  })
-
-  it("creates a schedule and saves startup settings", {
-    timeout: 60_000,
-  }, async () => {
-    let createdSchedule: unknown
-    let savedVariable: unknown
-    panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
-      json(page([schedule])),
-    )
-    panel.on(`POST /api/v1/servers/${server.id}/schedules`, async (request) => {
-      createdSchedule = await request.json()
-
-      return json(schedule, 201)
-    })
-    panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
-    panel.on(
-      `PUT /api/v1/servers/${server.id}/startup/variable`,
-      async (request) => {
-        savedVariable = await request.json()
-
-        return json(startup)
-      },
-    )
-
-    const scheduleView = renderApp(`/servers/${server.id}/schedules`)
-
-    expect(
-      await screen.findByRole("heading", { name: "Schedules", level: 1 }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("Nightly restart")).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create schedule" }),
-    )
-    const scheduleSheet = await screen.findByRole("dialog")
-    await userEvent.type(
-      within(scheduleSheet).getByLabelText("Name"),
-      "Daily backup",
-    )
-    await userEvent.click(
-      within(scheduleSheet).getByRole("button", { name: "Create schedule" }),
-    )
-    await waitFor(() => {
-      expect(createdSchedule).toMatchObject({
-        name: "Daily backup",
-        minute: "0",
-        hour: "0",
-        day_of_month: "*",
-        month: "*",
-        day_of_week: "*",
-        timezone: "UTC",
       })
-    })
+      panel.on(`DELETE /api/v1/servers/${server.id}/mounts/${mount.id}`, () => {
+        detached = true
 
-    scheduleView.unmount()
-    renderApp(`/servers/${server.id}/startup`)
-    expect(
-      await screen.findByRole("heading", { name: "Startup", level: 1 }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Update variable" }),
-    )
-    const variableSheet = await screen.findByRole("dialog")
-    await userEvent.type(
-      within(variableSheet).getByLabelText("Variable environment name"),
-      "SERVER_NAME",
-    )
-    await userEvent.type(
-      within(variableSheet).getByLabelText("Value"),
-      "survival",
-    )
-    await userEvent.click(
-      within(variableSheet).getByRole("button", { name: "Update variable" }),
-    )
-    await waitFor(() => {
-      expect(savedVariable).toMatchObject({
-        key: "SERVER_NAME",
-        value: "survival",
+        return new Response(null, { status: 204 })
       })
-    })
-  })
 
-  it("shows the Notifications placeholder in Server Settings", {
-    timeout: 60_000,
-  }, async () => {
-    renderApp(`/servers/${server.id}/settings`)
+      renderApp(`/servers/${server.id}/storage`)
 
-    const nav = await screen.findByRole("navigation", { name: "Server" }, SLOW)
-    for (const label of [
-      "Firewall",
-      "Allocations",
-      "Mounts",
-      "Notifications",
-      "Transfers",
-      "Webhooks",
-    ]) {
       expect(
-        within(nav).queryByRole("link", { name: label }),
+        await screen.findByRole("heading", { name: "Volumes & Disks" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("Shared data")).toBeInTheDocument()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Attach mount" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Mount id"), "mount-2")
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Attach mount" }),
+      )
+      await waitFor(() => {
+        expect(attached).toMatchObject({ mount_id: "mount-2" })
+      })
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for Shared data" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Detach" }))
+      const dialog = await screen.findByRole("alertdialog")
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Detach" }),
+      )
+      await waitFor(() => {
+        expect(detached).toBe(true)
+      })
+    },
+  )
+
+  it(
+    "creates a schedule and saves startup settings",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let createdSchedule: unknown
+      let savedVariable: unknown
+      panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
+        json(page([schedule])),
+      )
+      panel.on(
+        `POST /api/v1/servers/${server.id}/schedules`,
+        async (request) => {
+          createdSchedule = await request.json()
+
+          return json(schedule, 201)
+        },
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
+      panel.on(
+        `PUT /api/v1/servers/${server.id}/startup/variable`,
+        async (request) => {
+          savedVariable = await request.json()
+
+          return json(startup)
+        },
+      )
+
+      const scheduleView = renderApp(`/servers/${server.id}/schedules`)
+
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: "Schedules", level: 1 },
+          SLOW,
+        ),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("Nightly restart")).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Create schedule" }),
+      )
+      const scheduleSheet = await screen.findByRole("dialog")
+      await userEvent.type(
+        within(scheduleSheet).getByLabelText("Name"),
+        "Daily backup",
+      )
+      await userEvent.click(
+        within(scheduleSheet).getByRole("button", { name: "Create schedule" }),
+      )
+      await waitFor(() => {
+        expect(createdSchedule).toMatchObject({
+          name: "Daily backup",
+          minute: "0",
+          hour: "0",
+          day_of_month: "*",
+          month: "*",
+          day_of_week: "*",
+          timezone: "UTC",
+        })
+      })
+
+      scheduleView.unmount()
+      renderApp(`/servers/${server.id}/startup`)
+      expect(
+        await screen.findByRole("heading", { name: "Startup", level: 1 }, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Update variable" }),
+      )
+      const variableSheet = await screen.findByRole("dialog")
+      await userEvent.type(
+        within(variableSheet).getByLabelText("Variable environment name"),
+        "SERVER_NAME",
+      )
+      await userEvent.type(
+        within(variableSheet).getByLabelText("Value"),
+        "survival",
+      )
+      await userEvent.click(
+        within(variableSheet).getByRole("button", { name: "Update variable" }),
+      )
+      await waitFor(() => {
+        expect(savedVariable).toMatchObject({
+          key: "SERVER_NAME",
+          value: "survival",
+        })
+      })
+    },
+  )
+
+  it(
+    "shows the Notifications placeholder in Server Settings",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      renderApp(`/servers/${server.id}/settings`)
+
+      const nav = await screen.findByRole(
+        "navigation",
+        { name: "Server" },
+        SLOW,
+      )
+      for (const label of [
+        "Firewall",
+        "Allocations",
+        "Mounts",
+        "Notifications",
+        "Transfers",
+        "Webhooks",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+      expect(
+        await screen.findByRole("heading", { name: "Notifications" }, SLOW),
+      ).toBeInTheDocument()
+      const blurred = document.querySelector('[data-slot="table-placeholder"]')
+      expect(blurred).not.toBeNull()
+      expect(blurred?.querySelector("table")).not.toBeNull()
+      const placeholder = await screen.findByText("To be constructed")
+      expect(placeholder).toBeInTheDocument()
+      const overlay = placeholder.closest('[data-slot="empty-state"]')
+      const cell = overlay?.parentElement
+      expect(cell).not.toHaveClass("absolute")
+      expect(cell?.parentElement).toHaveClass("grid")
+      expect(
+        cell?.parentElement?.querySelector('[data-slot="table-placeholder"]'),
+      ).not.toBeNull()
+      expect(
+        screen.getByText("Server notifications and webhooks are being built."),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Create webhook" }),
       ).not.toBeInTheDocument()
-    }
-    expect(
-      await screen.findByRole("heading", { name: "Notifications" }, SLOW),
-    ).toBeInTheDocument()
-    const blurred = document.querySelector('[data-slot="table-placeholder"]')
-    expect(blurred).not.toBeNull()
-    expect(blurred?.querySelector("table")).not.toBeNull()
-    const placeholder = await screen.findByText("To be constructed")
-    expect(placeholder).toBeInTheDocument()
-    const overlay = placeholder.closest('[data-slot="empty-state"]')
-    const cell = overlay?.parentElement
-    expect(cell).not.toHaveClass("absolute")
-    expect(cell?.parentElement).toHaveClass("grid")
-    expect(
-      cell?.parentElement?.querySelector('[data-slot="table-placeholder"]'),
-    ).not.toBeNull()
-    expect(
-      screen.getByText("Server notifications and webhooks are being built."),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Create webhook" }),
-    ).not.toBeInTheDocument()
-  })
+    },
+  )
 })
