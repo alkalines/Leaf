@@ -5,7 +5,8 @@ import { toast } from "sonner"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { errorMessage, useUpdateMe } from "@/features/sessions/hooks"
+import { useUpdateMe } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type ChangeAvatarProps = {
   className?: string

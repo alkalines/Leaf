@@ -1,15 +1,12 @@
-import { cn } from "cn"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { SettingsCard } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardFooter } from "@/components/ui/card"
+import { CardContent } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  errorMessage,
-  useChangeEmail,
-  useSession,
-} from "@/features/sessions/hooks"
+import { useChangeEmail, useSession } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type ChangeEmailProps = {
   className?: string
@@ -38,49 +35,48 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
   }
 
   return (
-    <div>
-      <h2 className="mb-3 text-sm font-semibold">Change email</h2>
-      <Card className={cn(className)}>
-        <form onSubmit={submit}>
-          <CardContent className="flex flex-col gap-4">
-            <Field>
-              <FieldLabel htmlFor="change-email-address">Email</FieldLabel>
-              <Input
-                id="change-email-address"
-                type="email"
-                autoComplete="email"
-                value={email}
-                disabled={!session.data || change.isPending}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="change-email-password">
-                Current password
-              </FieldLabel>
-              <Input
-                id="change-email-password"
-                type="password"
-                autoComplete="current-password"
-                value={currentPassword}
-                disabled={!session.data || change.isPending}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                required
-              />
-            </Field>
-          </CardContent>
-          <CardFooter>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={!session.data || change.isPending}
-            >
-              Update email
-            </Button>
-          </CardFooter>
-        </form>
-      </Card>
-    </div>
+    <SettingsCard
+      title="Change email"
+      className={className}
+      onSubmit={submit}
+      footer={
+        <Button
+          type="submit"
+          size="sm"
+          disabled={!session.data || change.isPending}
+        >
+          Update email
+        </Button>
+      }
+    >
+      <CardContent className="flex flex-col gap-4">
+        <Field>
+          <FieldLabel htmlFor="change-email-address">Email</FieldLabel>
+          <Input
+            id="change-email-address"
+            type="email"
+            autoComplete="email"
+            value={email}
+            disabled={!session.data || change.isPending}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="change-email-password">
+            Current password
+          </FieldLabel>
+          <Input
+            id="change-email-password"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            disabled={!session.data || change.isPending}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            required
+          />
+        </Field>
+      </CardContent>
+    </SettingsCard>
   )
 }
