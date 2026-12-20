@@ -285,6 +285,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
 fn new_server(node: NodeId) -> NewServer {
     NewServer {
         node_id: node,
+        allocation_id: None,
         name: "mine".to_owned(),
         kind: ServerKind::Container,
         spec: spec(),

@@ -2991,6 +2991,105 @@ async fn automatic_placement_selects_a_node_and_binds_a_free_allocation() {
     assert_eq!(no_capacity.status(), StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+async fn creating_a_server_binds_the_chosen_allocation_and_refuses_unavailable_ones() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let lowest = fixture
+        .harness
+        .servers
+        .list_allocations(fixture.node)
+        .await
+        .expect("reads")
+        .into_iter()
+        .find(|allocation| allocation.port() == 65500)
+        .expect("the fixture allocation")
+        .id();
+    let chosen = Allocation::new(
+        AllocationId::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        65510,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&chosen)
+        .await
+        .expect("stored");
+    let request = |name: &str, allocation: AllocationId| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"name":"{name}","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","node_id":"{}","allocation_id":"{allocation}"}}"#,
+                fixture.node
+            )))
+            .expect("a valid request")
+    };
+
+    let created = send(&app, request("chosen", chosen.id())).await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id: ServerId = server["id"].as_str().expect("id").parse().expect("uuid");
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(chosen.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(id));
+    let lowest = fixture
+        .harness
+        .servers
+        .find_allocation(lowest)
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(
+        lowest.is_free(),
+        "the chosen allocation wins over the lowest port"
+    );
+
+    let before = fixture.harness.servers.list().await.expect("lists").len();
+    let bound_refusal = send(&app, request("again", chosen.id())).await;
+    assert_eq!(bound_refusal.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        fixture.harness.servers.list().await.expect("lists").len(),
+        before
+    );
+
+    let foreign = Allocation::new(
+        AllocationId::new(),
+        NodeId::new(),
+        "10.0.0.9".parse().expect("ip"),
+        65511,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&foreign)
+        .await
+        .expect("stored");
+    let foreign_refusal = send(&app, request("foreign", foreign.id())).await;
+    assert_eq!(foreign_refusal.status(), StatusCode::NOT_FOUND);
+    let unknown_refusal = send(&app, request("unknown", AllocationId::new())).await;
+    assert_eq!(unknown_refusal.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fixture.harness.servers.list().await.expect("lists").len(),
+        before
+    );
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the transfer scenario covers reservation, power blocking, node reports, and cancellation"

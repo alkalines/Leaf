@@ -144,6 +144,9 @@ pub struct BatchListQuery {
 pub struct CreateServer {
     /// The node to place it on.
     pub node_id: Option<String>,
+    /// The free allocation to bind, when chosen; omitted selects one automatically.
+    #[serde(default)]
+    pub allocation_id: Option<String>,
     /// The operator-facing name.
     pub name: String,
     /// `vm`, `container` or `game`.
@@ -738,14 +741,15 @@ pub struct ListQuery {
 ///
 /// # Errors
 ///
-/// Returns `404` for an unknown node, `409` when the node is offline, and `422`
-/// for a name or spec the domain rejects.
+/// Returns `404` for an unknown node or allocation, `409` when the node is
+/// offline or the chosen allocation is bound, and `422` for a name or spec the
+/// domain rejects.
 #[utoipa::path(
     post,
     path = "/api/v1/servers",
     operation_id = "createServer",
     request_body = CreateServer,
-    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"), (status = 409, description = "conflict"))
 )]
 #[expect(
     clippy::too_many_lines,
@@ -767,6 +771,13 @@ pub async fn create(
             .map_err(ApiError::from)?,
     };
     let kind = parse_kind(&request.kind)?;
+    let allocation_id = match request.allocation_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<leaf_kernel::id::AllocationId>()
+                .map_err(|_| ApiError::bad_request("malformed allocation id"))?,
+        ),
+        None => None,
+    };
     let egg = match request.egg_id.as_deref() {
         Some(text) => Some(
             state
@@ -923,6 +934,7 @@ pub async fn create(
             actor,
             NewServer {
                 node_id,
+                allocation_id,
                 name: request.name,
                 kind,
                 spec,

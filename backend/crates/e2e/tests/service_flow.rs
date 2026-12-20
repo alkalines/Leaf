@@ -125,6 +125,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
             owner,
             NewServer {
                 node_id,
+                allocation_id: None,
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
@@ -272,6 +273,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
             owner.clone(),
             NewServer {
                 node_id,
+                allocation_id: None,
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
