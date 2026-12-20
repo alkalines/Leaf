@@ -1,33 +1,14 @@
-import { Link } from "@tanstack/react-router"
-import {
-  Activity,
-  Archive,
-  ArrowLeft,
-  CalendarClock,
-  Database,
-  Files,
-  HardDrive,
-  LifeBuoy,
-  Monitor,
-  Network,
-  Rocket,
-  ScrollText,
-  Settings2,
-  Users,
-} from "lucide-react"
 import type { ReactNode } from "react"
-import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import {
+  Sidebar,
+  SidebarBrand,
+  SidebarFooter,
+} from "@/components/interface/sidebar"
 import { useServerAccessQuery } from "@/features/servers/access"
 import { useServer } from "@/features/servers/detail/server"
-import { ServerPowerActions } from "@/features/servers/power-actions"
-import { SidebarUsage } from "@/features/servers/sidebar-usage"
-import { useSession } from "@/features/sessions/hooks"
-import { BrandingFooter, Brandmark } from "@/lib/branding"
-
-const navClass =
-  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+import { ServerSidebar } from "@/features/servers/server-sidebar"
+import { BrandingFooter } from "@/lib/branding"
 
 /// The shell for server detail routes: a server-scoped sidebar whose pages
 /// follow the server's kind and the caller's server access, with power controls
@@ -41,178 +22,23 @@ export function ServerShell({
   children: ReactNode
 }) {
   const server = useServer(serverId)
-  const accessQuery = useServerAccessQuery(serverId)
-  const session = useSession()
-  const detail = server.data
-  const access = accessQuery.data
-  const account = session.data
-  const canManageBackups = account
-    ? hasAnyPermission(account, ["backup list", "backup create"])
-    : false
-  const canUpdateServers = account
-    ? hasPermission(account, "server update")
-    : false
-
-  const backTo =
-    detail?.kind === "container" ? "/servers/containers" : "/servers/vms"
-  const pages = [
-    {
-      to: "/servers/$serverId",
-      label: "Console",
-      icon: Monitor,
-      exact: true,
-      allowed: access?.can("websocket.connect") ?? false,
-    },
-    {
-      to: "/servers/$serverId/monitoring",
-      label: "Monitoring",
-      icon: Activity,
-      exact: false,
-      allowed: true,
-    },
-    {
-      to: "/servers/$serverId/activity",
-      label: "Activity Log",
-      icon: ScrollText,
-      exact: false,
-      allowed: access?.can("activity.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/network",
-      label: "Network",
-      icon: Network,
-      exact: false,
-      allowed:
-        (access?.fullAccess ?? false) ||
-        (access?.can("allocation.read") ?? false),
-    },
-    {
-      to: "/servers/$serverId/access-control",
-      label: "Access Control",
-      icon: Users,
-      exact: false,
-      allowed: access?.can("user.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/files",
-      label: "Files",
-      icon: Files,
-      exact: false,
-      allowed: access?.can("file.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/schedules",
-      label: "Schedules",
-      icon: CalendarClock,
-      exact: false,
-      allowed: access?.can("schedule.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/databases",
-      label: "Databases",
-      icon: Database,
-      exact: false,
-      allowed: access?.can("database.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/startup",
-      label: "Startup",
-      icon: Rocket,
-      exact: false,
-      allowed: access?.can("startup.read") ?? false,
-    },
-
-    {
-      to: "/servers/$serverId/storage",
-      label: "Volumes & Disks",
-      icon: HardDrive,
-      exact: false,
-      allowed:
-        (access?.fullAccess ?? false) || (access?.can("mount.read") ?? false),
-    },
-    {
-      to: "/servers/$serverId/backups",
-      label: "Backups",
-      icon: Archive,
-      exact: false,
-      allowed: (access?.can("backup.read") ?? false) || canManageBackups,
-    },
-    {
-      to: "/servers/$serverId/settings",
-      label: "Server settings",
-      icon: Settings2,
-      exact: false,
-      allowed:
-        (access?.canAny(["settings.rename", "settings.description"]) ??
-          false) ||
-        canUpdateServers,
-    },
-    {
-      to: "/servers/$serverId/rescue",
-      label: "Rescue",
-      icon: LifeBuoy,
-      exact: false,
-      allowed: detail?.kind === "vm" && (access?.fullAccess ?? false),
-    },
-  ] as const
+  const access = useServerAccessQuery(serverId)
 
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
-      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-64 md:border-r md:border-b-0 md:p-3">
-        <Link
-          to="/"
-          className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
-        >
-          <Brandmark className="truncate" />
-        </Link>
+      <Sidebar width="wide">
+        <SidebarBrand to="/" />
 
-        <Link to={backTo} className={navClass}>
-          <ArrowLeft className="size-4" />
-          Back to servers
-        </Link>
+        <ServerSidebar
+          serverId={serverId}
+          server={server.data}
+          access={access.data}
+        />
 
-        {detail ? (
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2 px-2 py-1 text-sm font-medium">
-              <span className="truncate">{detail.name}</span>
-              <Badge variant={serverStatusTone(detail.status)}>
-                {detail.status}
-              </Badge>
-            </div>
-            <ServerPowerActions server={detail} className="w-full" />
-            <SidebarUsage serverId={serverId} />
-          </div>
-        ) : null}
-
-        {detail && access ? (
-          <nav
-            aria-label="Server"
-            className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
-          >
-            {pages
-              .filter((page) => page.allowed)
-              .map((page) => {
-                const Icon = page.icon
-                return (
-                  <Link
-                    key={page.to}
-                    to={page.to}
-                    params={{ serverId }}
-                    activeOptions={{ exact: page.exact }}
-                    className={navClass}
-                  >
-                    <Icon className="size-4" />
-                    {page.label}
-                  </Link>
-                )
-              })}
-          </nav>
-        ) : null}
-
-        <div className="mt-auto border-t pt-2">
+        <SidebarFooter>
           <OrganizationSwitcher />
-        </div>
-      </aside>
+        </SidebarFooter>
+      </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
