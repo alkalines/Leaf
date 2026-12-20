@@ -21,15 +21,12 @@ Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `carg
 
 ```console
 $ git clone --recurse-submodules <this repository>
-$ just dev               # build every image, start the backend stack, and start Vite
+$ just dev               # build every image, start the real-node stack, and start Vite
 ```
 
-`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the backend dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs from the panel runtime image: Postgres, migrations, development certificates when missing, the panel API, the mock agent and the job worker, with the mock node `agent` seeded so a server can be created right away. The containers run prebuilt binaries from the image. `just dev-up` starts the backend stack alone; `just dev-logs` follows it and `just dev-down` stops it. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
+`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the real-node dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs from the panel runtime image: Postgres, migrations, development certificates when missing, the panel API, the job worker, and the node container with its Incus and real-provider agent; the node is seeded as `node-1` at `node-1:7171` with free allocations so a VM creates a real Incus instance. `just dev-up` starts the mock stack instead, with the mock node `agent` seeded so a server can be created without the node container; `just dev-logs` follows the dev stack and `just dev-down` stops it. The node's Incus is separate from any host Incus daemon; `just node-webui` adds it as the host's `leaf-node` remote and prints how to open its WebUI. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
-The node is separate: `just node-up` starts the Docker node container (Incus,
-the nested Docker daemon, the Wings runtime), the same command on Linux and
-WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what
-it installs and how to verify it.
+The node container can also be managed directly: `just node-up` starts the Docker node container (Incus, the nested Docker daemon, the Wings runtime), the same command on Linux and WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what it installs and how to verify it.
 
 ## Checks
 

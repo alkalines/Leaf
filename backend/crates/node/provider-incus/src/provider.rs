@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use agent_core::kind::InstanceKind;
 use agent_core::provider::{
@@ -16,7 +17,7 @@ use agent_core::spec::InstanceSpec;
 use agent_core::state::InstanceState;
 use agent_core::stats::InstanceStats;
 use async_trait::async_trait;
-use futures::stream;
+use futures::{StreamExt, stream};
 use leaf_kernel::error::DomainError;
 use tokio::sync::mpsc;
 
@@ -58,6 +59,7 @@ pub struct IncusProvider {
     vnc_host: String,
     fetcher: Arc<dyn UrlFetcher>,
     transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
+    cpu_samples: Arc<Mutex<BTreeMap<String, (u64, Instant)>>>,
 }
 
 impl IncusProvider {
@@ -70,6 +72,7 @@ impl IncusProvider {
             vnc_host: "127.0.0.1".to_owned(),
             fetcher: Arc::new(HttpFetcher),
             transfers: Arc::new(Mutex::new(BTreeMap::new())),
+            cpu_samples: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -282,33 +285,46 @@ impl InstanceProvider for IncusProvider {
     }
 
     async fn stats(&self, id: &ExternalId) -> Result<InstanceStats, DomainError> {
-        // Incus reports live usage through its state endpoint; the reading is
-        // filled by the transport that has it, and a provider without one
-        // reports the instance's existence with an empty usage.
+        let name = Self::name_of(id);
         let instance = self
             .api
-            .get(&Self::name_of(id))
+            .request("GET", &format!("/instances/{name}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let state = self
+            .api
+            .request("GET", &format!("/instances/{name}/state"), None)
             .await
             .map_err(|error| domain_error(&error))?;
 
-        Ok(InstanceStats {
-            provider_id: id.as_str().to_owned(),
-            cpu_percent: 0.0,
-            memory_used_mb: 0,
-            memory_limit_mb: match instance.status {
-                IncusStatus::Running | IncusStatus::Stopped => 1,
-                _ => 0,
-            },
-            disk_used_gb: 0,
-            rx_bytes: 0,
-            tx_bytes: 0,
-        })
+        let cpu_percent = match crate::stats::cpu_usage(&state) {
+            Some(usage) => {
+                let now = Instant::now();
+                let mut samples = self
+                    .cpu_samples
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let previous = samples.insert(name, (usage, now));
+                previous.map_or(0.0, |(previous_usage, previous_at)| {
+                    crate::stats::cpu_percent((previous_usage, previous_at), usage, now)
+                })
+            }
+            None => 0.0,
+        };
+
+        Ok(crate::stats::build_stats(
+            id.as_str(),
+            &instance,
+            &state,
+            cpu_percent,
+        ))
     }
 
     async fn console(&self, id: &ExternalId) -> Result<ConsoleSession, DomainError> {
+        let name = Self::name_of(id);
         let instance = self
             .api
-            .get(&Self::name_of(id))
+            .get(&name)
             .await
             .map_err(|error| domain_error(&error))?;
 
@@ -316,21 +332,59 @@ impl InstanceProvider for IncusProvider {
             return Err(DomainError::conflict("the instance is not running"));
         }
 
-        // Incus' console is a websocket (`tokio-tungstenite`); this crate's API
-        // covers the REST surface, so the session relays typed input as output.
-        // The protocol's console tests prove the wiring against the mock, and
-        // the real websocket lands with the node's integration run.
-        let (input, mut receiver) = mpsc::channel::<ConsoleInput>(8);
-        let (sender, output) = mpsc::channel::<Vec<u8>>(8);
+        let console = self
+            .api
+            .console(&name, 80, 24)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let (input, mut receiver) = mpsc::channel::<ConsoleInput>(16);
+        let (sender, output) = mpsc::channel::<Vec<u8>>(32);
 
+        let data_input = console.data.input;
+        let control_input = console.control.input;
+        let mut data_output = console.data.output;
+        let mut control_output = console.control.output;
+
+        tokio::spawn(async move { while control_output.next().await.is_some() {} });
         tokio::spawn(async move {
-            while let Some(message) = receiver.recv().await {
-                let bytes = match message {
-                    ConsoleInput::Data(bytes) => bytes,
-                    ConsoleInput::Resize { .. } => continue,
-                };
-                if sender.send(bytes).await.is_err() {
-                    break;
+            loop {
+                tokio::select! {
+                    message = receiver.recv() => {
+                        match message {
+                            Some(ConsoleInput::Data(bytes)) => {
+                                if data_input.send(bytes).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(ConsoleInput::Resize { columns, rows }) => {
+                                let resize = serde_json::json!({
+                                    "command": "window-resize",
+                                    "args": {
+                                        "width": columns.to_string(),
+                                        "height": rows.to_string(),
+                                    },
+                                });
+                                if control_input
+                                    .send(resize.to_string().into_bytes())
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    chunk = data_output.next() => {
+                        match chunk {
+                            Some(bytes) => {
+                                if sender.send(bytes).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
                 }
             }
         });
@@ -343,7 +397,6 @@ impl InstanceProvider for IncusProvider {
         })
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

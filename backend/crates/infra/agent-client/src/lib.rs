@@ -621,6 +621,7 @@ impl AgentPool {
             disk_used_gb: reading.disk_used_gb,
             rx_bytes: reading.rx_bytes,
             tx_bytes: reading.tx_bytes,
+            guest_ip: (!reading.guest_ip.is_empty()).then_some(reading.guest_ip),
         })
     }
 }

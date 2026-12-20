@@ -29,7 +29,7 @@ function isPrimaryAllocation(
 
 /// The primary allocation's displayed address, or the first bound allocation
 /// when the server has none marked primary.
-function usePrimaryAddress(serverId: string): string | null {
+function usePrimaryAddress(serverId: string, enabled: boolean): string | null {
   const allocations = useQueryData(
     keys.serverAllocations(serverId),
     async () => {
@@ -41,7 +41,7 @@ function usePrimaryAddress(serverId: string): string | null {
 
       return data?.data ?? []
     },
-    { retry: false },
+    { retry: false, enabled },
   )
   const list = allocations.data
   if (!list || list.length === 0) {
@@ -58,7 +58,7 @@ function usePrimaryAddress(serverId: string): string | null {
 export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
   const monitoring = useServerMonitoring(serverId)
-  const address = usePrimaryAddress(serverId)
+  const address = usePrimaryAddress(serverId, server.data?.kind !== "vm")
 
   if (server.isError) {
     return <ErrorAlert error={server.error} />
@@ -70,7 +70,8 @@ export function ConsolePage({ serverId }: { serverId: string }) {
 
   const detail = server.data
   const running = detail.status === "running"
-  const current = monitoring.data?.current
+  const current = monitoring.data.current
+  const addressValue = detail.kind === "vm" ? current.guestIp : address
   const disk = current
     ? `${((detail.disk_gb * current.disk) / 100).toFixed(2)} GiB / ${
         detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
@@ -97,7 +98,7 @@ export function ConsolePage({ serverId }: { serverId: string }) {
             <Badge variant="destructive">suspended</Badge>
           ) : null}
         </ConsoleDetail>
-        <ConsoleDetail label="Address">{address ?? "—"}</ConsoleDetail>
+        <ConsoleDetail label="Address">{addressValue ?? "—"}</ConsoleDetail>
         <ConsoleDetail label="CPU">
           {running && current ? `${formatPercent(current.cpu)}%` : "Offline"}
         </ConsoleDetail>

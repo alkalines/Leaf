@@ -439,6 +439,8 @@ pub struct StatsMessage {
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
     pub tx_bytes: u64,
+    /// The guest IP address, when the provider reports one.
+    pub guest_ip: Option<String>,
 }
 
 /// One network address a server holds.
@@ -1514,6 +1516,7 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                 disk_used_gb: reading.disk_used_gb,
                 rx_bytes: reading.rx_bytes,
                 tx_bytes: reading.tx_bytes,
+                guest_ip: reading.guest_ip,
             },
             Err(error) => {
                 let _ = socket.close().await;
@@ -1936,6 +1939,7 @@ pub async fn resources(
         disk_used_gb: reading.disk_used_gb,
         rx_bytes: reading.rx_bytes,
         tx_bytes: reading.tx_bytes,
+        guest_ip: reading.guest_ip,
     }))
 }
 

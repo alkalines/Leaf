@@ -208,7 +208,7 @@ pub enum InstanceState {
 }
 
 /// Resource usage the agent reports for one instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStats {
     /// CPU in use, as hundredths of one core.
     pub cpu_centi: u32,
@@ -222,6 +222,8 @@ pub struct InstanceStats {
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
     pub tx_bytes: u64,
+    /// The guest IP address, when the provider reports one.
+    pub guest_ip: Option<String>,
 }
 
 /// One console frame travelling in either direction.

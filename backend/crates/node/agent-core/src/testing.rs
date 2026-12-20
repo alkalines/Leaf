@@ -122,6 +122,7 @@ impl InstanceProvider for FakeProvider {
             disk_used_gb: spec.disk_gb() / 2,
             rx_bytes: 0,
             tx_bytes: 0,
+            guest_ip: None,
         })
     }
 

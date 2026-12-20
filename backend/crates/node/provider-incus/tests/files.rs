@@ -178,7 +178,13 @@ impl IncusTransport for FakeIncus {
                         .filter_map(|entry| entry.file_name().into_string().ok())
                         .collect();
                     names.sort();
-                    serde_json::to_vec(&names).map_err(|error| refused(500, &error.to_string()))?
+                    serde_json::to_vec(&serde_json::json!({
+                        "type": "sync",
+                        "status": "Success",
+                        "status_code": 200,
+                        "metadata": names,
+                    }))
+                    .map_err(|error| refused(500, &error.to_string()))?
                 } else if meta.file_type().is_symlink() {
                     fs::read_link(&target)
                         .map_err(|error| refused(500, &error.to_string()))?

@@ -500,6 +500,72 @@ describe("the server detail", () => {
     expect(detail("Disk")).toHaveTextContent(/GiB \/ 10 GiB/)
   })
 
+  it("shows a VM's guest IP without an allocation port on the Console page", async () => {
+    const vm = { ...server("running"), kind: "vm" }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/resources`, () =>
+      json({
+        cpu_centi: 2500,
+        memory_used_mb: 256,
+        memory_limit_mb: 1024,
+        memory_limit_display: "1 GiB",
+        disk_used_gb: 2,
+        rx_bytes: 1024,
+        tx_bytes: 2048,
+        guest_ip: "10.210.0.149",
+      }),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/allocations`, () =>
+      json(
+        page([
+          {
+            id: "allocation-1",
+            node_id: node.id,
+            server_id: vm.id,
+            ip: "203.0.113.10",
+            address: "203.0.113.10:25565",
+            port: 25565,
+            alias: null,
+            locked: false,
+            notes: "",
+            show_port: true,
+            primary: true,
+          },
+        ]),
+      ),
+    )
+    panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
+      json({
+        host: "node-1",
+        port: 10380,
+        password: "session-pw",
+        keymap: "en-us",
+        websocket_path: "/",
+      }),
+    )
+
+    renderApp(`/servers/${vm.id}`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Console" }),
+    ).toBeInTheDocument()
+    const main = screen.getByRole("main")
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname === `/api/v1/servers/${vm.id}/resources`,
+        ),
+      ).toBe(true)
+    })
+    expect(await within(main).findByText("10.210.0.149")).toBeInTheDocument()
+    expect(within(main).getByText("Address").parentElement).toHaveTextContent(
+      "10.210.0.149",
+    )
+    expect(screen.queryByText("203.0.113.10:25565")).not.toBeInTheDocument()
+  })
+
   it("shows Stop and Restart for a running server and switches to Kill while stopping", async () => {
     const running = server("running")
     let history: unknown[] = []

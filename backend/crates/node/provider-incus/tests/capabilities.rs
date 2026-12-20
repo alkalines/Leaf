@@ -595,6 +595,34 @@ async fn open_vnc_on_a_stopped_vm_patches_raw_qemu_and_returns_the_websocket() {
 }
 
 #[tokio::test]
+async fn open_vnc_persists_a_generated_password_on_the_instance() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    let session = provider
+        .open_vnc(&ExternalId::new("vm"), "en-us")
+        .await
+        .expect("a session");
+
+    let recorded = fake.recorded();
+    let password_patch = recorded.iter().find(|(method, path, body)| {
+        method == "PATCH"
+            && path == "/instances/leaf-vm"
+            && body
+                .as_ref()
+                .and_then(|body| body.pointer("/config/user.leaf.vnc_password"))
+                .and_then(serde_json::Value::as_str)
+                == Some(session.password.as_str())
+    });
+    assert!(
+        password_patch.is_some(),
+        "the generated VNC password is persisted: {recorded:?}"
+    );
+}
+
+#[tokio::test]
 async fn open_vnc_on_a_running_vm_with_stale_raw_qemu_is_a_conflict() {
     let fake = FakeIncus::default().with_instance(serde_json::json!({
         "metadata": {

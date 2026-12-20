@@ -126,6 +126,7 @@ mod tests {
             observed_at_unix_ms: 1_766_000_000_000,
             rx_bytes: 4096,
             tx_bytes: 8192,
+            guest_ip: "203.0.113.10".to_owned(),
         });
         round_trip(&v1::NodeSystemInfo {
             hostname: "node-1".to_owned(),

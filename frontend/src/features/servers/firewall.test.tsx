@@ -27,7 +27,7 @@ const node = {
 const server = {
   id: "6a1c1f1e-0000-4000-8000-0000000000b1",
   name: "web-1",
-  kind: "vm",
+  kind: "container",
   cores: 2,
   memory_mb: 1024,
   disk_gb: 10,

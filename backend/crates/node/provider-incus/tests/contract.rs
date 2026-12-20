@@ -12,7 +12,7 @@ use agent_core::state::InstanceState;
 use async_trait::async_trait;
 use provider_incus::{
     IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
-    IncusStatus, IncusTransport,
+    IncusStatus, IncusTransport, IncusWebSocket,
 };
 
 /// A daemon that keeps instances in a map, like Incus does.
@@ -125,10 +125,65 @@ impl IncusTransport for FakeIncus {
             self.set_state(name, action).await?;
             return Ok(serde_json::json!({}));
         }
+        if method == "GET" && path.starts_with("/instances/") && path.ends_with("/state") {
+            return Ok(serde_json::json!({
+                "metadata": {
+                    "status": "Running",
+                    "cpu": { "usage": 1_000_000_000u64 },
+                    "memory": { "usage": 268_435_456u64, "total": 1_073_741_824u64 },
+                    "disk": { "root": { "usage": 1_073_741_824u64 } },
+                    "network": {
+                        "eth0": {
+                            "addresses": [{ "family": "inet", "address": "10.210.0.10", "scope": "global" }],
+                            "counters": { "bytes_received": 100, "bytes_sent": 200 }
+                        }
+                    }
+                }
+            }));
+        }
+        if method == "GET" && path.starts_with("/instances/") {
+            return Ok(serde_json::json!({
+                "metadata": {
+                    "status": "Running",
+                    "config": { "limits.memory": "1024MiB" },
+                }
+            }));
+        }
+        if method == "POST" && path.ends_with("/console") {
+            return Ok(serde_json::json!({
+                "operation": "/1.0/operations/op-console",
+                "metadata": {
+                    "class": "websocket",
+                    "metadata": {
+                        "fds": { "0": "data-secret", "control": "control-secret" }
+                    }
+                }
+            }));
+        }
 
         Err(IncusError::Refused {
             status: 501,
             detail: "the fake does not serve this operation".to_owned(),
+        })
+    }
+
+    async fn websocket(&self, _path: &str) -> Result<IncusWebSocket, IncusError> {
+        let (input, mut input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        let (output, output_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        tokio::spawn(async move {
+            while let Some(bytes) = input_rx.recv().await {
+                let text = String::from_utf8_lossy(&bytes).replace('\n', "\r\n");
+                if output.send(text.into_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(IncusWebSocket {
+            input,
+            output: Box::pin(futures::stream::unfold(
+                output_rx,
+                |mut receiver| async move { receiver.recv().await.map(|bytes| (bytes, receiver)) },
+            )),
         })
     }
 }

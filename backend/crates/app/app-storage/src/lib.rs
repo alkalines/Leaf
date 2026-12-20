@@ -477,7 +477,21 @@ impl StorageService {
     ///
     /// Propagates storage failures.
     pub async fn server_disks(&self, server_id: ServerId) -> Result<Vec<ServerDisk>, DomainError> {
-        self.disks.list_server_disks(server_id).await
+        let mut disks = self.disks.list_server_disks(server_id).await?;
+        if disks.is_empty()
+            && let Some(server) = self.machines.find_by_id(server_id).await?
+            && server.provider_id().is_some()
+        {
+            disks.push(ServerDisk::new(
+                server.id(),
+                server.node_id(),
+                PoolId::from_uuid(uuid::Uuid::from_bytes(*b"leaf-root-pool!!")),
+                "root".to_owned(),
+                server.spec().disk_gb(),
+                "raw".to_owned(),
+            ));
+        }
+        Ok(disks)
     }
 
     /// Every orphaned disk.

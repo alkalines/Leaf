@@ -17,6 +17,10 @@ Requesting a server SHALL create it in the provisioning state, enqueue provision
 - **WHEN** the node's provider fails to create the instance
 - **THEN** the server ends error with the failure reason recorded
 
+#### Scenario: VM image without Secure Boot support
+- **WHEN** a VM is requested from an image that is not signed for UEFI Secure Boot
+- **THEN** the node creates it with Secure Boot disabled and the server ends running
+
 ### Requirement: Deletion removes the instance
 Requesting deletion of a server SHALL mark it deleting, enqueue deletion work, call the node's provider to remove the instance and its volumes, and remove the server record once the provider confirms. A deletion whose provider call fails SHALL leave the server in error with the reason. Deletion SHALL release the server's IPs and VPC attachments.
 

@@ -14319,6 +14319,10 @@ export type StatsMessage = {
      */
     disk_used_gb: number;
     /**
+     * The guest IP address, when the provider reports one.
+     */
+    guest_ip?: string | null;
+    /**
      * Memory the instance may use, in the configured display units.
      */
     memory_limit_display: string;

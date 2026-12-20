@@ -112,11 +112,16 @@ services:
     # the host's cgroup tree that Incus creates instance slices in.
     cgroup: host
     hostname: leaf-node
+    networks:
+      default:
+        aliases:
+          - node-1
     entrypoint: ["/sbin/init"]
     ports:
       - "127.0.0.1:17171:7171"
+      - "127.0.0.1:18443:8443"
     volumes:
-      - ./data/pki:/data/pki
+      - ./data:/data
       - incus-state:/var/lib/incus
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
       - /lib/modules:/lib/modules:ro

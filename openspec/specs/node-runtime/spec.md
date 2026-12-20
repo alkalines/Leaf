@@ -35,6 +35,20 @@ The real-provider agent (`just agent-real`) SHALL run inside the node container 
 - **WHEN** the node container is up and `just agent-real` runs
 - **THEN** the agent serves the `agent.v1.NodeAgent` gRPC service with the Incus and Wings providers registered, and the panel connects to it over mTLS through the published port
 
+### Requirement: Node is reachable from the panel and its Incus is reachable from the host
+
+The node container SHALL be reachable from the panel on the compose network as `node-1` on the agent gRPC port, and its Incus HTTPS API SHALL be published on host loopback `127.0.0.1:18443` so the Incus WebUI can be pointed at the node container rather than the host daemon.
+
+#### Scenario: Panel reaches the real node
+
+- **WHEN** the panel container dials `node-1:7171`
+- **THEN** the real-provider agent in the node container answers over mTLS with the certificate issued for `node-1`
+
+#### Scenario: Node WebUI is reachable from the host
+
+- **WHEN** the node container is up
+- **THEN** the node's Incus HTTPS API answers on `127.0.0.1:18443` and the WebUI is served from it
+
 ### Requirement: Wings runs against the shim in the container
 
 `just node-wings` SHALL run the Wings fork inside the node container as root, against the shim the agent serves, using the Wings binary built into the node image — so no Go toolchain exists at runtime.

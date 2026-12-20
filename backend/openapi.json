@@ -50334,6 +50334,13 @@
             "description": "Disk in use, in gigabytes.",
             "minimum": 0
           },
+          "guest_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The guest IP address, when the provider reports one."
+          },
           "memory_limit_display": {
             "type": "string",
             "description": "Memory the instance may use, in the configured display units."

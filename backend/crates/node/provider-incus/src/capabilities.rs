@@ -1078,7 +1078,22 @@ impl ConsoleProvider for IncusProvider {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let running = metadata.get("status").and_then(Value::as_str) == Some("Running");
-        let password = stored_password.unwrap_or_else(crate::vnc::fresh_password);
+        let password = if let Some(password) = stored_password {
+            password
+        } else {
+            let generated = crate::vnc::fresh_password();
+            self.api()
+                .request(
+                    "PATCH",
+                    &format!("/instances/{name}"),
+                    Some(json!({
+                        "config": { "user.leaf.vnc_password": generated },
+                    })),
+                )
+                .await
+                .map_err(|error| domain_error(&error))?;
+            generated
+        };
 
         // The keymap and websocket binding are QEMU command-line flags: they
         // can only change while the VM is stopped.

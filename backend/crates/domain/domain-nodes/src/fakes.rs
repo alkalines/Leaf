@@ -666,6 +666,7 @@ impl NodeGateway for FakeNodeGateway {
             disk_used_gb: 2,
             rx_bytes: 4_096,
             tx_bytes: 2_048,
+            guest_ip: Some("203.0.113.10".to_owned()),
         })
     }
 

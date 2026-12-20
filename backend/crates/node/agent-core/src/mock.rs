@@ -344,6 +344,7 @@ impl InstanceProvider for MockProvider {
             disk_used_gb: instance.spec.disk_gb() / 2,
             rx_bytes: 1_024,
             tx_bytes: 2_048,
+            guest_ip: None,
         })
     }
 

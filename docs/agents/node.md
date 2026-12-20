@@ -25,7 +25,7 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the dev stack's agent runs (`just dev-up`).
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just dev-up`); `just dev` and `just dev-real` use the real-provider agent in the node container, which the panel reaches as `node-1:7171`.
 
 ## Incus (`provider-incus`)
 
@@ -40,11 +40,7 @@ pub trait InstanceProvider: Send + Sync {
 - Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
 - The endpoints the `remote` package calls, with the expected fields, are documented in `crates/node/wings-shim/ENDPOINTS.md`. That file is the shim's source of truth; update it together with the code.
 
-`AGENT_PROVIDER=real` (`just agent-real`) registers both real providers and
-starts the shim in the same process. Its settings come from `AgentConfig`:
-`wings_url` is where the fork listens, `shim_bind` where the shim answers (which
-`remote:` in `/etc/pelican/config.yml` must point at), and `wings_token_id` /
-`wings_token` are the pair Wings sends.
+`AGENT_PROVIDER=real` (`just agent-real`, or the background agent `just dev-real` starts in the node container) registers both real providers and starts the shim in the same process. Its settings come from `AgentConfig`: `wings_url` is where the fork listens, `shim_bind` where the shim answers (which `remote:` in `/etc/pelican/config.yml` must point at), and `wings_token_id` / `wings_token` are the pair Wings sends. The node container's own Incus is separate from any host Incus daemon; `just node-webui` adds it as the host's `leaf-node` remote and prints how to open its WebUI with `incus webui leaf-node:`.
 
 Incus instances carry the `leaf-` prefix, so a node's own instances are never
 mistaken for the panel's. A create without an id in the spec's extras mints one

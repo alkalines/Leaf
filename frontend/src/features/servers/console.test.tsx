@@ -104,6 +104,8 @@ vi.mock("@novnc/novnc", () => ({
     ) {
       rfbAttachments.push({ url, password: options?.credentials?.password })
     }
+    addEventListener() {}
+    removeEventListener() {}
     focus() {}
     disconnect() {}
   },
@@ -182,6 +184,22 @@ describe("the console", () => {
     typed[0]("ls\n")
 
     expect(socket.sent).toEqual(["ls\n"])
+  })
+
+  it("sends a resize frame when the terminal opens", async () => {
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].onopen?.()
+
+    expect(
+      FakeSocket.instances[0].sent.some(
+        (frame) =>
+          typeof frame === "string" && frame.includes('"type":"resize"'),
+      ),
+    ).toBe(true)
   })
 
   it("stretches the terminal to fill the console area", async () => {

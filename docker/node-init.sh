@@ -81,6 +81,9 @@ init_incus() {
     # `device add` fails when the device exists, which is the idempotency guard.
     incus profile device add default root disk path=/ pool=leaf 2>/dev/null || true
     incus profile device add default eth0 nic network=incusbr0 name=eth0 2>/dev/null || true
+    # Publish the Incus HTTPS API so the node's WebUI is reachable from the
+    # host through the compose port, not the host Incus daemon.
+    incus config set core.https_address=:8443
     incus storage list --format csv | cut -d, -f1,2
     incus network list --format csv | cut -d, -f1,2
 }

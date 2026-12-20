@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 use serde::Deserialize;
+use tokio::sync::mpsc;
 
 /// A failure talking to Incus.
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +91,22 @@ pub struct IncusFileResponse {
     pub headers: BTreeMap<String, String>,
     /// The raw response body.
     pub body: Vec<u8>,
+}
+
+/// One websocket connection opened through the Incus transport.
+pub struct IncusWebSocket {
+    /// Bytes the caller sends to the websocket.
+    pub input: mpsc::Sender<Vec<u8>>,
+    /// Bytes the websocket receives from the daemon.
+    pub output: BoxStream<'static, Vec<u8>>,
+}
+
+/// The data and control websockets of one Incus console operation.
+pub struct IncusConsole {
+    /// The console data websocket.
+    pub data: IncusWebSocket,
+    /// The console control websocket, used for resize commands.
+    pub control: IncusWebSocket,
 }
 
 /// What a create asks Incus for.
@@ -218,6 +236,19 @@ pub trait IncusTransport: Send + Sync {
         Err(IncusError::Refused {
             status: 501,
             detail: "the transport does not serve file requests".to_owned(),
+        })
+    }
+
+    /// Open a websocket against the daemon's unix socket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when the transport does not serve websockets or
+    /// the handshake fails.
+    async fn websocket(&self, _path: &str) -> Result<IncusWebSocket, IncusError> {
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the transport does not serve websockets".to_owned(),
         })
     }
 }
@@ -383,6 +414,68 @@ impl IncusApi {
     fn file_query(instance: &str, path: &str) -> String {
         let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
         format!("/instances/{instance}/files?path={encoded}")
+    }
+
+    /// Open a console operation and connect its data and control websockets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses the console request or a
+    /// websocket cannot be opened.
+    pub async fn console(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<IncusConsole, IncusError> {
+        let response = self
+            .request(
+                "POST",
+                &format!("/instances/{name}/console"),
+                Some(serde_json::json!({
+                    "type": "console",
+                    "width": width,
+                    "height": height,
+                })),
+            )
+            .await?;
+        let operation = response
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no operation".to_owned())
+            })?;
+        let operation = operation.rsplit('/').next().unwrap_or_default();
+        let fds = response
+            .pointer("/metadata/metadata/fds")
+            .ok_or_else(|| IncusError::Transport("the console answer carries no fds".to_owned()))?;
+        let data_secret = fds
+            .get("0")
+            .or_else(|| fds.get("data"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no data secret".to_owned())
+            })?;
+        let control_secret = fds
+            .get("control")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no control secret".to_owned())
+            })?;
+
+        let data = self
+            .transport
+            .websocket(&format!(
+                "/operations/{operation}/websocket?secret={data_secret}"
+            ))
+            .await?;
+        let control = self
+            .transport
+            .websocket(&format!(
+                "/operations/{operation}/websocket?secret={control_secret}"
+            ))
+            .await?;
+        Ok(IncusConsole { data, control })
     }
 
     /// Read one file or list one directory through the file API.

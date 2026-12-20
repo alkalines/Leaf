@@ -699,6 +699,7 @@ impl InstanceProvider for WingsProvider {
             disk_used_gb: server.utilization.disk_bytes / (1024 * 1024 * 1024),
             rx_bytes: server.utilization.network.rx_bytes,
             tx_bytes: server.utilization.network.tx_bytes,
+            guest_ip: None,
         })
     }
 

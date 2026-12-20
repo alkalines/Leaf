@@ -88,6 +88,7 @@ export function Console({
     terminal.current = term
     setSocketError(null)
 
+    let sendResize = () => {}
     const socket = connect({
       url: socketUrl(`/api/v1/servers/${serverId}/console`),
       onMessage: (data) => {
@@ -105,6 +106,7 @@ export function Console({
         if (!disposed) {
           setSocketError(null)
         }
+        sendResize()
       },
       onClose: () => {
         if (!disposed) {
@@ -114,6 +116,15 @@ export function Console({
         }
       },
     })
+    sendResize = () => {
+      socket.send(
+        JSON.stringify({
+          type: "resize",
+          columns: term.cols,
+          rows: term.rows,
+        }),
+      )
+    }
 
     const typed = term.onData((input) => {
       socket.send(input)
@@ -124,6 +135,7 @@ export function Console({
       if (rows !== undefined) {
         term.resize(term.cols, rows)
       }
+      sendResize()
     }
     window.addEventListener("resize", resize)
     const observer =
@@ -186,9 +198,36 @@ export function Console({
         const rfb = new RFB(host.current, url, {
           credentials: { password: data.password },
         })
+        const connected = () => {
+          if (!disposed) {
+            setVncError(null)
+          }
+        }
+        const disconnected = () => {
+          if (!disposed) {
+            setVncError(
+              "The VNC session closed. Restart the virtual machine or try again.",
+            )
+          }
+        }
+        const securityFailure = () => {
+          if (!disposed) {
+            setVncError("The VNC session failed authentication.")
+          }
+        }
+        rfb.addEventListener("connect", connected)
+        rfb.addEventListener("disconnect", disconnected)
+        rfb.addEventListener("securityfailure", securityFailure)
         rfb.scaleViewport = true
         rfb.focus()
-        client = rfb
+        client = {
+          disconnect: () => {
+            rfb.removeEventListener("connect", connected)
+            rfb.removeEventListener("disconnect", disconnected)
+            rfb.removeEventListener("securityfailure", securityFailure)
+            rfb.disconnect()
+          },
+        }
       } catch (error) {
         if (!disposed) {
           setVncError(toApiError(error).message)

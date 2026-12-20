@@ -6,6 +6,8 @@ declare module "@novnc/novnc" {
       options?: { credentials?: { password?: string } },
     )
     scaleViewport: boolean
+    addEventListener(event: string, handler: () => void): void
+    removeEventListener(event: string, handler: () => void): void
     focus(): void
     disconnect(): void
   }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { cleanup, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { installPanel, json, type Panel } from "@/test/panel"
@@ -138,6 +138,18 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server("vm").id}/mounts`, () =>
     json(page([])),
   )
+  panel.on(`GET /api/v1/servers/${server("vm").id}/resources`, () =>
+    json({
+      cpu_centi: 2500,
+      memory_used_mb: 256,
+      memory_limit_mb: 1024,
+      memory_limit_display: "1 GiB",
+      disk_used_gb: 2,
+      rx_bytes: 1024,
+      tx_bytes: 2048,
+      guest_ip: "10.210.0.149",
+    }),
+  )
   panel.on("GET /api/v1/webhooks", () => json(page([])))
 })
 
@@ -153,12 +165,9 @@ describe("the server sidebar", () => {
       "Console",
       "Monitoring",
       "Activity Log",
-      "Network",
       "Access Control",
       "Files",
       "Schedules",
-      "Databases",
-      "Startup",
       "Volumes & Disks",
       "Backups",
       "Server settings",
@@ -167,6 +176,9 @@ describe("the server sidebar", () => {
       expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
     }
     for (const label of [
+      "Network",
+      "Databases",
+      "Startup",
       "Firewall",
       "Allocations",
       "Mounts",
@@ -298,12 +310,16 @@ describe("the server sidebar", () => {
   })
 
   it("renders server pages at their own routes without tabs", async () => {
-    const vm = server("vm")
-    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/firewall`, () => json({ rules: [] }))
-    panel.on(`GET /api/v1/servers/${vm.id}/allocations`, () => json(page([])))
+    const container = server("container")
+    panel.on(`GET /api/v1/servers/${container.id}`, () => json(container))
+    panel.on(`GET /api/v1/servers/${container.id}/firewall`, () =>
+      json({ rules: [] }),
+    )
+    panel.on(`GET /api/v1/servers/${container.id}/allocations`, () =>
+      json(page([])),
+    )
 
-    renderApp(`/servers/${vm.id}/network`)
+    renderApp(`/servers/${container.id}/network`)
 
     expect(
       await screen.findByRole("heading", { name: "Network" }),
@@ -572,6 +588,29 @@ describe("the server sidebar", () => {
       screen.queryByRole("heading", { name: "Rescue mode" }),
     ).not.toBeInTheDocument()
   })
+
+  it("returns a virtual machine from container-only routes to Console", async () => {
+    const vm = server("vm")
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+
+    for (const path of ["startup", "databases", "network"]) {
+      renderApp(`/servers/${vm.id}/${path}`)
+      expect(
+        await screen.findByRole("heading", { name: "Console" }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("heading", {
+          name:
+            path === "network"
+              ? "Network"
+              : path === "startup"
+                ? "Startup"
+                : "Databases",
+        }),
+      ).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
 })
 
 describe("the Monitoring page", () => {
@@ -679,7 +718,7 @@ const destination = {
 
 describe("the server settings page", () => {
   it("shows the server details, SFTP credentials, notifications, and danger zone cards in order", async () => {
-    const vm = server("vm")
+    const vm = server("container")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
       json(
@@ -834,8 +873,29 @@ describe("the server settings page", () => {
     expect(screen.queryByLabelText("Root password")).not.toBeInTheDocument()
   })
 
-  it("shows stored SFTP credentials masked and reveals them", async () => {
+  it("omits SFTP credentials for a virtual machine", async () => {
     const vm = server("vm")
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+
+    renderApp(`/servers/${vm.id}/settings`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Server details" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "SFTP Credentials" }),
+    ).not.toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname ===
+          `/api/v1/servers/${vm.id}/sftp/credentials`,
+      ),
+    ).toBe(false)
+  })
+
+  it("shows stored SFTP credentials masked and reveals them", async () => {
+    const vm = server("container")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
       json(
@@ -916,7 +976,7 @@ describe("the server settings page", () => {
   })
 
   it("generates and regenerates SFTP credentials", async () => {
-    const vm = server("vm")
+    const vm = server("container")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
       json(

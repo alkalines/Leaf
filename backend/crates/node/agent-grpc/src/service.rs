@@ -361,6 +361,7 @@ fn instance_stats_to_proto(stats: &InstanceStats) -> v1::InstanceStats {
         observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
         rx_bytes: stats.rx_bytes,
         tx_bytes: stats.tx_bytes,
+        guest_ip: stats.guest_ip.clone().unwrap_or_default(),
     }
 }
 
