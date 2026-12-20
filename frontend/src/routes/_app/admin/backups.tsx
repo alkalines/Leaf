@@ -19,24 +19,17 @@ import {
   BackupSettingsSection,
   OrphanedBackupsSection,
 } from "@/components/admin/backup-extra"
-import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
 export const Route = createFileRoute("/_app/admin/backups")({
   beforeLoad: async ({ context }) => {
@@ -133,8 +126,14 @@ function BackupsScreen() {
     })
   }, invalidate)
 
-  const [creatingPlan, setCreatingPlan] = useState(false)
-  const [planDraft, setPlanDraft] = useState<PlanDraft>(emptyPlanDraft)
+  const {
+    open: creatingPlan,
+    setOpen: setCreatingPlan,
+    draft: planDraft,
+    setDraft: setPlanDraft,
+    openSheet: openPlanSheet,
+    closeSheet: closePlanSheet,
+  } = useDraftSheet(emptyPlanDraft)
   const [deletingPlan, setDeletingPlan] = useState<BackupPlanView | null>(null)
   const createPlan = useAction(async () => {
     await createBackupPlan({
@@ -152,8 +151,14 @@ function BackupsScreen() {
     })
   }, invalidate)
 
-  const [recordingPanel, setRecordingPanel] = useState(false)
-  const [panelDraft, setPanelDraft] = useState<PanelDraft>(emptyPanelDraft)
+  const {
+    open: recordingPanel,
+    setOpen: setRecordingPanel,
+    draft: panelDraft,
+    setDraft: setPanelDraft,
+    openSheet: openPanelSheet,
+    closeSheet: closePanelSheet,
+  } = useDraftSheet(emptyPanelDraft)
   const recordPanel = useAction(async () => {
     await recordPanelBackup({
       body: {
@@ -167,236 +172,137 @@ function BackupsScreen() {
   const destinationColumns = useMemo<
     ColumnDef<DataGridFeatures, DestinationView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "directory",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Directory" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.directory,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "bucket",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Bucket" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.bucket,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "credentials",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Credentials"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => (row.original.has_credentials ? "stored" : "none"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<DestinationView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "directory",
+          title: "Directory",
+          cell: (row) => row.directory,
+        },
+        {
+          id: "bucket",
+          title: "Bucket",
+          cell: (row) => row.bucket,
+        },
+        {
+          id: "credentials",
+          title: "Credentials",
+          cell: (row) => (row.has_credentials ? "stored" : "none"),
+        },
+      ]),
     [],
   )
 
   const planColumns = useMemo<ColumnDef<DataGridFeatures, BackupPlanView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "backup_type",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Type" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.backup_type,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "target",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Target" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.target,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "frequency_cron",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Cron" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.frequency_cron,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "run_time",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Run time" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.run_time,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "rotation",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Rotation" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.rotation,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BackupPlanView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "backup_type",
+          title: "Type",
+          cell: (row) => row.backup_type,
+        },
+        {
+          id: "target",
+          title: "Target",
+          cell: (row) => row.target,
+        },
+        {
+          id: "frequency_cron",
+          title: "Cron",
+          cell: (row) => row.frequency_cron,
+        },
+        {
+          id: "run_time",
+          title: "Run time",
+          cell: (row) => row.run_time,
+        },
+        {
+          id: "rotation",
+          title: "Rotation",
+          cell: (row) => row.rotation,
+        },
+      ]),
     [],
   )
 
   const historyColumns = useMemo<ColumnDef<DataGridFeatures, HistoryView>[]>(
-    () => [
-      {
-        accessorKey: "server_name",
-        id: "server_name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Server" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.server_name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "backup_type",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Type" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.backup.backup_type,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.backup.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "created_at",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Created" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.backup.created_at,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.backup.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<HistoryView>([
+        {
+          id: "server_name",
+          accessorKey: "server_name",
+          title: "Server",
+          cell: (row) => <span className="font-medium">{row.server_name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "backup_type",
+          title: "Type",
+          cell: (row) => row.backup.backup_type,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => row.backup.status,
+        },
+        {
+          id: "created_at",
+          title: "Created",
+          cell: (row) => row.backup.created_at,
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.backup.size_bytes,
+        },
+      ]),
     [],
   )
 
   const panelColumns = useMemo<ColumnDef<DataGridFeatures, PanelBackupView>[]>(
-    () => [
-      {
-        accessorKey: "created_at",
-        id: "created_at",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Created" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.created_at}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "location",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Location" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.location,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<PanelBackupView>([
+        {
+          id: "created_at",
+          accessorKey: "created_at",
+          title: "Created",
+          cell: (row) => <span className="font-medium">{row.created_at}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "location",
+          title: "Location",
+          cell: (row) => row.location,
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+      ]),
     [],
   )
 
@@ -488,8 +394,7 @@ function BackupsScreen() {
             label: "Add plan",
             icon: Plus,
             onClick: () => {
-              setPlanDraft(emptyPlanDraft)
-              setCreatingPlan(true)
+              openPlanSheet()
             },
           },
         ]}
@@ -538,8 +443,7 @@ function BackupsScreen() {
             label: "Record backup",
             icon: Archive,
             onClick: () => {
-              setPanelDraft(emptyPanelDraft)
-              setRecordingPanel(true)
+              openPanelSheet()
             },
           },
         ]}
@@ -619,8 +523,7 @@ function BackupsScreen() {
         onSubmit={() =>
           createPlan.mutate(undefined, {
             onSuccess: () => {
-              setCreatingPlan(false)
-              setPlanDraft(emptyPlanDraft)
+              closePlanSheet()
             },
           })
         }
@@ -688,8 +591,7 @@ function BackupsScreen() {
         onSubmit={() =>
           recordPanel.mutate(undefined, {
             onSuccess: () => {
-              setRecordingPanel(false)
-              setPanelDraft(emptyPanelDraft)
+              closePanelSheet()
             },
           })
         }
@@ -711,66 +613,44 @@ function BackupsScreen() {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingDestination !== null}
         onOpenChange={(open) => !open && setDeletingDestination(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete destination</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingDestination?.name}? Backups already written there
-              are untouched.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeDestination.isPending}
-              onClick={() => {
-                if (deletingDestination) {
-                  removeDestination.mutate(deletingDestination.id, {
-                    onSuccess: () => setDeletingDestination(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete destination"
+        description={
+          <>
+            Delete {deletingDestination?.name}? Backups already written there
+            are untouched.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeDestination.isPending}
+        onConfirm={() => {
+          if (deletingDestination) {
+            removeDestination.mutate(deletingDestination.id, {
+              onSuccess: () => setDeletingDestination(null),
+            })
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingPlan !== null}
         onOpenChange={(open) => !open && setDeletingPlan(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete plan</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingPlan?.name}? Servers keep their existing backups.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removePlan.isPending}
-              onClick={() => {
-                if (deletingPlan) {
-                  removePlan.mutate(deletingPlan.id, {
-                    onSuccess: () => setDeletingPlan(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete plan"
+        description={
+          <>Delete {deletingPlan?.name}? Servers keep their existing backups.</>
+        }
+        confirmLabel="Delete"
+        pending={removePlan.isPending}
+        onConfirm={() => {
+          if (deletingPlan) {
+            removePlan.mutate(deletingPlan.id, {
+              onSuccess: () => setDeletingPlan(null),
+            })
+          }
+        }}
+      />
 
       <BackupHostsSection />
       <BackupSettingsSection />
