@@ -409,6 +409,9 @@ describe("the administration shell", () => {
       within(adminNav).queryByRole("link", { name: "Overview" }),
     ).not.toBeInTheDocument()
     const sidebar = screen.getByRole("complementary")
+    expect(
+      within(sidebar).getByRole("button", { name: "Account menu" }),
+    ).toBeInTheDocument()
     const brandLink = within(sidebar).getByRole("link", { name: /Leaf/ })
     expect(brandLink).toHaveAttribute("href", "/admin")
     const backLink = within(sidebar).getByRole("link", {

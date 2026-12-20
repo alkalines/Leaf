@@ -36,7 +36,7 @@ import {
   type AdminSection,
   visibleCategories,
 } from "@/components/admin/permissions"
-import { UserButton } from "@/components/auth/user/user-button"
+import { AccountMenu } from "@/components/auth/user/account-menu"
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
 
@@ -84,8 +84,9 @@ const subnavClass =
 
 /// The dedicated administration shell: it replaces the normal sidebar and
 /// organization switcher with category-based admin navigation, keeps the brand
-/// link as the administration home, and places the link back to the normal
-/// dashboard directly below the brand link.
+/// link as the administration home, places the link back to the normal
+/// dashboard directly below the brand link, and keeps the account menu at the
+/// bottom of the sidebar.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
   const { branding } = useBranding()
@@ -191,17 +192,18 @@ export function AdminShell({ children }: { children: ReactNode }) {
             )
           })}
         </nav>
+
+        <div className="mt-auto border-t pt-2">
+          <AccountMenu />
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background px-4">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate text-sm text-muted-foreground">
               Administration
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <UserButton inAdmin />
           </div>
         </header>
 
