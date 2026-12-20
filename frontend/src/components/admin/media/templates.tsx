@@ -11,23 +11,13 @@ import {
   type MediaGroupView,
   type TemplateView,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { OsArtwork } from "./os-artwork"
@@ -155,165 +145,98 @@ export function AdminMediaTemplatesSections({
   })
 
   const templateColumns = useMemo<ColumnDef<DataGridFeatures, TemplateView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <OsArtwork
-              distribution={row.original.distribution}
-              mediaGroupArtwork={
-                groups.find((group) => group.id === row.original.media_group)
-                  ?.artwork
-              }
-            />
-            <span className="font-medium">{row.original.name}</span>
-          </div>
-        ),
-        minSize: 180,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "distribution",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Distribution"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.distribution,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "version",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Version" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.version,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "architecture",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Architecture"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.architecture,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "format",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Format" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.format,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "media-group",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Media group"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) =>
-          groups.find((group) => group.id === row.original.media_group)?.name ??
-          "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={row.original.enabled ? "default" : "outline"}>
-            {row.original.status}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<TemplateView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => (
+            <div className="flex items-center gap-2">
+              <OsArtwork
+                distribution={row.distribution}
+                mediaGroupArtwork={
+                  groups.find((group) => group.id === row.media_group)?.artwork
+                }
+              />
+              <span className="font-medium">{row.name}</span>
+            </div>
+          ),
+          primary: true,
+          sorting: true,
+          minSize: 180,
+        },
+        {
+          id: "distribution",
+          title: "Distribution",
+          cell: (row) => row.distribution,
+        },
+        {
+          id: "version",
+          title: "Version",
+          cell: (row) => row.version,
+        },
+        {
+          id: "architecture",
+          title: "Architecture",
+          cell: (row) => row.architecture,
+        },
+        {
+          id: "format",
+          title: "Format",
+          cell: (row) => row.format,
+        },
+        {
+          id: "media-group",
+          title: "Media group",
+          cell: (row) =>
+            groups.find((group) => group.id === row.media_group)?.name ?? "—",
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(row.enabled)}>
+              {row.status}
+            </StatusBadge>
+          ),
+        },
+      ]),
     [groups],
   )
 
   const distributionColumns = useMemo<
     ColumnDef<DataGridFeatures, DistributionView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.name,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "family",
-        id: "family",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Family" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.family,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "version",
-        id: "version",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Version" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.version,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "architecture",
-        id: "architecture",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Architecture"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.architecture,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<DistributionView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => row.name,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "family",
+          accessorKey: "family",
+          title: "Family",
+          cell: (row) => row.family,
+        },
+        {
+          id: "version",
+          accessorKey: "version",
+          title: "Version",
+          cell: (row) => row.version,
+        },
+        {
+          id: "architecture",
+          accessorKey: "architecture",
+          title: "Architecture",
+          cell: (row) => row.architecture,
+        },
+      ]),
     [],
   )
 
@@ -424,8 +347,7 @@ export function AdminMediaTemplatesSections({
         error={createDist.error}
         onSubmit={() => createDist.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dist-name">Name</Label>
+        <Field id="dist-name" label="Name">
           <Input
             id="dist-name"
             required
@@ -434,9 +356,8 @@ export function AdminMediaTemplatesSections({
               setDistDraft({ ...distDraft, name: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dist-family">Family</Label>
+        </Field>
+        <Field id="dist-family" label="Family">
           <Input
             id="dist-family"
             required
@@ -445,9 +366,8 @@ export function AdminMediaTemplatesSections({
               setDistDraft({ ...distDraft, family: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dist-version">Version</Label>
+        </Field>
+        <Field id="dist-version" label="Version">
           <Input
             id="dist-version"
             required
@@ -456,9 +376,8 @@ export function AdminMediaTemplatesSections({
               setDistDraft({ ...distDraft, version: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dist-architecture">Architecture</Label>
+        </Field>
+        <Field id="dist-architecture" label="Architecture">
           <Input
             id="dist-architecture"
             required
@@ -467,64 +386,44 @@ export function AdminMediaTemplatesSections({
               setDistDraft({ ...distDraft, architecture: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingTemplate !== null}
         onOpenChange={(open) => !open && setDeletingTemplate(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete template</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingTemplate?.name}? Servers built from it are
-              unaffected.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeTemplate.isPending}
-              onClick={() => {
-                if (deletingTemplate) removeTemplate.mutate(deletingTemplate.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete template"
+        description={
+          <>
+            Delete {deletingTemplate?.name}? Servers built from it are
+            unaffected.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeTemplate.isPending}
+        onConfirm={() => {
+          if (deletingTemplate) removeTemplate.mutate(deletingTemplate.id)
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingDistribution !== null}
         onOpenChange={(open) => !open && setDeletingDistribution(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete distribution</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingDistribution?.name}? Templates that reference it
-              lose their artwork.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeDistribution.isPending}
-              onClick={() => {
-                if (deletingDistribution) {
-                  removeDistribution.mutate(deletingDistribution.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete distribution"
+        description={
+          <>
+            Delete {deletingDistribution?.name}? Templates that reference it
+            lose their artwork.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeDistribution.isPending}
+        onConfirm={() => {
+          if (deletingDistribution) {
+            removeDistribution.mutate(deletingDistribution.id)
+          }
+        }}
+      />
     </>
   )
 }
@@ -542,17 +441,15 @@ function TemplateFields({
 }) {
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+      <Field id={`${idPrefix}-name`} label="Name">
         <Input
           id={`${idPrefix}-name`}
           required
           value={draft.name}
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-distribution`}>Distribution</Label>
+      </Field>
+      <Field id={`${idPrefix}-distribution`} label="Distribution">
         <Input
           id={`${idPrefix}-distribution`}
           required
@@ -561,9 +458,8 @@ function TemplateFields({
             onChange({ ...draft, distribution: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-version`}>Version</Label>
+      </Field>
+      <Field id={`${idPrefix}-version`} label="Version">
         <Input
           id={`${idPrefix}-version`}
           required
@@ -572,9 +468,8 @@ function TemplateFields({
             onChange({ ...draft, version: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-architecture`}>Architecture</Label>
+      </Field>
+      <Field id={`${idPrefix}-architecture`} label="Architecture">
         <Input
           id={`${idPrefix}-architecture`}
           required
@@ -583,9 +478,8 @@ function TemplateFields({
             onChange({ ...draft, architecture: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-format`}>Format</Label>
+      </Field>
+      <Field id={`${idPrefix}-format`} label="Format">
         <Input
           id={`${idPrefix}-format`}
           required
@@ -594,9 +488,8 @@ function TemplateFields({
             onChange({ ...draft, format: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-source`}>Source</Label>
+      </Field>
+      <Field id={`${idPrefix}-source`} label="Source">
         <Input
           id={`${idPrefix}-source`}
           required
@@ -605,9 +498,8 @@ function TemplateFields({
             onChange({ ...draft, source: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-media-group`}>Media group</Label>
+      </Field>
+      <Field id={`${idPrefix}-media-group`} label="Media group">
         <SelectInput
           id={`${idPrefix}-media-group`}
           value={draft.mediaGroup}
@@ -620,7 +512,7 @@ function TemplateFields({
             </SelectOption>
           ))}
         </SelectInput>
-      </div>
+      </Field>
     </>
   )
 }
