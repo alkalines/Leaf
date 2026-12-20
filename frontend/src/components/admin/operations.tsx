@@ -7,13 +7,13 @@ import {
   cancelTask,
   type TaskView,
 } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
 import { useAction } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { ErrorAlert } from "./common"
 
 /// Tasks and alerts: the operational queue shown under Activity Logs.
 export function OperationsSection() {
@@ -32,128 +32,81 @@ export function OperationsSection() {
   )
 
   const taskColumns = useMemo<ColumnDef<DataGridFeatures, TaskView>[]>(
-    () => [
-      {
-        accessorKey: "task_type",
-        id: "task_type",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Type" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.task_type}</span>
-        ),
-        minSize: 120,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "subject",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Subject" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.subject,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge
-            variant={
-              row.original.status === "failed" ? "destructive" : "default"
-            }
-          >
-            {row.original.status}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "progress",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Progress" column={column} visibility />
-        ),
-        cell: ({ row }) => `${row.original.progress}%`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "error",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Error" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.error ?? "",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<TaskView>([
+        {
+          id: "task_type",
+          accessorKey: "task_type",
+          title: "Type",
+          cell: (row) => <span className="font-medium">{row.task_type}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 120,
+        },
+        {
+          id: "subject",
+          title: "Subject",
+          cell: (row) => row.subject,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge
+              tone={row.status === "failed" ? "destructive" : "default"}
+            >
+              {row.status}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "progress",
+          title: "Progress",
+          cell: (row) => `${row.progress}%`,
+        },
+        {
+          id: "error",
+          title: "Error",
+          cell: (row) => row.error ?? "",
+        },
+      ]),
     [],
   )
 
   const alertColumns = useMemo<ColumnDef<DataGridFeatures, AlertView>[]>(
-    () => [
-      {
-        accessorKey: "kind",
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.kind}</span>
-        ),
-        minSize: 120,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "severity",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Severity" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge
-            variant={
-              row.original.severity === "critical" ? "destructive" : "secondary"
-            }
-          >
-            {row.original.severity}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "message",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Message" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.message,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "active",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Active" column={column} visibility />
-        ),
-        cell: ({ row }) => (row.original.active ? "yes" : "no"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<AlertView>([
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => <span className="font-medium">{row.kind}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 120,
+        },
+        {
+          id: "severity",
+          title: "Severity",
+          cell: (row) => (
+            <StatusBadge
+              tone={row.severity === "critical" ? "destructive" : "secondary"}
+            >
+              {row.severity}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "message",
+          title: "Message",
+          cell: (row) => row.message,
+        },
+        {
+          id: "active",
+          title: "Active",
+          cell: (row) => (row.active ? "yes" : "no"),
+        },
+      ]),
     [],
   )
 

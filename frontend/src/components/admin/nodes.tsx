@@ -5,28 +5,21 @@ import { Pencil, Play, Plus, Trash2, Wrench } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { type NodeView, registerNode, removeNode, updateNode } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge, nodeStatusTone } from "@/components/ui/badge"
+import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { formatAge } from "@/lib/time"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 type NodeDraft = {
@@ -59,8 +52,14 @@ export function AdminNodesScreen() {
   const canCreate = account ? hasPermission(account, "node create") : false
   const canUpdate = account ? hasPermission(account, "node update") : false
   const canDelete = account ? hasPermission(account, "node delete") : false
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<NodeDraft>(emptyDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyDraft)
   const [editing, setEditing] = useState<NodeView | null>(null)
   const [editDraft, setEditDraft] = useState<NodeDraft>(emptyDraft)
   const [deleting, setDeleting] = useState<NodeView | null>(null)
@@ -78,8 +77,7 @@ export function AdminNodesScreen() {
       })
     },
     onSuccess: () => {
-      setCreating(false)
-      setDraft(emptyDraft)
+      closeSheet()
       toast.success("Node registered.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
@@ -134,76 +132,53 @@ export function AdminNodesScreen() {
     register.error ?? edit.error ?? setStatus.error ?? remove.error
 
   const columns = useMemo<ColumnDef<DataGridFeatures, NodeView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Link
-            to="/admin/nodes/$nodeId"
-            params={{ nodeId: row.original.id }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "location",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Location" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.location,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={nodeStatusTone(row.original.status)}>
-            {row.original.status}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "last_seen",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Last seen" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="text-muted-foreground">
-            {formatAge(row.original.last_seen)}
-          </span>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<NodeView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => (
+            <Link
+              to="/admin/nodes/$nodeId"
+              params={{ nodeId: row.id }}
+              className="font-medium hover:underline"
+            >
+              {row.name}
+            </Link>
+          ),
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => `${row.hostname}:${row.port}`,
+        },
+        {
+          id: "location",
+          title: "Location",
+          cell: (row) => row.location,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={nodeStatusTone(row.status)}>
+              {row.status}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "last_seen",
+          title: "Last seen",
+          cell: (row) => (
+            <span className="text-muted-foreground">
+              {formatAge(row.last_seen)}
+            </span>
+          ),
+        },
+      ]),
     [],
   )
 
@@ -275,8 +250,7 @@ export function AdminNodesScreen() {
                   label: "Add node",
                   icon: Plus,
                   onClick: () => {
-                    setDraft(emptyDraft)
-                    setCreating(true)
+                    openSheet()
                   },
                 },
               ]
@@ -322,31 +296,19 @@ export function AdminNodesScreen() {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove node</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove {deleting?.name}? Servers on it keep their configuration.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.id)
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Remove node"
+        description={
+          <>Remove {deleting?.name}? Servers on it keep their configuration.</>
+        }
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+      />
     </div>
   )
 }
@@ -362,17 +324,15 @@ function NodeFields({
 }) {
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+      <Field id={`${idPrefix}-name`} label="Name">
         <Input
           id={`${idPrefix}-name`}
           required
           value={draft.name}
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-hostname`}>Hostname</Label>
+      </Field>
+      <Field id={`${idPrefix}-hostname`} label="Hostname">
         <Input
           id={`${idPrefix}-hostname`}
           required
@@ -381,9 +341,8 @@ function NodeFields({
             onChange({ ...draft, hostname: event.target.value })
           }
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-port`}>Port</Label>
+      </Field>
+      <Field id={`${idPrefix}-port`} label="Port">
         <Input
           id={`${idPrefix}-port`}
           type="number"
@@ -391,9 +350,8 @@ function NodeFields({
           value={draft.port}
           onChange={(event) => onChange({ ...draft, port: event.target.value })}
         />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${idPrefix}-location`}>Location</Label>
+      </Field>
+      <Field id={`${idPrefix}-location`} label="Location">
         <Input
           id={`${idPrefix}-location`}
           required
@@ -402,7 +360,7 @@ function NodeFields({
             onChange({ ...draft, location: event.target.value })
           }
         />
-      </div>
+      </Field>
     </>
   )
 }
