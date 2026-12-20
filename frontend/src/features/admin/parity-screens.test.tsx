@@ -211,49 +211,57 @@ describe("the admin eggs screen", () => {
 })
 
 describe("the admin storage screen includes mounts", () => {
-  it("redirects /admin/mounts and creates a mount", {
-    timeout: 60_000,
-  }, async () => {
-    let created: unknown
-    panel.on("GET /api/v1/storage/pools", () => json(page([])))
-    panel.on("GET /api/v1/storage/servers", () => json(page([])))
-    panel.on("GET /api/v1/volumes", () => json(page([])))
-    panel.on("GET /api/v1/storage/orphans", () => json(page([])))
-    panel.on("GET /api/v1/mounts", () => json(page([mount])))
-    panel.on("POST /api/v1/mounts", async (request) => {
-      created = await request.json()
-      return json(mount, 201)
-    })
-
-    renderApp("/admin/mounts")
-
-    expect(
-      await screen.findByRole("heading", { name: "Storage" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("Shared data", {}, SLOW)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Create mount" }))
-    const sheet = await screen.findByRole("dialog")
-    await userEvent.type(within(sheet).getByLabelText("Name"), "Media")
-    await userEvent.type(
-      within(sheet).getByLabelText("Source path"),
-      "/srv/media",
-    )
-    await userEvent.type(
-      within(sheet).getByLabelText("Target path"),
-      "/mnt/media",
-    )
-    await userEvent.click(
-      within(sheet).getByRole("button", { name: "Create mount" }),
-    )
-
-    await waitFor(() => {
-      expect(created).toMatchObject({
-        name: "Media",
-        source: "/srv/media",
-        target: "/mnt/media",
+  it(
+    "redirects /admin/mounts and creates a mount",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let created: unknown
+      panel.on("GET /api/v1/storage/pools", () => json(page([])))
+      panel.on("GET /api/v1/storage/servers", () => json(page([])))
+      panel.on("GET /api/v1/volumes", () => json(page([])))
+      panel.on("GET /api/v1/storage/orphans", () => json(page([])))
+      panel.on("GET /api/v1/mounts", () => json(page([mount])))
+      panel.on("POST /api/v1/mounts", async (request) => {
+        created = await request.json()
+        return json(mount, 201)
       })
-    })
-  })
+
+      renderApp("/admin/mounts")
+
+      expect(
+        await screen.findByRole("heading", { name: "Storage" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByText("Shared data", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Create mount" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Name"), "Media")
+      await userEvent.type(
+        within(sheet).getByLabelText("Source path"),
+        "/srv/media",
+      )
+      await userEvent.type(
+        within(sheet).getByLabelText("Target path"),
+        "/mnt/media",
+      )
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Create mount" }),
+      )
+
+      await waitFor(() => {
+        expect(created).toMatchObject({
+          name: "Media",
+          source: "/srv/media",
+          target: "/mnt/media",
+        })
+      })
+    },
+  )
 })
 
 describe("the admin database hosts screen", () => {
@@ -299,22 +307,26 @@ describe("the admin database hosts screen", () => {
 })
 
 describe("the admin webhooks screen", () => {
-  it("shows a to-be-constructed placeholder without API calls", {
-    timeout: 60_000,
-  }, async () => {
-    renderApp("/admin/webhooks")
+  it(
+    "shows a to-be-constructed placeholder without API calls",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      renderApp("/admin/webhooks")
 
-    expect(
-      await screen.findByRole("heading", { name: "Webhooks" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("To be constructed")).toBeInTheDocument()
-    expect(
-      document.querySelector('[data-slot="table-placeholder"]'),
-    ).not.toBeNull()
-    expect(
-      panel.calls.some((call) => call.url.includes("/api/v1/webhooks")),
-    ).toBe(false)
-  })
+      expect(
+        await screen.findByRole("heading", { name: "Webhooks" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("To be constructed")).toBeInTheDocument()
+      expect(
+        document.querySelector('[data-slot="table-placeholder"]'),
+      ).not.toBeNull()
+      expect(
+        panel.calls.some((call) => call.url.includes("/api/v1/webhooks")),
+      ).toBe(false)
+    },
+  )
 })
 
 describe("the admin health screen", () => {

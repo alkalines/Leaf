@@ -164,87 +164,99 @@ beforeEach(() => {
 })
 
 describe("the panel settings screen", () => {
-  it("hides update controls when the dashboard update entry is disabled", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({
-      operations: { update_entry_enabled: false },
-      status: updateStatus({ dashboard_entry_enabled: false }),
-    })
+  it(
+    "hides update controls when the dashboard update entry is disabled",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      mockPanelReads({
+        operations: { update_entry_enabled: false },
+        status: updateStatus({ dashboard_entry_enabled: false }),
+      })
 
-    renderApp("/admin/settings")
+      renderApp("/admin/settings")
 
-    expect(
-      await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
-    ).toBeInTheDocument()
-    await waitFor(() => {
+      expect(
+        await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
+      ).toBeInTheDocument()
+      await waitFor(() => {
+        expect(
+          panel.calls.some((call) =>
+            call.url.includes("/api/v1/panel/update/status"),
+          ),
+        ).toBe(true)
+      }, SLOW)
+      expect(
+        screen.queryByRole("button", { name: "Check update" }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Apply update" }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Start update" }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Enable maintenance" }),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it(
+    "shows update progress while an update is running",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      mockPanelReads({
+        operations: { update_running: true },
+        status: updateStatus({
+          state: "running",
+          target_version: "0.2.0",
+          started_at: "2026-12-18T10:00:00Z",
+          steps: [
+            { step: "download", state: "succeeded", reason: null },
+            { step: "replace", state: "running", reason: null },
+          ],
+        }),
+      })
+
+      renderApp("/admin/settings")
+
+      expect(
+        await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByText("download", undefined, SLOW),
+      ).toBeInTheDocument()
+      expect(screen.getByText("replace")).toBeInTheDocument()
+      expect(screen.getByText(/0\.2\.0/)).toBeInTheDocument()
+      expect(screen.getAllByText("running").length).toBeGreaterThan(0)
+      expect(screen.getAllByText("succeeded").length).toBeGreaterThan(0)
+    },
+  )
+
+  it(
+    "does not request the root-only update status for a panel administrator",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      mockPanelReads({ account: panelAdmin })
+
+      renderApp("/admin/settings")
+
+      expect(
+        await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Check update" }),
+      ).toBeInTheDocument()
       expect(
         panel.calls.some((call) =>
           call.url.includes("/api/v1/panel/update/status"),
         ),
-      ).toBe(true)
-    }, SLOW)
-    expect(
-      screen.queryByRole("button", { name: "Check update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Apply update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Start update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Enable maintenance" }),
-    ).toBeInTheDocument()
-  })
-
-  it("shows update progress while an update is running", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({
-      operations: { update_running: true },
-      status: updateStatus({
-        state: "running",
-        target_version: "0.2.0",
-        started_at: "2026-12-18T10:00:00Z",
-        steps: [
-          { step: "download", state: "succeeded", reason: null },
-          { step: "replace", state: "running", reason: null },
-        ],
-      }),
-    })
-
-    renderApp("/admin/settings")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
-    ).toBeInTheDocument()
-    expect(
-      await screen.findByText("download", undefined, SLOW),
-    ).toBeInTheDocument()
-    expect(screen.getByText("replace")).toBeInTheDocument()
-    expect(screen.getByText(/0\.2\.0/)).toBeInTheDocument()
-    expect(screen.getAllByText("running").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("succeeded").length).toBeGreaterThan(0)
-  })
-
-  it("does not request the root-only update status for a panel administrator", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({ account: panelAdmin })
-
-    renderApp("/admin/settings")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Check update" }),
-    ).toBeInTheDocument()
-    expect(
-      panel.calls.some((call) =>
-        call.url.includes("/api/v1/panel/update/status"),
-      ),
-    ).toBe(false)
-  })
+      ).toBe(false)
+    },
+  )
 })
