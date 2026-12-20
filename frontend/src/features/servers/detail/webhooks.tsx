@@ -8,53 +8,16 @@ import {
   testWebhook,
   type WebhookView,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field } from "@/features/admin/kit"
-import {
-  fetchAllPages,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { clientPage, fetchAllPages } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { toApiError } from "@/lib/api"
-
-function localPage<T extends object>(
-  items: T[],
-  request: PageRequest,
-  label: (item: T) => string,
-): Page<T> {
-  const filtered = filterItems(items, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((item) => label(item).toLowerCase().includes(term))
-  const start = (request.page - 1) * request.perPage
-
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
-  }
-}
 
 /// The Notifications card in Server Settings: server-scoped webhook deliveries
 /// in one ResourceTable. The caller must hold the administrator `log list`
@@ -123,41 +86,25 @@ export function ServerWebhooksCard({
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, WebhookView>[]>(
-    () => [
-      {
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "endpoint",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Endpoint" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.endpoint,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "events",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Events" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.events.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<WebhookView>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+        },
+        {
+          id: "endpoint",
+          title: "Endpoint",
+          cell: (row) => row.endpoint,
+        },
+        {
+          id: "events",
+          title: "Events",
+          cell: (row) => row.events.join(", "),
+        },
+      ]),
     [],
   )
 
@@ -183,7 +130,7 @@ export function ServerWebhooksCard({
                 webhook.scope === "server" && webhook.server_id === serverId,
             )
 
-            return localPage(
+            return clientPage(
               scoped,
               request,
               (webhook) =>
@@ -270,37 +217,25 @@ export function ServerWebhooksCard({
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete webhook</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Deliveries to it stop immediately.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete webhook"
+        description={
+          <>Delete {deleting?.name}? Deliveries to it stop immediately.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id)
+          }
+        }}
+      />
     </div>
   )
 }

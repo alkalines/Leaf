@@ -8,20 +8,15 @@ import {
   rotateServerDatabasePassword,
   type ServerDatabaseView,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
-import { PageHeader, Surface } from "@/components/interface/primitives"
-import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+  ErrorAlert,
+  PageHeader,
+  Surface,
+} from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
@@ -103,61 +98,35 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, ServerDatabaseView>[]>(
-    () => [
-      {
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "username",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Username" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.username,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "remote",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Remote" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.remote,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "host_id",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Host" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.host_id,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "password",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Password" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.password ?? "hidden",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ServerDatabaseView>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+        },
+        {
+          id: "username",
+          title: "Username",
+          cell: (row) => row.username,
+        },
+        {
+          id: "remote",
+          title: "Remote",
+          cell: (row) => row.remote,
+        },
+        {
+          id: "host_id",
+          title: "Host",
+          cell: (row) => row.host_id,
+        },
+        {
+          id: "password",
+          title: "Password",
+          cell: (row) => row.password ?? "hidden",
+        },
+      ]),
     [],
   )
 
@@ -270,37 +239,25 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete database</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete database"
+        description={
+          <>Delete {deleting?.name}? This action cannot be undone.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id)
+          }
+        }}
+      />
     </div>
   )
 }

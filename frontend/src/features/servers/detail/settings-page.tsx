@@ -10,20 +10,15 @@ import {
   unsuspendServer,
   updateServer,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+
 import { hasPermission } from "@/components/admin/permissions"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
-import { EmptyState } from "@/components/interface/primitives"
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+  EmptyState,
+  ErrorAlert,
+  LoadingText,
+} from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -33,10 +28,10 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { Field } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { useServer } from "./server"
 import { SftpCredentialsCard } from "./sftp-card"
@@ -50,15 +45,11 @@ export function SettingsPage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   return <ServerSettings server={server.data} />
@@ -165,23 +156,21 @@ function ServerSettings({ server }: { server: ServerView }) {
               save.mutate()
             }}
           >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="server-name">Name</Label>
+            <Field id="server-name" label="Name">
               <Input
                 id="server-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 required
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="server-description">Description</Label>
+            </Field>
+            <Field id="server-description" label="Description">
               <Textarea
                 id="server-description"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
-            </div>
+            </Field>
             <MultiValueInput
               id="server-tags"
               label="Tags"
@@ -245,26 +234,15 @@ function ServerSettings({ server }: { server: ServerView }) {
       </Card>
 
       {access.fullAccess ? (
-        <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete server</AlertDialogTitle>
-              <AlertDialogDescription>
-                Delete {server.name}? This action cannot be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate()}
-              >
-                Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title="Delete server"
+          description={<>Delete {server.name}? This action cannot be undone.</>}
+          confirmLabel="Delete"
+          pending={remove.isPending}
+          onConfirm={() => remove.mutate()}
+        />
       ) : null}
     </div>
   )
