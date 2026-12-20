@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
@@ -36,28 +35,20 @@ import {
   type ServerView,
   startTransferBatch,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import {
+  ErrorAlert,
+  LoadingText,
   SettingsGroup,
   SettingsRow,
   StatCard,
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge, nodeStatusTone } from "@/components/ui/badge"
+import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -65,17 +56,19 @@ import {
   SelectOption,
   useAction,
   useList,
+  useQueryData,
 } from "@/features/admin/kit"
 import {
+  clientPage,
   fetchAllPages,
-  filterItems,
   type Page,
   type PageRequest,
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { keys } from "@/lib/api"
+import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 const POWER_ACTIONS = ["start", "stop", "restart", "kill"] as const
@@ -86,17 +79,7 @@ function useRead<T>(
   fetcher: () => Promise<T>,
   enabled: boolean,
 ) {
-  return useQuery({
-    queryKey,
-    enabled,
-    queryFn: async () => {
-      try {
-        return await fetcher()
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
+  return useQueryData(queryKey, fetcher, { enabled })
 }
 
 /// Fetch every page of a collection, narrow it locally, and return one page.
@@ -108,22 +91,8 @@ async function fetchFilteredPage<T extends object>(
 ): Promise<Page<T>> {
   const items = await fetchAllPages<T>(path, { perPage: 200 })
   const base = transform ? transform(items) : items
-  const filtered = filterItems(base, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((item) => label(item).toLowerCase().includes(term))
-  const start = (request.page - 1) * request.perPage
 
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
-  }
+  return clientPage(base, request, label)
 }
 
 type AllocationDraft = { ip: string; port: string; alias: string }
@@ -159,7 +128,7 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
   }
 
   if (!node.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   return (
@@ -230,7 +199,9 @@ function NodeOverview({ node }: { node: NodeView }) {
         <StatCard
           label="Status"
           value={
-            <Badge variant={nodeStatusTone(node.status)}>{node.status}</Badge>
+            <StatusBadge tone={nodeStatusTone(node.status)}>
+              {node.status}
+            </StatusBadge>
           }
         />
         <StatCard
@@ -271,18 +242,18 @@ function NodeOverview({ node }: { node: NodeView }) {
           <div className="flex flex-wrap gap-2">
             {probe.data ? (
               <>
-                <Badge
-                  variant={probe.data.reachable ? "outline" : "destructive"}
+                <StatusBadge
+                  tone={probe.data.reachable ? "outline" : "destructive"}
                 >
                   {probe.data.reachable ? "Reachable" : "Unreachable"}
-                </Badge>
-                <Badge
-                  variant={probe.data.websocket ? "outline" : "destructive"}
+                </StatusBadge>
+                <StatusBadge
+                  tone={probe.data.websocket ? "outline" : "destructive"}
                 >
                   {probe.data.websocket
                     ? "WebSocket connected"
                     : "No WebSocket"}
-                </Badge>
+                </StatusBadge>
               </>
             ) : null}
           </div>
@@ -443,31 +414,24 @@ function NodeConfiguration({
           </pre>
         </Surface>
       )}
-      <AlertDialog open={rotating} onOpenChange={setRotating}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Rotate node credential</AlertDialogTitle>
-            <AlertDialogDescription>
-              Rotate the credential for {node.name}? The node must be updated
-              with the new credential.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={rotate.isPending}
-              onClick={() =>
-                rotate.mutate(undefined, {
-                  onSuccess: () => setRotating(false),
-                })
-              }
-            >
-              Rotate credential
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={rotating}
+        onOpenChange={setRotating}
+        title="Rotate node credential"
+        description={
+          <>
+            Rotate the credential for {node.name}? The node must be updated with
+            the new credential.
+          </>
+        }
+        confirmLabel="Rotate credential"
+        pending={rotate.isPending}
+        onConfirm={() =>
+          rotate.mutate(undefined, {
+            onSuccess: () => setRotating(false),
+          })
+        }
+      />
     </div>
   )
 }
@@ -486,32 +450,22 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
   }, [])
 
   const columns = useMemo<ColumnDef<DataGridFeatures, EndpointCheck>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Endpoint" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "result",
-        id: "result",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Result" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.result,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<EndpointCheck>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Endpoint",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "result",
+          accessorKey: "result",
+          title: "Result",
+          cell: (row) => row.result,
+        },
+      ]),
     [],
   )
 
@@ -559,26 +513,10 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
             const checks = Object.entries(report.endpoints).map(
               ([name, result]) => ({ name, result }),
             )
-            const term = request.search?.trim().toLowerCase() ?? ""
-            const searched =
-              term === ""
-                ? checks
-                : checks.filter((check) =>
-                    [check.name, check.result].some((value) =>
-                      value.toLowerCase().includes(term),
-                    ),
-                  )
-            const filtered = filterItems(searched, request.filter)
-            const start = (request.page - 1) * request.perPage
 
-            return {
-              data: filtered.slice(start, start + request.perPage),
-              meta: {
-                page: request.page,
-                per_page: request.perPage,
-                total: filtered.length,
-              },
-            }
+            return clientPage(checks, request, (check) =>
+              [check.name, check.result].join(" "),
+            )
           }}
           searchPlaceholder="Search endpoint checks…"
           filters={[
@@ -605,8 +543,14 @@ function NodeAllocations({
   const [addingAllocation, setAddingAllocation] = useState(false)
   const [allocationDraft, setAllocationDraft] =
     useState<AllocationDraft>(emptyAllocationDraft)
-  const [addingBlock, setAddingBlock] = useState(false)
-  const [blockDraft, setBlockDraft] = useState<BlockDraft>(emptyBlockDraft)
+  const {
+    open: addingBlock,
+    setOpen: setAddingBlock,
+    draft: blockDraft,
+    setDraft: setBlockDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyBlockDraft)
   const [deleting, setDeleting] = useState<AllocationView | null>(null)
 
   const invalidate = [keys.allocations(nodeId)]
@@ -637,37 +581,25 @@ function NodeAllocations({
   )
 
   const columns = useMemo<ColumnDef<DataGridFeatures, AllocationView>[]>(
-    () => [
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => {
-          const address =
-            row.original.show_port === false
-              ? row.original.ip
-              : `${row.original.ip}:${row.original.port}`
+    () =>
+      tableColumns<AllocationView>([
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => {
+            const address =
+              row.show_port === false ? row.ip : `${row.ip}:${row.port}`
 
-          return row.original.alias
-            ? `${row.original.alias} (${address})`
-            : address
+            return row.alias ? `${row.alias} (${address})` : address
+          },
+          hideable: false,
         },
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        id: "server",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Server" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.server_id ?? "free",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+        {
+          id: "server",
+          title: "Server",
+          cell: (row) => row.server_id ?? "free",
+        },
+      ]),
     [],
   )
 
@@ -711,8 +643,7 @@ function NodeAllocations({
                   label: "Add block",
                   icon: Plus,
                   onClick: () => {
-                    setBlockDraft(emptyBlockDraft)
-                    setAddingBlock(true)
+                    openSheet()
                   },
                 },
               ]
@@ -782,8 +713,7 @@ function NodeAllocations({
         onSubmit={() =>
           addBlock.mutate(blockDraft, {
             onSuccess: () => {
-              setAddingBlock(false)
-              setBlockDraft(emptyBlockDraft)
+              closeSheet()
             },
           })
         }
@@ -804,36 +734,26 @@ function NodeAllocations({
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove allocation</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove {deleting?.ip}:{deleting?.port}? Servers bound to it are
-              unaffected until reassigned.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id, {
-                    onSuccess: () => setDeleting(null),
-                  })
-                }
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Remove allocation"
+        description={
+          <>
+            Remove {deleting?.ip}:{deleting?.port}? Servers bound to it are
+            unaffected until reassigned.
+          </>
+        }
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
@@ -895,29 +815,20 @@ function NodeServers({ node }: { node: NodeView }) {
         enableHiding: false,
         enableResizing: false,
       },
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        id: "state",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="State" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
+      ...tableColumns<ServerView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "state",
+          title: "State",
+          cell: (row) => row.status,
+        },
+      ]),
     ],
     [selected],
   )
@@ -996,8 +907,7 @@ function NodeServers({ node }: { node: NodeView }) {
           bulk.mutate(undefined, { onSuccess: () => setPowerOpen(false) })
         }
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="bulk-power-action">Power action</Label>
+        <Field id="bulk-power-action" label="Power action">
           <SelectInput
             id="bulk-power-action"
             value={action}
@@ -1010,7 +920,7 @@ function NodeServers({ node }: { node: NodeView }) {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
       </FormSheet>
 
       <FormSheet
@@ -1032,8 +942,7 @@ function NodeServers({ node }: { node: NodeView }) {
           })
         }}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="batch-target">Target node</Label>
+        <Field id="batch-target" label="Target node">
           <SelectInput
             id="batch-target"
             value={targetNode}
@@ -1047,7 +956,7 @@ function NodeServers({ node }: { node: NodeView }) {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
       </FormSheet>
     </div>
   )
@@ -1067,45 +976,30 @@ function NodeTransferBatches({
   )
 
   const columns = useMemo<ColumnDef<DataGridFeatures, BatchView>[]>(
-    () => [
-      {
-        accessorKey: "id",
-        id: "id",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Batch" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.id}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "status",
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "servers",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Servers" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.items
-            .map((item) => `${item.server_id}: ${item.status}`)
-            .join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BatchView>([
+        {
+          id: "id",
+          accessorKey: "id",
+          title: "Batch",
+          cell: (row) => <span className="font-medium">{row.id}</span>,
+          hideable: false,
+        },
+        {
+          id: "status",
+          accessorKey: "status",
+          title: "Status",
+          cell: (row) => row.status,
+        },
+        {
+          id: "servers",
+          title: "Servers",
+          cell: (row) =>
+            row.items
+              .map((item) => `${item.server_id}: ${item.status}`)
+              .join(", "),
+        },
+      ]),
     [],
   )
 
