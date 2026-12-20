@@ -33,6 +33,7 @@ pub trait InstanceProvider: Send + Sync {
 - The `incus-client` crate (generated from the official OpenAPI, still 0.1.x) stays encapsulated in the `IncusApi` struct: the rest of the crate only knows `IncusApi`, so swapping in a custom client is a local change.
 - Writes return an *operation*; wait with `/1.0/operations/{id}/wait` and forward progress to the `ProgressSink`.
 - Incus console and exec are websockets (`tokio-tungstenite`).
+- Rebuild stops a running instance first (Incus rebuilds only stopped instances), resolves the template name through the shared image source mapping (`images:`, `ubuntu:`, or a local alias), starts the instance again to set the root password through `chpasswd` with the entry on stdin, and leaves an originally stopped instance stopped; VM root password changes wait for the guest agent after boot.
 
 ## Wings (`provider-wings` + `wings-shim`)
 

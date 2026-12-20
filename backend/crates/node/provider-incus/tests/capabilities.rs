@@ -253,6 +253,25 @@ impl IncusTransport for FakeIncus {
         {
             return answer;
         }
+        if method == "PUT"
+            && path.ends_with("/state")
+            && let Some(action) = body
+                .as_ref()
+                .and_then(|body| body.get("action"))
+                .and_then(serde_json::Value::as_str)
+        {
+            let status = if action == "start" {
+                "Running"
+            } else {
+                "Stopped"
+            };
+            let mut instance = self.instance.lock().expect("not poisoned");
+            if let Some(metadata) = instance.get_mut("metadata") {
+                metadata["status"] = serde_json::json!(status);
+            }
+
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
         match (method, path) {
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
                 "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
@@ -834,7 +853,7 @@ async fn a_stopped_container_rebuild_starts_it_before_exec() {
 }
 
 #[tokio::test]
-async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
+async fn a_stopped_vm_rebuild_reinstalls_from_the_remote_image_and_starts_it() {
     use agent_core::lifecycle::RebuildRequest;
 
     let fake = FakeIncus::default().with_instance(serde_json::json!({
@@ -842,25 +861,141 @@ async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
     }));
     let provider = provider_with(fake.clone());
 
-    let error = provider
+    provider
         .rebuild(
             &ExternalId::new("vm"),
             RebuildRequest {
-                template: "ubuntu/24.04".to_owned(),
+                template: "images:ubuntu/24.04".to_owned(),
                 root_password: "Long-enough1".to_owned(),
                 hostname: None,
             },
             Box::new(RecordingSink::default()),
         )
         .await
-        .expect_err("a stopped VM cannot take an exec password change");
-    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        .expect("the VM rebuild completes");
+
+    let recorded = fake.recorded();
+    let rebuild = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/rebuild")
+        .expect("the VM is rebuilt");
+    let start = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("start")
+        })
+        .expect("the VM is started");
+    let exec = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/exec")
+        .expect("the root password is set");
     assert!(
-        fake.recorded()
-            .iter()
-            .all(|(method, path, _)| !(method == "POST" && path.ends_with("/rebuild"))),
-        "{:?}",
-        fake.recorded()
+        rebuild < start,
+        "the start follows the rebuild: {recorded:?}"
+    );
+    assert!(start < exec, "the password follows the start: {recorded:?}");
+    let stop = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("stop")
+        })
+        .expect("the stopped VM is left stopped");
+    assert!(exec < stop, "the stop follows the password: {recorded:?}");
+
+    let (_, _, source) = &recorded[rebuild];
+    let source = source.as_ref().expect("a rebuild body");
+    assert_eq!(source["source"]["alias"], "ubuntu/24.04");
+    assert_eq!(source["source"]["protocol"], "simplestreams");
+    assert_eq!(
+        source["source"]["server"],
+        "https://images.linuxcontainers.org"
+    );
+
+    let (_, _, body) = &recorded[exec];
+    let body = body.as_ref().expect("an exec body");
+    assert_eq!(body["command"][0], "sh");
+    assert_eq!(body["command"][2], r#"printf '%s\n' "$INPUT" | chpasswd"#);
+    assert_eq!(body["environment"]["INPUT"], "root:Long-enough1");
+}
+
+#[tokio::test]
+async fn a_running_vm_rebuild_stops_it_before_rebuilding() {
+    use agent_core::lifecycle::RebuildRequest;
+
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Running", "type": "virtual-machine", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    provider
+        .rebuild(
+            &ExternalId::new("vm"),
+            RebuildRequest {
+                template: "ubuntu:24.04".to_owned(),
+                root_password: "Long-enough1".to_owned(),
+                hostname: None,
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the VM rebuild completes");
+
+    let recorded = fake.recorded();
+    let stop = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("stop")
+        })
+        .expect("the running VM is stopped");
+    let rebuild = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/rebuild")
+        .expect("the VM is rebuilt");
+    let start = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("start")
+        })
+        .expect("the VM is started again");
+    assert!(
+        stop < rebuild,
+        "the stop precedes the rebuild: {recorded:?}"
+    );
+    assert!(
+        rebuild < start,
+        "the start follows the rebuild: {recorded:?}"
+    );
+
+    let (_, _, source) = &recorded[rebuild];
+    let source = source.as_ref().expect("a rebuild body");
+    assert_eq!(source["source"]["alias"], "24.04");
+    assert_eq!(
+        source["source"]["server"],
+        "https://cloud-images.ubuntu.com/releases"
     );
 }
 

@@ -54,6 +54,10 @@ impl ServerService {
         if let Some(hostname) = hostname.clone() {
             server.set_hostname(hostname)?;
         }
+        // The rebuild request carries the template name, so the record keeps
+        // it as the image and drops the id of the previous template.
+        server.set_image(template.clone())?;
+        server.set_template_id(None);
         server.begin_reinstall(is_admin)?;
         self.servers.update(&server).await?;
         let subject = domain_operations::TaskSubject::Server(id);

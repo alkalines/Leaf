@@ -170,6 +170,7 @@ describe("the server sidebar", () => {
       "Schedules",
       "Volumes & Disks",
       "Backups",
+      "Operating system",
       "Server settings",
       "Rescue",
     ]) {
@@ -242,6 +243,9 @@ describe("the server sidebar", () => {
       within(nav).queryByRole("link", { name: "Rescue" }),
     ).not.toBeInTheDocument()
     expect(
+      within(nav).queryByRole("link", { name: "Operating system" }),
+    ).not.toBeInTheDocument()
+    expect(
       screen.getByRole("link", { name: "Back to servers" }),
     ).toHaveAttribute("href", "/servers/containers")
   })
@@ -283,6 +287,7 @@ describe("the server sidebar", () => {
       "Backups",
       "Server settings",
       "Rescue",
+      "Operating system",
     ]) {
       expect(
         within(nav).queryByRole("link", { name: label }),

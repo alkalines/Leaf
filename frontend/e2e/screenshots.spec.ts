@@ -41,6 +41,24 @@ test("capture the panel", async ({ page }) => {
   })
   await page.screenshot({ path: `${shots}/05-admin-nodes.png` })
 
+  // A VM template, so the VM creation dialog has an operating system to pick.
+  await page.getByRole("button", { name: "Servers", exact: true }).click()
+  await page
+    .getByRole("link", { name: "Operating Systems", exact: true })
+    .click()
+  await page.getByRole("button", { name: "Add template" }).click()
+  const templateSheet = page.getByRole("dialog")
+  await templateSheet.locator("#template-name").fill("images:ubuntu/24.04")
+  await templateSheet.locator("#template-distribution").fill("Ubuntu")
+  await templateSheet.locator("#template-version").fill("24.04")
+  await templateSheet
+    .locator("#template-source")
+    .fill("https://example.test/ubuntu.qcow2")
+  await templateSheet.getByRole("button", { name: "Add", exact: true }).click()
+  await expect(
+    page.getByText("images:ubuntu/24.04", { exact: true }),
+  ).toBeVisible()
+
   // A container and a virtual machine, one from each kind list.
   await page
     .getByRole("link", { name: "Back to dashboard", exact: true })
@@ -59,6 +77,8 @@ test("capture the panel", async ({ page }) => {
     .click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("vm-01")
+  await page.getByLabel("Operating system").click()
+  await page.getByRole("option", { name: "images:ubuntu/24.04" }).click()
   await page.getByRole("button", { name: "Create" }).click()
   await expect(page.getByRole("cell", { name: "vm-01" })).toBeVisible()
 

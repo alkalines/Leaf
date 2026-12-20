@@ -1996,6 +1996,8 @@ async fn rebuilding_a_stopped_server_returns_it_stopped() {
         .expect("lookup succeeds")
         .expect("the server is present");
     assert_eq!(done.status(), ServerStatus::Stopped);
+    assert_eq!(done.spec().image(), "alpine");
+    assert_eq!(done.template_id(), None);
 }
 
 #[tokio::test]

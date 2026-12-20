@@ -280,8 +280,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
             }
           : {
               ...base,
-              image: "images:alpine/3.22",
-              ...(templateId === "" ? {} : { template_id: templateId }),
+              template_id: templateId,
               ...(hostname === "" ? {} : { hostname }),
               ...(isoId === "" ? {} : { iso_id: isoId }),
               ...(planId === "" ? {} : { plan_id: planId }),
@@ -462,13 +461,12 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 </Field>
               </>
             ) : (
-              <Field id="template" label="Template">
+              <Field id="operating-system" label="Operating system">
                 <SelectInput
-                  id="template"
+                  id="operating-system"
                   value={templateId}
                   onChange={setTemplateId}
                 >
-                  <SelectOption value="">None</SelectOption>
                   {(templates.data ?? [])
                     .filter(
                       (template) => template.enabled && template.kind === kind,
@@ -627,7 +625,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 disabled={
                   create.isPending ||
                   nodeId === "" ||
-                  (kind === "game" && eggId === "")
+                  (kind === "game" && eggId === "") ||
+                  (kind === "vm" && templateId === "")
                 }
               >
                 {create.isPending ? "Creating" : "Create"}

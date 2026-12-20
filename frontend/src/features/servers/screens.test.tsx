@@ -75,6 +75,21 @@ const page = <T,>(items: T[]) => ({
   meta: { page: 1, per_page: 20, total: items.length },
 })
 
+const vmTemplate = {
+  id: "t-vm",
+  name: "ubuntu.qcow2",
+  kind: "vm",
+  enabled: true,
+  available: true,
+  description: "",
+  distribution: "Ubuntu",
+  version: "24.04",
+  architecture: "x86_64",
+  format: "qcow2",
+  status: "ready",
+  media_group: null,
+}
+
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/organizations", () => json(page([])))
@@ -98,6 +113,7 @@ describe("the server list", () => {
     panel.on("GET /api/v1/nodes/placement", () =>
       json(page([{ id: node.id, name: node.name, status: node.status }])),
     )
+    panel.on("GET /api/v1/templates", () => json(page([vmTemplate])))
 
     // The first read is empty; after the creation the list reports the server
     // as provisioning, then as running, which is what the worker does.
@@ -123,6 +139,10 @@ describe("the server list", () => {
       ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
+    await userEvent.click(screen.getByLabelText("Operating system"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "ubuntu.qcow2" }),
+    )
     expect(screen.queryByLabelText("VPC")).not.toBeInTheDocument()
     expect(
       panel.calls.some((call) => new URL(call.url).pathname === "/api/v1/vpcs"),
@@ -142,6 +162,7 @@ describe("the server list", () => {
       json(page([{ id: node.id, name: node.name, status: node.status }])),
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/templates", () => json(page([vmTemplate])))
     panel.on("POST /api/v1/servers", () => problem(422, "the node is offline"))
 
     renderApp("/servers")
@@ -154,6 +175,10 @@ describe("the server list", () => {
       ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
+    await userEvent.click(screen.getByLabelText("Operating system"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "ubuntu.qcow2" }),
+    )
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -222,7 +247,13 @@ describe("the server list", () => {
     ]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument()
     }
-    for (const label of ["Template", "ISO", "Hostname", "Plan", "IPv6"]) {
+    for (const label of [
+      "Operating system",
+      "ISO",
+      "Hostname",
+      "Plan",
+      "IPv6",
+    ]) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
     }
 
@@ -273,7 +304,13 @@ describe("the server list", () => {
       ),
     )
 
-    for (const label of ["ISO", "Hostname", "Plan", "IPv6"]) {
+    for (const label of [
+      "Operating system",
+      "ISO",
+      "Hostname",
+      "Plan",
+      "IPv6",
+    ]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument()
     }
     expect(screen.queryByLabelText("OOM killer")).not.toBeInTheDocument()
@@ -328,7 +365,7 @@ describe("the server list", () => {
         { timeout: 30_000 },
       ),
     )
-    await userEvent.click(screen.getByLabelText("Template"))
+    await userEvent.click(screen.getByLabelText("Operating system"))
 
     expect(
       await screen.findByRole("option", { name: "ubuntu.qcow2" }),
@@ -336,6 +373,46 @@ describe("the server list", () => {
     expect(
       screen.queryByRole("option", { name: "alpine-rootfs.tar" }),
     ).not.toBeInTheDocument()
+  })
+
+  it("requires an operating system and sends template_id without a fixed image", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/templates", () => json(page([vmTemplate])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/vps-plans", () => json(page([])))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/servers", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json(server("provisioning"), 202)
+    })
+
+    renderApp("/servers/vms")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled()
+
+    await userEvent.click(screen.getByLabelText("Operating system"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "ubuntu.qcow2" }),
+    )
+    await userEvent.type(screen.getByLabelText("Name"), "vm-01")
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(body.template_id).toBe(vmTemplate.id)
+    })
+    expect(body).not.toHaveProperty("image")
   })
 
   it("sends the container limits and egg without VM-only fields", async () => {

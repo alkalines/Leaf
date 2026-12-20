@@ -10,6 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 /// A failure talking to Incus.
@@ -143,6 +144,33 @@ impl IncusKind {
             Self::Container => "container",
             Self::VirtualMachine => "virtual-machine",
         }
+    }
+}
+
+/// The image an instance starts from, as Incus resolves it.
+///
+/// A bare alias is a local one; `remote:alias` names the remote the node has to
+/// fetch from, and the API wants that remote spelled out rather than its name.
+pub(crate) fn image_source(image: &str) -> Value {
+    let Some((remote, alias)) = image.split_once(':') else {
+        return json!({ "type": "image", "alias": image });
+    };
+
+    match remote {
+        "images" => json!({
+            "type": "image",
+            "alias": alias,
+            "protocol": "simplestreams",
+            "server": "https://images.linuxcontainers.org",
+        }),
+        "ubuntu" => json!({
+            "type": "image",
+            "alias": alias,
+            "protocol": "simplestreams",
+            "server": "https://cloud-images.ubuntu.com/releases",
+        }),
+        // An unknown remote is left to Incus, which reports it by name.
+        _ => json!({ "type": "image", "alias": alias, "server": remote }),
     }
 }
 

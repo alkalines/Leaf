@@ -10,5 +10,8 @@ declare module "@novnc/novnc" {
     removeEventListener(event: string, handler: () => void): void
     focus(): void
     disconnect(): void
+    sendCtrlAltDel(): void
+    sendKey(keysym: number, code: string, down: boolean): void
+    clipboardPasteFrom(text: string): void
   }
 }

@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::{
     IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation, IncusStatus,
-    IncusTransport, IncusWebSocket,
+    IncusTransport, IncusWebSocket, image_source,
 };
 
 /// Incus' API version prefix.
@@ -118,33 +118,6 @@ fn operation_of(response: &Value) -> Result<IncusOperation, IncusError> {
         .ok_or_else(|| IncusError::Transport(format!("the operation url {url} has no id")))?;
 
     Ok(IncusOperation { id: id.to_owned() })
-}
-
-/// The image the instance starts from, as Incus resolves it.
-///
-/// A bare alias is a local one; `remote:alias` names the remote the node has to
-/// fetch from, and the API wants that remote spelled out rather than its name.
-fn image_source(image: &str) -> Value {
-    let Some((remote, alias)) = image.split_once(':') else {
-        return json!({ "type": "image", "alias": image });
-    };
-
-    match remote {
-        "images" => json!({
-            "type": "image",
-            "alias": alias,
-            "protocol": "simplestreams",
-            "server": "https://images.linuxcontainers.org",
-        }),
-        "ubuntu" => json!({
-            "type": "image",
-            "alias": alias,
-            "protocol": "simplestreams",
-            "server": "https://cloud-images.ubuntu.com/releases",
-        }),
-        // An unknown remote is left to Incus, which reports it by name.
-        _ => json!({ "type": "image", "alias": alias, "server": remote }),
-    }
 }
 
 /// The status word Incus reports, as the API's own enum.

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarClock,
   Database,
+  Disc3,
   Files,
   HardDrive,
   LifeBuoy,
@@ -133,6 +134,16 @@ export function ServerSidebar({
       icon: Archive,
       exact: false,
       allowed: (access?.can("backup.read") ?? false) || canManageBackups,
+    },
+    {
+      to: "/servers/$serverId/os",
+      label: "Operating system",
+      icon: Disc3,
+      exact: false,
+      allowed:
+        server?.kind === "vm" &&
+        ((access?.fullAccess ?? false) ||
+          (access?.can("settings.reinstall") ?? false)),
     },
     {
       to: "/servers/$serverId/settings",

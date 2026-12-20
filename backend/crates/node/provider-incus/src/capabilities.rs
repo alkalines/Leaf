@@ -36,7 +36,7 @@ use leaf_kernel::error::DomainError;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::api::IncusError;
+use crate::api::{IncusError, image_source};
 use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
 
 /// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
@@ -531,6 +531,36 @@ impl StorageProvider for IncusProvider {
     }
 }
 
+impl IncusProvider {
+    /// Set the root password, waiting for a VM's guest agent to answer.
+    ///
+    /// A VM's agent only starts once the guest boots, so a freshly started VM
+    /// can refuse exec for a short window. Containers answer immediately.
+    async fn set_root_password_when_ready(
+        &self,
+        id: &ExternalId,
+        is_vm: bool,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        if !is_vm {
+            return self.set_root_password(id, password).await;
+        }
+        let attempts = 30;
+        let mut last = None;
+        for attempt in 0..attempts {
+            match self.set_root_password(id, password).await {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    last = Some(error);
+                    if attempt + 1 < attempts {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| DomainError::unavailable("the guest agent did not answer")))
+    }
+}
 #[async_trait]
 impl LifecycleProvider for IncusProvider {
     fn supports_lifecycle(&self) -> bool {
@@ -556,37 +586,42 @@ impl LifecycleProvider for IncusProvider {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        // The root password and hostname are applied inside the guest, which
-        // Incus only allows through exec on a running instance. A stopped VM
-        // cannot run exec without a guest agent, so refuse before touching it.
+        // A VM hostname is set inside the guest, which Incus only allows
+        // through exec; refuse before touching the instance.
         if is_vm && request.hostname.is_some() {
             return Err(DomainError::unsupported(
                 "hostname change on a virtual machine",
             ));
         }
-        if is_vm && status != "Running" {
-            return Err(DomainError::unsupported(
-                "root password change on a stopped virtual machine",
-            ));
+        let was_running = status == "Running";
+        // Incus rebuilds only a stopped instance.
+        if was_running {
+            self.api()
+                .force_stop(&instance)
+                .await
+                .map_err(|error| domain_error(&error))?;
         }
         progress.step("reinstalling the image", Some(30)).await;
         self.api()
             .request(
                 "POST",
                 &format!("/instances/{instance}/rebuild"),
-                Some(json!({
-                    "source": { "type": "image", "alias": request.template },
-                })),
+                Some(json!({ "source": image_source(&request.template) })),
             )
             .await
             .map_err(|error| domain_error(&error))?;
-        if !is_vm {
-            self.ensure_running(&instance).await?;
-        }
+        self.ensure_running(&instance).await?;
         if let Some(hostname) = request.hostname {
             self.set_hostname(id, &hostname).await?;
         }
-        self.set_root_password(id, &request.root_password).await?;
+        self.set_root_password_when_ready(id, is_vm, &request.root_password)
+            .await?;
+        if !was_running {
+            self.api()
+                .force_stop(&instance)
+                .await
+                .map_err(|error| domain_error(&error))?;
+        }
         progress.step("reinstalled", Some(100)).await;
         Ok(())
     }
@@ -739,7 +774,11 @@ impl LifecycleProvider for IncusProvider {
 
     async fn set_root_password(&self, id: &ExternalId, password: &str) -> Result<(), DomainError> {
         let body = json!({
-            "command": ["chpasswd"],
+            "command": [
+                "sh",
+                "-c",
+                r#"printf '%s\n' "$INPUT" | chpasswd"#,
+            ],
             "environment": { "INPUT": format!("root:{password}") },
             "wait-for-completion": true,
         });
