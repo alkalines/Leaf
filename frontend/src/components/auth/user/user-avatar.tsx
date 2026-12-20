@@ -1,11 +1,12 @@
 import { cn } from "cn"
-import { User2 } from "lucide-react"
 import type { ReactNode } from "react"
+import { GeneratedAvatar } from "@/components/auth/generated-avatar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSession } from "@/features/sessions/hooks"
 
 export type PanelUserLike = {
+  id?: string | null
   email?: string | null
   username?: string | null
   display_name?: string | null
@@ -20,6 +21,9 @@ export type UserAvatarProps = {
 }
 
 /// Display an account avatar from an explicit user or the current session.
+///
+/// An uploaded image wins; otherwise the fallback is a deterministic Boring
+/// Avatars geometric avatar seeded by the account identity.
 export function UserAvatar({
   className,
   user,
@@ -36,14 +40,11 @@ export function UserAvatar({
   const resolved: PanelUserLike | undefined = user ?? session.data ?? undefined
   const label =
     resolved?.display_name ?? resolved?.username ?? resolved?.email ?? ""
-  const initials = (
-    resolved?.username ??
-    resolved?.display_name ??
+  const seed =
+    resolved?.id ??
     resolved?.email ??
-    ""
-  )
-    .slice(0, 2)
-    .toUpperCase()
+    resolved?.username ??
+    (label || "account")
   const image = resolved?.avatar ?? undefined
 
   return (
@@ -54,8 +55,8 @@ export function UserAvatar({
       )}
     >
       <AvatarImage src={image} alt={label} />
-      <AvatarFallback className="text-muted-foreground!">
-        {fallback || initials || <User2 className="size-4" />}
+      <AvatarFallback className="bg-muted! p-0">
+        {fallback || <GeneratedAvatar name={seed} label={label || "Account"} />}
       </AvatarFallback>
     </Avatar>
   )
