@@ -8,6 +8,7 @@ pub mod provisioning;
 pub mod schedule_document;
 pub mod schedule_runner;
 pub mod schedules;
+mod scrollback;
 pub mod service;
 pub mod startup;
 pub mod task_types;

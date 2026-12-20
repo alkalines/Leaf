@@ -826,6 +826,43 @@ async fn the_console_echoes_what_the_owner_types() {
 }
 
 #[tokio::test]
+async fn the_console_replays_recent_output_to_a_new_connection() {
+    let fixture = fixture().await;
+    let address = serve(&fixture.harness).await;
+
+    let mut first = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    first
+        .send(Message::Text("remember me".into()))
+        .await
+        .expect("the frame is sent");
+    let frame = tokio::time::timeout(Duration::from_secs(5), first.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"remember me".to_vec().into()));
+    drop(first);
+
+    let mut second = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    let frame = tokio::time::timeout(Duration::from_secs(5), second.next())
+        .await
+        .expect("the scrollback arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"remember me".to_vec().into()));
+}
+
+#[tokio::test]
 async fn a_stranger_cannot_open_the_console() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

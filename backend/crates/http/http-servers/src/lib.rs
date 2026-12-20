@@ -1599,6 +1599,10 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     let gateway = Arc::clone(&state.servers);
     let gateway = gateway.gateway();
     let node = server.node_id();
+    let server_id = server.id();
+    let connection = state.servers.register_console(server_id);
+    let history = state.servers.console_scrollback(server_id);
+    let servers = Arc::clone(&state.servers);
     let pump = tokio::spawn(async move {
         gateway
             .open_console(node, &provider_id, input_rx, output_tx)
@@ -1606,11 +1610,14 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     });
 
     let writer = tokio::spawn(async move {
+        if !history.is_empty() && sink.send(Message::Binary(history.into())).await.is_err() {
+            return;
+        }
         while let Some(frame) = output_rx.recv().await {
             let ConsoleFrame::Output(bytes) = frame else {
                 continue;
             };
-
+            servers.record_console_output(server_id, connection, &bytes);
             if sink.send(Message::Binary(bytes.into())).await.is_err() {
                 return;
             }
@@ -1646,6 +1653,8 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     drop(input_tx);
     let _ = pump.await;
     writer.abort();
+    let _ = writer.await;
+    state.servers.unregister_console(server_id, connection);
 }
 
 /// `POST /servers/{id}/transfers`: hand a server to a new owner.

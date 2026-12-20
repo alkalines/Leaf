@@ -242,6 +242,8 @@ pub struct ServerService {
     /// reservation write serialize against overlapping migrations.
     migration_gates:
         std::sync::Mutex<std::collections::BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Recent console output per server, replayed when a console connects.
+    pub(crate) scrollback: std::sync::Mutex<crate::scrollback::ConsoleScrollback>,
 }
 
 impl ServerService {
@@ -290,6 +292,7 @@ impl ServerService {
             template_mailer: None,
             reported: std::sync::Mutex::default(),
             migration_gates: std::sync::Mutex::default(),
+            scrollback: std::sync::Mutex::default(),
         }
     }
 
