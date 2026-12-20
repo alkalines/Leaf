@@ -675,6 +675,8 @@ message UpdateInstanceConfigRequest {
   repeated InstanceMount mounts = 9;
   // The egg's process configuration as a JSON document.
   string process_configuration = 10;
+  // Provider-specific settings, matching the extras sent at creation.
+  map<string, string> extras = 11;
 }
 
 message UpdateInstanceConfigResponse {}

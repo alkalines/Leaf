@@ -1771,6 +1771,9 @@ fn config_request(provider_id: &str, memory_mb: u64) -> v1::UpdateInstanceConfig
             read_only: false,
         }],
         process_configuration: r#"{"startup":{"done":["Done"]}}"#.to_owned(),
+        extras: [("name".to_owned(), "mine".to_owned())]
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -1812,6 +1815,7 @@ async fn configuration_update_applies_memory_limit_and_is_idempotent() {
     assert_eq!(stored.allocations[0].port, 25565);
     assert_eq!(stored.mounts[0].source, "/srv/data");
     assert!(stored.process_configuration.contains("Done"));
+    assert_eq!(stored.extras["name"], "mine");
 }
 
 #[tokio::test]

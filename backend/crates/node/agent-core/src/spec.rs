@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use leaf_kernel::error::DomainError;
+use serde::{Deserialize, Serialize};
 
 use crate::kind::InstanceKind;
 
@@ -11,7 +12,7 @@ use crate::kind::InstanceKind;
 /// Provider-specific settings ride in `extras`, so one spec serves the VM,
 /// container and game kinds. Construction validates the resources once, so a
 /// provider never receives a zero-core or blank-image request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceSpec {
     kind: InstanceKind,
     cores: u32,

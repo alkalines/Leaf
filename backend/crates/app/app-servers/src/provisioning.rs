@@ -45,43 +45,7 @@ fn instance_request(
     configuration: Option<&ServerConfiguration>,
     egg: Option<&domain_eggs::Egg>,
 ) -> InstanceRequest {
-    let mut extras = BTreeMap::new();
-    extras.insert("name".to_owned(), server.name().to_owned());
-    if let Some(install) = egg.and_then(domain_eggs::Egg::install_script) {
-        extras.insert("install_image".to_owned(), install.container.clone());
-        extras.insert("install_entrypoint".to_owned(), install.entrypoint.clone());
-        let mut script = install.script.clone();
-        if egg.is_some_and(|egg| {
-            egg.features()
-                .iter()
-                .any(|feature| feature == domain_eggs::FEATURE_EULA)
-        }) {
-            // Minecraft reads the EULA from eula.txt, not the environment: an
-            // egg declaring the `eula` feature accepts it on the server's behalf
-            // so the first start does not exit immediately.
-            script
-                .push_str("\nmkdir -p /mnt/server\nprintf 'eula=true\\n' > /mnt/server/eula.txt\n");
-        }
-        extras.insert("install_script".to_owned(), script);
-    }
-    if let Some(configuration) = configuration {
-        extras.insert("invocation".to_owned(), configuration.startup.clone());
-        if let Ok(environment) = serde_json::to_string(&configuration.environment) {
-            extras.insert("environment".to_owned(), environment);
-        }
-        if let Ok(process) = serde_json::to_string(&configuration.process_configuration) {
-            extras.insert("process_configuration".to_owned(), process);
-        }
-        if let Some(primary) = configuration
-            .allocations
-            .iter()
-            .find(|allocation| allocation.primary)
-            .or_else(|| configuration.allocations.first())
-        {
-            extras.insert("ip".to_owned(), primary.ip.clone());
-            extras.insert("port".to_owned(), primary.port.to_string());
-        }
-    }
+    let extras = crate::configuration::instance_extras(server, configuration, egg);
     InstanceRequest {
         kind: server.kind().as_str().to_owned(),
         cores: server.spec().cores(),

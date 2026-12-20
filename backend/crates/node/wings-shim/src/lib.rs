@@ -86,7 +86,7 @@ impl Credentials {
 
 /// One server as Wings needs it: an id and the two raw documents it passes to
 /// the process.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServerRecord {
     /// The server's uuid, which is the panel's server id.
     pub uuid: String,

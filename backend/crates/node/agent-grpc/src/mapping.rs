@@ -160,6 +160,11 @@ pub fn instance_configuration_from_proto(
             })
             .collect(),
         process_configuration: request.process_configuration.clone(),
+        extras: request
+            .extras
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
     })
 }
 

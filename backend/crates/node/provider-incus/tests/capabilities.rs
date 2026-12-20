@@ -930,6 +930,7 @@ async fn configuration_update_applies_every_part_of_the_configuration() {
                 process_configuration:
                     r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"}}"#
                         .to_owned(),
+                extras: BTreeMap::new(),
             },
         )
         .await

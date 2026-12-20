@@ -243,6 +243,7 @@ async fn the_pool_wires_configuration_install_logs_and_backup_download() {
             read_only: false,
         }],
         process_configuration: "{}".to_owned(),
+        extras: std::collections::BTreeMap::from([("name".to_owned(), "mine".to_owned())]),
     };
     gateway
         .update_instance_config(node, &id, &configuration)

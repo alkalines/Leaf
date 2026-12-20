@@ -573,6 +573,11 @@ impl NodeGatewayParity for AgentPool {
                 })
                 .collect(),
             process_configuration: config.process_configuration.clone(),
+            extras: config
+                .extras
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
         };
         parity_call!(self, node, request, update_instance_config).map(|_response| ())
     }
