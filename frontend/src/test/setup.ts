@@ -1,11 +1,17 @@
 import "@testing-library/jest-dom/vitest"
 import { cleanup, configure } from "@testing-library/react"
 import { afterEach, vi } from "vitest"
+import { FakeSocket } from "./socket"
 
 afterEach(() => {
   cleanup()
+  FakeSocket.reset()
   vi.restoreAllMocks()
 })
+
+// A screen opens WebSockets for its live streams; without a stand-in, jsdom
+// would try to dial the test origin.
+globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket
 
 // Full-app route tests load the generated route tree and transform modules on
 // first use; a busy parallel suite needs more than the one-second default.

@@ -57,7 +57,7 @@ function usePrimaryAddress(serverId: string): string | null {
 /// Usage charts live on Monitoring.
 export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
-  const monitoring = useServerMonitoring(serverId)
+  const monitoring = useServerMonitoring(serverId, server.data?.disk_gb)
   const address = usePrimaryAddress(serverId)
 
   if (server.isError) {
@@ -71,11 +71,13 @@ export function ConsolePage({ serverId }: { serverId: string }) {
   const detail = server.data
   const running = detail.status === "running"
   const current = monitoring.data?.current
-  const disk = current
-    ? `${((detail.disk_gb * current.disk) / 100).toFixed(2)} GiB / ${
-        detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
-      }`
-    : "Offline"
+  const disk = !running
+    ? "Offline"
+    : monitoring.data
+      ? `${(monitoring.data.diskUsedBytes / 1024 ** 3).toFixed(2)} GiB / ${
+          detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
+        }`
+      : "—"
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -99,10 +101,18 @@ export function ConsolePage({ serverId }: { serverId: string }) {
         </ConsoleDetail>
         <ConsoleDetail label="Address">{address ?? "—"}</ConsoleDetail>
         <ConsoleDetail label="CPU">
-          {running && current ? `${formatPercent(current.cpu)}%` : "Offline"}
+          {!running
+            ? "Offline"
+            : current
+              ? `${formatPercent(current.cpu)}%`
+              : "—"}
         </ConsoleDetail>
         <ConsoleDetail label="Memory">
-          {running && current ? `${formatPercent(current.memory)}%` : "Offline"}
+          {!running
+            ? "Offline"
+            : current
+              ? `${formatPercent(current.memory)}%`
+              : "—"}
         </ConsoleDetail>
         <ConsoleDetail label="Disk">{disk}</ConsoleDetail>
       </dl>

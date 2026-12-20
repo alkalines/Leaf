@@ -58,7 +58,7 @@ The server detail SHALL present the console on the Console page at the server in
 
 #### Scenario: Console page shows the server details
 - **WHEN** the user opens a server's Console page
-- **THEN** the page shows the server's name, status, primary address, CPU, memory, and disk above the console panel, with the power actions in the page header
+- **THEN** the page shows the server's name, status, primary address, and its own live CPU, memory, and disk readings from the instance stats stream above the console panel, with the power actions in the page header
 
 #### Scenario: Console output copied or downloaded
 - **WHEN** the console has received output and the user copies or downloads it

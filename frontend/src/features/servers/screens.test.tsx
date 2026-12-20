@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { installPanel, json, problem } from "@/test/panel"
 import { renderApp } from "@/test/render"
+import { FakeSocket } from "@/test/socket"
 
 /// The server list, the creation dialog, and the detail screen.
 let panel: ReturnType<typeof installPanel>
@@ -438,10 +439,12 @@ describe("the server detail", () => {
       ).not.toBeInTheDocument()
     }
 
+    expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1)
     const sidebar = screen.getByRole("complementary")
+    expect(within(sidebar).queryByText("e2e-server")).not.toBeInTheDocument()
     expect(
-      within(sidebar).getByRole("button", { name: "Start" }),
-    ).toBeInTheDocument()
+      within(sidebar).queryByLabelText("Server usage"),
+    ).not.toBeInTheDocument()
   })
 
   it("shows the server details, usage, and primary address on the Console page", async () => {
@@ -495,9 +498,33 @@ describe("the server detail", () => {
       await within(main).findByText("203.0.113.11:25566"),
     ).toBeInTheDocument()
     expect(detail("Address")).toHaveTextContent("203.0.113.11:25566")
-    expect(detail("CPU")).toHaveTextContent(/\d+\.\d%/)
-    expect(detail("Memory")).toHaveTextContent(/\d+\.\d%/)
-    expect(detail("Disk")).toHaveTextContent(/GiB \/ 10 GiB/)
+
+    const stats = await waitFor(() => {
+      const socket = FakeSocket.find(
+        `/api/v1/servers/${running.id}/stats/stream`,
+      )
+      expect(socket).toBeDefined()
+
+      return socket as FakeSocket
+    })
+    expect(FakeSocket.find("/nodes/")).toBeUndefined()
+    stats.emit(
+      JSON.stringify({
+        cpu_centi: 1_250,
+        memory_used_mb: 512,
+        memory_limit_mb: 1_024,
+        memory_limit_display: "1 GiB",
+        disk_used_bytes: 5.5 * 1024 ** 3,
+        rx_bytes: 1_024,
+        tx_bytes: 2_048,
+      }),
+    )
+
+    await waitFor(() => {
+      expect(detail("CPU")).toHaveTextContent("12.5%")
+      expect(detail("Memory")).toHaveTextContent("50.0%")
+      expect(detail("Disk")).toHaveTextContent("5.50 GiB / 10 GiB")
+    })
   })
 
   it("shows Stop and Restart for a running server and switches to Kill while stopping", async () => {

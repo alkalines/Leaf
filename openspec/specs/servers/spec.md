@@ -555,19 +555,19 @@ The owner or a permitted manager SHALL add subusers by email, edit their permiss
 - **THEN** the change is saved through the subuser endpoint and the list reflects it
 
 ### Requirement: Server monitoring
-The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer the ranges in a shadcn `Select` labelled Time range with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name, status, and power controls whose values match the Monitoring page's live view.
+The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer the ranges in a shadcn `Select` labelled Time range with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The current values and charts SHALL come from the server's own instance stats stream, never from mock data or node-wide readings.
 
 #### Scenario: Monitoring stacks the usage charts
 - **WHEN** a user opens the server Monitoring page
 - **THEN** CPU, RAM, Disk usage, and Network charts are stacked and the Time range Select offers all five ranges
 
+#### Scenario: Monitoring reads the instance stats
+- **WHEN** the server's stats stream reports its CPU, memory, disk, and network readings
+- **THEN** the current values and charts show those readings and no node-wide values
+
 #### Scenario: Selecting a range updates the charts
 - **WHEN** the user chooses Second live view in the Time range Select
 - **THEN** Second live view becomes the selected range and the charts show the live series
-
-#### Scenario: Sidebar tiles match the live view
-- **WHEN** a user compares a sidebar usage tile with the Monitoring page's live value
-- **THEN** both show the same value
 
 #### Scenario: Console is only the console
 - **WHEN** a user opens a server's Console page

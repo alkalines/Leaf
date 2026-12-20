@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { useServer } from "./detail/server"
 import {
   formatNetwork,
   formatPercent,
@@ -38,10 +39,11 @@ function isMonitoringRange(value: string): value is MonitoringRange {
   return MONITORING_RANGES.some((option) => option.value === value)
 }
 
-/// The server Monitoring page: stacked usage charts over a selectable range.
-/// The data is mock until the backend exposes usage history.
+/// The server Monitoring page: stacked usage charts over a selectable range,
+/// fed by the server's live stats stream.
 export function MonitoringPage({ serverId }: { serverId: string }) {
-  const monitoring = useServerMonitoring(serverId)
+  const server = useServer(serverId)
+  const monitoring = useServerMonitoring(serverId, server.data?.disk_gb)
   const [range, setRange] = useState<MonitoringRange>("hour")
   const data = monitoring.data
 
