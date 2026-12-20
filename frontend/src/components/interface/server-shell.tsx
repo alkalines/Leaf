@@ -18,7 +18,6 @@ import {
 import type { ReactNode } from "react"
 import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
-import { UserButton } from "@/components/auth/user/user-button"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { useServerAccessQuery } from "@/features/servers/access"
 import { useServer } from "@/features/servers/detail/server"
@@ -32,8 +31,8 @@ const navClass =
 
 /// The shell for server detail routes: a server-scoped sidebar whose pages
 /// follow the server's kind and the caller's server access, with power controls
-/// and live usage under the server name and the organization switcher at the
-/// bottom.
+/// and live usage under the server name and the single account and
+/// organization menu at the bottom.
 export function ServerShell({
   serverId,
   children,
@@ -216,10 +215,6 @@ export function ServerShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-end gap-2 border-b bg-background px-4">
-          <UserButton />
-        </header>
-
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
             {children}

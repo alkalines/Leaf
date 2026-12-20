@@ -5,8 +5,8 @@ import type { OrganizationView, PublicBrandingView, UserView } from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The organization switcher lives at the bottom of the sidebar, with Personal
-/// always available before the organizations the account belongs to.
+/// The account and organization menu lives at the bottom of the sidebar, with
+/// Personal always available before the organizations the account belongs to.
 let panel: Panel
 
 const account = {
@@ -74,7 +74,7 @@ describe("the user menu organization switcher", () => {
     renderApp("/")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Switch organization" }),
+      await screen.findByRole("button", { name: "Account menu" }),
     )
 
     const options = await screen.findAllByRole("menuitemradio")
@@ -106,7 +106,7 @@ describe("the user menu organization switcher", () => {
     renderApp("/")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Switch organization" }),
+      await screen.findByRole("button", { name: "Account menu" }),
     )
 
     expect(

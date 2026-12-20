@@ -11,8 +11,9 @@ import type {
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The shared application shell: the sidebar organization switcher, the
-/// icon-only topbar user menu, and the dedicated administration shell.
+/// The shared application shell: the single sidebar account and organization
+/// menu, the administration topbar account menu, and the dedicated
+/// administration shell.
 let panel: Panel
 
 /// Whether `first` precedes `second` in document order.
@@ -121,19 +122,25 @@ beforeEach(() => {
 })
 
 describe("the normal application shell", () => {
-  it("puts the organization switcher in the sidebar and the user icon in the topbar", async () => {
+  it("keeps one account menu in the sidebar with organizations and account actions", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
 
     renderApp("/")
 
-    const switcher = await screen.findByRole(
+    const account = await screen.findByRole(
       "button",
-      { name: "Switch organization" },
+      { name: "Account menu" },
       { timeout: 30_000 },
     )
     await waitFor(() => {
-      expect(switcher).toHaveTextContent("Acme")
+      expect(account).toHaveTextContent("Acme")
     })
+    expect(
+      screen.getAllByRole("button", { name: "Account menu" }),
+    ).toHaveLength(1)
+    expect(
+      screen.queryByRole("button", { name: "Switch organization" }),
+    ).not.toBeInTheDocument()
 
     const main = screen.getByRole("navigation", { name: "Main" })
     expect(
@@ -147,10 +154,13 @@ describe("the normal application shell", () => {
       screen.queryByRole("link", { name: "Admin dashboard" }),
     ).not.toBeInTheDocument()
 
-    const account = screen.getByRole("button", { name: "Account menu" })
-    expect(account).not.toHaveTextContent(admin.email)
-
     await userEvent.click(account)
+
+    const options = await screen.findAllByRole("menuitemradio")
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining("Personal"),
+      expect.stringContaining("Acme"),
+    ])
 
     for (const name of [
       "Account",

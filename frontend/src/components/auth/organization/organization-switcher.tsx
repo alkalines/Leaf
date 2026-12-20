@@ -3,9 +3,13 @@ import { cn } from "cn"
 import { ChevronsUpDown } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
+import { UserMenuItems } from "@/components/auth/user/user-menu-items"
+import { UserView } from "@/components/auth/user/user-view"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -19,9 +23,10 @@ import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationLogo } from "./organization-logo"
 import { OrganizationMenuItems } from "./organization-menu"
 
-/// The sidebar organization switcher. It sits at the bottom of the main
-/// sidebar, shows the active organization (or Personal), and opens the radio
-/// list of organizations with create and manage actions.
+/// The sidebar account menu. It sits at the bottom of the main sidebar, shows
+/// the active organization (or Personal), and opens the single menu holding the
+/// account actions and the radio list of organizations with create and manage
+/// actions.
 export function OrganizationSwitcher({ className }: { className?: string }) {
   const navigate = useNavigate()
   const organizations = useOrganizations()
@@ -41,7 +46,7 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label="Switch organization"
+            aria-label="Account menu"
             className={cn(
               "flex w-full min-w-0 items-center gap-2 rounded-lg border border-transparent px-2 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
               className,
@@ -79,15 +84,21 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
-          className="min-w-56"
+          className="min-w-64"
           align="start"
           side="top"
           sideOffset={6}
         >
+          <DropdownMenuLabel className="text-sm font-normal">
+            <UserView />
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
           <OrganizationMenuItems
             onNavigate={() => setOpen(false)}
             onOpenCreate={() => setCreateOpen(true)}
           />
+          <DropdownMenuSeparator />
+          <UserMenuItems onNavigate={() => setOpen(false)} />
         </DropdownMenuContent>
       </DropdownMenu>
 

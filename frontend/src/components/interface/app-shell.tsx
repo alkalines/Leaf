@@ -3,17 +3,16 @@ import { cn } from "cn"
 import { ChevronDown, Container, Monitor, Server, Settings } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
-import { UserButton } from "@/components/auth/user/user-button"
 import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
 
 const navClass =
   "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
 /// The authenticated shell used outside the administration area: a sidebar
-/// with the brand home link, primary navigation and the organization switcher
-/// at the bottom, or the same navigation along the top when the installation
-/// selects the top layout. The content width follows the display width
-/// setting.
+/// with the brand home link, primary navigation and the single account and
+/// organization menu at the bottom, or the same navigation along the top when
+/// the installation selects the top layout. The content width follows the
+/// display width setting.
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -101,7 +100,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           {navigation}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <OrganizationSwitcher />
-            <UserButton />
           </div>
         </header>
 
@@ -138,10 +136,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-end gap-2 border-b bg-background px-4">
-          <UserButton />
-        </header>
-
         <main
           className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
           data-display-width={branding.display_width}
