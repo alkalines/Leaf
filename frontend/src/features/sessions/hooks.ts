@@ -34,7 +34,7 @@ import {
   verifyEmail,
   verifyLogin,
 } from "@/client"
-import { ApiError, keys, toApiError } from "@/lib/api"
+import { keys, toApiError } from "@/lib/api"
 
 /// The account behind the current session, as `GET /users/me` returns it.
 export type PanelSession = SessionView
@@ -490,11 +490,4 @@ export function useRegenerateRecoveryCodes() {
       return data
     },
   })
-}
-
-/// The message a form shows for a failure, naming the field the API blamed.
-export function errorMessage(error: unknown): string {
-  const apiError = error instanceof ApiError ? error : toApiError(error)
-
-  return apiError.message
 }
