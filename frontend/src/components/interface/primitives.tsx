@@ -2,6 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import type { LucideIcon } from "lucide-react"
 import type * as React from "react"
+import { Card, CardFooter } from "@/components/ui/card"
 import {
   Empty,
   EmptyContent,
@@ -10,6 +11,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { errorMessage } from "@/lib/api"
 
 /// The heading block every screen opens with: one clear title, an optional
 /// description, and the primary actions aligned to the right.
@@ -68,17 +70,66 @@ export function Surface({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/// An error line shown inside a form or panel.
+export function ErrorText({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <p role="alert" className={cn("text-sm text-destructive", className)}>
+      {children}
+    </p>
+  )
+}
+
+/// An API failure rendered with the panel's own detail message.
+export function ErrorAlert({
+  error,
+  className,
+}: {
+  error: unknown
+  className?: string
+}) {
+  if (!error) {
+    return null
+  }
+
+  return <ErrorText className={className}>{errorMessage(error)}</ErrorText>
+}
+
+/// The muted placeholder shown while a page's data loads.
+export function LoadingText({
+  children = "Loading",
+  className,
+}: {
+  children?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <p className={cn("text-sm text-muted-foreground", className)}>{children}</p>
+  )
+}
+
 /// A titled group of settings rows with one bordered surface around them.
+/// Pass `error` to show an API failure inside the surface, and
+/// `surfaceClassName` when the body is free-form instead of divided rows.
 export function SettingsGroup({
   title,
   description,
   actions,
+  error,
+  surfaceClassName,
   children,
   className,
 }: {
   title: string
   description?: string
   actions?: React.ReactNode
+  error?: unknown
+  surfaceClassName?: string
   children: React.ReactNode
   className?: string
 }) {
@@ -100,8 +151,46 @@ export function SettingsGroup({
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         ) : null}
       </div>
-      <Surface className="divide-y divide-border">{children}</Surface>
+      <Surface className={surfaceClassName ?? "divide-y divide-border"}>
+        <ErrorAlert
+          error={error}
+          className={surfaceClassName ? undefined : "px-4 py-3"}
+        />
+        {children}
+      </Surface>
     </section>
+  )
+}
+
+/// The account and organization settings card: a small heading above one
+/// bordered card, with an optional form wrapper and footer action row.
+export function SettingsCard({
+  title,
+  onSubmit,
+  footer,
+  className,
+  children,
+}: {
+  title: string
+  onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void
+  footer?: React.ReactNode
+  className?: string
+  children: React.ReactNode
+}) {
+  const body = (
+    <>
+      {children}
+      {footer ? <CardFooter>{footer}</CardFooter> : null}
+    </>
+  )
+
+  return (
+    <div>
+      <h2 className="mb-3 text-sm font-semibold">{title}</h2>
+      <Card className={className}>
+        {onSubmit ? <form onSubmit={onSubmit}>{body}</form> : body}
+      </Card>
+    </div>
   )
 }
 

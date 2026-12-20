@@ -93,4 +93,63 @@ export function extensionStatusTone(status: string): BadgeVariant {
   }
 }
 
+/// The badge variant for an on/off state such as an enabled provider or an
+/// active notice.
+export function activeStatusTone(active: boolean): BadgeVariant {
+  return active ? "default" : "outline"
+}
+
+/// The badge variant for a quiescent flag such as maintenance or a running
+/// update.
+export function busyStatusTone(busy: boolean): BadgeVariant {
+  return busy ? "secondary" : "outline"
+}
+
+/// The badge variant for an audit outcome.
+export function auditOutcomeTone(outcome: string): BadgeVariant {
+  switch (outcome) {
+    case "success":
+      return "default"
+    case "failure":
+    case "denied":
+      return "destructive"
+    case "interrupted":
+    case "pending":
+      return "secondary"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for a panel health status.
+export function healthTone(status: string): BadgeVariant {
+  switch (status) {
+    case "ok":
+      return "outline"
+    case "warning":
+      return "secondary"
+    case "failed":
+      return "destructive"
+    default:
+      return "secondary"
+  }
+}
+
+/// A compact status label whose variant comes from the state it names.
+export function StatusBadge({
+  tone,
+  children,
+  className,
+}: {
+  tone: BadgeVariant
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <Badge variant={tone} className={className}>
+      {children}
+    </Badge>
+  )
+}
+
 export { Badge, type BadgeVariant, badgeVariants }

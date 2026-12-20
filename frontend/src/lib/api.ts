@@ -72,6 +72,13 @@ export function toApiError(error: unknown): ApiError {
   })
 }
 
+/// The message a form shows for a failure, naming the field the API blamed.
+export function errorMessage(error: unknown): string {
+  const apiError = error instanceof ApiError ? error : toApiError(error)
+
+  return apiError.message
+}
+
 // The client throws the response body, which carries the status the panel
 // wrote, so a 401 stays a 401 after it leaves the transport.
 client.interceptors.error.use((error, response) => {
