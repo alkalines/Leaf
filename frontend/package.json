@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "gen:api": "openapi-ts",
-    "lint": "biome check && bun run scripts/check-interface-style.ts",
+    "lint": "biome check && bun run scripts/check-interface-style.ts && bun run scripts/check-shared-components.ts && bun run scripts/check-component-duplication.ts",
     "lint:fix": "biome check --write",
     "format": "biome format --write",
     "test": "vitest run",

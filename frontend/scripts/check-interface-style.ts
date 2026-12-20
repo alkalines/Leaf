@@ -33,7 +33,7 @@ const RULES: readonly Rule[] = [
 
 const ESCAPE = /interface-style:\s*allowed\s*[—–-]\s*\S/
 
-const SOURCE_ROOT = join(import.meta.dir, "..", "src")
+const SOURCE_ROOT = join(import.meta.dirname, "..", "src")
 // Vendored ReUI data-grid internals carry their own generated utilities; their
 // surface variables are mapped to the neutral tokens in index.css.
 const SKIPPED_DIRECTORIES: Record<string, true> = {
