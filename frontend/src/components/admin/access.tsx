@@ -9,29 +9,22 @@ import {
   type NodeView,
   type RoleView,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import {
   formatAdminPermission,
   formatPermissionLabel,
   type PermissionGroup,
 } from "@/components/interface/permission-list"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
+import { useQueryData } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+
+import { AdminPageHeader } from "./common"
 import { hasPermission, ROOT_ADMIN_PERMISSION } from "./permissions"
 import { adminKeys } from "./query-keys"
 import { type RoleDraft, RoleEditorSheet } from "./role-editor"
@@ -51,17 +44,9 @@ export function AdminAccessScreen() {
   const [editor, setEditor] = useState<{ role: RoleView | null } | null>(null)
   const [deleting, setDeleting] = useState<RoleView | null>(null)
 
-  const permissions = useQuery({
-    queryKey: adminKeys.permissions,
-    queryFn: async () => {
-      try {
-        const { data } = await listPermissions({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const permissions = useQueryData(adminKeys.permissions, async () => {
+    const { data } = await listPermissions({ throwOnError: true })
+    return data
   })
 
   const nodes = useQuery({
@@ -125,80 +110,59 @@ export function AdminAccessScreen() {
   }, [permissions.data])
 
   const roleColumns = useMemo<ColumnDef<DataGridFeatures, RoleRow>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Role" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <span className="font-medium">{row.original.name}</span>
-            {row.original.built_in ? (
-              <Badge variant="secondary">Permanent</Badge>
-            ) : null}
-          </div>
-        ),
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "permissions",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Permissions"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => {
-          if (row.original.built_in) {
-            return "All permissions"
-          }
-
-          const count = row.original.permissions.length
-
-          return `${count} ${count === 1 ? "permission" : "permissions"}`
+    () =>
+      tableColumns<RoleRow>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Role",
+          cell: (row) => (
+            <div className="flex items-center gap-2">
+              <span className="font-medium">{row.name}</span>
+              {row.built_in ? (
+                <Badge variant="secondary">Permanent</Badge>
+              ) : null}
+            </div>
+          ),
+          primary: true,
+          sorting: true,
         },
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "users",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Users" column={column} visibility />
-        ),
-        cell: ({ row }) => {
-          const count = row.original.assigned_users ?? 0
+        {
+          id: "permissions",
+          title: "Permissions",
+          cell: (row) => {
+            if (row.built_in) {
+              return "All permissions"
+            }
 
-          return `${count} ${count === 1 ? "user" : "users"}`
+            const count = row.permissions.length
+
+            return `${count} ${count === 1 ? "permission" : "permissions"}`
+          },
         },
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => {
-          const count = row.original.node_ids?.length ?? 0
+        {
+          id: "users",
+          title: "Users",
+          cell: (row) => {
+            const count = row.assigned_users ?? 0
 
-          if (count === 0) {
-            return "Unrestricted"
-          }
-
-          return `${count} ${count === 1 ? "node" : "nodes"}`
+            return `${count} ${count === 1 ? "user" : "users"}`
+          },
         },
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => {
+            const count = row.node_ids?.length ?? 0
+
+            if (count === 0) {
+              return "Unrestricted"
+            }
+
+            return `${count} ${count === 1 ? "node" : "nodes"}`
+          },
+        },
+      ]),
     [],
   )
 
@@ -280,31 +244,21 @@ export function AdminAccessScreen() {
         />
       ) : null}
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete role</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Accounts holding it lose its permissions.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete role"
+        description={
+          <>
+            Delete {deleting?.name}? Accounts holding it lose its permissions.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+      />
     </div>
   )
 }

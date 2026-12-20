@@ -8,26 +8,18 @@ import {
   type NodeView,
   updateDatabaseHost,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction, useList } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 type HostDraft = {
@@ -122,82 +114,50 @@ export function DatabaseHostsScreen() {
   )
 
   const columns = useMemo<ColumnDef<DataGridFeatures, DatabaseHostView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "username",
-        id: "username",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="User" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.username,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "databases",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Databases" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          `${row.original.database_count} / ${
-            row.original.max_databases === 0
-              ? "unlimited"
-              : row.original.max_databases
-          }`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.full ? (
-            <Badge variant="destructive">full</Badge>
-          ) : (
-            <Badge variant="outline">available</Badge>
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.nodes.join(", ") || "global",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<DatabaseHostView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => `${row.hostname}:${row.port}`,
+        },
+        {
+          id: "username",
+          accessorKey: "username",
+          title: "User",
+          cell: (row) => row.username,
+        },
+        {
+          id: "databases",
+          title: "Databases",
+          cell: (row) =>
+            `${row.database_count} / ${
+              row.max_databases === 0 ? "unlimited" : row.max_databases
+            }`,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) =>
+            row.full ? (
+              <Badge variant="destructive">full</Badge>
+            ) : (
+              <Badge variant="outline">available</Badge>
+            ),
+        },
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => row.nodes.join(", ") || "global",
+        },
+      ]),
     [],
   )
 
@@ -340,36 +300,26 @@ export function DatabaseHostsScreen() {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete database host</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Databases provisioned on it are not
-              removed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id, {
-                    onSuccess: () => setDeleting(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete database host"
+        description={
+          <>
+            Delete {deleting?.name}? Databases provisioned on it are not
+            removed.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
