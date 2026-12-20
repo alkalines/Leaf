@@ -223,6 +223,7 @@ beforeEach(() => {
     json({ full_access: true, permissions: [] }),
   )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/allocations`, () => json(page([])))
   panel.on(`GET /api/v1/servers/${server.id}/sftp/credentials`, () =>
     json(null),
   )
@@ -256,7 +257,7 @@ describe("the server parity pages", () => {
       renderApp(`/servers/${server.id}`)
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       const nav = await screen.findByRole("navigation", { name: "Server" })
 
@@ -369,7 +370,7 @@ describe("the server parity pages", () => {
       renderApp(`/servers/${server.id}`)
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       const nav = await screen.findByRole("navigation", { name: "Server" })
 

@@ -57,6 +57,9 @@ const terminals: { options: { rows?: number; fontSize?: number } }[] = []
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(options: { rows?: number; fontSize?: number }) {
+      if ("rows" in options && typeof options.rows !== "number") {
+        throw new Error(`rows must be numeric, value: ${options.rows}`)
+      }
       terminals.push({ options })
     }
 
@@ -117,15 +120,29 @@ const account = (customization?: Record<string, unknown>) => ({
 })
 
 function renderConsole(
-  props: Partial<{ serverId: string; kind: string; running: boolean }> = {},
+  props: Partial<{
+    serverId: string
+    name: string
+    status: string
+    kind: string
+    running: boolean
+  }> = {},
 ) {
+  const running = props.running ?? true
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   })
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <Console serverId="s1" kind="container" running {...props} />
+      <Console
+        serverId="s1"
+        name="test-server"
+        status={running ? "running" : "stopped"}
+        kind="container"
+        running
+        {...props}
+      />
     </QueryClientProvider>,
   )
 }
@@ -144,6 +161,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(URL, "createObjectURL")
+  Reflect.deleteProperty(URL, "revokeObjectURL")
 })
 
 describe("the console", () => {
@@ -165,7 +184,16 @@ describe("the console", () => {
     expect(socket.sent).toEqual(["ls\n"])
   })
 
-  it("submits a command to the command endpoint and shows it in the terminal", async () => {
+  it("stretches the terminal to fill the console area", async () => {
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    expect(screen.getByTestId("console")).toHaveClass("min-h-64", "flex-1")
+  })
+
+  it("submits a command to the command endpoint and shows the console stream in the terminal", async () => {
     let body: unknown
     panel.on("POST /api/v1/servers/s1/commands", async (request) => {
       body = await request.json()
@@ -182,11 +210,13 @@ describe("the console", () => {
     await userEvent.type(input, "echo hello{enter}")
 
     await waitFor(() => {
-      expect(written.join("")).toContain("echo hello")
+      expect(body).toEqual({ command: "echo hello" })
     })
-    expect(written.join("")).toContain("hello from the command\n")
-    expect(body).toEqual({ command: "echo hello" })
     expect(input).toHaveValue("")
+    FakeSocket.instances[0].emit("hello from the command\n")
+    await waitFor(() => {
+      expect(written.join("")).toContain("hello from the command\n")
+    })
   })
 
   it("recalls previous commands from history with the arrow keys", async () => {
@@ -224,6 +254,68 @@ describe("the console", () => {
       expect(terminals).toHaveLength(1)
     })
     expect(terminals[0].options).toMatchObject({ rows: 40, fontSize: 16 })
+  })
+
+  it("copies the console output", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].emit("hello from the server\n")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy console output" }),
+    )
+
+    expect(writeText).toHaveBeenCalledWith("hello from the server\n")
+  })
+
+  it("downloads the console output", async () => {
+    let content = ""
+    vi.stubGlobal(
+      "Blob",
+      class {
+        constructor(parts: string[]) {
+          content = parts.join("")
+        }
+      },
+    )
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:console")
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectURL,
+      configurable: true,
+    })
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+    })
+    const captured: { anchor: HTMLAnchorElement | null } = { anchor: null }
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      captured.anchor = this
+    })
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].emit("hello from the server\n")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Download console output" }),
+    )
+
+    expect(captured.anchor?.download).toBe("test-server-console.log")
+    expect(captured.anchor?.href).toBe("blob:console")
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(content).toBe("hello from the server\n")
   })
 
   it("shows an error banner when the console websocket closes unexpectedly", async () => {

@@ -1,3 +1,5 @@
+import { useRouterState } from "@tanstack/react-router"
+import { cn } from "cn"
 import type { ReactNode } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
 import {
@@ -23,6 +25,10 @@ export function ServerShell({
 }) {
   const server = useServer(serverId)
   const access = useServerAccessQuery(serverId)
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const consoleRoute = pathname === `/servers/${serverId}`
 
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
@@ -41,8 +47,13 @@ export function ServerShell({
       </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+        <main className="flex min-w-0 flex-1 flex-col p-4 sm:p-6 lg:p-8">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-1 flex-col gap-6",
+              consoleRoute ? "max-w-none" : "max-w-6xl",
+            )}
+          >
             {children}
           </div>
         </main>

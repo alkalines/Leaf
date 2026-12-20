@@ -196,7 +196,7 @@ describe("the server detail pages for each kind of caller", () => {
       openServer(owner, { full_access: true, permissions: [] })
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       const nav = await screen.findByRole("navigation", { name: "Server" })
       for (const label of [
@@ -261,7 +261,7 @@ describe("the server detail pages for each kind of caller", () => {
       openServer(owner, { full_access: true, permissions: [] })
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       await userEvent.click(
         within(
@@ -329,7 +329,7 @@ describe("the server detail pages for each kind of caller", () => {
       })
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       expect(
         screen.getAllByRole("button", { name: "Start" }).length,
@@ -389,7 +389,7 @@ describe("the server detail pages for each kind of caller", () => {
       openServer(admin, { full_access: true, permissions: [] })
 
       expect(
-        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+        await screen.findByRole("heading", { name: "Console" }, SLOW),
       ).toBeInTheDocument()
       const nav = await screen.findByRole("navigation", { name: "Server" })
       for (const label of ["Volumes & Disks", "Network"]) {

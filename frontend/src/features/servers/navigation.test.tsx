@@ -123,6 +123,9 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server("vm").id}/addresses`, () =>
     json(page([])),
   )
+  panel.on(`GET /api/v1/servers/${server("vm").id}/allocations`, () =>
+    json(page([])),
+  )
   panel.on(`GET /api/v1/servers/${server("vm").id}/power-actions`, () =>
     json(page([])),
   )

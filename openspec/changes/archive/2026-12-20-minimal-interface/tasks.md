@@ -342,3 +342,23 @@
 - [x] 50.2 Add the `leaf/server-paging` and page-level tabs guards with red tests, migrate the single-endpoint lists (server backups, schedules, webhooks, node allocations, node servers, node transfer batches, authentication providers, organization SSO providers) to server paging, and add the server filter fields they need with red backend tests.
 - [x] 50.3 Remove the per-screen table empty copy so every table renders "This table has no data.", and tighten the verbose and duplicated screen copy.
 - [x] 50.4 Strengthen `AGENTS.md` with the archive, one-change-per-feature, design-contract, and blocked-task rules, document the new guards in the interface and frontend agent docs, and wire `openspec validate --all --strict` into `just verify` through `just spec-check`.
+
+## 51. Full-size server console
+
+- [x] 51.1 Tighten the terminal mock to reject an undefined `rows` option and verify the console tests fail first with the xterm `rows must be numeric` error.
+- [x] 51.2 Omit the `rows` option when the account has no preference, refit the terminal on container resize, make the console page, card, terminal, and server shell fill the available width and height, and add tests that the terminal stretches and the console route uses the full shell width; verify the focused tests pass.
+- [x] 51.3 Update the console delta spec, design, and frontend agent doc, then run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 52. Restart recovery and Pelican-style console page
+
+- [x] 52.1 Write a red backend test that a successful restart leaves a running server running with a completed power record; verify it fails with the server in the error state first.
+- [x] 52.2 Keep a restarted server running in the power job instead of re-applying the running transition, and verify the app-servers tests pass.
+- [x] 52.3 Add frontend tests for the console page details, primary address, copy and download actions, and implement the Console page header, details grid, and console panel with its header, output actions, and prompt input; verify the focused tests pass.
+- [x] 52.4 Update the console and servers specs, design, frontend agent doc, and tasks, then run the focused frontend and backend tests, `bun run lint`, `bun run build`, `bun run format:check`, and `openspec validate --all --strict`.
+
+## 53. Console output survives a reload
+
+- [x] 53.1 Write a red router test that a second console connection receives the output the first connection saw, and verify it fails waiting for the scrollback.
+- [x] 53.2 Keep a bounded in-memory console scrollback per server in the server service, replay it when a console connects, and record output from one connection so two tabs do not duplicate it; add unit tests for the byte cap, server cap, and recorder handover.
+- [x] 53.3 Show the server stream only when a command is submitted, so the response is not written twice, and update the console command test.
+- [x] 53.4 Update the console delta spec, design, frontend agent doc, and tasks, then run the focused frontend and backend tests, `bun run lint`, `bun run build`, `bun run format:check`, `cargo clippy`, and `openspec validate --all --strict`.

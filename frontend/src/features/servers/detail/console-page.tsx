@@ -1,14 +1,64 @@
-import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
+import type { ReactNode } from "react"
+import { listServerAllocations, type AllocationView } from "@/client"
+import {
+  ErrorAlert,
+  LoadingText,
+  PageHeader,
+} from "@/components/interface/primitives"
 import { Badge, StatusBadge, serverStatusTone } from "@/components/ui/badge"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Console } from "@/features/servers/console"
+import {
+  formatPercent,
+  useServerMonitoring,
+} from "@/features/servers/monitoring"
 import { ServerPowerActions } from "@/features/servers/power-actions"
+import { useQueryData } from "@/features/admin/kit"
+import { keys } from "@/lib/api"
 
 import { useServer } from "./server"
 
-/// The server index: only the console. Usage charts live on Monitoring.
+/// The server's allocations response carries the primary flag the generated
+/// client does not expose because the node allocations schema shares the name.
+type ServerAllocation = AllocationView & { primary?: boolean }
+
+function isPrimaryAllocation(
+  allocation: AllocationView,
+): allocation is ServerAllocation {
+  return "primary" in allocation && allocation.primary === true
+}
+
+/// The primary allocation's displayed address, or the first bound allocation
+/// when the server has none marked primary.
+function usePrimaryAddress(serverId: string): string | null {
+  const allocations = useQueryData(
+    keys.serverAllocations(serverId),
+    async () => {
+      const { data } = await listServerAllocations({
+        path: { id: serverId },
+        query: { per_page: 100 },
+        throwOnError: true,
+      })
+
+      return data?.data ?? []
+    },
+    { retry: false },
+  )
+  const list = allocations.data
+  if (!list || list.length === 0) {
+    return null
+  }
+
+  const primary = list.find(isPrimaryAllocation) ?? list[0]
+
+  return primary.address
+}
+
+/// The server index: the console with its details, usage, and power controls.
+/// Usage charts live on Monitoring.
 export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
+  const monitoring = useServerMonitoring(serverId)
+  const address = usePrimaryAddress(serverId)
 
   if (server.isError) {
     return <ErrorAlert error={server.error} />
@@ -19,12 +69,23 @@ export function ConsolePage({ serverId }: { serverId: string }) {
   }
 
   const detail = server.data
+  const running = detail.status === "running"
+  const current = monitoring.data?.current
+  const disk = current
+    ? `${((detail.disk_gb * current.disk) / 100).toFixed(2)} GiB / ${
+        detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
+      }`
+    : "Offline"
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">{detail.name}</h1>
+    <div className="flex flex-1 flex-col gap-4">
+      <PageHeader
+        title="Console"
+        actions={<ServerPowerActions server={detail} />}
+      />
+      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ConsoleDetail label="Name">{detail.name}</ConsoleDetail>
+        <ConsoleDetail label="Status">
           <StatusBadge tone={serverStatusTone(detail.status)}>
             {detail.status}
           </StatusBadge>
@@ -35,21 +96,40 @@ export function ConsolePage({ serverId }: { serverId: string }) {
           {detail.suspended ? (
             <Badge variant="destructive">suspended</Badge>
           ) : null}
-        </div>
-        <ServerPowerActions server={detail} />
-      </div>
-      <Card>
-        <CardHeader>
-          <h2 className="text-base leading-snug font-medium">Console</h2>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <Console
-            serverId={serverId}
-            kind={detail.kind}
-            running={detail.status === "running"}
-          />
-        </CardContent>
-      </Card>
+        </ConsoleDetail>
+        <ConsoleDetail label="Address">{address ?? "—"}</ConsoleDetail>
+        <ConsoleDetail label="CPU">
+          {running && current ? `${formatPercent(current.cpu)}%` : "Offline"}
+        </ConsoleDetail>
+        <ConsoleDetail label="Memory">
+          {running && current ? `${formatPercent(current.memory)}%` : "Offline"}
+        </ConsoleDetail>
+        <ConsoleDetail label="Disk">{disk}</ConsoleDetail>
+      </dl>
+      <Console
+        serverId={serverId}
+        name={detail.name}
+        status={detail.status}
+        kind={detail.kind}
+        running={running}
+      />
+    </div>
+  )
+}
+
+function ConsoleDetail({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-2 rounded-md border bg-background px-3 py-2">
+      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
+        {children}
+      </dd>
     </div>
   )
 }

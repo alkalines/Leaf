@@ -87,6 +87,9 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server("stopped").id}/access`, () =>
     json({ full_access: true, permissions: [] }),
   )
+  panel.on(`GET /api/v1/servers/${server("stopped").id}/allocations`, () =>
+    json(page([])),
+  )
 })
 
 describe("the server list", () => {
@@ -417,13 +420,15 @@ describe("the server detail", () => {
     renderApp(`/servers/${stopped.id}`)
 
     expect(
-      await screen.findByRole("heading", { name: "e2e-server" }),
+      await screen.findByRole("heading", { name: "Console" }),
     ).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "Console" })).toBeInTheDocument()
     expect(screen.queryByText("Live usage")).not.toBeInTheDocument()
     expect(screen.queryByText("Specification")).not.toBeInTheDocument()
 
     const main = screen.getByRole("main")
+    expect(main.firstElementChild).toHaveClass("max-w-none")
+    const name = within(main).getByText("Name").parentElement
+    expect(name).toHaveTextContent("e2e-server")
     const start = within(main).getByRole("button", { name: "Start" })
     expect(start.querySelector("svg")).toHaveClass("lucide-play")
     expect(start).toHaveAttribute("data-variant", "outline")
@@ -437,6 +442,62 @@ describe("the server detail", () => {
     expect(
       within(sidebar).getByRole("button", { name: "Start" }),
     ).toBeInTheDocument()
+  })
+
+  it("shows the server details, usage, and primary address on the Console page", async () => {
+    const running = server("running")
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${running.id}`, () => json(running))
+    panel.on(`GET /api/v1/servers/${running.id}/allocations`, () =>
+      json(
+        page([
+          {
+            id: "allocation-1",
+            node_id: node.id,
+            server_id: running.id,
+            ip: "203.0.113.10",
+            address: "203.0.113.10:25565",
+            port: 25565,
+            alias: null,
+            locked: false,
+            notes: "",
+            show_port: true,
+            primary: false,
+          },
+          {
+            id: "allocation-2",
+            node_id: node.id,
+            server_id: running.id,
+            ip: "203.0.113.11",
+            address: "203.0.113.11:25566",
+            port: 25566,
+            alias: null,
+            locked: false,
+            notes: "",
+            show_port: true,
+            primary: true,
+          },
+        ]),
+      ),
+    )
+
+    renderApp(`/servers/${running.id}`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Console" }),
+    ).toBeInTheDocument()
+    const main = screen.getByRole("main")
+    const detail = (label: string) =>
+      within(main).getByText(label).parentElement
+    expect(detail("Name")).toHaveTextContent("e2e-server")
+    expect(detail("Status")).toHaveTextContent("running")
+    expect(
+      await within(main).findByText("203.0.113.11:25566"),
+    ).toBeInTheDocument()
+    expect(detail("Address")).toHaveTextContent("203.0.113.11:25566")
+    expect(detail("CPU")).toHaveTextContent(/\d+\.\d%/)
+    expect(detail("Memory")).toHaveTextContent(/\d+\.\d%/)
+    expect(detail("Disk")).toHaveTextContent(/GiB \/ 10 GiB/)
   })
 
   it("shows Stop and Restart for a running server and switches to Kill while stopping", async () => {

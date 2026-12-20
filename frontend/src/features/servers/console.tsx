@@ -1,12 +1,15 @@
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
+import { Copy, Download } from "lucide-react"
 import {
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
 } from "react"
+import { toast } from "sonner"
 import "@xterm/xterm/css/xterm.css"
 import {
   listServerCommandHistory,
@@ -14,6 +17,7 @@ import {
   sendServerCommand,
 } from "@/client"
 import { ErrorText } from "@/components/interface/primitives"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSession } from "@/features/sessions/hooks"
@@ -27,20 +31,25 @@ import { consolePreferences } from "./console-preferences"
 /// websocket, plus a command input that submits through the panel's command
 /// endpoint and recalls the server's recent commands with the arrow keys. A VM
 /// defaults to the noVNC client attached to the panel's VNC websocket proxy and
-/// offers a corner switch to the serial console, which uses the same xterm path
+/// offers a header switch to the serial console, which uses the same xterm path
 /// as the other kinds. The socket is the panel's, and the panel relays it to
 /// the agent, so the browser never reaches a node.
 export function Console({
   serverId,
+  name,
+  status,
   kind,
   running,
 }: {
   serverId: string
+  name: string
+  status: string
   kind: string
   running: boolean
 }) {
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
+  const output = useRef("")
   const [vncError, setVncError] = useState<string | null>(null)
   const [socketError, setSocketError] = useState<string | null>(null)
   const [command, setCommand] = useState("")
@@ -62,15 +71,16 @@ export function Console({
     }
 
     let disposed = false
+    const container = host.current
     const term = new Terminal({
       convertEol: true,
-      rows,
       fontSize,
       theme: { background: "#0b0b0b" },
+      ...(rows === undefined ? {} : { rows }),
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    term.open(host.current)
+    term.open(container)
     fit.fit()
     if (rows !== undefined) {
       term.resize(term.cols, rows)
@@ -82,11 +92,14 @@ export function Console({
       url: socketUrl(`/api/v1/servers/${serverId}/console`),
       onMessage: (data) => {
         if (data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(data))
+          const bytes = new Uint8Array(data)
+          term.write(bytes)
+          output.current += new TextDecoder().decode(bytes)
           return
         }
 
         term.write(data)
+        output.current += data
       },
       onOpen: () => {
         if (!disposed) {
@@ -113,9 +126,13 @@ export function Console({
       }
     }
     window.addEventListener("resize", resize)
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize)
+    observer?.observe(container)
 
     return () => {
       disposed = true
+      observer?.disconnect()
       window.removeEventListener("resize", resize)
       typed.dispose()
       socket.close()
@@ -135,6 +152,7 @@ export function Console({
     history.current = []
     historyIndex.current = null
     historyLoad.current = null
+    output.current = ""
     setCommand("")
     setCommandError(null)
   }, [serverId, kind, running])
@@ -259,18 +277,11 @@ export function Console({
     setSending(true)
     setCommandError(null)
     try {
-      const { data } = await sendServerCommand({
+      await sendServerCommand({
         path: { id: serverId },
         body: { command: line },
         throwOnError: true,
       })
-      const term = terminal.current
-      if (term) {
-        term.write(`\r\n$ ${line}\r\n`)
-        if (data?.output) {
-          term.write(data.output)
-        }
-      }
       history.current = [...history.current, line]
       historyIndex.current = null
       setCommand("")
@@ -281,10 +292,52 @@ export function Console({
     }
   }
 
+  async function copyOutput() {
+    try {
+      await navigator.clipboard.writeText(output.current)
+      toast.success("Console output copied.")
+    } catch {
+      toast.error("Could not copy the console output.")
+    }
+  }
+
+  function downloadOutput() {
+    const blob = new Blob([output.current], { type: "text/plain" })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = `${name.replace(/[^a-z0-9._-]+/gi, "-")}-console.log`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const headerActions = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Copy console output"
+        onClick={() => void copyOutput()}
+      >
+        <Copy />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Download console output"
+        onClick={downloadOutput}
+      >
+        <Download />
+      </Button>
+    </>
+  )
+
   if (kind === "vm") {
     return (
-      <div className="relative">
-        <div className="absolute top-2 right-2 z-10 flex gap-1">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
+        <ConsoleHeader name={name} status={status}>
           <Button
             type="button"
             size="sm"
@@ -303,31 +356,27 @@ export function Console({
           >
             Serial
           </Button>
-        </div>
+          {mode === "serial" ? headerActions : null}
+        </ConsoleHeader>
         {!running ? (
-          <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
+          <ConsolePlaceholder>
             Start the server to attach a console.
-          </div>
+          </ConsolePlaceholder>
         ) : mode === "vnc" ? (
           vncError ? (
-            <div
-              role="alert"
-              className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-destructive"
-            >
-              {vncError}
-            </div>
+            <ConsolePlaceholder destructive>{vncError}</ConsolePlaceholder>
           ) : (
             <div
               ref={host}
               data-testid="vnc-console"
-              className="h-64 overflow-hidden rounded-lg border bg-black"
+              className="min-h-64 flex-1 contain-size overflow-hidden bg-black"
             />
           )
         ) : (
           <div
             ref={host}
             data-testid="console"
-            className="h-64 overflow-hidden rounded-lg border bg-black p-1"
+            className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
           />
         )}
       </div>
@@ -336,18 +385,24 @@ export function Console({
 
   if (!running) {
     return (
-      <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        Start the server to attach a console.
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
+        <ConsoleHeader name={name} status={status} />
+        <ConsolePlaceholder>
+          Start the server to attach a console.
+        </ConsolePlaceholder>
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
+      <ConsoleHeader name={name} status={status}>
+        {headerActions}
+      </ConsoleHeader>
       {socketError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-card px-3 py-2 text-sm text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/40 bg-card px-3 py-2 text-sm text-destructive"
         >
           <span>{socketError}</span>
           <a href="/settings/activity" className="underline">
@@ -358,25 +413,80 @@ export function Console({
       <div
         ref={host}
         data-testid="console"
-        className="h-64 overflow-hidden rounded-lg border bg-black p-1"
+        className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
       />
-      <form onSubmit={submitCommand} className="flex gap-2">
+      <form
+        onSubmit={submitCommand}
+        className="flex items-center gap-2 border-t bg-background px-3 py-1.5"
+      >
+        <span aria-hidden className="font-mono text-sm text-muted-foreground">
+          &gt;
+        </span>
         <Input
           aria-label="Command"
           placeholder="Send a command to the console"
           value={command}
           disabled={sending}
+          className="h-7 border-0 bg-transparent px-0 focus-visible:ring-0"
           onChange={(event) => {
             setCommand(event.target.value)
             historyIndex.current = null
           }}
           onKeyDown={handleHistoryKey}
         />
-        <Button type="submit" disabled={sending || command.trim().length === 0}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={sending || command.trim().length === 0}
+        >
           Send
         </Button>
       </form>
-      {commandError ? <ErrorText>{commandError}</ErrorText> : null}
+      {commandError ? (
+        <ErrorText className="border-t px-3 py-1.5">{commandError}</ErrorText>
+      ) : null}
+    </div>
+  )
+}
+
+function ConsoleHeader({
+  name,
+  status,
+  children,
+}: {
+  name: string
+  status: string
+  children?: ReactNode
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b bg-background px-3 py-1.5">
+      <p className="flex min-w-0 items-center gap-1.5 text-xs">
+        <span className="truncate font-medium text-foreground">{name}</span>
+        <span className="text-muted-foreground">~</span>
+        <StatusBadge tone={serverStatusTone(status)}>{status}</StatusBadge>
+      </p>
+      {children ? (
+        <div className="flex shrink-0 items-center gap-1">{children}</div>
+      ) : null}
+    </div>
+  )
+}
+
+function ConsolePlaceholder({
+  destructive = false,
+  children,
+}: {
+  destructive?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      role={destructive ? "alert" : undefined}
+      className={`flex min-h-64 flex-1 items-center justify-center bg-muted/40 text-sm ${
+        destructive ? "text-destructive" : "text-muted-foreground"
+      }`}
+    >
+      {children}
     </div>
   )
 }
