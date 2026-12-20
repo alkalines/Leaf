@@ -1,24 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Construction } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { getPanelSettings, updatePanelSettings } from "@/client"
-import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
+import { AdminPageHeader } from "@/components/admin/common"
 import { EmailTemplatesSettings } from "@/components/admin/platform/email"
 import {
   EmptyState,
+  ErrorAlert,
   SettingsGroup,
   SettingsRow,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { tableColumns } from "@/features/admin/columns"
+import { useQueryData } from "@/features/admin/kit"
 import type { Page } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
+
 import { hasPermission } from "./permissions"
 
 type MailDraft = {
@@ -104,48 +106,30 @@ export function AdminMailScreen() {
 
 function SmtpPlaceholder() {
   const columns = useMemo<ColumnDef<DataGridFeatures, SmtpRow>[]>(
-    () => [
-      {
-        id: "from",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="From" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.from,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "host",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Host" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.host,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "port",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Port" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.port,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "transport",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Transport" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.transport,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<SmtpRow>([
+        {
+          id: "from",
+          title: "From",
+          cell: (row) => row.from,
+          primary: true,
+        },
+        {
+          id: "host",
+          title: "Host",
+          cell: (row) => row.host,
+        },
+        {
+          id: "port",
+          title: "Port",
+          cell: (row) => row.port,
+        },
+        {
+          id: "transport",
+          title: "Transport",
+          cell: (row) => row.transport,
+        },
+      ]),
     [],
   )
 
@@ -175,17 +159,9 @@ export function MailNotificationSettings() {
   const canUpdate = account ? hasPermission(account, "settings update") : false
   const [draft, setDraft] = useState<MailDraft | null>(null)
 
-  const settings = useQuery({
-    queryKey: ["admin", "settings"],
-    queryFn: async () => {
-      try {
-        const { data } = await getPanelSettings({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const settings = useQueryData(["admin", "settings"], async () => {
+    const { data } = await getPanelSettings({ throwOnError: true })
+    return data
   })
 
   useEffect(() => {

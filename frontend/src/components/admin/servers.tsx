@@ -1,8 +1,8 @@
 import type { ColumnDef } from "@tanstack/react-table"
 import type { ServerView } from "@/client"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { AdminPageHeader } from "./common"
@@ -10,71 +10,49 @@ import { adminKeys } from "./query-keys"
 
 const serverId = (server: ServerView) => server.id
 
-const columns: ColumnDef<DataGridFeatures, ServerView>[] = [
-  {
-    accessorKey: "name",
-    id: "name",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Name" column={column} visibility />
-    ),
-    cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
-    minSize: 160,
-    enableSorting: true,
-    enableHiding: false,
-    enableResizing: true,
-  },
-  {
-    id: "owner",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Owner" column={column} visibility />
-    ),
-    cell: ({ row }) => (
-      <div className="flex flex-col">
-        <span>{row.original.owner_id}</span>
-        <span className="text-xs text-muted-foreground">
-          {row.original.owner_type}
-        </span>
-      </div>
-    ),
-    enableSorting: false,
-    enableHiding: true,
-    enableResizing: false,
-  },
-  {
-    id: "organization",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Organization" column={column} visibility />
-    ),
-    cell: ({ row }) => row.original.organization_id ?? "—",
-    enableSorting: false,
-    enableHiding: true,
-    enableResizing: false,
-  },
-  {
-    id: "node",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Node" column={column} visibility />
-    ),
-    cell: ({ row }) => row.original.node_id,
-    enableSorting: false,
-    enableHiding: true,
-    enableResizing: false,
-  },
-  {
-    id: "state",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="State" column={column} visibility />
-    ),
-    cell: ({ row }) => (
-      <Badge variant={serverStatusTone(row.original.status)}>
-        {row.original.status}
-      </Badge>
-    ),
-    enableSorting: false,
-    enableHiding: true,
-    enableResizing: false,
-  },
-]
+const columns: ColumnDef<DataGridFeatures, ServerView>[] =
+  tableColumns<ServerView>([
+    {
+      id: "name",
+      accessorKey: "name",
+      title: "Name",
+      cell: (row) => <span className="font-medium">{row.name}</span>,
+      primary: true,
+      sorting: true,
+      minSize: 160,
+    },
+    {
+      id: "owner",
+      title: "Owner",
+      cell: (row) => (
+        <div className="flex flex-col">
+          <span>{row.owner_id}</span>
+          <span className="text-xs text-muted-foreground">
+            {row.owner_type}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "organization",
+      title: "Organization",
+      cell: (row) => row.organization_id ?? "—",
+    },
+    {
+      id: "node",
+      title: "Node",
+      cell: (row) => row.node_id,
+    },
+    {
+      id: "state",
+      title: "State",
+      cell: (row) => (
+        <StatusBadge tone={serverStatusTone(row.status)}>
+          {row.status}
+        </StatusBadge>
+      ),
+    },
+  ])
 
 export function AdminServersScreen() {
   return (

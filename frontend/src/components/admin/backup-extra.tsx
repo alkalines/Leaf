@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Plus, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -14,25 +14,19 @@ import {
   type NodeView,
   saveBackupSettings,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
-import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
-import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+  ErrorAlert,
+  SettingsGroup,
+  SettingsRow,
+} from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -40,12 +34,13 @@ import {
   SelectOption,
   useAction,
   useList,
+  useQueryData,
 } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+
 import { hasPermission } from "./permissions"
 
 type BackupHostDraft = {
@@ -81,8 +76,14 @@ export function BackupHostsSection() {
   const account = useSession().data
   const canCreate = account ? hasPermission(account, "backup create") : false
   const canDelete = account ? hasPermission(account, "backup delete") : false
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<BackupHostDraft>(emptyHostDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyHostDraft)
   const [deleting, setDeleting] = useState<BackupHostView | null>(null)
 
   const schemas = useList(["backups", "host-schemas"], () =>
@@ -119,52 +120,32 @@ export function BackupHostsSection() {
   )
 
   const columns = useMemo<ColumnDef<DataGridFeatures, BackupHostView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "schema",
-        id: "schema",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Schema" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.schema,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "scope",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Scope" column={column} visibility />
-        ),
-        cell: ({ row }) => (row.original.global ? "global" : "nodes"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.nodes.join(", ") || "all",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BackupHostView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "schema",
+          accessorKey: "schema",
+          title: "Schema",
+          cell: (row) => row.schema,
+        },
+        {
+          id: "scope",
+          title: "Scope",
+          cell: (row) => (row.global ? "global" : "nodes"),
+        },
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => row.nodes.join(", ") || "all",
+        },
+      ]),
     [],
   )
 
@@ -193,8 +174,7 @@ export function BackupHostsSection() {
                   label: "Create host",
                   icon: Plus,
                   onClick: () => {
-                    setDraft(emptyHostDraft)
-                    setCreating(true)
+                    openSheet()
                   },
                 },
               ]
@@ -225,8 +205,7 @@ export function BackupHostsSection() {
         onSubmit={() =>
           create.mutate(draft, {
             onSuccess: () => {
-              setCreating(false)
-              setDraft(emptyHostDraft)
+              closeSheet()
             },
           })
         }
@@ -247,8 +226,7 @@ export function BackupHostsSection() {
           allowCustom={!canReadNodes}
           placeholder="Add node…"
         />
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="backup-host-schema">Schema</Label>
+        <Field id="backup-host-schema" label="Schema">
           <SelectInput
             id="backup-host-schema"
             value={draft.schema}
@@ -264,11 +242,11 @@ export function BackupHostsSection() {
               ))
             )}
           </SelectInput>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="backup-host-configuration">
-            Configuration (Key = Value per line)
-          </Label>
+        </Field>
+        <Field
+          id="backup-host-configuration"
+          label="Configuration (Key = Value per line)"
+        >
           <Textarea
             id="backup-host-configuration"
             rows={4}
@@ -277,38 +255,26 @@ export function BackupHostsSection() {
               setDraft({ ...draft, configuration: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete backup host</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Existing backup archives are untouched.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id, {
-                    onSuccess: () => setDeleting(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete backup host"
+        description={
+          <>Delete {deleting?.name}? Existing backup archives are untouched.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
@@ -323,17 +289,9 @@ export function BackupSettingsSection() {
   const [throttleLimit, setThrottleLimit] = useState("0")
   const [throttlePeriod, setThrottlePeriod] = useState("0")
 
-  const settings = useQuery({
-    queryKey: ["backups", "settings"],
-    queryFn: async () => {
-      try {
-        const { data } = await getBackupSettings({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const settings = useQueryData(["backups", "settings"], async () => {
+    const { data } = await getBackupSettings({ throwOnError: true })
+    return data
   })
 
   useEffect(() => {
@@ -467,43 +425,28 @@ export function OrphanedBackupsSection() {
   )
 
   const columns = useMemo<ColumnDef<DataGridFeatures, BackupView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "status",
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "size_bytes",
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BackupView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "status",
+          accessorKey: "status",
+          title: "Status",
+          cell: (row) => row.status,
+        },
+        {
+          id: "size_bytes",
+          accessorKey: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+      ]),
     [],
   )
 
