@@ -327,6 +327,31 @@ pub struct AllocationView {
     pub show_port: bool,
 }
 
+/// One free allocation a caller can choose when creating a server.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AvailableAllocationView {
+    /// The allocation id.
+    pub id: String,
+    /// The displayed address, with the node hostname replacing an unspecified bind IP.
+    pub address: String,
+    /// The port number.
+    pub port: u16,
+    /// The optional operator alias.
+    pub alias: Option<String>,
+    /// Whether the port is shown publicly.
+    pub show_port: bool,
+}
+
+/// The node filter and page of `GET /allocations/available`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AvailableAllocationQuery {
+    /// The node whose free allocations are listed.
+    pub node_id: String,
+    /// The page to read.
+    #[serde(flatten)]
+    pub page: SearchPageQuery,
+}
+
 /// What an administrator posts to add an allocation.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateAllocation {
@@ -1071,6 +1096,78 @@ pub async fn list_allocations(
         .collect();
 
     Ok(Json(query.0.filter_and_paginate(allocations, |view| {
+        format!("{} {}", view.address, view.port)
+    })))
+}
+
+/// `GET /allocations/available`: the free ports a caller can choose when
+/// creating a server on a node.
+///
+/// Open to any authenticated caller that can see the node, so a regular user
+/// picks an allocation without administering nodes. Bound allocations are never
+/// listed; the administrative node list stays permission-gated.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/allocations/available",
+    operation_id = "listAvailableAllocations",
+    params(
+        ("node_id" = String, Query, description = "The node whose free allocations are listed"),
+        SearchPageQuery
+    ),
+    responses((status = 200, body = http_core::PageOf<AvailableAllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn available_allocations(
+    actor: Actor,
+    State(state): State<AppState>,
+    Query(query): Query<AvailableAllocationQuery>,
+) -> Result<Json<Page<AvailableAllocationView>>, ApiError> {
+    let node = parse_node(&query.node_id)?;
+    require_visible(&state, &actor, node).await?;
+    let hostname = state
+        .nodes
+        .get(node)
+        .await
+        .map_err(ApiError::from)?
+        .hostname()
+        .to_owned();
+    let views: Vec<AvailableAllocationView> = state
+        .servers
+        .servers()
+        .list_allocations(node)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .filter(Allocation::is_free)
+        .map(|allocation| {
+            let address = if allocation.ip().is_unspecified() {
+                if allocation.show_port() {
+                    format!("{hostname}:{}", allocation.port())
+                } else {
+                    hostname.clone()
+                }
+            } else {
+                allocation.display_address()
+            };
+            AvailableAllocationView {
+                id: allocation.id().to_string(),
+                address,
+                port: allocation.port(),
+                alias: allocation.alias().map(str::to_owned),
+                show_port: allocation.show_port(),
+            }
+        })
+        .collect();
+    let search = SearchPageQuery::from_parts(
+        query.page.page,
+        query.page.per_page,
+        query.page.search.as_deref(),
+        query.page.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
         format!("{} {}", view.address, view.port)
     })))
 }
@@ -2410,6 +2507,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::post(create_bulk_allocations),
         )
         .route(
+            "/api/v1/allocations/available",
+            route_get(available_allocations),
+        )
+        .route(
             "/api/v1/allocations/{id}",
             route_get(get_allocation).delete(remove_allocation),
         )
@@ -2436,6 +2537,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             open_terminal,
             rebuild_dhcp,
             list_allocations,
+            available_allocations,
             create_allocation,
             create_bulk_allocations,
             get_allocation,
@@ -2455,6 +2557,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             RegisterNode,
             UpdateNode,
             AllocationView,
+            AvailableAllocationView,
             CreateAllocation,
             BulkAllocationRequest,
             ProbeView,
