@@ -41,7 +41,7 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         align={align}
         className={cn(
-          "z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground duration-100 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+          "z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground origin-(--radix-dropdown-menu-content-transform-origin) data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-open:duration-150 data-closed:duration-100 data-open:ease-out data-closed:ease-in-out motion-safe:data-open:zoom-in-[0.97] motion-safe:data-closed:zoom-out-[0.97]",
           className,
         )}
         {...props}
@@ -243,7 +243,7 @@ function DropdownMenuSubContent({
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
       className={cn(
-        "z-50 min-w-[96px] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "z-50 min-w-[96px] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground origin-(--radix-dropdown-menu-content-transform-origin) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-open:duration-150 data-closed:duration-100 data-open:ease-out data-closed:ease-in-out motion-safe:data-open:zoom-in-[0.97] motion-safe:data-closed:zoom-out-[0.97]",
         className,
       )}
       {...props}
