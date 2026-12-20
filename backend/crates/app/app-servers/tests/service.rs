@@ -1305,6 +1305,55 @@ async fn stopping_and_starting_a_server_follows_the_node() {
 }
 
 #[tokio::test]
+async fn restarting_a_running_server_keeps_it_running() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .power(actor.clone(), server.id(), PowerAction::Restart)
+        .await
+        .expect("a running server restarts");
+    fixture
+        .provisioning
+        .run(Job::Power {
+            server_id: server.id(),
+            action: PowerAction::Restart,
+        })
+        .await
+        .expect("the handler runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("the lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert_eq!(stored.error_reason(), None);
+
+    let history = fixture
+        .service
+        .power_history(actor, server.id())
+        .await
+        .expect("the owner reads the history");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].status(), PowerActionStatus::Completed);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "power:fake-container:Restart"),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
 async fn stopping_a_stopped_server_is_a_conflict() {
     let fixture = fixture(NodeStatus::Online).await;
     let node = fixture.nodes.list().await.expect("lists")[0].id();

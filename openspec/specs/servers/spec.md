@@ -109,6 +109,10 @@ The system SHALL store a record for every requested power action with the reques
 - **WHEN** a power action fails
 - **THEN** its record shows the failed status and the error text
 
+#### Scenario: Restart keeps the server running
+- **WHEN** a restart is requested for a running server and the node accepts it
+- **THEN** the server stays running and the power action record completes
+
 ### Requirement: Only the owner or an admin may act on a server
 Reading, changing, powering, or deleting a server SHALL be allowed only to its owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the permission for that action. Any other user is refused.
 

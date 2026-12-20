@@ -735,8 +735,15 @@ impl ProvisioningService {
             Ok(()) => {
                 if !stored.is_suspended() {
                     let transition = match action {
-                        PowerAction::Start | PowerAction::Restart => stored.mark_running(),
+                        PowerAction::Start => stored.mark_running(),
                         PowerAction::Stop | PowerAction::Kill => stored.mark_stopped(),
+                        PowerAction::Restart => {
+                            if stored.status() == ServerStatus::Running {
+                                Ok(())
+                            } else {
+                                stored.mark_running()
+                            }
+                        }
                     };
 
                     if let Err(error) = transition {
