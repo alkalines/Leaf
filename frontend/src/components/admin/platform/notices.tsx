@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
@@ -9,28 +9,25 @@ import {
   type NoticeView,
   updateNotice,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { SelectInput, SelectOption } from "@/features/admin/kit"
+import {
+  Field,
+  SelectInput,
+  SelectOption,
+  useQueryData,
+} from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { keys, toApiError } from "@/lib/api"
+import { keys } from "@/lib/api"
 
 const noticesKey = ["platform", "notices"] as const
 
@@ -56,19 +53,14 @@ export function NoticesSettings() {
   const [draft, setDraft] = useState<NoticeDraft>(emptyDraft)
   const [deleting, setDeleting] = useState<NoticeView | null>(null)
 
-  const users = useQuery({
-    queryKey: keys.users,
-    enabled: open && draft.audience === "users",
-    queryFn: async () => {
-      try {
-        const { data } = await listUsers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const users = useQueryData(
+    keys.users,
+    async () => {
+      const { data } = await listUsers({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: open && draft.audience === "users" },
+  )
 
   function closeSheet() {
     setOpen(false)
@@ -122,56 +114,37 @@ export function NoticesSettings() {
   }
 
   const columns = useMemo<ColumnDef<DataGridFeatures, NoticeView>[]>(
-    () => [
-      {
-        accessorKey: "title",
-        id: "title",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Title" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.title}</span>
-        ),
-        minSize: 180,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "body",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Body" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.body,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "audience",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Audience" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.audience,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "active",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Active" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={row.original.active ? "default" : "outline"}>
-            {row.original.active ? "yes" : "no"}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<NoticeView>([
+        {
+          id: "title",
+          accessorKey: "title",
+          title: "Title",
+          cell: (row) => <span className="font-medium">{row.title}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 180,
+        },
+        {
+          id: "body",
+          title: "Body",
+          cell: (row) => row.body,
+        },
+        {
+          id: "audience",
+          title: "Audience",
+          cell: (row) => row.audience,
+        },
+        {
+          id: "active",
+          title: "Active",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(row.active)}>
+              {row.active ? "yes" : "no"}
+            </StatusBadge>
+          ),
+        },
+      ]),
     [],
   )
 
@@ -239,8 +212,7 @@ export function NoticesSettings() {
         error={save.error ?? users.error}
         onSubmit={() => save.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="notice-title">Title</Label>
+        <Field id="notice-title" label="Title">
           <Input
             id="notice-title"
             required
@@ -249,9 +221,8 @@ export function NoticesSettings() {
               setDraft({ ...draft, title: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="notice-body">Body</Label>
+        </Field>
+        <Field id="notice-body" label="Body">
           <Input
             id="notice-body"
             required
@@ -260,9 +231,8 @@ export function NoticesSettings() {
               setDraft({ ...draft, body: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="notice-audience">Audience</Label>
+        </Field>
+        <Field id="notice-audience" label="Audience">
           <SelectInput
             id="notice-audience"
             value={draft.audience}
@@ -272,7 +242,7 @@ export function NoticesSettings() {
             <SelectOption value="admins">Administrators</SelectOption>
             <SelectOption value="users">Selected users</SelectOption>
           </SelectInput>
-        </div>
+        </Field>
         {draft.audience === "users" ? (
           <div className="flex flex-col gap-1.5">
             <Label>Users</Label>
@@ -296,31 +266,19 @@ export function NoticesSettings() {
         ) : null}
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(next) => !next && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete notice</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.title}? It will no longer be shown to users.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete notice"
+        description={
+          <>Delete {deleting?.title}? It will no longer be shown to users.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+      />
     </div>
   )
 }

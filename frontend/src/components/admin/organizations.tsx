@@ -17,22 +17,12 @@ import {
 import { OrganizationLogo } from "@/components/auth/organization/organization-logo"
 import { OrganizationSsoProviders } from "@/components/auth/sso/organization-sso-providers"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -47,12 +37,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { AdminPageHeader } from "./common"
 import { hasAnyPermission, hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 
@@ -211,116 +203,94 @@ export function AdminOrganizationsScreen() {
   const organizationColumns = useMemo<
     ColumnDef<DataGridFeatures, OrganizationView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2.5">
-            <OrganizationLogo organization={row.original} />
-            <span className="font-medium">{row.original.name}</span>
-          </div>
-        ),
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "slug",
-        id: "slug",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Slug" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.slug,
-        enableSorting: true,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<OrganizationView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => (
+            <div className="flex items-center gap-2.5">
+              <OrganizationLogo organization={row} />
+              <span className="font-medium">{row.name}</span>
+            </div>
+          ),
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "slug",
+          accessorKey: "slug",
+          title: "Slug",
+          cell: (row) => row.slug,
+          sorting: true,
+        },
+      ]),
     [],
   )
 
   const memberColumns = useMemo<ColumnDef<DataGridFeatures, MemberView>[]>(
-    () => [
-      {
-        id: "user",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="User" column={column} visibility />
-        ),
-        cell: ({ row }) => {
-          const memberUser = (users.data ?? []).find(
-            (user) => user.id === row.original.user_id,
-          )
+    () =>
+      tableColumns<MemberView>([
+        {
+          id: "user",
+          title: "User",
+          cell: (row) => {
+            const memberUser = (users.data ?? []).find(
+              (user) => user.id === row.user_id,
+            )
 
-          return (
-            <div className="flex items-center gap-2.5">
-              <UserAvatar
-                user={memberUser ?? { email: row.original.user_id }}
-                className="size-7"
-              />
-              <div className="min-w-0">
-                <p className="truncate font-medium">
-                  {memberUser?.email ?? row.original.user_id}
-                </p>
-                {memberUser?.username ? (
-                  <p className="truncate text-xs text-muted-foreground">
-                    {memberUser.username}
+            return (
+              <div className="flex items-center gap-2.5">
+                <UserAvatar
+                  user={memberUser ?? { email: row.user_id }}
+                  className="size-7"
+                />
+                <div className="min-w-0">
+                  <p className="truncate font-medium">
+                    {memberUser?.email ?? row.user_id}
                   </p>
-                ) : null}
+                  {memberUser?.username ? (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {memberUser.username}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          )
+            )
+          },
+          primary: true,
         },
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "role",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Role" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant="secondary">{row.original.role}</Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+        {
+          id: "role",
+          title: "Role",
+          cell: (row) => <Badge variant="secondary">{row.role}</Badge>,
+        },
+      ]),
     [users.data],
   )
 
   const invitationColumns = useMemo<
     ColumnDef<DataGridFeatures, InvitationView>[]
   >(
-    () => [
-      {
-        accessorKey: "email",
-        id: "email",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Email" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.email,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "role",
-        id: "role",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Role" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.role,
-        enableSorting: true,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<InvitationView>([
+        {
+          id: "email",
+          accessorKey: "email",
+          title: "Email",
+          cell: (row) => row.email,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "role",
+          accessorKey: "role",
+          title: "Role",
+          cell: (row) => row.role,
+          sorting: true,
+        },
+      ]),
     [],
   )
 
@@ -395,8 +365,7 @@ export function AdminOrganizationsScreen() {
                     save.mutate({ id: selected.id, draft })
                   }}
                 >
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-name">Name</Label>
+                  <Field id="org-name" label="Name">
                     <Input
                       id="org-name"
                       value={draft.name}
@@ -404,9 +373,8 @@ export function AdminOrganizationsScreen() {
                         setDraft({ ...draft, name: event.target.value })
                       }
                     />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-slug">Slug</Label>
+                  </Field>
+                  <Field id="org-slug" label="Slug">
                     <Input
                       id="org-slug"
                       value={draft.slug}
@@ -414,7 +382,7 @@ export function AdminOrganizationsScreen() {
                         setDraft({ ...draft, slug: event.target.value })
                       }
                     />
-                  </div>
+                  </Field>
                   <div>
                     <Button type="submit" disabled={save.isPending}>
                       {save.isPending ? "Saving" : "Save organization"}
@@ -526,8 +494,7 @@ export function AdminOrganizationsScreen() {
             }
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="org-member-user">Account</Label>
+          <Field id="org-member-user" label="Account">
             <Select value={memberUserId} onValueChange={setMemberUserId}>
               <SelectTrigger id="org-member-user" className="w-full">
                 <SelectValue placeholder="Pick an account" />
@@ -540,9 +507,8 @@ export function AdminOrganizationsScreen() {
                 ))}
               </SelectContent>
             </Select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="org-member-role">Role</Label>
+          </Field>
+          <Field id="org-member-role" label="Role">
             <Select value={memberRole} onValueChange={setMemberRole}>
               <SelectTrigger id="org-member-role" className="w-full">
                 <SelectValue />
@@ -555,35 +521,21 @@ export function AdminOrganizationsScreen() {
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </Field>
         </FormSheet>
       ) : null}
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete organization</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete organization"
+        description={<>Delete {deleting?.name}? This cannot be undone.</>}
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+      />
     </div>
   )
 }
