@@ -8,23 +8,13 @@ import {
   type IsoView,
   type MediaGroupView,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { OsArtwork } from "./os-artwork"
@@ -90,87 +80,49 @@ export function AdminMediaIsosSections({
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, IsoView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <OsArtwork
-              distribution={row.original.distribution}
-              mediaGroupArtwork={
-                groups.find((group) => group.id === row.original.media_group)
-                  ?.artwork
-              }
-            />
-            <span className="font-medium">{row.original.name}</span>
-          </div>
-        ),
-        minSize: 180,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "distribution",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Distribution"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.distribution,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "architecture",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Architecture"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.architecture,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "media-group",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Media group"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) =>
-          groups.find((group) => group.id === row.original.media_group)?.name ??
-          "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant="outline">{row.original.status}</Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<IsoView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => (
+            <div className="flex items-center gap-2">
+              <OsArtwork
+                distribution={row.distribution}
+                mediaGroupArtwork={
+                  groups.find((group) => group.id === row.media_group)?.artwork
+                }
+              />
+              <span className="font-medium">{row.name}</span>
+            </div>
+          ),
+          primary: true,
+          sorting: true,
+          minSize: 180,
+        },
+        {
+          id: "distribution",
+          title: "Distribution",
+          cell: (row) => row.distribution,
+        },
+        {
+          id: "architecture",
+          title: "Architecture",
+          cell: (row) => row.architecture,
+        },
+        {
+          id: "media-group",
+          title: "Media group",
+          cell: (row) =>
+            groups.find((group) => group.id === row.media_group)?.name ?? "—",
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => <Badge variant="outline">{row.status}</Badge>,
+        },
+      ]),
     [groups],
   )
 
@@ -225,8 +177,7 @@ export function AdminMediaIsosSections({
         error={createIsoAction.error}
         onSubmit={() => createIsoAction.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="iso-name">Name</Label>
+        <Field id="iso-name" label="Name">
           <Input
             id="iso-name"
             required
@@ -235,9 +186,8 @@ export function AdminMediaIsosSections({
               setDraft({ ...draft, name: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="iso-distribution">Distribution</Label>
+        </Field>
+        <Field id="iso-distribution" label="Distribution">
           <Input
             id="iso-distribution"
             required
@@ -246,9 +196,8 @@ export function AdminMediaIsosSections({
               setDraft({ ...draft, distribution: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="iso-architecture">Architecture</Label>
+        </Field>
+        <Field id="iso-architecture" label="Architecture">
           <Input
             id="iso-architecture"
             required
@@ -257,9 +206,8 @@ export function AdminMediaIsosSections({
               setDraft({ ...draft, architecture: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="iso-source">Source</Label>
+        </Field>
+        <Field id="iso-source" label="Source">
           <Input
             id="iso-source"
             required
@@ -268,9 +216,8 @@ export function AdminMediaIsosSections({
               setDraft({ ...draft, source: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="iso-media-group">Media group</Label>
+        </Field>
+        <Field id="iso-media-group" label="Media group">
           <SelectInput
             id="iso-media-group"
             value={draft.mediaGroup}
@@ -283,35 +230,25 @@ export function AdminMediaIsosSections({
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete ISO</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Servers that booted from it keep their
-              disks.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeIso.isPending}
-              onClick={() => {
-                if (deleting) removeIso.mutate(deleting.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete ISO"
+        description={
+          <>
+            Delete {deleting?.name}? Servers that booted from it keep their
+            disks.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeIso.isPending}
+        onConfirm={() => {
+          if (deleting) removeIso.mutate(deleting.id)
+        }}
+      />
     </>
   )
 }

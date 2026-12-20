@@ -8,23 +8,13 @@ import {
   type MediaGroupView,
   updateMediaGroup,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Sheet,
   SheetContent,
@@ -32,6 +22,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { tableColumns } from "@/features/admin/columns"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
@@ -111,50 +103,36 @@ function MediaGroupsSheetBody({
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, MediaGroupView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "artwork",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Artwork" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.artwork ? (
-            <img
-              src={row.original.artwork}
-              alt=""
-              className="size-8 rounded-sm border object-cover"
-            />
-          ) : (
-            <Badge variant="outline">automatic</Badge>
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "members",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Members" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.member_count,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<MediaGroupView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "artwork",
+          title: "Artwork",
+          cell: (row) =>
+            row.artwork ? (
+              <img
+                src={row.artwork}
+                alt=""
+                className="size-8 rounded-sm border object-cover"
+              />
+            ) : (
+              <Badge variant="outline">automatic</Badge>
+            ),
+        },
+        {
+          id: "members",
+          title: "Members",
+          cell: (row) => row.member_count,
+        },
+      ]),
     [],
   )
 
@@ -183,8 +161,7 @@ function MediaGroupsSheetBody({
             }}
           >
             <ErrorAlert error={saveGroup.error} />
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="media-group-name">Name</Label>
+            <Field id="media-group-name" label="Name">
               <Input
                 id="media-group-name"
                 required
@@ -196,9 +173,8 @@ function MediaGroupsSheetBody({
                   })
                 }
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="media-group-artwork">Artwork URL</Label>
+            </Field>
+            <Field id="media-group-artwork" label="Artwork URL">
               <Input
                 id="media-group-artwork"
                 value={editor.draft.artwork}
@@ -209,7 +185,7 @@ function MediaGroupsSheetBody({
                   })
                 }
               />
-            </div>
+            </Field>
             <div className="mt-auto flex justify-end gap-2">
               <Button
                 type="button"
@@ -272,31 +248,19 @@ function MediaGroupsSheetBody({
           />
         )}
 
-        <AlertDialog
+        <ConfirmDialog
           open={deleting !== null}
           onOpenChange={(open) => !open && setDeleting(null)}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete media group</AlertDialogTitle>
-              <AlertDialogDescription>
-                Delete {deleting?.name}? Members lose their artwork override.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                disabled={removeGroup.isPending}
-                onClick={() => {
-                  if (deleting) removeGroup.mutate(deleting.id)
-                }}
-              >
-                Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          title="Delete media group"
+          description={
+            <>Delete {deleting?.name}? Members lose their artwork override.</>
+          }
+          confirmLabel="Delete"
+          pending={removeGroup.isPending}
+          onConfirm={() => {
+            if (deleting) removeGroup.mutate(deleting.id)
+          }}
+        />
       </SheetContent>
     </Sheet>
   )
