@@ -75,7 +75,7 @@ function Field({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: shadcn Field is a layout wrapper around arbitrary controls, not a native form group.
+    // oxlint-disable jsx-a11y/prefer-tag-over-role -- shadcn Field is a layout wrapper around arbitrary controls, not a native form group.
     <div
       role="group"
       data-slot="field"
@@ -83,6 +83,7 @@ function Field({
       className={cn(fieldVariants({ orientation }), className)}
       {...props}
     />
+    // oxlint-enable jsx-a11y/prefer-tag-over-role
   )
 }
 

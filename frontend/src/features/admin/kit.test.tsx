@@ -18,6 +18,7 @@ describe("Field", () => {
   it("wraps a custom control under the same label", () => {
     render(
       <Field id="pool" label="Pool">
+        {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Field binds the label through htmlFor. */}
         <select id="pool" />
       </Field>,
     )

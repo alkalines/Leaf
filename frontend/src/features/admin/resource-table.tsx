@@ -637,6 +637,7 @@ export function ResourceTable<TData extends object>({
             <CardAction className="flex flex-wrap items-center gap-2 self-center">
               {headerActions}
               {searchOpen ? (
+                // oxlint-disable jsx-a11y/no-autofocus -- opening the search field focuses it so the user can type immediately.
                 <Input
                   type="search"
                   autoFocus
@@ -646,7 +647,8 @@ export function ResourceTable<TData extends object>({
                   onChange={(event) => setSearch(event.target.value)}
                   className="w-48"
                 />
-              ) : null}
+              ) : // oxlint-enable jsx-a11y/no-autofocus
+              null}
               <ButtonGroup aria-label="Table actions">
                 <Button
                   variant="outline"

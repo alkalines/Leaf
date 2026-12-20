@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: shadcn InputGroup wraps an input and its addons; fieldset would change its layout.
+    // oxlint-disable jsx-a11y/prefer-tag-over-role -- shadcn InputGroup wraps an input and its addons; fieldset would change its layout.
     <div
       data-slot="input-group"
       role="group"
@@ -20,6 +20,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
       )}
       {...props}
     />
+    // oxlint-enable jsx-a11y/prefer-tag-over-role
   )
 }
 
@@ -50,8 +51,7 @@ function InputGroupAddon({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: clicking the addon only focuses its input; it is not a keyboard action.
-    // biome-ignore lint/a11y/useSemanticElements: shadcn InputGroupAddon is a visual wrapper, not a form group.
+    // oxlint-disable jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/prefer-tag-over-role -- clicking the addon only focuses its input, and the wrapper is a visual form group.
     <div
       role="group"
       data-slot="input-group-addon"
@@ -65,6 +65,7 @@ function InputGroupAddon({
       }}
       {...props}
     />
+    // oxlint-enable jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/prefer-tag-over-role
   )
 }
 

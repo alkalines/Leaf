@@ -91,6 +91,7 @@ export function ChangePassword({ className }: ChangePasswordProps) {
         </Field>
         {error ? <ErrorText>{error}</ErrorText> : null}
         {status ? (
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- status live region rendered as a paragraph; output would change its layout.
           <p role="status" className="text-sm text-emerald-600">
             {status}
           </p>

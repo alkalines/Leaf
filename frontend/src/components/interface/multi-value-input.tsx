@@ -242,6 +242,7 @@ export function MultiValueInput({
             onKeyDown={handleKeyDown}
           />
         </div>
+        {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- the combobox listbox is a custom widget; a native select would change its behavior. */}
         {showOptions ? (
           <div
             id={listboxId}
@@ -269,6 +270,7 @@ export function MultiValueInput({
             )}
           </div>
         ) : null}
+        {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
       </div>
     </div>
   )

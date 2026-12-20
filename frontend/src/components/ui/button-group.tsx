@@ -27,7 +27,7 @@ function ButtonGroup({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof buttonGroupVariants>) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: shadcn ButtonGroup is a visual button cluster; fieldset would change its layout.
+    // oxlint-disable jsx-a11y/prefer-tag-over-role -- shadcn ButtonGroup is a visual button cluster; fieldset would change its layout.
     <div
       role="group"
       data-slot="button-group"
@@ -35,6 +35,7 @@ function ButtonGroup({
       className={cn(buttonGroupVariants({ orientation }), className)}
       {...props}
     />
+    // oxlint-enable jsx-a11y/prefer-tag-over-role
   )
 }
 

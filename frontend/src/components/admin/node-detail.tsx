@@ -406,12 +406,14 @@ function NodeConfiguration({
       />
       {deployment === "" ? null : (
         <Surface className="p-4">
+          {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- status live region rendered as preformatted text; output would lose its formatting. */}
           <pre
             role="status"
             className="overflow-auto rounded-lg border bg-muted p-3 text-xs break-all whitespace-pre-wrap"
           >
             {deployment}
           </pre>
+          {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
         </Surface>
       )}
       <ConfirmDialog

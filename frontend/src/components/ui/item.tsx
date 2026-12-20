@@ -7,7 +7,7 @@ import { Separator } from "@/components/ui/separator"
 
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: shadcn ItemGroup is a generic list container; callers choose the item element.
+    // oxlint-disable jsx-a11y/prefer-tag-over-role -- shadcn ItemGroup is a generic list container; callers choose the item element.
     <div
       role="list"
       data-slot="item-group"
@@ -17,6 +17,7 @@ function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
       )}
       {...props}
     />
+    // oxlint-enable jsx-a11y/prefer-tag-over-role
   )
 }
 
