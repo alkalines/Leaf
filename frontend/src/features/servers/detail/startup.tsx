@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Pencil } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -9,50 +9,27 @@ import {
   updateServerStartup,
   updateServerStartupVariable,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+
 import {
+  ErrorAlert,
   PageHeader,
   SettingsGroup,
   SettingsRow,
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import {
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+  Field,
+  SelectInput,
+  SelectOption,
+  useQueryData,
+} from "@/features/admin/kit"
+import { clientPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { toApiError } from "@/lib/api"
-
-function localPage<T extends object>(
-  items: T[],
-  request: PageRequest,
-  label: (item: T) => string,
-): Page<T> {
-  const filtered = filterItems(items, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((item) => label(item).toLowerCase().includes(term))
-  const start = (request.page - 1) * request.perPage
-
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
-  }
-}
 
 /// A server's startup command, Docker image, and variables.
 export function StartupPage({ serverId }: { serverId: string }) {
@@ -66,21 +43,16 @@ export function StartupPage({ serverId }: { serverId: string }) {
   const [variableKey, setVariableKey] = useState("")
   const [variableValue, setVariableValue] = useState("")
 
-  const startupQuery = useQuery({
-    queryKey: ["server", serverId, "startup"],
-    queryFn: async () => {
-      try {
-        const { data } = await getServerStartup({
-          path: { id: serverId },
-          throwOnError: true,
-        })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const startupQuery = useQueryData(
+    ["server", serverId, "startup"],
+    async () => {
+      const { data } = await getServerStartup({
+        path: { id: serverId },
+        throwOnError: true,
+      })
+      return data
     },
-  })
+  )
 
   useEffect(() => {
     const data = startupQuery.data
@@ -145,55 +117,30 @@ export function StartupPage({ serverId }: { serverId: string }) {
   const variables = data?.variables ?? []
 
   const columns = useMemo<ColumnDef<DataGridFeatures, StartupVariableView>[]>(
-    () => [
-      {
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "env_variable",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Environment"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.env_variable,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "value",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Value" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.value,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "user_editable",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Editable" column={column} visibility />
-        ),
-        cell: ({ row }) => (row.original.user_editable ? "Yes" : "No"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<StartupVariableView>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+        },
+        {
+          id: "env_variable",
+          title: "Environment",
+          cell: (row) => row.env_variable,
+        },
+        {
+          id: "value",
+          title: "Value",
+          cell: (row) => row.value,
+        },
+        {
+          id: "user_editable",
+          title: "Editable",
+          cell: (row) => (row.user_editable ? "Yes" : "No"),
+        },
+      ]),
     [],
   )
 
@@ -307,7 +254,7 @@ export function StartupPage({ serverId }: { serverId: string }) {
             .join(","),
         ]}
         query={async (request) =>
-          localPage(
+          clientPage(
             variables,
             request,
             (variable) =>
@@ -350,8 +297,7 @@ export function StartupPage({ serverId }: { serverId: string }) {
         error={saveStartup.error}
         onSubmit={() => saveStartup.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="startup-command">Startup command</Label>
+        <Field id="startup-command" label="Startup command">
           <SelectInput
             id="startup-command"
             value={startup}
@@ -363,7 +309,7 @@ export function StartupPage({ serverId }: { serverId: string }) {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="startup-egg-id"
           label="Egg id (admin, optional)"

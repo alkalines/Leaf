@@ -31,67 +31,30 @@ import {
   searchServerFiles,
   uploadServerFile,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+
 import { MultiValueInput } from "@/components/interface/multi-value-input"
 import {
   EmptyState,
+  ErrorAlert,
   PageHeader,
   SettingsGroup,
   SettingsRow,
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
-import {
-  fetchPage,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { clientPage, fetchPage } from "@/features/admin/query"
 import {
   ResourceTable,
   type ResourceTableAction,
   type RowAction,
 } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-
-function localPage<T extends object>(
-  items: T[],
-  request: PageRequest,
-  label: (item: T) => string,
-): Page<T> {
-  const filtered = filterItems(items, request.filter)
-  const term = request.search?.trim().toLowerCase() ?? ""
-  const matching =
-    term === ""
-      ? filtered
-      : filtered.filter((item) => label(item).toLowerCase().includes(term))
-  const start = (request.page - 1) * request.perPage
-
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
-  }
-}
 
 type ToolKind =
   | "search"
@@ -329,41 +292,26 @@ export function ServerFileTools({
   }
 
   const resultColumns = useMemo<ColumnDef<DataGridFeatures, FileEntryView>[]>(
-    () => [
-      {
-        id: "path",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Path" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.path}</span>
-        ),
-        minSize: 160,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<FileEntryView>([
+        {
+          id: "path",
+          title: "Path",
+          cell: (row) => <span className="font-medium">{row.path}</span>,
+          primary: true,
+          minSize: 160,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+      ]),
     [],
   )
 
@@ -524,7 +472,7 @@ export function ServerFileTools({
             results.map((entry) => entry.path).join(","),
           ]}
           query={async (request) =>
-            localPage(
+            clientPage(
               results,
               request,
               (entry) => `${entry.path} ${entry.kind}`,
@@ -681,8 +629,7 @@ export function ServerFileTools({
               onChange={setSignedPath}
               required
             />
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="file-signed-action">Action</Label>
+            <Field id="file-signed-action" label="Action">
               <SelectInput
                 id="file-signed-action"
                 value={signedAction}
@@ -691,7 +638,7 @@ export function ServerFileTools({
                 <SelectOption value="download">Download</SelectOption>
                 <SelectOption value="upload">Upload</SelectOption>
               </SelectInput>
-            </div>
+            </Field>
           </>
         ) : null}
       </FormSheet>
@@ -805,56 +752,31 @@ export function FilesPage({ serverId }: { serverId: string }) {
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, FileEntryView>[]>(
-    () => [
-      {
-        id: "path",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Path" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.path}</span>
-        ),
-        minSize: 180,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.is_dir ? "directory" : (row.original.kind ?? "file"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "permissions",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Permissions"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.permissions,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<FileEntryView>([
+        {
+          id: "path",
+          title: "Path",
+          cell: (row) => <span className="font-medium">{row.path}</span>,
+          primary: true,
+          minSize: 180,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => (row.is_dir ? "directory" : (row.kind ?? "file")),
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+        {
+          id: "permissions",
+          title: "Permissions",
+          cell: (row) => row.permissions,
+        },
+      ]),
     [],
   )
 
@@ -1006,15 +928,14 @@ export function FilesPage({ serverId }: { serverId: string }) {
           onChange={setUploadPath}
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="file-content">Content</Label>
+        <Field id="file-content" label="Content">
           <Textarea
             id="file-content"
             required
             value={uploadContent}
             onChange={(event) => setUploadContent(event.target.value)}
           />
-        </div>
+        </Field>
         <Field
           id="file-permissions"
           label="Permissions"
@@ -1075,37 +996,25 @@ export function FilesPage({ serverId }: { serverId: string }) {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete file</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.path}? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.path)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete file"
+        description={
+          <>Delete {deleting?.path}? This action cannot be undone.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.path)
+          }
+        }}
+      />
     </div>
   )
 }
