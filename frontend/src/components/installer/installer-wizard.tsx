@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import {
@@ -14,8 +14,12 @@ import {
   validateInstallerQueue,
   validateInstallerSession,
 } from "@/client"
-import { PageHeader, Surface } from "@/components/interface/primitives"
-import { Badge } from "@/components/ui/badge"
+import {
+  ErrorAlert,
+  PageHeader,
+  Surface,
+} from "@/components/interface/primitives"
+import { StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -29,8 +33,47 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { errorMessage } from "@/features/sessions/hooks"
-import { ApiError, toApiError } from "@/lib/api"
+import { useQueryData } from "@/features/admin/kit"
+import { ApiError, errorMessage, toApiError } from "@/lib/api"
+
+/// The host and port fields a Redis cache or queue driver requires.
+function HostPortFields({
+  idPrefix,
+  host,
+  port,
+  onHostChange,
+  onPortChange,
+}: {
+  idPrefix: string
+  host: string
+  port: string
+  onHostChange: (value: string) => void
+  onPortChange: (value: string) => void
+}) {
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${idPrefix}-host`}>Host</FieldLabel>
+        <Input
+          id={`${idPrefix}-host`}
+          value={host}
+          onChange={(event) => onHostChange(event.target.value)}
+          required
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={`${idPrefix}-port`}>Port</FieldLabel>
+        <Input
+          id={`${idPrefix}-port`}
+          type="number"
+          value={port}
+          onChange={(event) => onPortChange(event.target.value)}
+          required
+        />
+      </Field>
+    </>
+  )
+}
 
 /// The first-run web installer walk: requirements, environment, database,
 /// initial content, cache, queue, session, and the first administrator.
@@ -64,32 +107,22 @@ export function InstallerWizard() {
     null,
   )
 
-  const status = useQuery({
-    queryKey: ["installer"],
-    retry: false,
-    queryFn: async () => {
-      try {
-        const { data } = await getInstaller({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const status = useQueryData(
+    ["installer"],
+    async () => {
+      const { data } = await getInstaller({ throwOnError: true })
+      return data
     },
-  })
-  const catalog = useQuery({
-    queryKey: ["installer", "eggs"],
-    enabled: status.isSuccess,
-    queryFn: async () => {
-      try {
-        const { data } = await getInstallerEggs({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
+    { retry: false },
+  )
+  const catalog = useQueryData(
+    ["installer", "eggs"],
+    async () => {
+      const { data } = await getInstallerEggs({ throwOnError: true })
+      return data
     },
-  })
+    { enabled: status.isSuccess },
+  )
 
   useEffect(() => {
     const languages = status.data?.languages ?? []
@@ -304,11 +337,7 @@ export function InstallerWizard() {
         ))}
       </ol>
 
-      {failure ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(failure)}
-        </p>
-      ) : null}
+      {failure ? <ErrorAlert error={failure} /> : null}
 
       <Surface className="flex flex-col gap-4 p-4">
         {step === "requirements" ? (
@@ -317,11 +346,11 @@ export function InstallerWizard() {
             <ul className="flex flex-col gap-2 text-sm">
               {requirements.requirements.map((requirement) => (
                 <li key={requirement.key} className="flex items-start gap-2">
-                  <Badge
-                    variant={requirement.passed ? "secondary" : "destructive"}
+                  <StatusBadge
+                    tone={requirement.passed ? "secondary" : "destructive"}
                   >
                     {requirement.passed ? "OK" : "Missing"}
-                  </Badge>
+                  </StatusBadge>
                   <span>
                     {requirement.label}
                     {requirement.detail ? `: ${requirement.detail}` : ""}
@@ -548,27 +577,13 @@ export function InstallerWizard() {
               </Select>
             </Field>
             {cacheDriver === "redis" ? (
-              <>
-                <Field>
-                  <FieldLabel htmlFor="installer-cache-host">Host</FieldLabel>
-                  <Input
-                    id="installer-cache-host"
-                    value={cacheHost}
-                    onChange={(event) => setCacheHost(event.target.value)}
-                    required
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="installer-cache-port">Port</FieldLabel>
-                  <Input
-                    id="installer-cache-port"
-                    type="number"
-                    value={cachePort}
-                    onChange={(event) => setCachePort(event.target.value)}
-                    required
-                  />
-                </Field>
-              </>
+              <HostPortFields
+                idPrefix="installer-cache"
+                host={cacheHost}
+                port={cachePort}
+                onHostChange={setCacheHost}
+                onPortChange={setCachePort}
+              />
             ) : null}
             <div className="flex justify-end">
               <Button
@@ -599,27 +614,13 @@ export function InstallerWizard() {
               </Select>
             </Field>
             {queueDriver === "redis" ? (
-              <>
-                <Field>
-                  <FieldLabel htmlFor="installer-queue-host">Host</FieldLabel>
-                  <Input
-                    id="installer-queue-host"
-                    value={queueHost}
-                    onChange={(event) => setQueueHost(event.target.value)}
-                    required
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="installer-queue-port">Port</FieldLabel>
-                  <Input
-                    id="installer-queue-port"
-                    type="number"
-                    value={queuePort}
-                    onChange={(event) => setQueuePort(event.target.value)}
-                    required
-                  />
-                </Field>
-              </>
+              <HostPortFields
+                idPrefix="installer-queue"
+                host={queueHost}
+                port={queuePort}
+                onHostChange={setQueueHost}
+                onPortChange={setQueuePort}
+              />
             ) : null}
             <div className="flex justify-end">
               <Button
