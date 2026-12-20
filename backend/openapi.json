@@ -1134,6 +1134,82 @@
         }
       }
     },
+    "/api/v1/allocations/available": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /allocations/available`: the free ports a caller can choose when\ncreating a server on a node.",
+        "description": "Open to any authenticated caller that can see the node, so a regular user\npicks an allocation without administering nodes. Bound allocations are never\nlisted; the administrative node list stays permission-gated.\n\n# Errors\n\nReturns `404` for an unknown or invisible node.",
+        "operationId": "listAvailableAllocations",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "The node whose free allocations are listed",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_AvailableAllocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
     "/api/v1/allocations/{id}": {
       "get": {
         "tags": [],
@@ -16498,7 +16574,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /servers`: create a server and start provisioning.",
-        "description": "# Errors\n\nReturns `404` for an unknown node, `409` when the node is offline, and `422`\nfor a name or spec the domain rejects.",
+        "description": "# Errors\n\nReturns `404` for an unknown node or allocation, `409` when the node is\noffline or the chosen allocation is bound, and `422` for a name or spec the\ndomain rejects.",
         "operationId": "createServer",
         "requestBody": {
           "content": {
@@ -16525,6 +16601,9 @@
           },
           "404": {
             "description": "refused"
+          },
+          "409": {
+            "description": "conflict"
           }
         }
       }
@@ -30966,6 +31045,43 @@
           }
         }
       },
+      "AvailableAllocationView": {
+        "type": "object",
+        "description": "One free allocation a caller can choose when creating a server.",
+        "required": [
+          "id",
+          "address",
+          "port",
+          "show_port"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The displayed address, with the node hostname replacing an unspecified bind IP."
+          },
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The optional operator alias."
+          },
+          "id": {
+            "type": "string",
+            "description": "The allocation id."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port number.",
+            "minimum": 0
+          },
+          "show_port": {
+            "type": "boolean",
+            "description": "Whether the port is shown publicly."
+          }
+        }
+      },
       "BackupDownloadView": {
         "type": "object",
         "description": "A short-lived signed download URL and its expiry.",
@@ -33897,6 +34013,13 @@
           "kind"
         ],
         "properties": {
+          "allocation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The free allocation to bind, when chosen; omitted selects one automatically."
+          },
           "allocation_limit": {
             "type": [
               "integer",
@@ -39992,6 +40115,61 @@
                     "type": "string"
                   },
                   "description": "The permission scope."
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_AvailableAllocationView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One free allocation a caller can choose when creating a server.",
+              "required": [
+                "id",
+                "address",
+                "port",
+                "show_port"
+              ],
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "description": "The displayed address, with the node hostname replacing an unspecified bind IP."
+                },
+                "alias": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The optional operator alias."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The allocation id."
+                },
+                "port": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The port number.",
+                  "minimum": 0
+                },
+                "show_port": {
+                  "type": "boolean",
+                  "description": "Whether the port is shown publicly."
                 }
               }
             },

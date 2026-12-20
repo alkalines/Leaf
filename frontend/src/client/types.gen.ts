@@ -889,6 +889,32 @@ export type AuthorizeRequest = {
 };
 
 /**
+ * One free allocation a caller can choose when creating a server.
+ */
+export type AvailableAllocationView = {
+    /**
+     * The displayed address, with the node hostname replacing an unspecified bind IP.
+     */
+    address: string;
+    /**
+     * The optional operator alias.
+     */
+    alias?: string | null;
+    /**
+     * The allocation id.
+     */
+    id: string;
+    /**
+     * The port number.
+     */
+    port: number;
+    /**
+     * Whether the port is shown publicly.
+     */
+    show_port: boolean;
+};
+
+/**
  * A short-lived signed download URL and its expiry.
  */
 export type BackupDownloadView = {
@@ -2903,6 +2929,10 @@ export type CreateSecurityGroup = {
  * What a user posts to create a server.
  */
 export type CreateServer = {
+    /**
+     * The free allocation to bind, when chosen; omitted selects one automatically.
+     */
+    allocation_id?: string | null;
     /**
      * Maximum allocations; zero means none.
      */
@@ -7145,6 +7175,45 @@ export type PageOfApiKeyView = {
          * The permission scope.
          */
         scope: Array<string>;
+    }>;
+    /**
+     * Where this page sits in the whole.
+     */
+    meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfAvailableAllocationView = {
+    /**
+     * The items on this page.
+     */
+    data: Array<{
+        /**
+         * The displayed address, with the node hostname replacing an unspecified bind IP.
+         */
+        address: string;
+        /**
+         * The optional operator alias.
+         */
+        alias?: string | null;
+        /**
+         * The allocation id.
+         */
+        id: string;
+        /**
+         * The port number.
+         */
+        port: number;
+        /**
+         * Whether the port is shown publicly.
+         */
+        show_port: boolean;
     }>;
     /**
      * Where this page sits in the whole.
@@ -16995,6 +17064,51 @@ export type AcknowledgeAlertResponses = {
 };
 
 export type AcknowledgeAlertResponse = AcknowledgeAlertResponses[keyof AcknowledgeAlertResponses];
+
+export type ListAvailableAllocationsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * The node whose free allocations are listed
+         */
+        node_id: string;
+        /**
+         * The 1-based page number.
+         */
+        page?: number;
+        /**
+         * Items per page, at most 200.
+         */
+        per_page?: number;
+        /**
+         * Case-insensitive text matched against the resource's label fields.
+         */
+        search?: string;
+        /**
+         * URL-encoded JSON describing a [`FilterGroup`].
+         */
+        filter?: string;
+    };
+    url: '/api/v1/allocations/available';
+};
+
+export type ListAvailableAllocationsErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    404: unknown;
+};
+
+export type ListAvailableAllocationsResponses = {
+    200: PageOfAvailableAllocationView;
+};
+
+export type ListAvailableAllocationsResponse = ListAvailableAllocationsResponses[keyof ListAvailableAllocationsResponses];
 
 export type RemoveAllocationData = {
     body?: never;
@@ -27934,6 +28048,10 @@ export type CreateServerErrors = {
      * refused
      */
     404: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
 };
 
 export type CreateServerResponses = {
