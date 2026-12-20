@@ -157,6 +157,255 @@ describe("the server list", () => {
       "the node is offline",
     )
   })
+
+  it("creates a container from an egg", async () => {
+    const egg = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+      name: "Paper",
+      identifier: "paper",
+      author: "support",
+      description: "Minecraft server",
+      docker_images: [
+        "ghcr.io/pelican-eggs/yolks:java_25",
+        "ghcr.io/pelican-eggs/yolks:java_21",
+      ],
+      startup_commands: ["java -jar server.jar", "java -Xmx2G -jar server.jar"],
+      features: [],
+      file_denylist: [],
+      force_outgoing_ip: false,
+      tags: [],
+      version: "1.0.0",
+    }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/servers", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json({ ...server("provisioning"), kind: "game" }, 202)
+    })
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+
+    for (const label of [
+      "Name",
+      "External ID",
+      "Node",
+      "Owner",
+      "Egg",
+      "Startup command",
+      "Docker image",
+      "Cores",
+      "Memory MB",
+      "Disk GB",
+      "Swap",
+      "CPU threads",
+      "OOM killer",
+      "Allocation limit",
+      "Database limit",
+      "Backup limit",
+    ]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument()
+    }
+    for (const label of ["Template", "ISO", "Hostname", "Plan", "IPv6"]) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
+    }
+
+    await userEvent.type(screen.getByLabelText("Name"), "minecraft-01")
+    await userEvent.click(screen.getByLabelText("Egg"))
+    await userEvent.click(await screen.findByRole("option", { name: "Paper" }))
+    await userEvent.click(screen.getByLabelText("Startup command"))
+    await userEvent.click(
+      await screen.findByRole("option", {
+        name: "java -Xmx2G -jar server.jar",
+      }),
+    )
+    await userEvent.click(screen.getByLabelText("Docker image"))
+    await userEvent.click(
+      await screen.findByRole("option", {
+        name: "ghcr.io/pelican-eggs/yolks:java_21",
+      }),
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(body.kind).toBe("game")
+    })
+    expect(body.egg_id).toBe(egg.id)
+    expect(body.startup).toBe("java -Xmx2G -jar server.jar")
+    expect(body.image).toBe("ghcr.io/pelican-eggs/yolks:java_21")
+    expect(body.template_id).toBeUndefined()
+    expect(body.iso_id).toBeUndefined()
+  })
+
+  it("keeps the ISO field in the virtual machine creation dialog", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/vps-plans", () => json(page([])))
+
+    renderApp("/servers/vms")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+
+    for (const label of ["ISO", "Hostname", "Plan", "IPv6"]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument()
+    }
+    expect(screen.queryByLabelText("OOM killer")).not.toBeInTheDocument()
+  })
+
+  it("lists only VM templates in the virtual machine dialog", async () => {
+    const templates = [
+      {
+        id: "t-vm",
+        name: "ubuntu.qcow2",
+        kind: "vm",
+        enabled: true,
+        available: true,
+        description: "",
+        distribution: "Ubuntu",
+        version: "24.04",
+        architecture: "x86_64",
+        format: "qcow2",
+        status: "ready",
+        media_group: null,
+      },
+      {
+        id: "t-ct",
+        name: "alpine-rootfs.tar",
+        kind: "container",
+        enabled: true,
+        available: true,
+        description: "",
+        distribution: "Alpine",
+        version: "3.22",
+        architecture: "x86_64",
+        format: "tar",
+        status: "ready",
+        media_group: null,
+      },
+    ]
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/templates", () => json(page(templates)))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/vps-plans", () => json(page([])))
+
+    renderApp("/servers/vms")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+    await userEvent.click(screen.getByLabelText("Template"))
+
+    expect(
+      await screen.findByRole("option", { name: "ubuntu.qcow2" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("option", { name: "alpine-rootfs.tar" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("sends the container limits and egg without VM-only fields", async () => {
+    const egg = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e2",
+      name: "Vanilla",
+      identifier: "vanilla",
+      author: "support",
+      description: "Vanilla server",
+      docker_images: ["ghcr.io/pelican-eggs/yolks:java_21"],
+      startup_commands: ["java -jar server.jar"],
+      features: [],
+      file_denylist: [],
+      force_outgoing_ip: false,
+      tags: [],
+      version: "1.0.0",
+    }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/servers", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json({ ...server("provisioning"), kind: "game" }, 202)
+    })
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+    await userEvent.type(screen.getByLabelText("Name"), "container-01")
+    await userEvent.type(screen.getByLabelText("External ID"), "ext-1")
+    await userEvent.click(screen.getByLabelText("Egg"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Vanilla" }),
+    )
+    await userEvent.type(screen.getByLabelText("CPU threads"), "0-1")
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(body.kind).toBe("game")
+    })
+    expect(body).toMatchObject({
+      name: "container-01",
+      external_id: "ext-1",
+      egg_id: egg.id,
+      startup: "java -jar server.jar",
+      cpu_threads: "0-1",
+      swap_mb: 0,
+      oom_killer: false,
+      allocation_limit: 0,
+      database_limit: 0,
+      backup_limit: 0,
+    })
+    for (const field of [
+      "iso_id",
+      "plan_id",
+      "hostname",
+      "ipv6",
+      "template_id",
+    ]) {
+      expect(body).not.toHaveProperty(field)
+    }
+  })
 })
 
 describe("the server detail", () => {

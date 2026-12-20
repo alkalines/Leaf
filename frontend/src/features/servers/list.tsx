@@ -5,6 +5,7 @@ import { ExternalLink, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import {
   createServer,
+  listEggs,
   listIsos,
   listPlacement,
   listTemplates,
@@ -92,11 +93,38 @@ const serverColumns: ColumnDef<DataGridFeatures, ServerView>[] =
     },
   ])
 
-type ServerKind = "vm" | "container"
+type ServerKind = "vm" | "game"
 
 const titles: Record<ServerKind, string> = {
   vm: "Virtual machines",
-  container: "Containers",
+  game: "Containers",
+}
+
+/// A labelled select for the creation dialog's fixed choices.
+function ChoiceField({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string }[]
+}) {
+  return (
+    <Field id={id} label={label}>
+      <SelectInput id={id} value={value} onChange={onChange}>
+        {options.map((option) => (
+          <SelectOption key={option.value} value={option.value}>
+            {option.label}
+          </SelectOption>
+        ))}
+      </SelectInput>
+    </Field>
+  )
 }
 
 /// One kind's server list: the query and the creation dialog both fix the
@@ -113,9 +141,20 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [memory, setMemory] = useState("1024")
   const [disk, setDisk] = useState("10")
   const [templateId, setTemplateId] = useState("")
+  const [eggId, setEggId] = useState("")
+  const [startup, setStartup] = useState("")
+  const [image, setImage] = useState("")
   const [isoId, setIsoId] = useState("")
   const [planId, setPlanId] = useState("")
   const [ipv6, setIpv6] = useState("no")
+  const [externalId, setExternalId] = useState("")
+  const [swapMode, setSwapMode] = useState("disabled")
+  const [swapMb, setSwapMb] = useState("512")
+  const [cpuThreads, setCpuThreads] = useState("")
+  const [oomKiller, setOomKiller] = useState("no")
+  const [allocationLimit, setAllocationLimit] = useState("0")
+  const [databaseLimit, setDatabaseLimit] = useState("0")
+  const [backupLimit, setBackupLimit] = useState("0")
   const organizations = useOrganizations()
 
   // The placement read is open to any session and carries no node address, so a
@@ -139,10 +178,14 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   })
 
   const templates = useQuery({
-    queryKey: keys.resource("templates"),
+    queryKey: [...keys.resource("templates"), "vm"],
+    enabled: kind === "vm",
     queryFn: async () => {
       try {
-        const { data } = await listTemplates({ throwOnError: true })
+        const { data } = await listTemplates({
+          query: { kind: "vm" },
+          throwOnError: true,
+        })
 
         return data?.data ?? []
       } catch {
@@ -151,8 +194,28 @@ export function ServersList({ kind }: { kind: ServerKind }) {
     },
   })
 
+  const eggs = useQuery({
+    queryKey: [...keys.resource("eggs"), "game"],
+    enabled: kind === "game",
+    queryFn: async () => {
+      try {
+        const { data } = await listEggs({
+          query: { per_page: 200 },
+          throwOnError: true,
+        })
+
+        return data?.data ?? []
+      } catch {
+        return []
+      }
+    },
+  })
+
+  const selectedEgg = (eggs.data ?? []).find((egg) => egg.id === eggId)
+
   const isos = useQuery({
     queryKey: keys.resource("isos"),
+    enabled: kind === "vm",
     queryFn: async () => {
       try {
         const { data } = await listIsos({ throwOnError: true })
@@ -166,6 +229,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
 
   const plans = useQuery({
     queryKey: keys.resource("vps-plans"),
+    enabled: kind === "vm",
     queryFn: async () => {
       try {
         const { data } = await listVpsPlans({ throwOnError: true })
@@ -179,24 +243,51 @@ export function ServersList({ kind }: { kind: ServerKind }) {
 
   const create = useMutation({
     mutationFn: async () => {
-      const { data } = await createServer({
-        body: {
-          node_id: nodeId,
-          name,
-          kind,
-          cores: Number(cores),
-          memory_mb: Number(memory),
-          disk_gb: Number(disk),
-          image: "images:alpine/3.22",
-          ...(hostname === "" ? {} : { hostname }),
-          ...(organizationId === "" ? {} : { organization_id: organizationId }),
-          ...(templateId === "" ? {} : { template_id: templateId }),
-          ...(isoId === "" ? {} : { iso_id: isoId }),
-          ...(planId === "" ? {} : { plan_id: planId }),
-          ...(ipv6 === "yes" ? { ipv6: true } : {}),
-        },
-        throwOnError: true,
-      })
+      const base = {
+        node_id: nodeId,
+        name,
+        kind,
+        cores: Number(cores),
+        memory_mb: Number(memory),
+        disk_gb: Number(disk),
+        ...(organizationId === "" ? {} : { organization_id: organizationId }),
+      }
+      const pelicanLimits = {
+        ...(externalId.trim() === "" ? {} : { external_id: externalId.trim() }),
+        swap_mb:
+          swapMode === "unlimited"
+            ? -1
+            : swapMode === "limited"
+              ? Number(swapMb)
+              : 0,
+        ...(cpuThreads.trim() === "" ? {} : { cpu_threads: cpuThreads.trim() }),
+        oom_killer: oomKiller === "yes",
+        allocation_limit: Number(allocationLimit),
+        database_limit: Number(databaseLimit),
+        backup_limit: Number(backupLimit),
+      }
+      // Containers are Wings game servers: they follow Pelican's create-server
+      // form and run from an egg. VMs keep the Virtualizor fields (hostname,
+      // ISO, plan, IPv6).
+      const body =
+        kind === "game"
+          ? {
+              ...base,
+              ...pelicanLimits,
+              egg_id: eggId,
+              ...(startup === "" ? {} : { startup }),
+              ...(image === "" ? {} : { image }),
+            }
+          : {
+              ...base,
+              image: "images:alpine/3.22",
+              ...(templateId === "" ? {} : { template_id: templateId }),
+              ...(hostname === "" ? {} : { hostname }),
+              ...(isoId === "" ? {} : { iso_id: isoId }),
+              ...(planId === "" ? {} : { plan_id: planId }),
+              ...(ipv6 === "yes" ? { ipv6: true } : {}),
+            }
+      const { data } = await createServer({ body, throwOnError: true })
 
       return data
     },
@@ -206,9 +297,20 @@ export function ServersList({ kind }: { kind: ServerKind }) {
       setHostname("")
       setOrganizationId("")
       setTemplateId("")
+      setEggId("")
+      setStartup("")
+      setImage("")
       setIsoId("")
       setPlanId("")
       setIpv6("no")
+      setExternalId("")
+      setSwapMode("disabled")
+      setSwapMb("512")
+      setCpuThreads("")
+      setOomKiller("no")
+      setAllocationLimit("0")
+      setDatabaseLimit("0")
+      setBackupLimit("0")
       void queryClient.invalidateQueries({ queryKey: keys.servers })
     },
   })
@@ -237,7 +339,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   return (
     <div className="flex flex-col gap-4">
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>New server</DialogTitle>
             <DialogDescription>
@@ -246,7 +348,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
           </DialogHeader>
 
           <form
-            className="flex flex-col gap-3"
+            className="flex min-w-0 flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
               create.mutate()
@@ -260,13 +362,23 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 onChange={(event) => setName(event.target.value)}
               />
             </Field>
-            <Field id="hostname" label="Hostname">
-              <Input
-                id="hostname"
-                value={hostname}
-                onChange={(event) => setHostname(event.target.value)}
-              />
-            </Field>
+            {kind !== "vm" ? (
+              <Field id="external-id" label="External ID">
+                <Input
+                  id="external-id"
+                  value={externalId}
+                  onChange={(event) => setExternalId(event.target.value)}
+                />
+              </Field>
+            ) : (
+              <Field id="hostname" label="Hostname">
+                <Input
+                  id="hostname"
+                  value={hostname}
+                  onChange={(event) => setHostname(event.target.value)}
+                />
+              </Field>
+            )}
             <Field id="node" label="Node">
               <Select
                 value={nodeId === "" ? undefined : nodeId}
@@ -298,48 +410,107 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 ))}
               </SelectInput>
             </Field>
-            <Field id="template" label="Template">
-              <SelectInput
-                id="template"
-                value={templateId}
-                onChange={setTemplateId}
-              >
-                <SelectOption value="">None</SelectOption>
-                {(templates.data ?? [])
-                  .filter((template) => template.enabled)
-                  .map((template) => (
-                    <SelectOption key={template.id} value={template.id}>
-                      {template.name}
-                    </SelectOption>
-                  ))}
-              </SelectInput>
-            </Field>
-            <Field id="iso" label="ISO">
-              <SelectInput id="iso" value={isoId} onChange={setIsoId}>
-                <SelectOption value="">None</SelectOption>
-                {(isos.data ?? []).map((iso) => (
-                  <SelectOption key={iso.id} value={iso.id}>
-                    {iso.name}
-                  </SelectOption>
-                ))}
-              </SelectInput>
-            </Field>
-            <Field id="plan" label="Plan">
-              <SelectInput id="plan" value={planId} onChange={setPlanId}>
-                <SelectOption value="">None</SelectOption>
-                {(plans.data ?? []).map((plan) => (
-                  <SelectOption key={plan.id} value={plan.id}>
-                    {plan.name}
-                  </SelectOption>
-                ))}
-              </SelectInput>
-            </Field>
-            <Field id="ipv6" label="IPv6">
-              <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
-                <SelectOption value="no">No</SelectOption>
-                <SelectOption value="yes">Yes</SelectOption>
-              </SelectInput>
-            </Field>
+            {kind === "game" ? (
+              <>
+                <Field id="egg" label="Egg">
+                  <SelectInput
+                    id="egg"
+                    value={eggId}
+                    onChange={(value) => {
+                      setEggId(value)
+                      const egg = (eggs.data ?? []).find(
+                        (candidate) => candidate.id === value,
+                      )
+                      setStartup(egg?.startup_commands[0] ?? "")
+                      setImage(egg?.docker_images[0] ?? "")
+                    }}
+                  >
+                    <SelectOption value="">None</SelectOption>
+                    {(eggs.data ?? []).map((egg) => (
+                      <SelectOption key={egg.id} value={egg.id}>
+                        {egg.name}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                </Field>
+                <Field id="startup" label="Startup command">
+                  <SelectInput
+                    id="startup"
+                    value={startup}
+                    onChange={setStartup}
+                  >
+                    <SelectOption value="">None</SelectOption>
+                    {(selectedEgg?.startup_commands ?? []).map((command) => (
+                      <SelectOption key={command} value={command}>
+                        {command}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                </Field>
+                <Field id="docker-image" label="Docker image">
+                  <SelectInput
+                    id="docker-image"
+                    value={image}
+                    onChange={setImage}
+                  >
+                    {(selectedEgg?.docker_images ?? []).map((candidate) => (
+                      <SelectOption key={candidate} value={candidate}>
+                        {candidate}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                </Field>
+              </>
+            ) : (
+              <Field id="template" label="Template">
+                <SelectInput
+                  id="template"
+                  value={templateId}
+                  onChange={setTemplateId}
+                >
+                  <SelectOption value="">None</SelectOption>
+                  {(templates.data ?? [])
+                    .filter(
+                      (template) => template.enabled && template.kind === kind,
+                    )
+                    .map((template) => (
+                      <SelectOption key={template.id} value={template.id}>
+                        {template.name}
+                      </SelectOption>
+                    ))}
+                </SelectInput>
+              </Field>
+            )}
+            {kind === "vm" ? (
+              <>
+                <Field id="iso" label="ISO">
+                  <SelectInput id="iso" value={isoId} onChange={setIsoId}>
+                    <SelectOption value="">None</SelectOption>
+                    {(isos.data ?? []).map((iso) => (
+                      <SelectOption key={iso.id} value={iso.id}>
+                        {iso.name}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                </Field>
+                <Field id="plan" label="Plan">
+                  <SelectInput id="plan" value={planId} onChange={setPlanId}>
+                    <SelectOption value="">None</SelectOption>
+                    {(plans.data ?? []).map((plan) => (
+                      <SelectOption key={plan.id} value={plan.id}>
+                        {plan.name}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                </Field>
+                <Field id="ipv6" label="IPv6">
+                  <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
+                    <SelectOption value="no">No</SelectOption>
+                    <SelectOption value="yes">Yes</SelectOption>
+                  </SelectInput>
+                </Field>
+              </>
+            ) : null}
             {planChosen ? null : (
               <div className="grid grid-cols-3 gap-3">
                 <Field id="cores" label="Cores">
@@ -371,13 +542,93 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 </Field>
               </div>
             )}
+            {kind !== "vm" ? (
+              <>
+                <ChoiceField
+                  id="swap"
+                  label="Swap"
+                  value={swapMode}
+                  onChange={setSwapMode}
+                  options={[
+                    { value: "disabled", label: "Disabled" },
+                    { value: "unlimited", label: "Unlimited" },
+                    { value: "limited", label: "Limited" },
+                  ]}
+                />
+                {swapMode === "limited" ? (
+                  <Field id="swap-mb" label="Swap MB">
+                    <Input
+                      id="swap-mb"
+                      type="number"
+                      min="1"
+                      value={swapMb}
+                      onChange={(event) => setSwapMb(event.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                <Field id="cpu-threads" label="CPU threads">
+                  <Input
+                    id="cpu-threads"
+                    placeholder="e.g. 0-2,4"
+                    value={cpuThreads}
+                    onChange={(event) => setCpuThreads(event.target.value)}
+                  />
+                </Field>
+                <ChoiceField
+                  id="oom-killer"
+                  label="OOM killer"
+                  value={oomKiller}
+                  onChange={setOomKiller}
+                  options={[
+                    { value: "no", label: "Disabled" },
+                    { value: "yes", label: "Enabled" },
+                  ]}
+                />
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    {
+                      id: "allocation-limit",
+                      label: "Allocation limit",
+                      value: allocationLimit,
+                      onChange: setAllocationLimit,
+                    },
+                    {
+                      id: "database-limit",
+                      label: "Database limit",
+                      value: databaseLimit,
+                      onChange: setDatabaseLimit,
+                    },
+                    {
+                      id: "backup-limit",
+                      label: "Backup limit",
+                      value: backupLimit,
+                      onChange: setBackupLimit,
+                    },
+                  ].map((field) => (
+                    <Field key={field.id} id={field.id} label={field.label}>
+                      <Input
+                        id={field.id}
+                        type="number"
+                        min="0"
+                        value={field.value}
+                        onChange={(event) => field.onChange(event.target.value)}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              </>
+            ) : null}
 
             {create.isError ? <ErrorAlert error={create.error} /> : null}
 
             <DialogFooter>
               <Button
                 type="submit"
-                disabled={create.isPending || nodeId === ""}
+                disabled={
+                  create.isPending ||
+                  nodeId === "" ||
+                  (kind === "game" && eggId === "")
+                }
               >
                 {create.isPending ? "Creating" : "Create"}
               </Button>
