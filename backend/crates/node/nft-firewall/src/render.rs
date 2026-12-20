@@ -50,6 +50,10 @@ pub fn render(
         "    type filter hook forward priority filter; policy accept;"
     )
     .expect("writing to a string");
+    if let Some(subnets) = instance_subnet_set(state) {
+        writeln!(script, "    ip saddr {subnets} ip daddr {subnets} drop")
+            .expect("writing to a string");
+    }
     writeln!(script, "    ct state established,related accept").expect("writing to a string");
     for entry in state.instances.values() {
         render_forward(&mut script, entry);
@@ -64,6 +68,28 @@ pub fn render(
     writeln!(script, "    ct state established,related accept").expect("writing to a string");
     writeln!(script, "    iif lo accept").expect("writing to a string");
     for entry in state.instances.values() {
+        let subnet = entry.network.cidr();
+        let gateway = entry.network.gateway();
+        writeln!(
+            script,
+            "    ip saddr {subnet} ip daddr {gateway} udp dport 67 accept"
+        )
+        .expect("writing to a string");
+        writeln!(
+            script,
+            "    ip saddr {subnet} ip daddr {gateway} udp dport 53 accept"
+        )
+        .expect("writing to a string");
+        writeln!(
+            script,
+            "    ip saddr {subnet} ip daddr {gateway} tcp dport 53 accept"
+        )
+        .expect("writing to a string");
+    }
+    if let Some(subnets) = instance_subnet_set(state) {
+        writeln!(script, "    ip saddr {subnets} ct state new drop").expect("writing to a string");
+    }
+    for entry in state.instances.values() {
         if let Some(public_ip) = entry.public_ip {
             writeln!(script, "    ip daddr {public_ip} ct state new drop")
                 .expect("writing to a string");
@@ -72,6 +98,18 @@ pub fn render(
     writeln!(script, "  }}").expect("writing to a string");
     writeln!(script, "}}").expect("writing to a string");
     Ok(script)
+}
+
+fn instance_subnet_set(state: &FirewallState) -> Option<String> {
+    let subnets: Vec<String> = state
+        .instances
+        .values()
+        .map(|entry| entry.network.cidr())
+        .collect();
+    if subnets.is_empty() {
+        return None;
+    }
+    Some(format!("{{ {} }}", subnets.join(", ")))
 }
 
 fn validate_uplink(uplink: &str) -> Result<(), leaf_kernel::error::DomainError> {
@@ -347,6 +385,61 @@ mod tests {
         assert!(script.contains("meta l4proto tcp th dport 25565 accept"));
     }
 
+    #[test]
+    fn instances_cannot_reach_each_other() {
+        let mut state = FirewallState::new();
+        let vm = target("vm-1", InstanceKind::Vm, Ipv4Addr::new(203, 0, 113, 10));
+        let container = target(
+            "ct-1",
+            InstanceKind::Container,
+            Ipv4Addr::new(203, 0, 113, 11),
+        );
+        state.set_rules(&vm, &[]).expect("vm");
+        state.set_rules(&container, &[]).expect("container");
+        let script = render(&state, "eth0").expect("a script");
+        let isolation = script.find("ip saddr {").expect("instance source set");
+        let established = script
+            .find("ct state established,related accept")
+            .expect("established rule");
+        assert!(
+            script[isolation..established].contains("ip daddr {")
+                && script[isolation..established].contains("drop"),
+            "inter-instance traffic must be dropped before any accept:\n{script}"
+        );
+    }
+
+    #[test]
+    fn bypassed_instances_are_still_isolated_from_each_other() {
+        let mut state = FirewallState::new();
+        let vm = target("vm-1", InstanceKind::Vm, Ipv4Addr::new(203, 0, 113, 10));
+        let game = target("game-1", InstanceKind::Game, Ipv4Addr::new(203, 0, 113, 20));
+        state.set_rules(&vm, &[]).expect("vm");
+        state.set_rules(&game, &[]).expect("game");
+        state.bypass("game-1").expect("bypass");
+        let script = render(&state, "eth0").expect("a script");
+        let isolation = script.find("ip saddr {").expect("instance source set");
+        let established = script
+            .find("ct state established,related accept")
+            .expect("established rule");
+        assert!(
+            script[isolation..established].contains("drop"),
+            "bypass must not open instance-to-instance traffic:\n{script}"
+        );
+    }
+
+    #[test]
+    fn instances_cannot_reach_host_services() {
+        let mut state = FirewallState::new();
+        let vm = target("vm-1", InstanceKind::Vm, Ipv4Addr::new(203, 0, 113, 10));
+        state.set_rules(&vm, &[]).expect("vm");
+        let script = render(&state, "eth0").expect("a script");
+        let input = script.find("chain input").expect("input chain");
+        let body = &script[input..];
+        assert!(
+            body.contains("ip saddr {") && body.contains("ct state new drop"),
+            "new traffic from instances to host services must be dropped:\n{script}"
+        );
+    }
     #[test]
     fn invalid_uplink_is_rejected() {
         let state = FirewallState::new();

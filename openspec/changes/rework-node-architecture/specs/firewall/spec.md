@@ -59,7 +59,7 @@ The node firewall SHALL own the public addresses assigned to instances and SHALL
 
 ### Requirement: Firewall bypass mode
 
-Disabling an instance firewall SHALL place that instance in bypass mode: the node forwards all traffic between its public address and its private address and accepts forwarding for its subnet, while still source-NATing egress to the public address. Removing an instance SHALL remove its networks, rules, mappings, and public-address NAT entries.
+Disabling an instance firewall SHALL place that instance in bypass mode: the node forwards all traffic between its public address and its private address and accepts forwarding for its subnet, while still source-NATing egress to the public address. Bypass SHALL NOT allow instance-to-instance traffic or new instance-to-host traffic. Removing an instance SHALL remove its networks, rules, mappings, and public-address NAT entries.
 
 #### Scenario: Disabled firewall passes all ports
 
@@ -71,6 +71,20 @@ Disabling an instance firewall SHALL place that instance in bypass mode: the nod
 - **WHEN** an instance is deleted from the node
 - **THEN** its private subnet, public-address NAT entries, rules, and dynamic mappings are removed
 
+
+### Requirement: Tenant isolation
+
+The node firewall SHALL isolate every instance subnet from every other instance subnet regardless of whether either instance's firewall is enabled or bypassed. It SHALL also drop new traffic from an instance subnet to host-local services, allowing only DHCP and DNS to the instance's own gateway, so an instance cannot reach management or internal services through private addresses or the host gateway.
+
+#### Scenario: Instance cannot reach another instance
+
+- **WHEN** one VM opens a connection to another instance's private address or port
+- **THEN** the node drops the forwarded packet before any per-instance allow rule, even if the destination instance's firewall is disabled
+
+#### Scenario: Instance cannot reach host services
+
+- **WHEN** an instance opens a connection to a host-local service through its gateway or another private host address
+- **THEN** the node drops the new connection, while DHCP and DNS to the instance's own gateway still work
 ### Requirement: Dynamic port mappings and UPnP
 
 The node SHALL accept temporary port mappings for an instance from its private address through a UPnP IGD responder. A mapping SHALL name a protocol (TCP or UDP), public port, private port, and TTL; the node SHALL clamp the TTL, reject mappings from addresses that do not belong to an instance, reject attempts to map another instance's public address, and remove expired mappings. Dynamic mappings SHALL be applied only while the instance firewall is enabled.

@@ -11,6 +11,7 @@
 - [x] 2.2 Add red tests for nftables script rendering: `table inet leaf`, prerouting DNAT for allowed ports and bypass, postrouting SNAT to the public address, forward default-deny for enabled instances with deny-before-allow ordering and established/related acceptance, forward bypass acceptance, input drop for unmapped public addresses, and unrelated traffic left untouched; implement the renderer and verify `cargo test -p nft-firewall` passes.
 - [x] 2.3 Add red tests for dynamic mappings: add, replace, delete, TTL clamping, expiry pruning, scope to the instance public address, and rendering as allow rules only while enabled; implement mapping operations and verify `cargo test -p nft-firewall` passes.
 - [x] 2.4 Add red tests for the nft command adapter and manager: `nft -f -` apply, snapshot/verify/rollback on failure, serialized concurrent mutations, missing `nft` unavailable mapping, and state persistence; implement the adapter and manager with a fake command runner and verify `cargo test -p nft-firewall` passes.
+- [x] 2.5 Add red renderer tests for instance-to-instance isolation (including bypassed instances) and instance-to-host service isolation; emit a global instance-subnet drop before established/related acceptance and drop new instance-to-host traffic except gateway DHCP/DNS, then verify `cargo test -p nft-firewall` passes.
 
 ## 3. Agent protocol and agent wiring
 
