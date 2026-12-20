@@ -27,30 +27,21 @@ import {
   refreshEggCatalog,
   type VariableView,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
-import { Surface } from "@/components/interface/primitives"
+import { ErrorAlert, Surface } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 type EggDraft = {
@@ -99,8 +90,14 @@ export function EggsScreen() {
   const canUpdate = account ? hasPermission(account, "egg update") : false
   const canDelete = account ? hasPermission(account, "egg delete") : false
 
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<EggDraft>(emptyEggDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyEggDraft)
   const [selectedEgg, setSelectedEgg] = useState<EggView | null>(null)
   const [addingVariable, setAddingVariable] = useState(false)
   const [variableDraft, setVariableDraft] =
@@ -220,178 +217,107 @@ export function EggsScreen() {
   )
 
   const eggColumns = useMemo<ColumnDef<DataGridFeatures, EggView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "identifier",
-        id: "identifier",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Identifier" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.identifier,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "version",
-        id: "version",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Version" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.version,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "images",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Images" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.docker_images.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "update",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Update" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          row.original.update_available ? (
-            <Badge variant="outline">
-              update {row.original.update_available}
-            </Badge>
-          ) : (
-            "current"
-          ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<EggView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "identifier",
+          accessorKey: "identifier",
+          title: "Identifier",
+          cell: (row) => row.identifier,
+        },
+        {
+          id: "version",
+          accessorKey: "version",
+          title: "Version",
+          cell: (row) => row.version,
+        },
+        {
+          id: "images",
+          title: "Images",
+          cell: (row) => row.docker_images.join(", "),
+        },
+        {
+          id: "update",
+          title: "Update",
+          cell: (row) =>
+            row.update_available ? (
+              <Badge variant="outline">update {row.update_available}</Badge>
+            ) : (
+              "current"
+            ),
+        },
+      ]),
     [],
   )
 
   const variableColumns = useMemo<ColumnDef<DataGridFeatures, VariableView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "env_variable",
-        id: "env_variable",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Environment"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.env_variable,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "default_value",
-        id: "default_value",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Default" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.default_value,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "rules",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Rules" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.rules.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<VariableView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "env_variable",
+          accessorKey: "env_variable",
+          title: "Environment",
+          cell: (row) => row.env_variable,
+        },
+        {
+          id: "default_value",
+          accessorKey: "default_value",
+          title: "Default",
+          cell: (row) => row.default_value,
+        },
+        {
+          id: "rules",
+          title: "Rules",
+          cell: (row) => row.rules.join(", "),
+        },
+      ]),
     [],
   )
 
   const catalogColumns = useMemo<
     ColumnDef<DataGridFeatures, CatalogEntryView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "identifier",
-        id: "identifier",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Identifier" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.identifier,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "version",
-        id: "version",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Version" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.version,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "tags",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Tags" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.tags.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<CatalogEntryView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "identifier",
+          accessorKey: "identifier",
+          title: "Identifier",
+          cell: (row) => row.identifier,
+        },
+        {
+          id: "version",
+          accessorKey: "version",
+          title: "Version",
+          cell: (row) => row.version,
+        },
+        {
+          id: "tags",
+          title: "Tags",
+          cell: (row) => row.tags.join(", "),
+        },
+      ]),
     [],
   )
 
@@ -429,8 +355,7 @@ export function EggsScreen() {
                   label: "Create egg",
                   icon: Plus,
                   onClick: () => {
-                    setDraft(emptyEggDraft)
-                    setCreating(true)
+                    openSheet()
                   },
                 },
                 {
@@ -609,8 +534,7 @@ export function EggsScreen() {
         onSubmit={() =>
           create.mutate(draft, {
             onSuccess: () => {
-              setCreating(false)
-              setDraft(emptyEggDraft)
+              closeSheet()
             },
           })
         }
@@ -771,8 +695,7 @@ export function EggsScreen() {
           })
         }
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="egg-document">Egg document</Label>
+        <Field id="egg-document" label="Egg document">
           <Textarea
             id="egg-document"
             aria-label="Egg document"
@@ -780,76 +703,56 @@ export function EggsScreen() {
             value={importDocument}
             onChange={(event) => setImportDocument(event.target.value)}
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingEgg !== null}
         onOpenChange={(open) => !open && setDeletingEgg(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete egg</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingEgg?.name}? Servers already using it keep their
-              current configuration.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deletingEgg) {
-                  const id = deletingEgg.id
-                  remove.mutate(id, {
-                    onSuccess: () => {
-                      setDeletingEgg(null)
-                      if (selectedEgg?.id === id) {
-                        setSelectedEgg(null)
-                      }
-                    },
-                  })
+        title="Delete egg"
+        description={
+          <>
+            Delete {deletingEgg?.name}? Servers already using it keep their
+            current configuration.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deletingEgg) {
+            const id = deletingEgg.id
+            remove.mutate(id, {
+              onSuccess: () => {
+                setDeletingEgg(null)
+                if (selectedEgg?.id === id) {
+                  setSelectedEgg(null)
                 }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              },
+            })
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingVariable !== null}
         onOpenChange={(open) => !open && setDeletingVariable(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete variable</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingVariable?.name}? Servers using the egg lose this
-              variable.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeVariable.isPending}
-              onClick={() => {
-                if (deletingVariable) {
-                  removeVariable.mutate(deletingVariable.id, {
-                    onSuccess: () => setDeletingVariable(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete variable"
+        description={
+          <>
+            Delete {deletingVariable?.name}? Servers using the egg lose this
+            variable.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeVariable.isPending}
+        onConfirm={() => {
+          if (deletingVariable) {
+            removeVariable.mutate(deletingVariable.id, {
+              onSuccess: () => setDeletingVariable(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
