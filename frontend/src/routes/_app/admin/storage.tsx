@@ -18,23 +18,15 @@ import {
   type StorageServerView,
   type VolumeView,
 } from "@/client"
-import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { MountsSection } from "@/components/admin/mounts"
 import { hasPermission } from "@/components/admin/permissions"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -43,13 +35,14 @@ import {
   useAction,
 } from "@/features/admin/kit"
 import {
+  clientPage,
   fetchAllPages,
   fetchPage,
-  filterItems,
   type Page,
   type PageRequest,
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 
@@ -182,26 +175,9 @@ async function fetchStoragesPage(
         orphan,
       })),
     ]
-    const filtered = filterItems(rows, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const matching =
-      term === ""
-        ? filtered
-        : filtered.filter((row) =>
-            [row.name, row.kind, row.location, row.size, row.format].some(
-              (value) => value.toLowerCase().includes(term),
-            ),
-          )
-    const start = (request.page - 1) * request.perPage
-
-    return {
-      data: matching.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: matching.length,
-      },
-    }
+    return clientPage(rows, request, (row) =>
+      [row.name, row.kind, row.location, row.size, row.format].join(" "),
+    )
   } catch (error) {
     throw toApiError(error)
   }
@@ -219,6 +195,7 @@ function StorageScreen() {
     : false
   const scope: StorageScope = { storage: canStorage, volumes: canVolumes }
   const invalidate = [
+    ["storage", "storages"],
     ["storage", "pools"],
     ["storage", "servers"],
     ["storage", "volumes"],
@@ -270,8 +247,14 @@ function StorageScreen() {
     invalidate,
   )
 
-  const [creatingPool, setCreatingPool] = useState(false)
-  const [poolDraft, setPoolDraft] = useState<PoolDraft>(emptyPoolDraft)
+  const {
+    open: creatingPool,
+    setOpen: setCreatingPool,
+    draft: poolDraft,
+    setDraft: setPoolDraft,
+    openSheet: openPoolSheet,
+    closeSheet: closePoolSheet,
+  } = useDraftSheet(emptyPoolDraft)
   const [deletingPool, setDeletingPool] = useState<PoolView | null>(null)
 
   const createPool = useAction(async () => {
@@ -285,8 +268,14 @@ function StorageScreen() {
     })
   }, invalidate)
 
-  const [creatingServer, setCreatingServer] = useState(false)
-  const [serverDraft, setServerDraft] = useState<ServerDraft>(emptyServerDraft)
+  const {
+    open: creatingServer,
+    setOpen: setCreatingServer,
+    draft: serverDraft,
+    setDraft: setServerDraft,
+    openSheet: openServerSheet,
+    closeSheet: closeServerSheet,
+  } = useDraftSheet(emptyServerDraft)
   const createServer = useAction(async () => {
     await createStorageServer({
       body: {
@@ -298,8 +287,14 @@ function StorageScreen() {
     })
   }, invalidate)
 
-  const [creatingVolume, setCreatingVolume] = useState(false)
-  const [volumeDraft, setVolumeDraft] = useState<VolumeDraft>(emptyVolumeDraft)
+  const {
+    open: creatingVolume,
+    setOpen: setCreatingVolume,
+    draft: volumeDraft,
+    setDraft: setVolumeDraft,
+    openSheet: openVolumeSheet,
+    closeSheet: closeVolumeSheet,
+  } = useDraftSheet(emptyVolumeDraft)
   const createVolumeAction = useAction(async () => {
     await createVolume({
       body: {
@@ -328,62 +323,37 @@ function StorageScreen() {
   const pools = poolOptions.data?.data ?? []
 
   const columns = useMemo<ColumnDef<DataGridFeatures, StorageRow>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Type" column={column} visibility />
-        ),
-        cell: ({ row }) => <Badge variant="outline">{row.original.kind}</Badge>,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "location",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Location" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.location,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "format",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Format" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.format,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<StorageRow>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "kind",
+          title: "Type",
+          cell: (row) => <Badge variant="outline">{row.kind}</Badge>,
+        },
+        {
+          id: "location",
+          title: "Location",
+          cell: (row) => row.location,
+        },
+        {
+          id: "size",
+          title: "Size",
+          cell: (row) => row.size,
+        },
+        {
+          id: "format",
+          title: "Format",
+          cell: (row) => row.format,
+        },
+      ]),
     [],
   )
 
@@ -475,16 +445,14 @@ function StorageScreen() {
             label: "Add pool",
             icon: Plus,
             onClick: () => {
-              setPoolDraft(emptyPoolDraft)
-              setCreatingPool(true)
+              openPoolSheet()
             },
           },
           {
             label: "Add storage server",
             icon: Plus,
             onClick: () => {
-              setServerDraft(emptyServerDraft)
-              setCreatingServer(true)
+              openServerSheet()
             },
           },
         ]
@@ -495,8 +463,7 @@ function StorageScreen() {
             label: "Add volume",
             icon: Plus,
             onClick: () => {
-              setVolumeDraft(emptyVolumeDraft)
-              setCreatingVolume(true)
+              openVolumeSheet()
             },
           },
         ]
@@ -555,8 +522,7 @@ function StorageScreen() {
         onSubmit={() =>
           createPool.mutate(undefined, {
             onSuccess: () => {
-              setCreatingPool(false)
-              setPoolDraft(emptyPoolDraft)
+              closePoolSheet()
             },
           })
         }
@@ -595,8 +561,7 @@ function StorageScreen() {
         onSubmit={() =>
           createServer.mutate(undefined, {
             onSuccess: () => {
-              setCreatingServer(false)
-              setServerDraft(emptyServerDraft)
+              closeServerSheet()
             },
           })
         }
@@ -635,8 +600,7 @@ function StorageScreen() {
         onSubmit={() =>
           createVolumeAction.mutate(undefined, {
             onSuccess: () => {
-              setCreatingVolume(false)
-              setVolumeDraft(emptyVolumeDraft)
+              closeVolumeSheet()
             },
           })
         }
@@ -746,96 +710,58 @@ function StorageScreen() {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingPool !== null}
         onOpenChange={(open) => !open && setDeletingPool(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete pool</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingPool?.name}? Volumes stored in it may become
-              unreachable.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removePool.isPending}
-              onClick={() => {
-                if (deletingPool) {
-                  removePool.mutate(deletingPool.id, {
-                    onSuccess: () => setDeletingPool(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete pool"
+        description={
+          <>
+            Delete {deletingPool?.name}? Volumes stored in it may become
+            unreachable.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removePool.isPending}
+        onConfirm={() => {
+          if (deletingPool) {
+            removePool.mutate(deletingPool.id, {
+              onSuccess: () => setDeletingPool(null),
+            })
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingVolume !== null}
         onOpenChange={(open) => !open && setDeletingVolume(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete volume</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingVolume?.name}? This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeVolume.isPending}
-              onClick={() => {
-                if (deletingVolume) {
-                  removeVolume.mutate(deletingVolume.id, {
-                    onSuccess: () => setDeletingVolume(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete volume"
+        description={<>Delete {deletingVolume?.name}? This cannot be undone.</>}
+        confirmLabel="Delete"
+        pending={removeVolume.isPending}
+        onConfirm={() => {
+          if (deletingVolume) {
+            removeVolume.mutate(deletingVolume.id, {
+              onSuccess: () => setDeletingVolume(null),
+            })
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={removingOrphan !== null}
         onOpenChange={(open) => !open && setRemovingOrphan(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove orphaned disk</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove {removingOrphan?.name}? This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeOrphan.isPending}
-              onClick={() => {
-                if (removingOrphan) {
-                  removeOrphan.mutate(removingOrphan.id, {
-                    onSuccess: () => setRemovingOrphan(null),
-                  })
-                }
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Remove orphaned disk"
+        description={<>Remove {removingOrphan?.name}? This cannot be undone.</>}
+        confirmLabel="Remove"
+        pending={removeOrphan.isPending}
+        onConfirm={() => {
+          if (removingOrphan) {
+            removeOrphan.mutate(removingOrphan.id, {
+              onSuccess: () => setRemovingOrphan(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
