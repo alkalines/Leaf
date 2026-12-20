@@ -4505,6 +4505,70 @@
         }
       }
     },
+    "/api/v1/egg-catalog/source": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /egg-catalog/source`: the configured egg catalog repository.",
+        "description": "# Errors\n\nReturns `403` for a caller without `egg list`.",
+        "operationId": "getEggCatalogSource",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSourceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /egg-catalog/source`: set the egg catalog repository and refresh from\nit.",
+        "description": "# Errors\n\nReturns `403` for a caller without `egg update`, `422` for a non-HTTP URL or\na malformed index, and `503` when the repository cannot be reached.",
+        "operationId": "setEggCatalogSource",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCatalogSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSourceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "unreachable"
+          }
+        }
+      }
+    },
     "/api/v1/eggs": {
       "get": {
         "tags": [],
@@ -4650,15 +4714,13 @@
     "/api/v1/eggs/import": {
       "post": {
         "tags": [],
-        "summary": "`POST /eggs/import`: import an egg from a portable JSON or YAML document.",
+        "summary": "`POST /eggs/import`: import an egg from a Pelican or Leaf JSON or YAML\ndocument.",
         "description": "# Errors\n\nReturns `403` for a caller without `egg create` and `422` for a malformed\ndocument, an unsupported version, or invalid egg fields.",
         "operationId": "importEgg",
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EggDocumentRequest"
-              }
+              "schema": {}
             }
           },
           "required": true
@@ -27195,6 +27257,15 @@
             }
           },
           {
+            "name": "kind",
+            "in": "query",
+            "description": "Only templates of this kind (`vm` or `container`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "description": "The 1-based page number",
@@ -32010,6 +32081,19 @@
           }
         }
       },
+      "CatalogSourceView": {
+        "type": "object",
+        "description": "The configured egg catalog repository as the API renders it.",
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository index URL, or null when none is configured."
+          }
+        }
+      },
       "CertificateView": {
         "type": "object",
         "description": "A certificate as reads render it; the key is never returned.",
@@ -34101,6 +34185,7 @@
           "version",
           "architecture",
           "format",
+          "kind",
           "source",
           "source_kind"
         ],
@@ -34120,6 +34205,10 @@
           "format": {
             "type": "string",
             "description": "The image format."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The virtualization kind: `vm` or `container`."
           },
           "media_group": {
             "type": [
@@ -35251,154 +35340,6 @@
           }
         }
       },
-      "EggDocumentRequest": {
-        "type": "object",
-        "description": "A portable egg document as an import request body.",
-        "required": [
-          "version",
-          "name",
-          "docker_images",
-          "startup_commands"
-        ],
-        "properties": {
-          "author": {
-            "type": "string",
-            "description": "Author name."
-          },
-          "config_files": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/ConfigFileRequest"
-            },
-            "description": "Configuration files, when set."
-          },
-          "description": {
-            "type": "string",
-            "description": "Description."
-          },
-          "docker_images": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Docker images the egg may run, at least one."
-          },
-          "egg_version": {
-            "type": "string",
-            "description": "Semantic version of the egg definition."
-          },
-          "features": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Supported feature names."
-          },
-          "file_denylist": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Files hidden from the file manager."
-          },
-          "force_outgoing_ip": {
-            "type": "boolean",
-            "description": "Whether outbound traffic uses the server's primary allocation."
-          },
-          "icon": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Icon URL or identifier."
-          },
-          "identifier": {
-            "type": "string",
-            "description": "Unique slug; derived from the name when blank."
-          },
-          "install_script": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InstallScriptRequest",
-                "description": "Install script, when set."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "log_configuration": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/LogConfigurationRequest",
-                "description": "Log configuration, when set."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "name": {
-            "type": "string",
-            "description": "Operator-facing name."
-          },
-          "startup_commands": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Startup commands, at least one and distinct."
-          },
-          "startup_detection": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/StartupDetectionRequest",
-                "description": "Startup detection, when set."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "stop_command": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Stop command or `^`-prefixed signal, when set."
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Free-form tags."
-          },
-          "update_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "URL the panel checks for updates."
-          },
-          "variables": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EggVariableDocumentRequest"
-            },
-            "description": "The egg's variables."
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The document format version.",
-            "minimum": 0
-          }
-        }
-      },
       "EggDocumentView": {
         "type": "object",
         "description": "A portable egg document as the API renders it.",
@@ -35573,52 +35514,6 @@
               "null"
             ],
             "description": "The newer version, when available."
-          }
-        }
-      },
-      "EggVariableDocumentRequest": {
-        "type": "object",
-        "description": "One variable in an imported egg document.",
-        "required": [
-          "name",
-          "env_variable"
-        ],
-        "properties": {
-          "default_value": {
-            "type": "string",
-            "description": "Default value."
-          },
-          "description": {
-            "type": "string",
-            "description": "Description."
-          },
-          "env_variable": {
-            "type": "string",
-            "description": "Environment variable name."
-          },
-          "name": {
-            "type": "string",
-            "description": "Display name."
-          },
-          "rules": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Validation rules."
-          },
-          "sort_order": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Sort order."
-          },
-          "user_editable": {
-            "type": "boolean",
-            "description": "Whether users may edit the value."
-          },
-          "user_viewable": {
-            "type": "boolean",
-            "description": "Whether users may view the value."
           }
         }
       },
@@ -45354,6 +45249,7 @@
                 "version",
                 "architecture",
                 "format",
+                "kind",
                 "status",
                 "enabled",
                 "available"
@@ -45386,6 +45282,10 @@
                 "id": {
                   "type": "string",
                   "description": "The template id."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "The virtualization kind: `vm` or `container`."
                 },
                 "media_group": {
                   "type": [
@@ -49769,6 +49669,19 @@
           }
         }
       },
+      "SetCatalogSourceRequest": {
+        "type": "object",
+        "description": "What an administrator posts to set the egg catalog repository.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The repository index URL."
+          }
+        }
+      },
       "SetDiscovered": {
         "type": "object",
         "description": "What an administrator posts to record discovered instances.",
@@ -50695,6 +50608,7 @@
           "version",
           "architecture",
           "format",
+          "kind",
           "status",
           "enabled",
           "available"
@@ -50727,6 +50641,10 @@
           "id": {
             "type": "string",
             "description": "The template id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The virtualization kind: `vm` or `container`."
           },
           "media_group": {
             "type": [

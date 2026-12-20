@@ -6,8 +6,8 @@ import type {
   Options as Options2,
   RequestResult,
   TDataShape,
-} from "./client";
-import { client } from "./client.gen";
+} from "./client"
+import { client } from "./client.gen"
 import type {
   AcceptInvitationData,
   AcceptInvitationErrors,
@@ -582,6 +582,9 @@ import type {
   GetEffectiveVirtAiData,
   GetEffectiveVirtAiErrors,
   GetEffectiveVirtAiResponses,
+  GetEggCatalogSourceData,
+  GetEggCatalogSourceErrors,
+  GetEggCatalogSourceResponses,
   GetEggData,
   GetEggErrors,
   GetEggResponses,
@@ -1455,6 +1458,9 @@ import type {
   SetDnsPtrData,
   SetDnsPtrErrors,
   SetDnsPtrResponses,
+  SetEggCatalogSourceData,
+  SetEggCatalogSourceErrors,
+  SetEggCatalogSourceResponses,
   SetFirewallPlanRulesData,
   SetFirewallPlanRulesErrors,
   SetFirewallPlanRulesResponses,
@@ -1746,7 +1752,7 @@ import type {
   VerifyLoginData,
   VerifyLoginErrors,
   VerifyLoginResponses,
-} from "./types.gen";
+} from "./types.gen"
 
 export type Options<
   TData extends TDataShape = TDataShape,
@@ -1758,13 +1764,13 @@ export type Options<
    * individual options. This might be also useful if you want to implement a
    * custom client.
    */
-  client?: Client;
+  client?: Client
   /**
    * You can pass arbitrary values through the `meta` object. This can be
    * used to access values that aren't defined as part of the SDK function.
    */
-  meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
-};
+  meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta
+}
 
 /**
  * `GET /.well-known/acme-challenge/{token}`: an ACME HTTP-01 challenge.
@@ -1780,7 +1786,7 @@ export const acmeChallenge = <ThrowOnError extends boolean = false>(
     AcmeChallengeResponses,
     AcmeChallengeErrors,
     ThrowOnError
-  >({ url: "/.well-known/acme-challenge/{token}", ...options });
+  >({ url: "/.well-known/acme-challenge/{token}", ...options })
 
 /**
  * `POST /api/remote/activity`: ingest a batch of daemon activity events.
@@ -1807,7 +1813,7 @@ export const remotePostActivity = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /api/remote/backups/{backup}`: presigned upload parts for a backup.
@@ -1827,7 +1833,7 @@ export const remoteGetBackup = <ThrowOnError extends boolean = false>(
     RemoteGetBackupResponses,
     RemoteGetBackupErrors,
     ThrowOnError
-  >({ url: "/api/remote/backups/{backup}", ...options });
+  >({ url: "/api/remote/backups/{backup}", ...options })
 
 /**
  * `POST /api/remote/backups/{backup}`: report a backup outcome.
@@ -1854,7 +1860,7 @@ export const remotePostBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /api/remote/backups/{backup}/restore`: report a restore outcome.
@@ -1881,7 +1887,7 @@ export const remotePostRestore = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /api/remote/servers`: the node's boot list.
@@ -1901,7 +1907,7 @@ export const remoteListServers = <ThrowOnError extends boolean = false>(
     RemoteListServersResponses,
     RemoteListServersErrors,
     ThrowOnError
-  >({ url: "/api/remote/servers", ...options });
+  >({ url: "/api/remote/servers", ...options })
 
 /**
  * `POST /api/remote/servers/reset`: report a node restart.
@@ -1921,7 +1927,7 @@ export const remoteResetNode = <ThrowOnError extends boolean = false>(
     RemoteResetNodeResponses,
     RemoteResetNodeErrors,
     ThrowOnError
-  >({ url: "/api/remote/servers/reset", ...options });
+  >({ url: "/api/remote/servers/reset", ...options })
 
 /**
  * `GET /api/remote/servers/{uuid}`: one server's settings and process
@@ -1942,7 +1948,7 @@ export const remoteGetServer = <ThrowOnError extends boolean = false>(
     RemoteGetServerResponses,
     RemoteGetServerErrors,
     ThrowOnError
-  >({ url: "/api/remote/servers/{uuid}", ...options });
+  >({ url: "/api/remote/servers/{uuid}", ...options })
 
 /**
  * `POST /api/remote/servers/{uuid}/archive`: report an archive outcome.
@@ -1969,7 +1975,7 @@ export const remotePostArchive = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /api/remote/servers/{uuid}/container/status`: report a container
@@ -1997,7 +2003,7 @@ export const remotePostStatus = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /api/remote/servers/{uuid}/install`: the server's install script.
@@ -2017,7 +2023,7 @@ export const remoteGetInstall = <ThrowOnError extends boolean = false>(
     RemoteGetInstallResponses,
     RemoteGetInstallErrors,
     ThrowOnError
-  >({ url: "/api/remote/servers/{uuid}/install", ...options });
+  >({ url: "/api/remote/servers/{uuid}/install", ...options })
 
 /**
  * `POST /api/remote/servers/{uuid}/install`: report an install outcome.
@@ -2044,7 +2050,7 @@ export const remotePostInstall = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /api/remote/servers/{uuid}/transfer/{state}`: report a transfer
@@ -2066,7 +2072,7 @@ export const remotePostTransfer = <ThrowOnError extends boolean = false>(
     RemotePostTransferResponses,
     RemotePostTransferErrors,
     ThrowOnError
-  >({ url: "/api/remote/servers/{uuid}/transfer/{state}", ...options });
+  >({ url: "/api/remote/servers/{uuid}/transfer/{state}", ...options })
 
 /**
  * `POST /api/remote/sftp/auth`: authenticate an SFTP login.
@@ -2094,7 +2100,7 @@ export const remotePostSftpAuth = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /activity`: the caller's account feed.
@@ -2114,7 +2120,7 @@ export const listAccountActivity = <ThrowOnError extends boolean = false>(
     ListAccountActivityResponses,
     ListAccountActivityErrors,
     ThrowOnError
-  >({ url: "/api/v1/activity", ...options });
+  >({ url: "/api/v1/activity", ...options })
 
 /**
  * `GET /admin/activity`: the global administrator feed.
@@ -2134,7 +2140,7 @@ export const listAdminActivity = <ThrowOnError extends boolean = false>(
     ListAdminActivityResponses,
     ListAdminActivityErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/activity", ...options });
+  >({ url: "/api/v1/admin/activity", ...options })
 
 /**
  * `GET /admin/api-keys`: every API key, for administration.
@@ -2154,7 +2160,7 @@ export const adminListApiKeys = <ThrowOnError extends boolean = false>(
     AdminListApiKeysResponses,
     AdminListApiKeysErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/api-keys", ...options });
+  >({ url: "/api/v1/admin/api-keys", ...options })
 
 /**
  * `DELETE /admin/api-keys/{id}`: revoke any API key, for administration.
@@ -2174,7 +2180,7 @@ export const adminRevokeApiKey = <ThrowOnError extends boolean = false>(
     AdminRevokeApiKeyResponses,
     AdminRevokeApiKeyErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/api-keys/{id}", ...options });
+  >({ url: "/api/v1/admin/api-keys/{id}", ...options })
 
 /**
  * `GET /admin/organizations`: every organization, for administration.
@@ -2194,7 +2200,7 @@ export const adminListOrganizations = <ThrowOnError extends boolean = false>(
     AdminListOrganizationsResponses,
     AdminListOrganizationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/organizations", ...options });
+  >({ url: "/api/v1/admin/organizations", ...options })
 
 /**
  * `DELETE /admin/organizations/{id}`: remove an organization as an
@@ -2216,7 +2222,7 @@ export const adminDeleteOrganization = <ThrowOnError extends boolean = false>(
     AdminDeleteOrganizationResponses,
     AdminDeleteOrganizationErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/organizations/{id}", ...options });
+  >({ url: "/api/v1/admin/organizations/{id}", ...options })
 
 /**
  * `GET /api/v1/admin/servers`: every server, for administration.
@@ -2236,7 +2242,7 @@ export const adminListServers = <ThrowOnError extends boolean = false>(
     AdminListServersResponses,
     AdminListServersErrors,
     ThrowOnError
-  >({ url: "/api/v1/admin/servers", ...options });
+  >({ url: "/api/v1/admin/servers", ...options })
 
 /**
  * `GET /alerts`: alerts, optionally since an instant.
@@ -2252,7 +2258,7 @@ export const listAlerts = <ThrowOnError extends boolean = false>(
     ListAlertsResponses,
     ListAlertsErrors,
     ThrowOnError
-  >({ url: "/api/v1/alerts", ...options });
+  >({ url: "/api/v1/alerts", ...options })
 
 /**
  * `POST /alerts/{id}/acknowledge`: acknowledge an alert.
@@ -2273,7 +2279,7 @@ export const acknowledgeAlert = <ThrowOnError extends boolean = false>(
     AcknowledgeAlertResponses,
     AcknowledgeAlertErrors,
     ThrowOnError
-  >({ url: "/api/v1/alerts/{id}/acknowledge", ...options });
+  >({ url: "/api/v1/alerts/{id}/acknowledge", ...options })
 
 /**
  * `DELETE /allocations/{id}`: remove an allocation.
@@ -2293,7 +2299,7 @@ export const removeAllocation = <ThrowOnError extends boolean = false>(
     RemoveAllocationResponses,
     RemoveAllocationErrors,
     ThrowOnError
-  >({ url: "/api/v1/allocations/{id}", ...options });
+  >({ url: "/api/v1/allocations/{id}", ...options })
 
 /**
  * `GET /allocations/{id}`: one allocation.
@@ -2309,7 +2315,7 @@ export const getAllocation = <ThrowOnError extends boolean = false>(
     GetAllocationResponses,
     GetAllocationErrors,
     ThrowOnError
-  >({ url: "/api/v1/allocations/{id}", ...options });
+  >({ url: "/api/v1/allocations/{id}", ...options })
 
 /**
  * `GET /api-credentials`: the caller's API credentials.
@@ -2329,7 +2335,7 @@ export const listApiCredentials = <ThrowOnError extends boolean = false>(
     ListApiCredentialsResponses,
     ListApiCredentialsErrors,
     ThrowOnError
-  >({ url: "/api/v1/api-credentials", ...options });
+  >({ url: "/api/v1/api-credentials", ...options })
 
 /**
  * `POST /api-credentials`: create an API credential pair.
@@ -2356,7 +2362,7 @@ export const createApiCredential = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /api-credentials/{id}`: revoke an API credential.
@@ -2376,7 +2382,7 @@ export const revokeApiCredential = <ThrowOnError extends boolean = false>(
     RevokeApiCredentialResponses,
     RevokeApiCredentialErrors,
     ThrowOnError
-  >({ url: "/api/v1/api-credentials/{id}", ...options });
+  >({ url: "/api/v1/api-credentials/{id}", ...options })
 
 /**
  * `PATCH /api-credentials/{id}`: edit a credential's memo, allowlist, or
@@ -2404,7 +2410,7 @@ export const updateApiCredential = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /api-keys`: the caller's personal keys.
@@ -2419,7 +2425,7 @@ export const listApiKeys = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<ListApiKeysResponses, unknown, ThrowOnError>({
     url: "/api/v1/api-keys",
     ...options,
-  });
+  })
 
 /**
  * `POST /api-keys`: create a personal API key.
@@ -2443,7 +2449,7 @@ export const createApiKey = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /api-keys/{id}`: revoke a personal API key.
@@ -2460,7 +2466,7 @@ export const revokeApiKey = <ThrowOnError extends boolean = false>(
     RevokeApiKeyResponses,
     RevokeApiKeyErrors,
     ThrowOnError
-  >({ url: "/api/v1/api-keys/{id}", ...options });
+  >({ url: "/api/v1/api-keys/{id}", ...options })
 
 /**
  * `GET /backup-hosts`: every backup host the administrator may see.
@@ -2480,7 +2486,7 @@ export const listBackupHosts = <ThrowOnError extends boolean = false>(
     ListBackupHostsResponses,
     ListBackupHostsErrors,
     ThrowOnError
-  >({ url: "/api/v1/backup-hosts", ...options });
+  >({ url: "/api/v1/backup-hosts", ...options })
 
 /**
  * `POST /backup-hosts`: register a backup host.
@@ -2508,7 +2514,7 @@ export const createBackupHost = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /backup-hosts/schemas`: the storage schemas an administrator may
@@ -2529,7 +2535,7 @@ export const listBackupHostSchemas = <ThrowOnError extends boolean = false>(
     ListBackupHostSchemasResponses,
     ListBackupHostSchemasErrors,
     ThrowOnError
-  >({ url: "/api/v1/backup-hosts/schemas", ...options });
+  >({ url: "/api/v1/backup-hosts/schemas", ...options })
 
 /**
  * `DELETE /backup-hosts/{id}`: delete a backup host.
@@ -2550,7 +2556,7 @@ export const deleteBackupHost = <ThrowOnError extends boolean = false>(
     DeleteBackupHostResponses,
     DeleteBackupHostErrors,
     ThrowOnError
-  >({ url: "/api/v1/backup-hosts/{id}", ...options });
+  >({ url: "/api/v1/backup-hosts/{id}", ...options })
 
 /**
  * `GET /backup-hosts/{id}`: one backup host.
@@ -2566,7 +2572,7 @@ export const getBackupHost = <ThrowOnError extends boolean = false>(
     GetBackupHostResponses,
     GetBackupHostErrors,
     ThrowOnError
-  >({ url: "/api/v1/backup-hosts/{id}", ...options });
+  >({ url: "/api/v1/backup-hosts/{id}", ...options })
 
 /**
  * `PATCH /backup-hosts/{id}`: change a backup host.
@@ -2594,7 +2600,7 @@ export const updateBackupHost = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /backups`: create a manual backup of a server.
@@ -2618,7 +2624,7 @@ export const createBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /backups/history`: the master backup history across servers.
@@ -2638,7 +2644,7 @@ export const listBackupHistory = <ThrowOnError extends boolean = false>(
     ListBackupHistoryResponses,
     ListBackupHistoryErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/history", ...options });
+  >({ url: "/api/v1/backups/history", ...options })
 
 /**
  * `GET /backups/orphaned`: backups kept after their server was deleted.
@@ -2658,7 +2664,7 @@ export const listOrphanedBackups = <ThrowOnError extends boolean = false>(
     ListOrphanedBackupsResponses,
     ListOrphanedBackupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/orphaned", ...options });
+  >({ url: "/api/v1/backups/orphaned", ...options })
 
 /**
  * `GET /backups/panel`: every panel database backup.
@@ -2678,7 +2684,7 @@ export const listPanelBackups = <ThrowOnError extends boolean = false>(
     ListPanelBackupsResponses,
     ListPanelBackupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/panel", ...options });
+  >({ url: "/api/v1/backups/panel", ...options })
 
 /**
  * `POST /backups/panel`: record a panel database backup.
@@ -2705,7 +2711,7 @@ export const recordPanelBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /backups/plans`: every backup plan.
@@ -2725,7 +2731,7 @@ export const listBackupPlans = <ThrowOnError extends boolean = false>(
     ListBackupPlansResponses,
     ListBackupPlansErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/plans", ...options });
+  >({ url: "/api/v1/backups/plans", ...options })
 
 /**
  * `POST /backups/plans`: create a backup plan.
@@ -2753,7 +2759,7 @@ export const createBackupPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /backups/plans/{id}`: delete a plan.
@@ -2773,7 +2779,7 @@ export const deleteBackupPlan = <ThrowOnError extends boolean = false>(
     DeleteBackupPlanResponses,
     DeleteBackupPlanErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/plans/{id}", ...options });
+  >({ url: "/api/v1/backups/plans/{id}", ...options })
 
 /**
  * `GET /backups/servers`: every backup destination.
@@ -2793,7 +2799,7 @@ export const listBackupDestinations = <ThrowOnError extends boolean = false>(
     ListBackupDestinationsResponses,
     ListBackupDestinationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/servers", ...options });
+  >({ url: "/api/v1/backups/servers", ...options })
 
 /**
  * `POST /backups/servers`: register a backup destination.
@@ -2820,7 +2826,7 @@ export const createBackupDestination = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /backups/servers/{id}`: delete a destination.
@@ -2840,7 +2846,7 @@ export const deleteBackupDestination = <ThrowOnError extends boolean = false>(
     DeleteBackupDestinationResponses,
     DeleteBackupDestinationErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/servers/{id}", ...options });
+  >({ url: "/api/v1/backups/servers/{id}", ...options })
 
 /**
  * `POST /backups/servers/{id}/test`: test connectivity.
@@ -2860,7 +2866,7 @@ export const testBackupDestination = <ThrowOnError extends boolean = false>(
     TestBackupDestinationResponses,
     TestBackupDestinationErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/servers/{id}/test", ...options });
+  >({ url: "/api/v1/backups/servers/{id}/test", ...options })
 
 /**
  * `GET /backups/settings`: the backup selection and throttle settings.
@@ -2880,7 +2886,7 @@ export const getBackupSettings = <ThrowOnError extends boolean = false>(
     GetBackupSettingsResponses,
     GetBackupSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/settings", ...options });
+  >({ url: "/api/v1/backups/settings", ...options })
 
 /**
  * `PUT /backups/settings`: save the backup selection and throttle settings.
@@ -2908,7 +2914,7 @@ export const saveBackupSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /backups/{id}`: delete a backup and its archive.
@@ -2925,7 +2931,7 @@ export const deleteBackup = <ThrowOnError extends boolean = false>(
     DeleteBackupResponses,
     DeleteBackupErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/{id}", ...options });
+  >({ url: "/api/v1/backups/{id}", ...options })
 
 /**
  * `GET /backups/{id}`: one backup record.
@@ -2942,7 +2948,7 @@ export const getBackup = <ThrowOnError extends boolean = false>(
     GetBackupResponses,
     GetBackupErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/{id}", ...options });
+  >({ url: "/api/v1/backups/{id}", ...options })
 
 /**
  * `PATCH /backups/{id}`: rename, lock, or unlock a backup.
@@ -2966,7 +2972,7 @@ export const updateBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /backups/{id}/complete`: record a completed backup and rotate.
@@ -2989,7 +2995,7 @@ export const completeBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /backups/{id}/create-server`: create a server from a backup and
@@ -3018,7 +3024,7 @@ export const createServerFromBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /backups/{id}/download`: mint a short-lived signed download URL.
@@ -3039,7 +3045,7 @@ export const createBackupDownloadUrl = <ThrowOnError extends boolean = false>(
     CreateBackupDownloadUrlResponses,
     CreateBackupDownloadUrlErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/{id}/download", ...options });
+  >({ url: "/api/v1/backups/{id}/download", ...options })
 
 /**
  * `POST /backups/{id}/fail`: record a failed backup.
@@ -3062,7 +3068,7 @@ export const failBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /backups/{id}/restore`: restore a backup.
@@ -3079,7 +3085,7 @@ export const restoreBackup = <ThrowOnError extends boolean = false>(
     RestoreBackupResponses,
     RestoreBackupErrors,
     ThrowOnError
-  >({ url: "/api/v1/backups/{id}/restore", ...options });
+  >({ url: "/api/v1/backups/{id}/restore", ...options })
 
 /**
  * `GET /baremetal`: every baremetal server.
@@ -3095,7 +3101,7 @@ export const listBaremetal = <ThrowOnError extends boolean = false>(
     ListBaremetalResponses,
     ListBaremetalErrors,
     ThrowOnError
-  >({ url: "/api/v1/baremetal", ...options });
+  >({ url: "/api/v1/baremetal", ...options })
 
 /**
  * `POST /baremetal`: register a baremetal server.
@@ -3122,7 +3128,7 @@ export const createBaremetal = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /baremetal/{id}/power`: power a baremetal server on or off.
@@ -3149,7 +3155,7 @@ export const setBaremetalPower = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /branding`: the unauthenticated branding subset.
@@ -3165,7 +3171,7 @@ export const getPublicBranding = <ThrowOnError extends boolean = false>(
     GetPublicBrandingResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/branding", ...options });
+  >({ url: "/api/v1/branding", ...options })
 
 /**
  * `GET /database-hosts`: the database hosts the administrator may see.
@@ -3185,7 +3191,7 @@ export const listDatabaseHosts = <ThrowOnError extends boolean = false>(
     ListDatabaseHostsResponses,
     ListDatabaseHostsErrors,
     ThrowOnError
-  >({ url: "/api/v1/database-hosts", ...options });
+  >({ url: "/api/v1/database-hosts", ...options })
 
 /**
  * `POST /database-hosts`: register a database host.
@@ -3213,7 +3219,7 @@ export const createDatabaseHost = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /database-hosts/{id}`: remove a database host.
@@ -3234,7 +3240,7 @@ export const deleteDatabaseHost = <ThrowOnError extends boolean = false>(
     DeleteDatabaseHostResponses,
     DeleteDatabaseHostErrors,
     ThrowOnError
-  >({ url: "/api/v1/database-hosts/{id}", ...options });
+  >({ url: "/api/v1/database-hosts/{id}", ...options })
 
 /**
  * `GET /database-hosts/{id}`: one database host.
@@ -3254,7 +3260,7 @@ export const getDatabaseHost = <ThrowOnError extends boolean = false>(
     GetDatabaseHostResponses,
     GetDatabaseHostErrors,
     ThrowOnError
-  >({ url: "/api/v1/database-hosts/{id}", ...options });
+  >({ url: "/api/v1/database-hosts/{id}", ...options })
 
 /**
  * `PATCH /database-hosts/{id}`: change a database host.
@@ -3282,7 +3288,7 @@ export const updateDatabaseHost = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /distributions`: every OS distribution.
@@ -3302,7 +3308,7 @@ export const listDistributions = <ThrowOnError extends boolean = false>(
     ListDistributionsResponses,
     ListDistributionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/distributions", ...options });
+  >({ url: "/api/v1/distributions", ...options })
 
 /**
  * `POST /distributions`: create an OS distribution.
@@ -3329,7 +3335,7 @@ export const createDistribution = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /distributions/{id}`: delete a distribution.
@@ -3350,7 +3356,7 @@ export const deleteDistribution = <ThrowOnError extends boolean = false>(
     DeleteDistributionResponses,
     DeleteDistributionErrors,
     ThrowOnError
-  >({ url: "/api/v1/distributions/{id}", ...options });
+  >({ url: "/api/v1/distributions/{id}", ...options })
 
 /**
  * `GET /dns-plans`: every DNS plan.
@@ -3366,7 +3372,7 @@ export const listDnsPlans = <ThrowOnError extends boolean = false>(
     ListDnsPlansResponses,
     ListDnsPlansErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-plans", ...options });
+  >({ url: "/api/v1/dns-plans", ...options })
 
 /**
  * `POST /dns-plans`: create a DNS plan.
@@ -3390,7 +3396,7 @@ export const createDnsPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /dns-servers`: every registered `PowerDNS` server.
@@ -3406,7 +3412,7 @@ export const listDnsServers = <ThrowOnError extends boolean = false>(
     ListDnsServersResponses,
     ListDnsServersErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-servers", ...options });
+  >({ url: "/api/v1/dns-servers", ...options })
 
 /**
  * `POST /dns-servers`: register a `PowerDNS` server.
@@ -3433,7 +3439,7 @@ export const createDnsServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /dns-servers/{id}`: remove a `PowerDNS` server.
@@ -3453,7 +3459,7 @@ export const deleteDnsServer = <ThrowOnError extends boolean = false>(
     DeleteDnsServerResponses,
     DeleteDnsServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-servers/{id}", ...options });
+  >({ url: "/api/v1/dns-servers/{id}", ...options })
 
 /**
  * `POST /dns-servers/{id}/test`: test connectivity and authentication.
@@ -3469,7 +3475,7 @@ export const testDnsServer = <ThrowOnError extends boolean = false>(
     TestDnsServerResponses,
     TestDnsServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-servers/{id}/test", ...options });
+  >({ url: "/api/v1/dns-servers/{id}/test", ...options })
 
 /**
  * `GET /dns-zones`: zones visible to the caller.
@@ -3485,7 +3491,7 @@ export const listDnsZones = <ThrowOnError extends boolean = false>(
     ListDnsZonesResponses,
     ListDnsZonesErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-zones", ...options });
+  >({ url: "/api/v1/dns-zones", ...options })
 
 /**
  * `POST /dns-zones`: create a zone.
@@ -3509,7 +3515,7 @@ export const createDnsZone = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /dns-zones/{id}`: delete a zone.
@@ -3525,7 +3531,7 @@ export const deleteDnsZone = <ThrowOnError extends boolean = false>(
     DeleteDnsZoneResponses,
     DeleteDnsZoneErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-zones/{id}", ...options });
+  >({ url: "/api/v1/dns-zones/{id}", ...options })
 
 /**
  * `POST /dns-zones/{id}/records`: add a record to a zone.
@@ -3549,7 +3555,7 @@ export const addDnsRecord = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /dns-zones/{id}/records/{record_id}`: remove a record.
@@ -3569,7 +3575,7 @@ export const removeDnsRecord = <ThrowOnError extends boolean = false>(
     RemoveDnsRecordResponses,
     RemoveDnsRecordErrors,
     ThrowOnError
-  >({ url: "/api/v1/dns-zones/{id}/records/{record_id}", ...options });
+  >({ url: "/api/v1/dns-zones/{id}/records/{record_id}", ...options })
 
 /**
  * `POST /dns/ptr`: set the PTR name for a pool address.
@@ -3592,7 +3598,7 @@ export const setDnsPtr = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /dns/reverse`: enable reverse DNS for an IP pool.
@@ -3620,7 +3626,7 @@ export const enableReverseDns = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /domain-forwardings`: forwarding entries visible to the caller.
@@ -3640,7 +3646,7 @@ export const listDomainForwardings = <ThrowOnError extends boolean = false>(
     ListDomainForwardingsResponses,
     ListDomainForwardingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/domain-forwardings", ...options });
+  >({ url: "/api/v1/domain-forwardings", ...options })
 
 /**
  * `POST /domain-forwardings`: add a forwarding entry.
@@ -3668,7 +3674,7 @@ export const createDomainForwarding = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /domain-forwardings/{id}`: remove a forwarding entry.
@@ -3688,7 +3694,7 @@ export const deleteDomainForwarding = <ThrowOnError extends boolean = false>(
     DeleteDomainForwardingResponses,
     DeleteDomainForwardingErrors,
     ThrowOnError
-  >({ url: "/api/v1/domain-forwardings/{id}", ...options });
+  >({ url: "/api/v1/domain-forwardings/{id}", ...options })
 
 /**
  * `GET /egg-catalog`: search the cached egg catalog.
@@ -3704,7 +3710,7 @@ export const listEggCatalog = <ThrowOnError extends boolean = false>(
     ListEggCatalogResponses,
     ListEggCatalogErrors,
     ThrowOnError
-  >({ url: "/api/v1/egg-catalog", ...options });
+  >({ url: "/api/v1/egg-catalog", ...options })
 
 /**
  * `POST /egg-catalog/imports`: import an egg from a catalog entry or a URL.
@@ -3733,7 +3739,7 @@ export const importEggFromCatalogOrUrl = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /egg-catalog/refresh`: refresh the catalog from the configured index.
@@ -3754,7 +3760,56 @@ export const refreshEggCatalog = <ThrowOnError extends boolean = false>(
     RefreshEggCatalogResponses,
     RefreshEggCatalogErrors,
     ThrowOnError
-  >({ url: "/api/v1/egg-catalog/refresh", ...options });
+  >({ url: "/api/v1/egg-catalog/refresh", ...options })
+
+/**
+ * `GET /egg-catalog/source`: the configured egg catalog repository.
+ *
+ * # Errors
+ *
+ * Returns `403` for a caller without `egg list`.
+ */
+export const getEggCatalogSource = <ThrowOnError extends boolean = false>(
+  options?: Options<GetEggCatalogSourceData, ThrowOnError>,
+): RequestResult<
+  GetEggCatalogSourceResponses,
+  GetEggCatalogSourceErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetEggCatalogSourceResponses,
+    GetEggCatalogSourceErrors,
+    ThrowOnError
+  >({ url: "/api/v1/egg-catalog/source", ...options })
+
+/**
+ * `PUT /egg-catalog/source`: set the egg catalog repository and refresh from
+ * it.
+ *
+ * # Errors
+ *
+ * Returns `403` for a caller without `egg update`, `422` for a non-HTTP URL or
+ * a malformed index, and `503` when the repository cannot be reached.
+ */
+export const setEggCatalogSource = <ThrowOnError extends boolean = false>(
+  options: Options<SetEggCatalogSourceData, ThrowOnError>,
+): RequestResult<
+  SetEggCatalogSourceResponses,
+  SetEggCatalogSourceErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetEggCatalogSourceResponses,
+    SetEggCatalogSourceErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/egg-catalog/source",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
 
 /**
  * `GET /eggs`: every egg, with inherited configuration resolved.
@@ -3770,7 +3825,7 @@ export const listEggs = <ThrowOnError extends boolean = false>(
     ListEggsResponses,
     ListEggsErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs", ...options });
+  >({ url: "/api/v1/eggs", ...options })
 
 /**
  * `POST /eggs`: create an egg.
@@ -3794,10 +3849,11 @@ export const createEgg = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
- * `POST /eggs/import`: import an egg from a portable JSON or YAML document.
+ * `POST /eggs/import`: import an egg from a Pelican or Leaf JSON or YAML
+ * document.
  *
  * # Errors
  *
@@ -3818,7 +3874,7 @@ export const importEgg = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /eggs/{id}`: delete an unused egg without children.
@@ -3835,7 +3891,7 @@ export const deleteEgg = <ThrowOnError extends boolean = false>(
     DeleteEggResponses,
     DeleteEggErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}", ...options });
+  >({ url: "/api/v1/eggs/{id}", ...options })
 
 /**
  * `GET /eggs/{id}`: one egg, with inherited configuration resolved.
@@ -3850,7 +3906,7 @@ export const getEgg = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<GetEggResponses, GetEggErrors, ThrowOnError>({
     url: "/api/v1/eggs/{id}",
     ...options,
-  });
+  })
 
 /**
  * `PATCH /eggs/{id}`: change an egg.
@@ -3875,7 +3931,7 @@ export const updateEgg = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /eggs/{id}/export`: export an egg and its variables as a portable JSON
@@ -3893,7 +3949,7 @@ export const exportEgg = <ThrowOnError extends boolean = false>(
     ExportEggResponses,
     ExportEggErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}/export", ...options });
+  >({ url: "/api/v1/eggs/{id}/export", ...options })
 
 /**
  * `POST /eggs/{id}/update-check`: check the egg's update URL and cache a
@@ -3912,7 +3968,7 @@ export const checkEggUpdate = <ThrowOnError extends boolean = false>(
     CheckEggUpdateResponses,
     CheckEggUpdateErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}/update-check", ...options });
+  >({ url: "/api/v1/eggs/{id}/update-check", ...options })
 
 /**
  * `GET /eggs/{id}/variables`: every variable of an egg.
@@ -3932,7 +3988,7 @@ export const listEggVariables = <ThrowOnError extends boolean = false>(
     ListEggVariablesResponses,
     ListEggVariablesErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}/variables", ...options });
+  >({ url: "/api/v1/eggs/{id}/variables", ...options })
 
 /**
  * `POST /eggs/{id}/variables`: add a variable to an egg.
@@ -3961,7 +4017,7 @@ export const createEggVariable = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /eggs/{id}/variables/{variable_id}`: remove a variable.
@@ -3982,7 +4038,7 @@ export const deleteEggVariable = <ThrowOnError extends boolean = false>(
     DeleteEggVariableResponses,
     DeleteEggVariableErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}/variables/{variable_id}", ...options });
+  >({ url: "/api/v1/eggs/{id}/variables/{variable_id}", ...options })
 
 /**
  * `GET /eggs/{id}/variables/{variable_id}`: one variable of an egg.
@@ -3999,7 +4055,7 @@ export const getEggVariable = <ThrowOnError extends boolean = false>(
     GetEggVariableResponses,
     GetEggVariableErrors,
     ThrowOnError
-  >({ url: "/api/v1/eggs/{id}/variables/{variable_id}", ...options });
+  >({ url: "/api/v1/eggs/{id}/variables/{variable_id}", ...options })
 
 /**
  * `PATCH /eggs/{id}/variables/{variable_id}`: change a variable.
@@ -4028,7 +4084,7 @@ export const updateEggVariable = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /email-verifications`: complete email verification with a token.
@@ -4051,7 +4107,7 @@ export const verifyEmail = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /email/send`.
@@ -4074,7 +4130,7 @@ export const sendMail = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /email/settings`: the mail settings.
@@ -4094,7 +4150,7 @@ export const getEmailSettings = <ThrowOnError extends boolean = false>(
     GetEmailSettingsResponses,
     GetEmailSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/email/settings", ...options });
+  >({ url: "/api/v1/email/settings", ...options })
 
 /**
  * `PUT /email/settings`: save the mail settings.
@@ -4121,7 +4177,7 @@ export const saveEmailSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /email/templates`: every email template.
@@ -4141,7 +4197,7 @@ export const listEmailTemplates = <ThrowOnError extends boolean = false>(
     ListEmailTemplatesResponses,
     ListEmailTemplatesErrors,
     ThrowOnError
-  >({ url: "/api/v1/email/templates", ...options });
+  >({ url: "/api/v1/email/templates", ...options })
 
 /**
  * `POST /email/templates`: create an email template.
@@ -4168,7 +4224,7 @@ export const createEmailTemplate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PATCH /email/templates/{id}`.
@@ -4196,7 +4252,7 @@ export const updateEmailTemplate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /email/templates/{id}/reset`.
@@ -4216,7 +4272,7 @@ export const resetEmailTemplate = <ThrowOnError extends boolean = false>(
     ResetEmailTemplateResponses,
     ResetEmailTemplateErrors,
     ThrowOnError
-  >({ url: "/api/v1/email/templates/{id}/reset", ...options });
+  >({ url: "/api/v1/email/templates/{id}/reset", ...options })
 
 /**
  * `POST /email/test`.
@@ -4236,7 +4292,7 @@ export const testMailTransport = <ThrowOnError extends boolean = false>(
     TestMailTransportResponses,
     TestMailTransportErrors,
     ThrowOnError
-  >({ url: "/api/v1/email/test", ...options });
+  >({ url: "/api/v1/email/test", ...options })
 
 /**
  * `GET /extensions`: every discovered extension, optionally filtered by
@@ -4254,7 +4310,7 @@ export const listExtensions = <ThrowOnError extends boolean = false>(
     ListExtensionsResponses,
     ListExtensionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions", ...options });
+  >({ url: "/api/v1/extensions", ...options })
 
 /**
  * `GET /extensions/hub`: browse and filter the configured extension hub.
@@ -4275,7 +4331,7 @@ export const browseExtensionHub = <ThrowOnError extends boolean = false>(
     BrowseExtensionHubResponses,
     BrowseExtensionHubErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/hub", ...options });
+  >({ url: "/api/v1/extensions/hub", ...options })
 
 /**
  * `GET /extensions/hub/search`: search the configured extension hub.
@@ -4297,7 +4353,7 @@ export const searchExtensionHub = <ThrowOnError extends boolean = false>(
     SearchExtensionHubResponses,
     SearchExtensionHubErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/hub/search", ...options });
+  >({ url: "/api/v1/extensions/hub/search", ...options })
 
 /**
  * `POST /extensions/hub/{id}/install`: download, verify, and install a hub
@@ -4320,7 +4376,7 @@ export const installHubExtension = <ThrowOnError extends boolean = false>(
     InstallHubExtensionResponses,
     InstallHubExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/hub/{id}/install", ...options });
+  >({ url: "/api/v1/extensions/hub/{id}/install", ...options })
 
 /**
  * `POST /extensions/hub/{id}/update`: download, verify, and apply a newer hub
@@ -4343,7 +4399,7 @@ export const updateHubExtension = <ThrowOnError extends boolean = false>(
     UpdateHubExtensionResponses,
     UpdateHubExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/hub/{id}/update", ...options });
+  >({ url: "/api/v1/extensions/hub/{id}/update", ...options })
 
 /**
  * `POST /extensions/import`: import an uploaded extension archive.
@@ -4372,7 +4428,7 @@ export const importExtension = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/octet-stream",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /extensions/install`: download an extension archive from a URL and
@@ -4401,7 +4457,7 @@ export const installExtension = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /extensions/order`: assign extension load orders.
@@ -4429,7 +4485,7 @@ export const reorderExtensions = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /extensions/points`: active extension point contributions.
@@ -4449,7 +4505,7 @@ export const listExtensionPoints = <ThrowOnError extends boolean = false>(
     ListExtensionPointsResponses,
     ListExtensionPointsErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/points", ...options });
+  >({ url: "/api/v1/extensions/points", ...options })
 
 /**
  * `DELETE /extensions/{id}`: remove an installed extension and its
@@ -4470,7 +4526,7 @@ export const uninstallExtension = <ThrowOnError extends boolean = false>(
     UninstallExtensionResponses,
     UninstallExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}", ...options });
+  >({ url: "/api/v1/extensions/{id}", ...options })
 
 /**
  * `GET /extensions/{id}`: one installed extension with its available update
@@ -4488,7 +4544,7 @@ export const getExtension = <ThrowOnError extends boolean = false>(
     GetExtensionResponses,
     GetExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}", ...options });
+  >({ url: "/api/v1/extensions/{id}", ...options })
 
 /**
  * `POST /extensions/{id}/disable`: disable an installed extension and unload
@@ -4509,7 +4565,7 @@ export const disableExtension = <ThrowOnError extends boolean = false>(
     DisableExtensionResponses,
     DisableExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}/disable", ...options });
+  >({ url: "/api/v1/extensions/{id}/disable", ...options })
 
 /**
  * `POST /extensions/{id}/enable`: enable an installed extension and load its
@@ -4531,7 +4587,7 @@ export const enableExtension = <ThrowOnError extends boolean = false>(
     EnableExtensionResponses,
     EnableExtensionErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}/enable", ...options });
+  >({ url: "/api/v1/extensions/{id}/enable", ...options })
 
 /**
  * `GET /extensions/{id}/settings`: the settings form for an installed
@@ -4553,7 +4609,7 @@ export const getExtensionSettings = <ThrowOnError extends boolean = false>(
     GetExtensionSettingsResponses,
     GetExtensionSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}/settings", ...options });
+  >({ url: "/api/v1/extensions/{id}/settings", ...options })
 
 /**
  * `PUT /extensions/{id}/settings`: save an extension's settings.
@@ -4581,7 +4637,7 @@ export const saveExtensionSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /extensions/{id}/update`: replace an installed extension with a newer
@@ -4611,7 +4667,7 @@ export const updateExtension = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/octet-stream",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /extensions/{id}/update-from-source`: download and apply the newer
@@ -4635,7 +4691,7 @@ export const updateExtensionFromSource = <ThrowOnError extends boolean = false>(
     UpdateExtensionFromSourceResponses,
     UpdateExtensionFromSourceErrors,
     ThrowOnError
-  >({ url: "/api/v1/extensions/{id}/update-from-source", ...options });
+  >({ url: "/api/v1/extensions/{id}/update-from-source", ...options })
 
 /**
  * `GET /firewall/plans`: every firewall plan.
@@ -4655,7 +4711,7 @@ export const listFirewallPlans = <ThrowOnError extends boolean = false>(
     ListFirewallPlansResponses,
     ListFirewallPlansErrors,
     ThrowOnError
-  >({ url: "/api/v1/firewall/plans", ...options });
+  >({ url: "/api/v1/firewall/plans", ...options })
 
 /**
  * `POST /firewall/plans`: create a firewall plan.
@@ -4682,7 +4738,7 @@ export const createFirewallPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /firewall/plans/{id}`: delete an unused plan.
@@ -4703,7 +4759,7 @@ export const deleteFirewallPlan = <ThrowOnError extends boolean = false>(
     DeleteFirewallPlanResponses,
     DeleteFirewallPlanErrors,
     ThrowOnError
-  >({ url: "/api/v1/firewall/plans/{id}", ...options });
+  >({ url: "/api/v1/firewall/plans/{id}", ...options })
 
 /**
  * `POST /firewall/plans/{id}/apply`: apply a plan to a server.
@@ -4731,7 +4787,7 @@ export const applyFirewallPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /firewall/plans/{id}/bulk-apply`: apply a plan to several servers.
@@ -4758,7 +4814,7 @@ export const bulkApplyFirewallPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /firewall/plans/{id}/rules`: replace a plan's rules.
@@ -4786,7 +4842,7 @@ export const setFirewallPlanRules = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /health`: whether the panel process is serving.
@@ -4797,7 +4853,7 @@ export const health = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<HealthResponses, unknown, ThrowOnError>({
     url: "/api/v1/health",
     ...options,
-  });
+  })
 
 /**
  * `GET /hooks`: hooks registered at a point, in priority order.
@@ -4813,7 +4869,7 @@ export const listHooks = <ThrowOnError extends boolean = false>(
     ListHooksResponses,
     ListHooksErrors,
     ThrowOnError
-  >({ url: "/api/v1/hooks", ...options });
+  >({ url: "/api/v1/hooks", ...options })
 
 /**
  * `POST /hooks`: register a hook.
@@ -4836,7 +4892,7 @@ export const registerHook = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /hooks/{point}/{extension}`: unregister a hook.
@@ -4852,7 +4908,7 @@ export const unregisterHook = <ThrowOnError extends boolean = false>(
     UnregisterHookResponses,
     UnregisterHookErrors,
     ThrowOnError
-  >({ url: "/api/v1/hooks/{point}/{extension}", ...options });
+  >({ url: "/api/v1/hooks/{point}/{extension}", ...options })
 
 /**
  * `GET /imports`: every import source.
@@ -4872,7 +4928,7 @@ export const listImportSources = <ThrowOnError extends boolean = false>(
     ListImportSourcesResponses,
     ListImportSourcesErrors,
     ThrowOnError
-  >({ url: "/api/v1/imports", ...options });
+  >({ url: "/api/v1/imports", ...options })
 
 /**
  * `POST /imports`: register an import source.
@@ -4899,7 +4955,7 @@ export const createImportSource = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /imports/{id}/discovered`: record discovered instances.
@@ -4926,7 +4982,7 @@ export const setImportDiscovered = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /installer`: the installer status and first step.
@@ -4942,7 +4998,7 @@ export const getInstaller = <ThrowOnError extends boolean = false>(
     GetInstallerResponses,
     GetInstallerErrors,
     ThrowOnError
-  >({ url: "/api/v1/installer", ...options });
+  >({ url: "/api/v1/installer", ...options })
 
 /**
  * `POST /installer/complete`: run the complete installation.
@@ -4970,7 +5026,7 @@ export const completeInstaller = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /installer/eggs`: the egg catalog grouped by category.
@@ -4990,7 +5046,7 @@ export const getInstallerEggs = <ThrowOnError extends boolean = false>(
     GetInstallerEggsResponses,
     GetInstallerEggsErrors,
     ThrowOnError
-  >({ url: "/api/v1/installer/eggs", ...options });
+  >({ url: "/api/v1/installer/eggs", ...options })
 
 /**
  * `GET /installer/requirements`: run the requirement checks.
@@ -5010,7 +5066,7 @@ export const getInstallerRequirements = <ThrowOnError extends boolean = false>(
     GetInstallerRequirementsResponses,
     GetInstallerRequirementsErrors,
     ThrowOnError
-  >({ url: "/api/v1/installer/requirements", ...options });
+  >({ url: "/api/v1/installer/requirements", ...options })
 
 /**
  * `POST /installer/steps/cache`: validate the cache configuration.
@@ -5037,7 +5093,7 @@ export const validateInstallerCache = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /installer/steps/content`: validate the chosen catalog eggs.
@@ -5064,7 +5120,7 @@ export const validateInstallerContent = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /installer/steps/database`: validate the database connection.
@@ -5091,7 +5147,7 @@ export const validateInstallerDatabase = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /installer/steps/environment`: validate the environment step.
@@ -5120,7 +5176,7 @@ export const validateInstallerEnvironment = <
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /installer/steps/queue`: validate the queue configuration.
@@ -5147,7 +5203,7 @@ export const validateInstallerQueue = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /installer/steps/requirements`: advance past the requirements step.
@@ -5169,7 +5225,7 @@ export const advanceInstallerRequirements = <
     AdvanceInstallerRequirementsResponses,
     AdvanceInstallerRequirementsErrors,
     ThrowOnError
-  >({ url: "/api/v1/installer/steps/requirements", ...options });
+  >({ url: "/api/v1/installer/steps/requirements", ...options })
 
 /**
  * `POST /installer/steps/session`: validate the session configuration.
@@ -5196,7 +5252,7 @@ export const validateInstallerSession = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /installers`.
@@ -5212,7 +5268,7 @@ export const listInstallers = <ThrowOnError extends boolean = false>(
     ListInstallersResponses,
     ListInstallersErrors,
     ThrowOnError
-  >({ url: "/api/v1/installers", ...options });
+  >({ url: "/api/v1/installers", ...options })
 
 /**
  * `GET /invitations`: the caller's pending invitations.
@@ -5228,7 +5284,7 @@ export const listMyInvitations = <ThrowOnError extends boolean = false>(
     ListMyInvitationsResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/invitations", ...options });
+  >({ url: "/api/v1/invitations", ...options })
 
 /**
  * `DELETE /invitations/{id}`: reject an invitation.
@@ -5245,7 +5301,7 @@ export const rejectInvitation = <ThrowOnError extends boolean = false>(
     RejectInvitationResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/invitations/{id}", ...options });
+  >({ url: "/api/v1/invitations/{id}", ...options })
 
 /**
  * `POST /invitations/{id}/acceptance`: accept an invitation.
@@ -5266,7 +5322,7 @@ export const acceptInvitation = <ThrowOnError extends boolean = false>(
     AcceptInvitationResponses,
     AcceptInvitationErrors,
     ThrowOnError
-  >({ url: "/api/v1/invitations/{id}/acceptance", ...options });
+  >({ url: "/api/v1/invitations/{id}/acceptance", ...options })
 
 /**
  * `GET /ip-logs`: every IP log entry.
@@ -5282,7 +5338,7 @@ export const listIpLogs = <ThrowOnError extends boolean = false>(
     ListIpLogsResponses,
     ListIpLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/ip-logs", ...options });
+  >({ url: "/api/v1/ip-logs", ...options })
 
 /**
  * `GET /ip-pools`: every IPv4 pool.
@@ -5298,7 +5354,7 @@ export const listIpPools = <ThrowOnError extends boolean = false>(
     ListIpPoolsResponses,
     ListIpPoolsErrors,
     ThrowOnError
-  >({ url: "/api/v1/ip-pools", ...options });
+  >({ url: "/api/v1/ip-pools", ...options })
 
 /**
  * `POST /ip-pools`: create an IPv4 pool.
@@ -5321,7 +5377,7 @@ export const createIpPool = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /ip-pools/{id}`: update an IP pool's editable settings.
@@ -5345,7 +5401,7 @@ export const updateIpPool = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /ip-pools/{id}/addresses`: list addresses in a pool.
@@ -5365,7 +5421,7 @@ export const listPoolAddresses = <ThrowOnError extends boolean = false>(
     ListPoolAddressesResponses,
     ListPoolAddressesErrors,
     ThrowOnError
-  >({ url: "/api/v1/ip-pools/{id}/addresses", ...options });
+  >({ url: "/api/v1/ip-pools/{id}/addresses", ...options })
 
 /**
  * `POST /ip-pools/{id}/addresses`: add an address to a pool.
@@ -5389,7 +5445,7 @@ export const addPoolAddress = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.
@@ -5417,7 +5473,7 @@ export const addPoolAddressRange = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.
@@ -5438,7 +5494,7 @@ export const removePoolAddress = <ThrowOnError extends boolean = false>(
     RemovePoolAddressResponses,
     RemovePoolAddressErrors,
     ThrowOnError
-  >({ url: "/api/v1/ip-pools/{id}/addresses/{address_id}", ...options });
+  >({ url: "/api/v1/ip-pools/{id}/addresses/{address_id}", ...options })
 
 /**
  * `POST /ip-pools/{id}/allocate`: allocate an address to a server.
@@ -5462,7 +5518,7 @@ export const allocateIp = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /ip-pools/{id}/ptr`: set the PTR name for an address.
@@ -5486,7 +5542,7 @@ export const setPoolPtr = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /ipv6-subnets`: every IPv6 subnet.
@@ -5506,7 +5562,7 @@ export const listIpv6Subnets = <ThrowOnError extends boolean = false>(
     ListIpv6SubnetsResponses,
     ListIpv6SubnetsErrors,
     ThrowOnError
-  >({ url: "/api/v1/ipv6-subnets", ...options });
+  >({ url: "/api/v1/ipv6-subnets", ...options })
 
 /**
  * `POST /ipv6-subnets`: create an IPv6 subnet.
@@ -5533,7 +5589,7 @@ export const createIpv6Subnet = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.
@@ -5561,7 +5617,7 @@ export const updateIpv6Subnet = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /ipv6-subnets/{id}/allocate`: allocate an address.
@@ -5578,7 +5634,7 @@ export const allocateIpv6 = <ThrowOnError extends boolean = false>(
     AllocateIpv6Responses,
     AllocateIpv6Errors,
     ThrowOnError
-  >({ url: "/api/v1/ipv6-subnets/{id}/allocate", ...options });
+  >({ url: "/api/v1/ipv6-subnets/{id}/allocate", ...options })
 
 /**
  * `GET /isos`: the ISOs visible to the caller.
@@ -5594,7 +5650,7 @@ export const listIsos = <ThrowOnError extends boolean = false>(
     ListIsosResponses,
     ListIsosErrors,
     ThrowOnError
-  >({ url: "/api/v1/isos", ...options });
+  >({ url: "/api/v1/isos", ...options })
 
 /**
  * `POST /isos`: register an ISO.
@@ -5617,7 +5673,7 @@ export const createIso = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /isos/{id}`: delete an ISO.
@@ -5633,7 +5689,7 @@ export const deleteIso = <ThrowOnError extends boolean = false>(
     DeleteIsoResponses,
     DeleteIsoErrors,
     ThrowOnError
-  >({ url: "/api/v1/isos/{id}", ...options });
+  >({ url: "/api/v1/isos/{id}", ...options })
 
 /**
  * `GET /load-balancers`: every load balancer.
@@ -5653,7 +5709,7 @@ export const listLoadBalancers = <ThrowOnError extends boolean = false>(
     ListLoadBalancersResponses,
     ListLoadBalancersErrors,
     ThrowOnError
-  >({ url: "/api/v1/load-balancers", ...options });
+  >({ url: "/api/v1/load-balancers", ...options })
 
 /**
  * `POST /load-balancers`: create a load balancer.
@@ -5680,7 +5736,7 @@ export const createLoadBalancer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /load-balancers/{id}/members`: add a member.
@@ -5708,7 +5764,7 @@ export const addLoadBalancerMember = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /load-balancers/{id}/stats`: report live statistics.
@@ -5735,7 +5791,7 @@ export const reportLoadBalancerStats = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /logs`: the global administrator audit feed.
@@ -5751,7 +5807,7 @@ export const listAuditLogs = <ThrowOnError extends boolean = false>(
     ListAuditLogsResponses,
     ListAuditLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/logs", ...options });
+  >({ url: "/api/v1/logs", ...options })
 
 /**
  * `GET /logs/integrity`: verify the hash chain.
@@ -5771,7 +5827,7 @@ export const auditLogIntegrity = <ThrowOnError extends boolean = false>(
     AuditLogIntegrityResponses,
     AuditLogIntegrityErrors,
     ThrowOnError
-  >({ url: "/api/v1/logs/integrity", ...options });
+  >({ url: "/api/v1/logs/integrity", ...options })
 
 /**
  * `GET /logs/{id}`: one audit entry.
@@ -5788,7 +5844,7 @@ export const getAuditLog = <ThrowOnError extends boolean = false>(
     GetAuditLogResponses,
     GetAuditLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/logs/{id}", ...options });
+  >({ url: "/api/v1/logs/{id}", ...options })
 
 /**
  * `GET /me/audit-logs`: the caller's own activity feed.
@@ -5808,7 +5864,7 @@ export const listMyAuditLogs = <ThrowOnError extends boolean = false>(
     ListMyAuditLogsResponses,
     ListMyAuditLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/me/audit-logs", ...options });
+  >({ url: "/api/v1/me/audit-logs", ...options })
 
 /**
  * `GET /media-groups`: every media group.
@@ -5828,7 +5884,7 @@ export const listMediaGroups = <ThrowOnError extends boolean = false>(
     ListMediaGroupsResponses,
     ListMediaGroupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/media-groups", ...options });
+  >({ url: "/api/v1/media-groups", ...options })
 
 /**
  * `POST /media-groups`: create a media group.
@@ -5855,7 +5911,7 @@ export const createMediaGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /media-groups/{id}`: delete a media group.
@@ -5875,7 +5931,7 @@ export const deleteMediaGroup = <ThrowOnError extends boolean = false>(
     DeleteMediaGroupResponses,
     DeleteMediaGroupErrors,
     ThrowOnError
-  >({ url: "/api/v1/media-groups/{id}", ...options });
+  >({ url: "/api/v1/media-groups/{id}", ...options })
 
 /**
  * `PUT /media-groups/{id}`: edit a media group.
@@ -5903,7 +5959,7 @@ export const updateMediaGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /mounts`: every mount visible to the caller, filtered and sorted.
@@ -5919,7 +5975,7 @@ export const listMounts = <ThrowOnError extends boolean = false>(
     ListMountsResponses,
     ListMountsErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts", ...options });
+  >({ url: "/api/v1/mounts", ...options })
 
 /**
  * `POST /mounts`: define a mount.
@@ -5943,7 +5999,7 @@ export const createMount = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /mounts/{id}`: delete a mount and its associations.
@@ -5960,7 +6016,7 @@ export const deleteMount = <ThrowOnError extends boolean = false>(
     DeleteMountResponses,
     DeleteMountErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}", ...options });
+  >({ url: "/api/v1/mounts/{id}", ...options })
 
 /**
  * `GET /mounts/{id}`: one mount.
@@ -5977,7 +6033,7 @@ export const getMount = <ThrowOnError extends boolean = false>(
     GetMountResponses,
     GetMountErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}", ...options });
+  >({ url: "/api/v1/mounts/{id}", ...options })
 
 /**
  * `PATCH /mounts/{id}`: replace a mount's fields.
@@ -6001,7 +6057,7 @@ export const updateMount = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /mounts/{id}/eggs`: the eggs a mount is restricted to.
@@ -6018,7 +6074,7 @@ export const listMountEggs = <ThrowOnError extends boolean = false>(
     ListMountEggsResponses,
     ListMountEggsErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/eggs", ...options });
+  >({ url: "/api/v1/mounts/{id}/eggs", ...options })
 
 /**
  * `POST /mounts/{id}/eggs`: restrict a mount to an egg.
@@ -6042,7 +6098,7 @@ export const addMountEgg = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /mounts/{id}/eggs/{egg_id}`: remove an egg restriction.
@@ -6059,7 +6115,7 @@ export const removeMountEgg = <ThrowOnError extends boolean = false>(
     RemoveMountEggResponses,
     RemoveMountEggErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/eggs/{egg_id}", ...options });
+  >({ url: "/api/v1/mounts/{id}/eggs/{egg_id}", ...options })
 
 /**
  * `GET /mounts/{id}/nodes`: the nodes a mount is restricted to.
@@ -6076,7 +6132,7 @@ export const listMountNodes = <ThrowOnError extends boolean = false>(
     ListMountNodesResponses,
     ListMountNodesErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/nodes", ...options });
+  >({ url: "/api/v1/mounts/{id}/nodes", ...options })
 
 /**
  * `POST /mounts/{id}/nodes`: restrict a mount to a node.
@@ -6100,7 +6156,7 @@ export const addMountNode = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /mounts/{id}/nodes/{node_id}`: remove a node restriction.
@@ -6121,7 +6177,7 @@ export const removeMountNode = <ThrowOnError extends boolean = false>(
     RemoveMountNodeResponses,
     RemoveMountNodeErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/nodes/{node_id}", ...options });
+  >({ url: "/api/v1/mounts/{id}/nodes/{node_id}", ...options })
 
 /**
  * `GET /mounts/{id}/servers`: the servers a mount is attached to directly.
@@ -6142,7 +6198,7 @@ export const listMountServers = <ThrowOnError extends boolean = false>(
     ListMountServersResponses,
     ListMountServersErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/servers", ...options });
+  >({ url: "/api/v1/mounts/{id}/servers", ...options })
 
 /**
  * `POST /mounts/{id}/servers`: attach a mount to a server directly.
@@ -6166,7 +6222,7 @@ export const addMountServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /mounts/{id}/servers/{server_id}`: detach a mount from a server.
@@ -6187,7 +6243,7 @@ export const removeMountServer = <ThrowOnError extends boolean = false>(
     RemoveMountServerResponses,
     RemoveMountServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/mounts/{id}/servers/{server_id}", ...options });
+  >({ url: "/api/v1/mounts/{id}/servers/{server_id}", ...options })
 
 /**
  * `GET /node-agent/nodes/{id}/configuration`: a node reads its configuration
@@ -6208,7 +6264,7 @@ export const getNodeAgentConfiguration = <ThrowOnError extends boolean = false>(
     GetNodeAgentConfigurationResponses,
     GetNodeAgentConfigurationErrors,
     ThrowOnError
-  >({ url: "/api/v1/node-agent/nodes/{id}/configuration", ...options });
+  >({ url: "/api/v1/node-agent/nodes/{id}/configuration", ...options })
 
 /**
  * `POST /node-agent/nodes/{id}/reset`: a node reports a restart so the panel
@@ -6229,7 +6285,7 @@ export const reportNodeReset = <ThrowOnError extends boolean = false>(
     ReportNodeResetResponses,
     ReportNodeResetErrors,
     ThrowOnError
-  >({ url: "/api/v1/node-agent/nodes/{id}/reset", ...options });
+  >({ url: "/api/v1/node-agent/nodes/{id}/reset", ...options })
 
 /**
  * `GET /node-groups`: every node group.
@@ -6245,7 +6301,7 @@ export const listNodeGroups = <ThrowOnError extends boolean = false>(
     ListNodeGroupsResponses,
     ListNodeGroupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/node-groups", ...options });
+  >({ url: "/api/v1/node-groups", ...options })
 
 /**
  * `POST /node-groups`: create a node group.
@@ -6272,7 +6328,7 @@ export const createNodeGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /node-groups/{id}`: delete a node group.
@@ -6292,7 +6348,7 @@ export const deleteNodeGroup = <ThrowOnError extends boolean = false>(
     DeleteNodeGroupResponses,
     DeleteNodeGroupErrors,
     ThrowOnError
-  >({ url: "/api/v1/node-groups/{id}", ...options });
+  >({ url: "/api/v1/node-groups/{id}", ...options })
 
 /**
  * `POST /node-groups/{id}/nodes`: add a node to a group.
@@ -6315,7 +6371,7 @@ export const addNodeToGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes`: every node, filtered and sorted.
@@ -6332,7 +6388,7 @@ export const listNodes = <ThrowOnError extends boolean = false>(
     ListNodesResponses,
     ListNodesErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes", ...options });
+  >({ url: "/api/v1/nodes", ...options })
 
 /**
  * `POST /nodes`: register a node.
@@ -6355,7 +6411,7 @@ export const registerNode = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/deployable`: nodes that can host the requested resources.
@@ -6375,7 +6431,7 @@ export const listDeployableNodes = <ThrowOnError extends boolean = false>(
     ListDeployableNodesResponses,
     ListDeployableNodesErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/deployable", ...options });
+  >({ url: "/api/v1/nodes/deployable", ...options })
 
 /**
  * `GET /nodes/placement`: the nodes a server may be created on.
@@ -6396,7 +6452,7 @@ export const listPlacement = <ThrowOnError extends boolean = false>(
     ListPlacementResponses,
     ListPlacementErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/placement", ...options });
+  >({ url: "/api/v1/nodes/placement", ...options })
 
 /**
  * `DELETE /nodes/{id}`: remove a node.
@@ -6412,7 +6468,7 @@ export const removeNode = <ThrowOnError extends boolean = false>(
     RemoveNodeResponses,
     RemoveNodeErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}", ...options });
+  >({ url: "/api/v1/nodes/{id}", ...options })
 
 /**
  * `GET /nodes/{id}`: one node.
@@ -6426,7 +6482,7 @@ export const getNode = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetNodeResponses, GetNodeErrors, ThrowOnError> =>
   (options.client ?? client).get<GetNodeResponses, GetNodeErrors, ThrowOnError>(
     { url: "/api/v1/nodes/{id}", ...options },
-  );
+  )
 
 /**
  * `PATCH /nodes/{id}`: change a node.
@@ -6449,7 +6505,7 @@ export const updateNode = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /nodes/{id}/activity`: ingest a daemon activity batch.
@@ -6480,7 +6536,7 @@ export const ingestNodeActivity = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/allocations`: the ports of a node.
@@ -6500,7 +6556,7 @@ export const listAllocations = <ThrowOnError extends boolean = false>(
     ListAllocationsResponses,
     ListAllocationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/allocations", ...options });
+  >({ url: "/api/v1/nodes/{id}/allocations", ...options })
 
 /**
  * `POST /nodes/{id}/allocations`: add a port to a node.
@@ -6528,7 +6584,7 @@ export const createAllocation = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /nodes/{id}/allocations/bulk`: add allocations from a range or block.
@@ -6556,7 +6612,7 @@ export const createBulkAllocations = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /nodes/{id}/bulk-power`: apply a power action to eligible servers.
@@ -6579,7 +6635,7 @@ export const bulkNodePower = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/configuration`: the node's configuration document.
@@ -6601,7 +6657,7 @@ export const getNodeConfiguration = <ThrowOnError extends boolean = false>(
     GetNodeConfigurationResponses,
     GetNodeConfigurationErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/configuration", ...options });
+  >({ url: "/api/v1/nodes/{id}/configuration", ...options })
 
 /**
  * `GET /nodes/{id}/deployment`: the copyable deployment command.
@@ -6622,7 +6678,7 @@ export const getNodeDeployment = <ThrowOnError extends boolean = false>(
     GetNodeDeploymentResponses,
     GetNodeDeploymentErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/deployment", ...options });
+  >({ url: "/api/v1/nodes/{id}/deployment", ...options })
 
 /**
  * `POST /nodes/{id}/dhcp/rebuild`: rebuild the node's DHCP configuration.
@@ -6650,7 +6706,7 @@ export const rebuildNodeDhcp = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/diagnostics`: recent redacted log lines and endpoint
@@ -6672,7 +6728,7 @@ export const collectNodeDiagnostics = <ThrowOnError extends boolean = false>(
     CollectNodeDiagnosticsResponses,
     CollectNodeDiagnosticsErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/diagnostics", ...options });
+  >({ url: "/api/v1/nodes/{id}/diagnostics", ...options })
 
 /**
  * `POST /nodes/{id}/enroll`: sign a node's CSR with a one-time token.
@@ -6696,7 +6752,7 @@ export const enrollNode = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /nodes/{id}/enrollment-token`: issue a one-time enrollment token.
@@ -6717,7 +6773,7 @@ export const issueNodeEnrollmentToken = <ThrowOnError extends boolean = false>(
     IssueNodeEnrollmentTokenResponses,
     IssueNodeEnrollmentTokenErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/enrollment-token", ...options });
+  >({ url: "/api/v1/nodes/{id}/enrollment-token", ...options })
 
 /**
  * `GET /nodes/{id}/firewall`: the node's firewall state.
@@ -6737,7 +6793,7 @@ export const getNodeFirewall = <ThrowOnError extends boolean = false>(
     GetNodeFirewallResponses,
     GetNodeFirewallErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/firewall", ...options });
+  >({ url: "/api/v1/nodes/{id}/firewall", ...options })
 
 /**
  * `PUT /nodes/{id}/firewall`: enable or disable the node firewall.
@@ -6765,7 +6821,7 @@ export const setNodeFirewallEnabled = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /nodes/{id}/media/refresh`: record what a node reports present.
@@ -6786,7 +6842,7 @@ export const refreshNodeMedia = <ThrowOnError extends boolean = false>(
     RefreshNodeMediaResponses,
     RefreshNodeMediaErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/media/refresh", ...options });
+  >({ url: "/api/v1/nodes/{id}/media/refresh", ...options })
 
 /**
  * `GET /nodes/{id}/overview`: version, system information, utilization, and
@@ -6808,7 +6864,7 @@ export const getNodeOverview = <ThrowOnError extends boolean = false>(
     GetNodeOverviewResponses,
     GetNodeOverviewErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/overview", ...options });
+  >({ url: "/api/v1/nodes/{id}/overview", ...options })
 
 /**
  * `POST /nodes/{id}/passthrough/refresh`: refresh devices reported by a node.
@@ -6828,7 +6884,7 @@ export const refreshPassthroughDevices = <ThrowOnError extends boolean = false>(
     RefreshPassthroughDevicesResponses,
     RefreshPassthroughDevicesErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/passthrough/refresh", ...options });
+  >({ url: "/api/v1/nodes/{id}/passthrough/refresh", ...options })
 
 /**
  * `GET /nodes/{id}/probe`: probe reachability and WebSocket connectivity.
@@ -6844,7 +6900,7 @@ export const probeNode = <ThrowOnError extends boolean = false>(
     ProbeNodeResponses,
     ProbeNodeErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/probe", ...options });
+  >({ url: "/api/v1/nodes/{id}/probe", ...options })
 
 /**
  * `POST /nodes/{id}/rotate-credential`: rotate the node credential.
@@ -6865,7 +6921,7 @@ export const rotateNodeCredential = <ThrowOnError extends boolean = false>(
     RotateNodeCredentialResponses,
     RotateNodeCredentialErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/rotate-credential", ...options });
+  >({ url: "/api/v1/nodes/{id}/rotate-credential", ...options })
 
 /**
  * `GET /nodes/{id}/samples`: node samples in a time range.
@@ -6885,7 +6941,7 @@ export const listNodeSamples = <ThrowOnError extends boolean = false>(
     ListNodeSamplesResponses,
     ListNodeSamplesErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/samples", ...options });
+  >({ url: "/api/v1/nodes/{id}/samples", ...options })
 
 /**
  * `POST /nodes/{id}/samples`: record a node monitoring sample.
@@ -6912,7 +6968,7 @@ export const recordNodeSample = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/stats/stream`: node stats over WebSocket.
@@ -6928,7 +6984,7 @@ export const streamNodeStats = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<unknown, StreamNodeStatsErrors, ThrowOnError>({
     url: "/api/v1/nodes/{id}/stats/stream",
     ...options,
-  });
+  })
 
 /**
  * `POST /nodes/{id}/terminal`: open and record a node terminal session.
@@ -6956,7 +7012,7 @@ export const openNodeTerminal = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/terminal/ws`: an interactive terminal to a server on the
@@ -6979,7 +7035,7 @@ export const openNodeTerminalSocket = <ThrowOnError extends boolean = false>(
     unknown,
     OpenNodeTerminalSocketErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/terminal/ws", ...options });
+  >({ url: "/api/v1/nodes/{id}/terminal/ws", ...options })
 
 /**
  * `GET /nodes/{id}/transfer-batches`: batches touching a node.
@@ -6999,7 +7055,7 @@ export const listTransferBatches = <ThrowOnError extends boolean = false>(
     ListTransferBatchesResponses,
     ListTransferBatchesErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/transfer-batches", ...options });
+  >({ url: "/api/v1/nodes/{id}/transfer-batches", ...options })
 
 /**
  * `POST /nodes/{id}/transfer-batches`: start a batch transfer.
@@ -7027,7 +7083,7 @@ export const startTransferBatch = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /nodes/{id}/virtualization`.
@@ -7047,7 +7103,7 @@ export const getNodeVirtualization = <ThrowOnError extends boolean = false>(
     GetNodeVirtualizationResponses,
     GetNodeVirtualizationErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/virtualization", ...options });
+  >({ url: "/api/v1/nodes/{id}/virtualization", ...options })
 
 /**
  * `PUT /nodes/{id}/virtualization`.
@@ -7074,7 +7130,7 @@ export const setNodeVirtualization = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /notices`: notices visible to the caller.
@@ -7090,7 +7146,7 @@ export const listNotices = <ThrowOnError extends boolean = false>(
     ListNoticesResponses,
     ListNoticesErrors,
     ThrowOnError
-  >({ url: "/api/v1/notices", ...options });
+  >({ url: "/api/v1/notices", ...options })
 
 /**
  * `POST /notices`: create a notice.
@@ -7113,7 +7169,7 @@ export const createNotice = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /notices/{id}`: delete a notice.
@@ -7129,7 +7185,7 @@ export const deleteNotice = <ThrowOnError extends boolean = false>(
     DeleteNoticeResponses,
     DeleteNoticeErrors,
     ThrowOnError
-  >({ url: "/api/v1/notices/{id}", ...options });
+  >({ url: "/api/v1/notices/{id}", ...options })
 
 /**
  * `PATCH /notices/{id}`: edit a notice's title, body, and audience.
@@ -7153,7 +7209,7 @@ export const updateNotice = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /notices/{id}/dismiss`: dismiss a notice for the caller.
@@ -7169,7 +7225,7 @@ export const dismissNotice = <ThrowOnError extends boolean = false>(
     DismissNoticeResponses,
     DismissNoticeErrors,
     ThrowOnError
-  >({ url: "/api/v1/notices/{id}/dismiss", ...options });
+  >({ url: "/api/v1/notices/{id}/dismiss", ...options })
 
 /**
  * `GET /api/v1/openapi.json`: the published `OpenAPI` document.
@@ -7181,7 +7237,7 @@ export const getOpenApiDocument = <ThrowOnError extends boolean = false>(
     GetOpenApiDocumentResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/openapi.json", ...options });
+  >({ url: "/api/v1/openapi.json", ...options })
 
 /**
  * `GET /organizations`: the caller's organizations.
@@ -7197,7 +7253,7 @@ export const listOrganizations = <ThrowOnError extends boolean = false>(
     ListOrganizationsResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations", ...options });
+  >({ url: "/api/v1/organizations", ...options })
 
 /**
  * `POST /organizations`: create an organization; the creator becomes owner.
@@ -7224,7 +7280,7 @@ export const createOrganization = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /organizations/active`: clear the active organization.
@@ -7240,7 +7296,7 @@ export const clearActiveOrganization = <ThrowOnError extends boolean = false>(
     ClearActiveOrganizationResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations/active", ...options });
+  >({ url: "/api/v1/organizations/active", ...options })
 
 /**
  * `GET /organizations/active`: the caller's persisted active organization.
@@ -7256,7 +7312,7 @@ export const getActiveOrganization = <ThrowOnError extends boolean = false>(
     GetActiveOrganizationResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations/active", ...options });
+  >({ url: "/api/v1/organizations/active", ...options })
 
 /**
  * `PUT /organizations/active`: select the active organization.
@@ -7283,7 +7339,7 @@ export const setActiveOrganization = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /organizations/{id}`: remove an organization.
@@ -7303,7 +7359,7 @@ export const deleteOrganization = <ThrowOnError extends boolean = false>(
     DeleteOrganizationResponses,
     DeleteOrganizationErrors,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}", ...options });
+  >({ url: "/api/v1/organizations/{id}", ...options })
 
 /**
  * `GET /organizations/{id}`: one organization, for a member.
@@ -7323,7 +7379,7 @@ export const getOrganization = <ThrowOnError extends boolean = false>(
     GetOrganizationResponses,
     GetOrganizationErrors,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}", ...options });
+  >({ url: "/api/v1/organizations/{id}", ...options })
 
 /**
  * `PATCH /organizations/{id}`: change an organization.
@@ -7351,7 +7407,7 @@ export const updateOrganization = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /organizations/{id}/api-keys`: an organization's keys.
@@ -7367,7 +7423,7 @@ export const listOrganizationApiKeys = <ThrowOnError extends boolean = false>(
     ListOrganizationApiKeysResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}/api-keys", ...options });
+  >({ url: "/api/v1/organizations/{id}/api-keys", ...options })
 
 /**
  * `POST /organizations/{id}/api-keys`: create an organization-owned key.
@@ -7395,7 +7451,7 @@ export const createOrganizationApiKey = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /organizations/{id}/audit-logs`: one organization's audit log.
@@ -7416,7 +7472,7 @@ export const listOrganizationAuditLogs = <ThrowOnError extends boolean = false>(
     ListOrganizationAuditLogsResponses,
     ListOrganizationAuditLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}/audit-logs", ...options });
+  >({ url: "/api/v1/organizations/{id}/audit-logs", ...options })
 
 /**
  * `GET /organizations/{id}/invitations`: the organization's invitations.
@@ -7434,7 +7490,7 @@ export const listOrganizationInvitations = <
     ListOrganizationInvitationsResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}/invitations", ...options });
+  >({ url: "/api/v1/organizations/{id}/invitations", ...options })
 
 /**
  * `POST /organizations/{id}/invitations`: invite an email address.
@@ -7462,7 +7518,7 @@ export const inviteOrganizationMember = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /organizations/{id}/members`: the organization's members.
@@ -7478,7 +7534,7 @@ export const listOrganizationMembers = <ThrowOnError extends boolean = false>(
     ListOrganizationMembersResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}/members", ...options });
+  >({ url: "/api/v1/organizations/{id}/members", ...options })
 
 /**
  * `POST /organizations/{id}/members`: add a member directly.
@@ -7506,7 +7562,7 @@ export const addOrganizationMember = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /organizations/{id}/members/{user_id}`: remove a member.
@@ -7527,7 +7583,7 @@ export const removeOrganizationMember = <ThrowOnError extends boolean = false>(
     RemoveOrganizationMemberResponses,
     RemoveOrganizationMemberErrors,
     ThrowOnError
-  >({ url: "/api/v1/organizations/{id}/members/{user_id}", ...options });
+  >({ url: "/api/v1/organizations/{id}/members/{user_id}", ...options })
 
 /**
  * `PATCH /organizations/{id}/members/{user_id}`: change a member's role.
@@ -7555,7 +7611,7 @@ export const updateOrganizationMember = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/certificate`.
@@ -7575,7 +7631,7 @@ export const getPanelCertificate = <ThrowOnError extends boolean = false>(
     GetPanelCertificateResponses,
     GetPanelCertificateErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/certificate", ...options });
+  >({ url: "/api/v1/panel/certificate", ...options })
 
 /**
  * `POST /panel/certificate`.
@@ -7602,7 +7658,7 @@ export const installPanelCertificate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /panel/certificate/issue`.
@@ -7629,7 +7685,7 @@ export const issuePanelCertificate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/cloud-setup`.
@@ -7645,7 +7701,7 @@ export const getCloudSetup = <ThrowOnError extends boolean = false>(
     GetCloudSetupResponses,
     GetCloudSetupErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/cloud-setup", ...options });
+  >({ url: "/api/v1/panel/cloud-setup", ...options })
 
 /**
  * `PUT /panel/cloud-setup`.
@@ -7668,7 +7724,7 @@ export const saveCloudSetup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /panel/database/backup`.
@@ -7688,7 +7744,7 @@ export const backupPanelDatabase = <ThrowOnError extends boolean = false>(
     BackupPanelDatabaseResponses,
     BackupPanelDatabaseErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/database/backup", ...options });
+  >({ url: "/api/v1/panel/database/backup", ...options })
 
 /**
  * `POST /panel/database/repair`.
@@ -7708,7 +7764,7 @@ export const repairPanelDatabase = <ThrowOnError extends boolean = false>(
     RepairPanelDatabaseResponses,
     RepairPanelDatabaseErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/database/repair", ...options });
+  >({ url: "/api/v1/panel/database/repair", ...options })
 
 /**
  * `POST /panel/database/restore`.
@@ -7736,7 +7792,7 @@ export const restorePanelDatabase = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/health`: run every check for the administrator health page.
@@ -7752,7 +7808,7 @@ export const getPanelHealth = <ThrowOnError extends boolean = false>(
     GetPanelHealthResponses,
     GetPanelHealthErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/health", ...options });
+  >({ url: "/api/v1/panel/health", ...options })
 
 /**
  * `POST /panel/health/refresh`: rerun every check and return the new report.
@@ -7772,7 +7828,7 @@ export const refreshPanelHealth = <ThrowOnError extends boolean = false>(
     RefreshPanelHealthResponses,
     RefreshPanelHealthErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/health/refresh", ...options });
+  >({ url: "/api/v1/panel/health/refresh", ...options })
 
 /**
  * `GET /panel/hostname`.
@@ -7792,7 +7848,7 @@ export const getPanelHostname = <ThrowOnError extends boolean = false>(
     GetPanelHostnameResponses,
     GetPanelHostnameErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/hostname", ...options });
+  >({ url: "/api/v1/panel/hostname", ...options })
 
 /**
  * `PUT /panel/hostname`.
@@ -7819,7 +7875,7 @@ export const setPanelHostname = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/info`.
@@ -7835,7 +7891,7 @@ export const getPanelInfo = <ThrowOnError extends boolean = false>(
     GetPanelInfoResponses,
     GetPanelInfoErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/info", ...options });
+  >({ url: "/api/v1/panel/info", ...options })
 
 /**
  * `GET /panel/license`.
@@ -7851,7 +7907,7 @@ export const getLicense = <ThrowOnError extends boolean = false>(
     GetLicenseResponses,
     GetLicenseErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/license", ...options });
+  >({ url: "/api/v1/panel/license", ...options })
 
 /**
  * `PUT /panel/license`.
@@ -7874,7 +7930,7 @@ export const saveLicense = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/logs`: list panel log files with level counts.
@@ -7891,7 +7947,7 @@ export const listPanelLogs = <ThrowOnError extends boolean = false>(
     ListPanelLogsResponses,
     ListPanelLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/logs", ...options });
+  >({ url: "/api/v1/panel/logs", ...options })
 
 /**
  * `POST /panel/logs/delete`: delete selected log files.
@@ -7919,7 +7975,7 @@ export const deletePanelLogs = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /panel/logs/{name}`: delete one log file.
@@ -7935,7 +7991,7 @@ export const deletePanelLog = <ThrowOnError extends boolean = false>(
     DeletePanelLogResponses,
     DeletePanelLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/logs/{name}", ...options });
+  >({ url: "/api/v1/panel/logs/{name}", ...options })
 
 /**
  * `GET /panel/logs/{name}/download`: download one log file's contents.
@@ -7956,7 +8012,7 @@ export const downloadPanelLog = <ThrowOnError extends boolean = false>(
     DownloadPanelLogResponses,
     DownloadPanelLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/logs/{name}/download", ...options });
+  >({ url: "/api/v1/panel/logs/{name}/download", ...options })
 
 /**
  * `GET /panel/logs/{name}/tail`: the most recent lines of one log file.
@@ -7973,7 +8029,7 @@ export const tailPanelLog = <ThrowOnError extends boolean = false>(
     TailPanelLogResponses,
     TailPanelLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/logs/{name}/tail", ...options });
+  >({ url: "/api/v1/panel/logs/{name}/tail", ...options })
 
 /**
  * `POST /panel/logs/{name}/upload`: upload one log file to the support
@@ -7991,7 +8047,7 @@ export const uploadPanelLog = <ThrowOnError extends boolean = false>(
     UploadPanelLogResponses,
     UploadPanelLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/logs/{name}/upload", ...options });
+  >({ url: "/api/v1/panel/logs/{name}/upload", ...options })
 
 /**
  * `PUT /panel/maintenance`: enable or disable maintenance mode.
@@ -8014,7 +8070,7 @@ export const setMaintenance = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/operations`: the maintenance and update flags.
@@ -8034,7 +8090,7 @@ export const getPanelOperations = <ThrowOnError extends boolean = false>(
     GetPanelOperationsResponses,
     GetPanelOperationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/operations", ...options });
+  >({ url: "/api/v1/panel/operations", ...options })
 
 /**
  * `POST /panel/services/restart`.
@@ -8054,7 +8110,7 @@ export const restartPanelServices = <ThrowOnError extends boolean = false>(
     RestartPanelServicesResponses,
     RestartPanelServicesErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/services/restart", ...options });
+  >({ url: "/api/v1/panel/services/restart", ...options })
 
 /**
  * `DELETE /panel/support-access`.
@@ -8074,7 +8130,7 @@ export const revokeSupportAccess = <ThrowOnError extends boolean = false>(
     RevokeSupportAccessResponses,
     RevokeSupportAccessErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/support-access", ...options });
+  >({ url: "/api/v1/panel/support-access", ...options })
 
 /**
  * `GET /panel/support-access`.
@@ -8094,7 +8150,7 @@ export const getSupportAccess = <ThrowOnError extends boolean = false>(
     GetSupportAccessResponses,
     GetSupportAccessErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/support-access", ...options });
+  >({ url: "/api/v1/panel/support-access", ...options })
 
 /**
  * `POST /panel/support-access`.
@@ -8121,7 +8177,7 @@ export const grantSupportAccess = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /panel/update`: mark a panel update as running or finished.
@@ -8148,7 +8204,7 @@ export const setUpdateRunning = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/update-check`.
@@ -8168,7 +8224,7 @@ export const checkPanelUpdate = <ThrowOnError extends boolean = false>(
     CheckPanelUpdateResponses,
     CheckPanelUpdateErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/update-check", ...options });
+  >({ url: "/api/v1/panel/update-check", ...options })
 
 /**
  * `POST /panel/update/apply`.
@@ -8197,7 +8253,7 @@ export const applyPanelUpdate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /panel/update/status`.
@@ -8217,7 +8273,7 @@ export const getPanelUpdateStatus = <ThrowOnError extends boolean = false>(
     GetPanelUpdateStatusResponses,
     GetPanelUpdateStatusErrors,
     ThrowOnError
-  >({ url: "/api/v1/panel/update/status", ...options });
+  >({ url: "/api/v1/panel/update/status", ...options })
 
 /**
  * `GET /passkeys`: the caller's registered passkeys.
@@ -8231,7 +8287,7 @@ export const listPasskeys = <ThrowOnError extends boolean = false>(
 ): RequestResult<ListPasskeysResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<ListPasskeysResponses, unknown, ThrowOnError>(
     { url: "/api/v1/passkeys", ...options },
-  );
+  )
 
 /**
  * `POST /passkeys/authorizations`: start passkey sign-in.
@@ -8258,7 +8314,7 @@ export const startPasskeySignIn = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /passkeys/authorizations/verifications`: finish passkey sign-in and
@@ -8286,7 +8342,7 @@ export const finishPasskeySignIn = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /passkeys/registrations`: start passkey registration.
@@ -8309,7 +8365,7 @@ export const startPasskeyRegistration = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /passkeys/registrations`: finish passkey registration.
@@ -8336,7 +8392,7 @@ export const finishPasskeyRegistration = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /passkeys/{id}`: remove a passkey.
@@ -8352,7 +8408,7 @@ export const removePasskey = <ThrowOnError extends boolean = false>(
     RemovePasskeyResponses,
     RemovePasskeyErrors,
     ThrowOnError
-  >({ url: "/api/v1/passkeys/{id}", ...options });
+  >({ url: "/api/v1/passkeys/{id}", ...options })
 
 /**
  * `GET /passthrough`: every passthrough device.
@@ -8372,7 +8428,7 @@ export const listPassthroughDevices = <ThrowOnError extends boolean = false>(
     ListPassthroughDevicesResponses,
     ListPassthroughDevicesErrors,
     ThrowOnError
-  >({ url: "/api/v1/passthrough", ...options });
+  >({ url: "/api/v1/passthrough", ...options })
 
 /**
  * `POST /passthrough/{id}/attach`: attach a device to a server.
@@ -8400,7 +8456,7 @@ export const attachPassthroughDevice = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /permissions`: the permission vocabulary, grouped by resource.
@@ -8420,7 +8476,7 @@ export const listPermissions = <ThrowOnError extends boolean = false>(
     ListPermissionsResponses,
     ListPermissionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/permissions", ...options });
+  >({ url: "/api/v1/permissions", ...options })
 
 /**
  * `GET /plans/user`: every user plan.
@@ -8436,7 +8492,7 @@ export const listUserPlans = <ThrowOnError extends boolean = false>(
     ListUserPlansResponses,
     ListUserPlansErrors,
     ThrowOnError
-  >({ url: "/api/v1/plans/user", ...options });
+  >({ url: "/api/v1/plans/user", ...options })
 
 /**
  * `POST /plans/user`: create a user plan.
@@ -8459,7 +8515,7 @@ export const createUserPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /plans/vps`: every VPS plan.
@@ -8475,7 +8531,7 @@ export const listVpsPlans = <ThrowOnError extends boolean = false>(
     ListVpsPlansResponses,
     ListVpsPlansErrors,
     ThrowOnError
-  >({ url: "/api/v1/plans/vps", ...options });
+  >({ url: "/api/v1/plans/vps", ...options })
 
 /**
  * `POST /plans/vps`: create a VPS plan.
@@ -8499,7 +8555,7 @@ export const createVpsPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /plans/vps/{id}`: delete an unused VPS plan.
@@ -8516,7 +8572,7 @@ export const deleteVpsPlan = <ThrowOnError extends boolean = false>(
     DeleteVpsPlanResponses,
     DeleteVpsPlanErrors,
     ThrowOnError
-  >({ url: "/api/v1/plans/vps/{id}", ...options });
+  >({ url: "/api/v1/plans/vps/{id}", ...options })
 
 /**
  * `GET /recipes`: every recipe.
@@ -8532,7 +8588,7 @@ export const listRecipes = <ThrowOnError extends boolean = false>(
     ListRecipesResponses,
     ListRecipesErrors,
     ThrowOnError
-  >({ url: "/api/v1/recipes", ...options });
+  >({ url: "/api/v1/recipes", ...options })
 
 /**
  * `POST /recipes`: create a recipe.
@@ -8555,7 +8611,7 @@ export const createRecipe = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /recipes/{id}`: delete a recipe.
@@ -8571,7 +8627,7 @@ export const deleteRecipe = <ThrowOnError extends boolean = false>(
     DeleteRecipeResponses,
     DeleteRecipeErrors,
     ThrowOnError
-  >({ url: "/api/v1/recipes/{id}", ...options });
+  >({ url: "/api/v1/recipes/{id}", ...options })
 
 /**
  * `GET /restores/{id}`: one restore lifecycle record.
@@ -8587,7 +8643,7 @@ export const getRestore = <ThrowOnError extends boolean = false>(
     GetRestoreResponses,
     GetRestoreErrors,
     ThrowOnError
-  >({ url: "/api/v1/restores/{id}", ...options });
+  >({ url: "/api/v1/restores/{id}", ...options })
 
 /**
  * `GET /roles`: every role.
@@ -8603,7 +8659,7 @@ export const listRoles = <ThrowOnError extends boolean = false>(
     ListRolesResponses,
     ListRolesErrors,
     ThrowOnError
-  >({ url: "/api/v1/roles", ...options });
+  >({ url: "/api/v1/roles", ...options })
 
 /**
  * `POST /roles`: create a role.
@@ -8627,7 +8683,7 @@ export const createRole = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /roles/{id}`: remove a role.
@@ -8644,7 +8700,7 @@ export const deleteRole = <ThrowOnError extends boolean = false>(
     DeleteRoleResponses,
     DeleteRoleErrors,
     ThrowOnError
-  >({ url: "/api/v1/roles/{id}", ...options });
+  >({ url: "/api/v1/roles/{id}", ...options })
 
 /**
  * `GET /roles/{id}`: one role.
@@ -8660,7 +8716,7 @@ export const getRole = <ThrowOnError extends boolean = false>(
     GetRoleResponses,
     GetRoleErrors,
     ThrowOnError
-  >({ url: "/api/v1/roles/{id}", ...options });
+  >({ url: "/api/v1/roles/{id}", ...options })
 
 /**
  * `PATCH /roles/{id}`: change a role.
@@ -8685,7 +8741,7 @@ export const updateRole = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /search`.
@@ -8701,7 +8757,7 @@ export const searchPanel = <ThrowOnError extends boolean = false>(
     SearchPanelResponses,
     SearchPanelErrors,
     ThrowOnError
-  >({ url: "/api/v1/search", ...options });
+  >({ url: "/api/v1/search", ...options })
 
 /**
  * `GET /security-groups`: security groups visible to the caller.
@@ -8721,7 +8777,7 @@ export const listSecurityGroups = <ThrowOnError extends boolean = false>(
     ListSecurityGroupsResponses,
     ListSecurityGroupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/security-groups", ...options });
+  >({ url: "/api/v1/security-groups", ...options })
 
 /**
  * `POST /security-groups`: create a security group.
@@ -8748,7 +8804,7 @@ export const createSecurityGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /security-groups/{id}`: delete an unassigned security group.
@@ -8768,7 +8824,7 @@ export const deleteSecurityGroup = <ThrowOnError extends boolean = false>(
     DeleteSecurityGroupResponses,
     DeleteSecurityGroupErrors,
     ThrowOnError
-  >({ url: "/api/v1/security-groups/{id}", ...options });
+  >({ url: "/api/v1/security-groups/{id}", ...options })
 
 /**
  * `POST /security-groups/{id}/rules`: add a rule.
@@ -8795,7 +8851,7 @@ export const addSecurityRule = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /security/ldap`: the stored LDAP configuration.
@@ -8815,7 +8871,7 @@ export const getLdapSettings = <ThrowOnError extends boolean = false>(
     GetLdapSettingsResponses,
     GetLdapSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/security/ldap", ...options });
+  >({ url: "/api/v1/security/ldap", ...options })
 
 /**
  * `PUT /security/ldap`: save the LDAP configuration.
@@ -8842,7 +8898,7 @@ export const saveLdapSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /security/throttle`: the login throttling policy.
@@ -8862,7 +8918,7 @@ export const getLoginThrottle = <ThrowOnError extends boolean = false>(
     GetLoginThrottleResponses,
     GetLoginThrottleErrors,
     ThrowOnError
-  >({ url: "/api/v1/security/throttle", ...options });
+  >({ url: "/api/v1/security/throttle", ...options })
 
 /**
  * `PUT /security/throttle`: save the login throttling policy.
@@ -8889,7 +8945,7 @@ export const saveLoginThrottle = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /server-groups`: every server group.
@@ -8909,7 +8965,7 @@ export const listServerGroups = <ThrowOnError extends boolean = false>(
     ListServerGroupsResponses,
     ListServerGroupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/server-groups", ...options });
+  >({ url: "/api/v1/server-groups", ...options })
 
 /**
  * `POST /server-groups`: create a server group.
@@ -8936,7 +8992,7 @@ export const createServerGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /server-groups/{id}`: delete a server group.
@@ -8956,7 +9012,7 @@ export const deleteServerGroup = <ThrowOnError extends boolean = false>(
     DeleteServerGroupResponses,
     DeleteServerGroupErrors,
     ThrowOnError
-  >({ url: "/api/v1/server-groups/{id}", ...options });
+  >({ url: "/api/v1/server-groups/{id}", ...options })
 
 /**
  * `POST /server-groups/{id}/servers`: add a server to a group.
@@ -8983,7 +9039,7 @@ export const addServerToGroup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /server-permissions`: the server permission catalog.
@@ -9003,7 +9059,7 @@ export const listServerPermissions = <ThrowOnError extends boolean = false>(
     ListServerPermissionsResponses,
     ListServerPermissionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/server-permissions", ...options });
+  >({ url: "/api/v1/server-permissions", ...options })
 
 /**
  * `GET /servers`: the servers the caller may see.
@@ -9019,7 +9075,7 @@ export const listServers = <ThrowOnError extends boolean = false>(
     ListServersResponses,
     ListServersErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers", ...options });
+  >({ url: "/api/v1/servers", ...options })
 
 /**
  * `POST /servers`: create a server and start provisioning.
@@ -9043,7 +9099,7 @@ export const createServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/bulk`: apply an action to several servers.
@@ -9070,7 +9126,7 @@ export const bulkServerAction = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/from-configuration`: create a server from an exported
@@ -9100,7 +9156,7 @@ export const createServerFromConfiguration = <
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/lookup`: find a server by short or external identifier.
@@ -9116,7 +9172,7 @@ export const lookupServer = <ThrowOnError extends boolean = false>(
     LookupServerResponses,
     LookupServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/lookup", ...options });
+  >({ url: "/api/v1/servers/lookup", ...options })
 
 /**
  * `DELETE /servers/{id}`: request deletion.
@@ -9133,7 +9189,7 @@ export const removeServer = <ThrowOnError extends boolean = false>(
     RemoveServerResponses,
     RemoveServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}", ...options });
+  >({ url: "/api/v1/servers/{id}", ...options })
 
 /**
  * `GET /servers/{id}`: one server.
@@ -9149,7 +9205,7 @@ export const getServer = <ThrowOnError extends boolean = false>(
     GetServerResponses,
     GetServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}", ...options });
+  >({ url: "/api/v1/servers/{id}", ...options })
 
 /**
  * `PATCH /servers/{id}`: rename a server.
@@ -9173,7 +9229,7 @@ export const updateServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/access`: the caller's effective permissions on the
@@ -9194,7 +9250,7 @@ export const getServerAccess = <ThrowOnError extends boolean = false>(
     GetServerAccessResponses,
     GetServerAccessErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/access", ...options });
+  >({ url: "/api/v1/servers/{id}/access", ...options })
 
 /**
  * `GET /servers/{id}/activity`: one server's feed.
@@ -9214,7 +9270,7 @@ export const listServerActivity = <ThrowOnError extends boolean = false>(
     ListServerActivityResponses,
     ListServerActivityErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/activity", ...options });
+  >({ url: "/api/v1/servers/{id}/activity", ...options })
 
 /**
  * `GET /servers/{id}/addresses`: the addresses a server holds.
@@ -9234,7 +9290,7 @@ export const listServerAddresses = <ThrowOnError extends boolean = false>(
     ListServerAddressesResponses,
     ListServerAddressesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/addresses", ...options });
+  >({ url: "/api/v1/servers/{id}/addresses", ...options })
 
 /**
  * `GET /servers/{id}/allocations`: the server's allocations.
@@ -9254,7 +9310,7 @@ export const listServerAllocations = <ThrowOnError extends boolean = false>(
     ListServerAllocationsResponses,
     ListServerAllocationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/allocations", ...options });
+  >({ url: "/api/v1/servers/{id}/allocations", ...options })
 
 /**
  * `POST /servers/{id}/allocations`: claim a free allocation.
@@ -9276,7 +9332,7 @@ export const addServerAllocation = <ThrowOnError extends boolean = false>(
     AddServerAllocationResponses,
     AddServerAllocationErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/allocations", ...options });
+  >({ url: "/api/v1/servers/{id}/allocations", ...options })
 
 /**
  * `DELETE /servers/{id}/allocations/{allocation}`: release an allocation.
@@ -9297,7 +9353,7 @@ export const releaseServerAllocation = <ThrowOnError extends boolean = false>(
     ReleaseServerAllocationResponses,
     ReleaseServerAllocationErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/allocations/{allocation}", ...options });
+  >({ url: "/api/v1/servers/{id}/allocations/{allocation}", ...options })
 
 /**
  * `PATCH /servers/{id}/allocations/{allocation}`: edit notes, primary, or
@@ -9326,7 +9382,7 @@ export const updateServerAllocation = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/applications`.
@@ -9346,7 +9402,7 @@ export const listInstalledApplications = <ThrowOnError extends boolean = false>(
     ListInstalledApplicationsResponses,
     ListInstalledApplicationsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/applications", ...options });
+  >({ url: "/api/v1/servers/{id}/applications", ...options })
 
 /**
  * `GET /servers/{id}/audit-logs`: one server's audit feed.
@@ -9367,7 +9423,7 @@ export const listServerAuditLogs = <ThrowOnError extends boolean = false>(
     ListServerAuditLogsResponses,
     ListServerAuditLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/audit-logs", ...options });
+  >({ url: "/api/v1/servers/{id}/audit-logs", ...options })
 
 /**
  * `GET /servers/{id}/backups`: a server's backup history.
@@ -9387,7 +9443,7 @@ export const listServerBackups = <ThrowOnError extends boolean = false>(
     ListServerBackupsResponses,
     ListServerBackupsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/backups", ...options });
+  >({ url: "/api/v1/servers/{id}/backups", ...options })
 
 /**
  * `POST /servers/{id}/backups`: request a backup through the node's host.
@@ -9416,7 +9472,7 @@ export const createServerBackup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/backups/restore-s3`: restore a server from an S3 object
@@ -9447,7 +9503,7 @@ export const restoreServerFromS3Key = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/backups/restore-url`: restore a server from a public
@@ -9478,7 +9534,7 @@ export const restoreServerFromUrl = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/bandwidth`: bandwidth records for a server.
@@ -9498,7 +9554,7 @@ export const listServerBandwidth = <ThrowOnError extends boolean = false>(
     ListServerBandwidthResponses,
     ListServerBandwidthErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/bandwidth", ...options });
+  >({ url: "/api/v1/servers/{id}/bandwidth", ...options })
 
 /**
  * `POST /servers/{id}/bandwidth`: record a bandwidth sample.
@@ -9525,7 +9581,7 @@ export const recordServerBandwidth = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/bandwidth/caps`: apply network speed caps.
@@ -9553,7 +9609,7 @@ export const setServerSpeedCaps = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/bandwidth/history`: usage samples for charting.
@@ -9573,7 +9629,7 @@ export const serverBandwidthHistory = <ThrowOnError extends boolean = false>(
     ServerBandwidthHistoryResponses,
     ServerBandwidthHistoryErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/bandwidth/history", ...options });
+  >({ url: "/api/v1/servers/{id}/bandwidth/history", ...options })
 
 /**
  * `PUT /servers/{id}/bandwidth/limit`: replace a server's monthly allowance.
@@ -9600,7 +9656,7 @@ export const setServerBandwidthLimit = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/bandwidth/reset`: reset a month's usage.
@@ -9627,7 +9683,7 @@ export const resetServerBandwidth = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/bandwidth/unsuspend`: clear a bandwidth suspension.
@@ -9647,7 +9703,7 @@ export const unsuspendBandwidth = <ThrowOnError extends boolean = false>(
     UnsuspendBandwidthResponses,
     UnsuspendBandwidthErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/bandwidth/unsuspend", ...options });
+  >({ url: "/api/v1/servers/{id}/bandwidth/unsuspend", ...options })
 
 /**
  * `POST /servers/{id}/clone`: clone the server into a new one as an
@@ -9675,7 +9731,7 @@ export const cloneServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/commands`: submit one console command.
@@ -9703,7 +9759,7 @@ export const sendServerCommand = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/commands/history`: recent submitted commands.
@@ -9723,7 +9779,7 @@ export const listServerCommandHistory = <ThrowOnError extends boolean = false>(
     ListServerCommandHistoryResponses,
     ListServerCommandHistoryErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/commands/history", ...options });
+  >({ url: "/api/v1/servers/{id}/commands/history", ...options })
 
 /**
  * `POST /servers/{id}/compose`.
@@ -9747,7 +9803,7 @@ export const deployCompose = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/configuration`: export a server's configuration.
@@ -9767,7 +9823,7 @@ export const exportServerConfiguration = <ThrowOnError extends boolean = false>(
     ExportServerConfigurationResponses,
     ExportServerConfigurationErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/configuration", ...options });
+  >({ url: "/api/v1/servers/{id}/configuration", ...options })
 
 /**
  * `PUT /servers/{id}/configuration`: change advanced VM configuration.
@@ -9795,7 +9851,7 @@ export const setServerConfiguration = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/console`: the console over WebSocket.
@@ -9813,7 +9869,7 @@ export const openServerConsole = <ThrowOnError extends boolean = false>(
     unknown,
     OpenServerConsoleErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/console", ...options });
+  >({ url: "/api/v1/servers/{id}/console", ...options })
 
 /**
  * `GET /servers/{id}/console-sessions`: recorded console sessions.
@@ -9833,7 +9889,7 @@ export const listServerConsoleSessions = <ThrowOnError extends boolean = false>(
     ListServerConsoleSessionsResponses,
     ListServerConsoleSessionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/console-sessions", ...options });
+  >({ url: "/api/v1/servers/{id}/console-sessions", ...options })
 
 /**
  * `GET /servers/{id}/containers`.
@@ -9849,7 +9905,7 @@ export const listContainers = <ThrowOnError extends boolean = false>(
     ListContainersResponses,
     ListContainersErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/containers", ...options });
+  >({ url: "/api/v1/servers/{id}/containers", ...options })
 
 /**
  * `POST /servers/{id}/containers`.
@@ -9873,7 +9929,7 @@ export const runContainer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/containers/images`.
@@ -9893,7 +9949,7 @@ export const listContainerImages = <ThrowOnError extends boolean = false>(
     ListContainerImagesResponses,
     ListContainerImagesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/containers/images", ...options });
+  >({ url: "/api/v1/servers/{id}/containers/images", ...options })
 
 /**
  * `DELETE /servers/{id}/containers/{container}`.
@@ -9913,7 +9969,7 @@ export const removeContainer = <ThrowOnError extends boolean = false>(
     RemoveContainerResponses,
     RemoveContainerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/containers/{container}", ...options });
+  >({ url: "/api/v1/servers/{id}/containers/{container}", ...options })
 
 /**
  * `PUT /servers/{id}/containers/{container}/restart-policy`.
@@ -9941,7 +9997,7 @@ export const setContainerRestartPolicy = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/containers/{container}/start`.
@@ -9957,7 +10013,7 @@ export const startContainer = <ThrowOnError extends boolean = false>(
     StartContainerResponses,
     StartContainerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/containers/{container}/start", ...options });
+  >({ url: "/api/v1/servers/{id}/containers/{container}/start", ...options })
 
 /**
  * `POST /servers/{id}/containers/{container}/stop`.
@@ -9973,7 +10029,7 @@ export const stopContainer = <ThrowOnError extends boolean = false>(
     StopContainerResponses,
     StopContainerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/containers/{container}/stop", ...options });
+  >({ url: "/api/v1/servers/{id}/containers/{container}/stop", ...options })
 
 /**
  * `GET /servers/{id}/databases`: a server's databases, with passwords only
@@ -9994,7 +10050,7 @@ export const listServerDatabases = <ThrowOnError extends boolean = false>(
     ListServerDatabasesResponses,
     ListServerDatabasesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/databases", ...options });
+  >({ url: "/api/v1/servers/{id}/databases", ...options })
 
 /**
  * `POST /servers/{id}/databases`: provision a database on a linked host.
@@ -10024,7 +10080,7 @@ export const createServerDatabase = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/databases/{database_id}`: delete a database and its
@@ -10046,7 +10102,7 @@ export const deleteServerDatabase = <ThrowOnError extends boolean = false>(
     DeleteServerDatabaseResponses,
     DeleteServerDatabaseErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/databases/{database_id}", ...options });
+  >({ url: "/api/v1/servers/{id}/databases/{database_id}", ...options })
 
 /**
  * `POST /servers/{id}/databases/{database_id}/backup`: dump a server
@@ -10068,7 +10124,7 @@ export const backupServerDatabase = <ThrowOnError extends boolean = false>(
     BackupServerDatabaseResponses,
     BackupServerDatabaseErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/databases/{database_id}/backup", ...options });
+  >({ url: "/api/v1/servers/{id}/databases/{database_id}/backup", ...options })
 
 /**
  * `POST /servers/{id}/databases/{database_id}/rotate-password`: rotate a
@@ -10095,7 +10151,7 @@ export const rotateServerDatabasePassword = <
   >({
     url: "/api/v1/servers/{id}/databases/{database_id}/rotate-password",
     ...options,
-  });
+  })
 
 /**
  * `GET /servers/{id}/disks`: disks attached to a server.
@@ -10115,7 +10171,7 @@ export const listServerDisks = <ThrowOnError extends boolean = false>(
     ListServerDisksResponses,
     ListServerDisksErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/disks", ...options });
+  >({ url: "/api/v1/servers/{id}/disks", ...options })
 
 /**
  * `DELETE /servers/{id}/files`.
@@ -10136,7 +10192,7 @@ export const deleteServerFile = <ThrowOnError extends boolean = false>(
     DeleteServerFileResponses,
     DeleteServerFileErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/files", ...options });
+  >({ url: "/api/v1/servers/{id}/files", ...options })
 
 /**
  * `GET /servers/{id}/files`.
@@ -10157,7 +10213,7 @@ export const listServerFiles = <ThrowOnError extends boolean = false>(
     ListServerFilesResponses,
     ListServerFilesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/files", ...options });
+  >({ url: "/api/v1/servers/{id}/files", ...options })
 
 /**
  * `POST /servers/{id}/files`.
@@ -10185,7 +10241,7 @@ export const uploadServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/compress`.
@@ -10213,7 +10269,7 @@ export const compressServerFiles = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/copy`.
@@ -10237,7 +10293,7 @@ export const copyServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/decompress`.
@@ -10265,7 +10321,7 @@ export const decompressServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/directory`.
@@ -10293,7 +10349,7 @@ export const createServerDirectory = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/files/download`.
@@ -10315,7 +10371,7 @@ export const downloadServerFile = <ThrowOnError extends boolean = false>(
     DownloadServerFileResponses,
     DownloadServerFileErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/files/download", ...options });
+  >({ url: "/api/v1/servers/{id}/files/download", ...options })
 
 /**
  * `PUT /servers/{id}/files/permissions`.
@@ -10343,7 +10399,7 @@ export const chmodServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/pull`.
@@ -10368,7 +10424,7 @@ export const pullServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/files/rename`.
@@ -10396,7 +10452,7 @@ export const renameServerFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/files/search`.
@@ -10417,7 +10473,7 @@ export const searchServerFiles = <ThrowOnError extends boolean = false>(
     SearchServerFilesResponses,
     SearchServerFilesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/files/search", ...options });
+  >({ url: "/api/v1/servers/{id}/files/search", ...options })
 
 /**
  * `POST /servers/{id}/files/signed-url`: mint a signed transfer URL.
@@ -10445,7 +10501,7 @@ export const createSignedFileUrl = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/firewall`: remove the plan and clear the node's rules.
@@ -10465,7 +10521,7 @@ export const removeServerFirewall = <ThrowOnError extends boolean = false>(
     RemoveServerFirewallResponses,
     RemoveServerFirewallErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/firewall", ...options });
+  >({ url: "/api/v1/servers/{id}/firewall", ...options })
 
 /**
  * `GET /servers/{id}/firewall`: the server's firewall state.
@@ -10485,7 +10541,7 @@ export const getServerFirewall = <ThrowOnError extends boolean = false>(
     GetServerFirewallResponses,
     GetServerFirewallErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/firewall", ...options });
+  >({ url: "/api/v1/servers/{id}/firewall", ...options })
 
 /**
  * `PUT /servers/{id}/firewall/rules`: replace a server's rules directly.
@@ -10513,7 +10569,7 @@ export const setServerFirewallRules = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/ha`: the HA record for a server.
@@ -10529,7 +10585,7 @@ export const getServerHa = <ThrowOnError extends boolean = false>(
     GetServerHaResponses,
     GetServerHaErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/ha", ...options });
+  >({ url: "/api/v1/servers/{id}/ha", ...options })
 
 /**
  * `PUT /servers/{id}/ha`: enable or disable high availability.
@@ -10553,7 +10609,7 @@ export const setServerHa = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/hostname`: change the hostname.
@@ -10581,7 +10637,7 @@ export const setServerHostname = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/icon`: remove the server icon.
@@ -10601,7 +10657,7 @@ export const removeServerIcon = <ThrowOnError extends boolean = false>(
     RemoveServerIconResponses,
     RemoveServerIconErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/icon", ...options });
+  >({ url: "/api/v1/servers/{id}/icon", ...options })
 
 /**
  * `POST /servers/{id}/icon`: set the server icon.
@@ -10628,7 +10684,7 @@ export const uploadServerIcon = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/install-logs`: the node's install output.
@@ -10648,7 +10704,7 @@ export const getServerInstallLogs = <ThrowOnError extends boolean = false>(
     GetServerInstallLogsResponses,
     GetServerInstallLogsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/install-logs", ...options });
+  >({ url: "/api/v1/servers/{id}/install-logs", ...options })
 
 /**
  * `POST /servers/{id}/install-state`: mark a server installed or uninstalled.
@@ -10675,7 +10731,7 @@ export const setServerInstallState = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/installers`.
@@ -10703,7 +10759,7 @@ export const installApplication = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/ip-log`: a server's IP log entries.
@@ -10723,7 +10779,7 @@ export const listServerIpLog = <ThrowOnError extends boolean = false>(
     ListServerIpLogResponses,
     ListServerIpLogErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/ip-log", ...options });
+  >({ url: "/api/v1/servers/{id}/ip-log", ...options })
 
 /**
  * `DELETE /servers/{id}/iso`: detach the ISO from a CD-ROM slot.
@@ -10750,7 +10806,7 @@ export const detachServerIso = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/iso`: attach an ISO to a CD-ROM slot.
@@ -10778,7 +10834,7 @@ export const attachServerIso = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PATCH /servers/{id}/labels`: replace Docker labels.
@@ -10805,7 +10861,7 @@ export const setServerLabels = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PATCH /servers/{id}/limits`: update resource and feature limits.
@@ -10833,7 +10889,7 @@ export const updateServerLimits = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/lock`: lock or unlock a server.
@@ -10856,7 +10912,7 @@ export const setServerLock = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/migrate`: migrate the server to another node.
@@ -10880,7 +10936,7 @@ export const migrateServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/migrate-disk`: migrate the server's disk to another pool.
@@ -10908,7 +10964,7 @@ export const migrateServerDisk = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/mounts`: the mounts attached to a server.
@@ -10929,7 +10985,7 @@ export const listServerMounts = <ThrowOnError extends boolean = false>(
     ListServerMountsResponses,
     ListServerMountsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/mounts", ...options });
+  >({ url: "/api/v1/servers/{id}/mounts", ...options })
 
 /**
  * `POST /servers/{id}/mounts`: attach a user-mountable mount to a server.
@@ -10958,7 +11014,7 @@ export const attachServerMount = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/mounts/{mount_id}`: detach a mount from a server.
@@ -10979,7 +11035,7 @@ export const detachServerMount = <ThrowOnError extends boolean = false>(
     DetachServerMountResponses,
     DetachServerMountErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/mounts/{mount_id}", ...options });
+  >({ url: "/api/v1/servers/{id}/mounts/{mount_id}", ...options })
 
 /**
  * `GET /servers/{id}/node-configuration`: the provider-facing configuration
@@ -11003,7 +11059,7 @@ export const getServerNodeConfiguration = <
     GetServerNodeConfigurationResponses,
     GetServerNodeConfigurationErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/node-configuration", ...options });
+  >({ url: "/api/v1/servers/{id}/node-configuration", ...options })
 
 /**
  * `PUT /servers/{id}/notes`: change notes and tags.
@@ -11026,7 +11082,7 @@ export const setServerNotes = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/notification-preferences`: the caller's preferences for
@@ -11049,7 +11105,7 @@ export const getServerNotificationPreferences = <
     GetServerNotificationPreferencesResponses,
     GetServerNotificationPreferencesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/notification-preferences", ...options });
+  >({ url: "/api/v1/servers/{id}/notification-preferences", ...options })
 
 /**
  * `PUT /servers/{id}/notification-preferences`: replace the caller's
@@ -11079,7 +11135,7 @@ export const updateServerNotificationPreferences = <
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/plan`: move the server to another plan.
@@ -11107,7 +11163,7 @@ export const upgradeServerPlan = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/power-actions`: the history.
@@ -11127,7 +11183,7 @@ export const listPowerActions = <ThrowOnError extends boolean = false>(
     ListPowerActionsResponses,
     ListPowerActionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/power-actions", ...options });
+  >({ url: "/api/v1/servers/{id}/power-actions", ...options })
 
 /**
  * `POST /servers/{id}/power-actions`: request a power action.
@@ -11151,7 +11207,7 @@ export const requestPower = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/rebuild`: reinstall the OS from a template.
@@ -11175,7 +11231,7 @@ export const rebuildServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/reinstall`: rerun a game server's install script.
@@ -11196,7 +11252,7 @@ export const reinstallServer = <ThrowOnError extends boolean = false>(
     ReinstallServerResponses,
     ReinstallServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/reinstall", ...options });
+  >({ url: "/api/v1/servers/{id}/reinstall", ...options })
 
 /**
  * `DELETE /servers/{id}/rescue`: disable rescue mode.
@@ -11212,7 +11268,7 @@ export const disableRescue = <ThrowOnError extends boolean = false>(
     DisableRescueResponses,
     DisableRescueErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/rescue", ...options });
+  >({ url: "/api/v1/servers/{id}/rescue", ...options })
 
 /**
  * `POST /servers/{id}/rescue`: enable rescue mode.
@@ -11236,7 +11292,7 @@ export const enableRescue = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/resize`: resize CPU, memory, and disk.
@@ -11260,7 +11316,7 @@ export const resizeServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/resources`: the current resource utilization.
@@ -11281,7 +11337,7 @@ export const getServerResources = <ThrowOnError extends boolean = false>(
     GetServerResourcesResponses,
     GetServerResourcesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/resources", ...options });
+  >({ url: "/api/v1/servers/{id}/resources", ...options })
 
 /**
  * `GET /servers/{id}/restores`: a server's restore lifecycle records.
@@ -11301,7 +11357,7 @@ export const listServerRestores = <ThrowOnError extends boolean = false>(
     ListServerRestoresResponses,
     ListServerRestoresErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/restores", ...options });
+  >({ url: "/api/v1/servers/{id}/restores", ...options })
 
 /**
  * `PUT /servers/{id}/root-password`: change the root password.
@@ -11329,7 +11385,7 @@ export const setServerRootPassword = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/samples`: server samples in a time range.
@@ -11349,7 +11405,7 @@ export const listServerSamples = <ThrowOnError extends boolean = false>(
     ListServerSamplesResponses,
     ListServerSamplesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/samples", ...options });
+  >({ url: "/api/v1/servers/{id}/samples", ...options })
 
 /**
  * `POST /servers/{id}/samples`: record a server sample.
@@ -11377,7 +11433,7 @@ export const recordServerSample = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/schedules`: every schedule of a server.
@@ -11398,7 +11454,7 @@ export const listServerSchedules = <ThrowOnError extends boolean = false>(
     ListServerSchedulesResponses,
     ListServerSchedulesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/schedules", ...options });
+  >({ url: "/api/v1/servers/{id}/schedules", ...options })
 
 /**
  * `POST /servers/{id}/schedules`: create a schedule.
@@ -11427,7 +11483,7 @@ export const createServerSchedule = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/schedules/import`: import a schedule from a portable
@@ -11456,7 +11512,7 @@ export const importServerSchedule = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/schedules/{schedule}`: delete a schedule and its
@@ -11478,7 +11534,7 @@ export const deleteServerSchedule = <ThrowOnError extends boolean = false>(
     DeleteServerScheduleResponses,
     DeleteServerScheduleErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/schedules/{schedule}", ...options });
+  >({ url: "/api/v1/servers/{id}/schedules/{schedule}", ...options })
 
 /**
  * `GET /servers/{id}/schedules/{schedule}`: one schedule with its tasks.
@@ -11499,7 +11555,7 @@ export const getServerSchedule = <ThrowOnError extends boolean = false>(
     GetServerScheduleResponses,
     GetServerScheduleErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/schedules/{schedule}", ...options });
+  >({ url: "/api/v1/servers/{id}/schedules/{schedule}", ...options })
 
 /**
  * `PATCH /servers/{id}/schedules/{schedule}`: change a schedule.
@@ -11528,7 +11584,7 @@ export const updateServerSchedule = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/schedules/{schedule}/execute`: run a schedule now,
@@ -11550,7 +11606,7 @@ export const executeServerSchedule = <ThrowOnError extends boolean = false>(
     ExecuteServerScheduleResponses,
     ExecuteServerScheduleErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/schedules/{schedule}/execute", ...options });
+  >({ url: "/api/v1/servers/{id}/schedules/{schedule}/execute", ...options })
 
 /**
  * `GET /servers/{id}/schedules/{schedule}/export`: export a schedule as a
@@ -11572,7 +11628,7 @@ export const exportServerSchedule = <ThrowOnError extends boolean = false>(
     ExportServerScheduleResponses,
     ExportServerScheduleErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/schedules/{schedule}/export", ...options });
+  >({ url: "/api/v1/servers/{id}/schedules/{schedule}/export", ...options })
 
 /**
  * `POST /servers/{id}/schedules/{schedule}/tasks`: add a task.
@@ -11602,7 +11658,7 @@ export const createServerScheduleTask = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/schedules/{schedule}/tasks/{task}`: delete a task and
@@ -11627,7 +11683,7 @@ export const deleteServerScheduleTask = <ThrowOnError extends boolean = false>(
   >({
     url: "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}",
     ...options,
-  });
+  })
 
 /**
  * `PATCH /servers/{id}/schedules/{schedule}/tasks/{task}`: change a task.
@@ -11657,7 +11713,7 @@ export const updateServerScheduleTask = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/self-shutdown`: configure self-shutdown.
@@ -11684,7 +11740,7 @@ export const setSelfShutdown = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/sftp/credentials`: the caller's stored SFTP credentials.
@@ -11704,7 +11760,7 @@ export const getSftpCredentials = <ThrowOnError extends boolean = false>(
     GetSftpCredentialsResponses,
     GetSftpCredentialsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/sftp/credentials", ...options });
+  >({ url: "/api/v1/servers/{id}/sftp/credentials", ...options })
 
 /**
  * `POST /servers/{id}/sftp/credentials`.
@@ -11724,7 +11780,7 @@ export const generateSftpCredentials = <ThrowOnError extends boolean = false>(
     GenerateSftpCredentialsResponses,
     GenerateSftpCredentialsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/sftp/credentials", ...options });
+  >({ url: "/api/v1/servers/{id}/sftp/credentials", ...options })
 
 /**
  * `PATCH /servers/{id}/skip-install-scripts`: toggle install scripts.
@@ -11753,7 +11809,7 @@ export const setServerSkipInstallScripts = <
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/startup`: images, resolved command, and viewable
@@ -11774,7 +11830,7 @@ export const getServerStartup = <ThrowOnError extends boolean = false>(
     GetServerStartupResponses,
     GetServerStartupErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/startup", ...options });
+  >({ url: "/api/v1/servers/{id}/startup", ...options })
 
 /**
  * `PATCH /servers/{id}/startup`: select one of the egg's startup commands,
@@ -11805,7 +11861,7 @@ export const updateServerStartup = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/startup/docker-image`: select one of the egg's images.
@@ -11833,7 +11889,7 @@ export const updateServerDockerImage = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/startup/variable`: change a user-editable variable.
@@ -11864,7 +11920,7 @@ export const updateServerStartupVariable = <
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/stats/stream`: stats over WebSocket.
@@ -11882,7 +11938,7 @@ export const streamServerStats = <ThrowOnError extends boolean = false>(
     unknown,
     StreamServerStatsErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/stats/stream", ...options });
+  >({ url: "/api/v1/servers/{id}/stats/stream", ...options })
 
 /**
  * `GET /servers/{id}/subusers`: every subuser of a server.
@@ -11899,7 +11955,7 @@ export const listSubusers = <ThrowOnError extends boolean = false>(
     ListSubusersResponses,
     ListSubusersErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/subusers", ...options });
+  >({ url: "/api/v1/servers/{id}/subusers", ...options })
 
 /**
  * `POST /servers/{id}/subusers`: add a subuser by email.
@@ -11924,7 +11980,7 @@ export const addSubuser = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /servers/{id}/subusers/{user_id}`: remove a subuser.
@@ -11941,7 +11997,7 @@ export const removeSubuser = <ThrowOnError extends boolean = false>(
     RemoveSubuserResponses,
     RemoveSubuserErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options });
+  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options })
 
 /**
  * `GET /servers/{id}/subusers/{user_id}`: one subuser.
@@ -11958,7 +12014,7 @@ export const getSubuser = <ThrowOnError extends boolean = false>(
     GetSubuserResponses,
     GetSubuserErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options });
+  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options })
 
 /**
  * `PATCH /servers/{id}/subusers/{user_id}`: change a subuser's permissions.
@@ -11982,7 +12038,7 @@ export const updateSubuser = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/suspend`: suspend a server.
@@ -11999,7 +12055,7 @@ export const suspendServer = <ThrowOnError extends boolean = false>(
     SuspendServerResponses,
     SuspendServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/suspend", ...options });
+  >({ url: "/api/v1/servers/{id}/suspend", ...options })
 
 /**
  * `POST /servers/{id}/terminal`: authorize and record a terminal session.
@@ -12023,7 +12079,7 @@ export const openTerminal = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /servers/{id}/terminal/ws`: an interactive terminal over WebSocket.
@@ -12045,7 +12101,7 @@ export const openServerTerminalSocket = <ThrowOnError extends boolean = false>(
     unknown,
     OpenServerTerminalSocketErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/terminal/ws", ...options });
+  >({ url: "/api/v1/servers/{id}/terminal/ws", ...options })
 
 /**
  * `DELETE /servers/{id}/transfer`: cancel an active transfer.
@@ -12065,7 +12121,7 @@ export const cancelServerTransfer = <ThrowOnError extends boolean = false>(
     CancelServerTransferResponses,
     CancelServerTransferErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/transfer", ...options });
+  >({ url: "/api/v1/servers/{id}/transfer", ...options })
 
 /**
  * `GET /servers/{id}/transfer`: the active or latest transfer.
@@ -12085,7 +12141,7 @@ export const getServerTransfer = <ThrowOnError extends boolean = false>(
     GetServerTransferResponses,
     GetServerTransferErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/transfer", ...options });
+  >({ url: "/api/v1/servers/{id}/transfer", ...options })
 
 /**
  * `POST /servers/{id}/transfer`: start a node transfer.
@@ -12113,7 +12169,7 @@ export const startServerTransfer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/transfer/report`: handle a node transfer report.
@@ -12140,7 +12196,7 @@ export const reportServerTransfer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/transfers`: hand a server to a new owner.
@@ -12165,7 +12221,7 @@ export const transferServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/unsuspend`: clear a suspension.
@@ -12185,7 +12241,7 @@ export const unsuspendServer = <ThrowOnError extends boolean = false>(
     UnsuspendServerResponses,
     UnsuspendServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/unsuspend", ...options });
+  >({ url: "/api/v1/servers/{id}/unsuspend", ...options })
 
 /**
  * `GET /servers/{id}/vnc`: the VNC websocket proxied through the panel.
@@ -12205,7 +12261,7 @@ export const openServerVnc = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<unknown, OpenServerVncErrors, ThrowOnError>({
     url: "/api/v1/servers/{id}/vnc",
     ...options,
-  });
+  })
 
 /**
  * `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
@@ -12225,7 +12281,7 @@ export const getServerVncKeymap = <ThrowOnError extends boolean = false>(
     GetServerVncKeymapResponses,
     GetServerVncKeymapErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/vnc/keymap", ...options });
+  >({ url: "/api/v1/servers/{id}/vnc/keymap", ...options })
 
 /**
  * `PUT /servers/{id}/vnc/keymap`: change the server's VNC keymap.
@@ -12252,7 +12308,7 @@ export const setServerVncKeymap = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /servers/{id}/vnc/password`: set the server's VNC password.
@@ -12279,7 +12335,7 @@ export const setServerVncPassword = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /servers/{id}/vnc/sessions`: open a VNC session for a running VM.
@@ -12300,7 +12356,7 @@ export const openServerVncSession = <ThrowOnError extends boolean = false>(
     OpenServerVncSessionResponses,
     OpenServerVncSessionErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/vnc/sessions", ...options });
+  >({ url: "/api/v1/servers/{id}/vnc/sessions", ...options })
 
 /**
  * `GET /servers/{id}/volumes`: volumes attached to a server.
@@ -12320,7 +12376,7 @@ export const listServerVolumes = <ThrowOnError extends boolean = false>(
     ListServerVolumesResponses,
     ListServerVolumesErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/volumes", ...options });
+  >({ url: "/api/v1/servers/{id}/volumes", ...options })
 
 /**
  * `GET /sessions`: the caller's device sessions.
@@ -12336,7 +12392,7 @@ export const listSessions = <ThrowOnError extends boolean = false>(
     ListSessionsResponses,
     ListSessionsErrors,
     ThrowOnError
-  >({ url: "/api/v1/sessions", ...options });
+  >({ url: "/api/v1/sessions", ...options })
 
 /**
  * `POST /sessions`: log in and start a session, or start a challenge.
@@ -12357,7 +12413,7 @@ export const login = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /sessions/current`: log out.
@@ -12368,7 +12424,7 @@ export const logout = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).delete<LogoutResponses, unknown, ThrowOnError>({
     url: "/api/v1/sessions/current",
     ...options,
-  });
+  })
 
 /**
  * `GET /sessions/current`: who the session belongs to.
@@ -12388,7 +12444,7 @@ export const getCurrentSession = <ThrowOnError extends boolean = false>(
     GetCurrentSessionResponses,
     GetCurrentSessionErrors,
     ThrowOnError
-  >({ url: "/api/v1/sessions/current", ...options });
+  >({ url: "/api/v1/sessions/current", ...options })
 
 /**
  * `DELETE /sessions/others`: revoke every other session of the caller.
@@ -12404,7 +12460,7 @@ export const revokeOtherSessions = <ThrowOnError extends boolean = false>(
     RevokeOtherSessionsResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/sessions/others", ...options });
+  >({ url: "/api/v1/sessions/others", ...options })
 
 /**
  * `POST /sessions/password-resets`: request a password reset link.
@@ -12429,7 +12485,7 @@ export const requestPasswordReset = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /sessions/password-resets`: complete a password reset.
@@ -12456,7 +12512,7 @@ export const completePasswordReset = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /sessions/permissions`: the caller's effective permissions.
@@ -12472,7 +12528,7 @@ export const getEffectivePermissions = <ThrowOnError extends boolean = false>(
     GetEffectivePermissionsResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/sessions/permissions", ...options });
+  >({ url: "/api/v1/sessions/permissions", ...options })
 
 /**
  * `POST /sessions/support`: exchange an active support token for a session.
@@ -12495,7 +12551,7 @@ export const supportLogin = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sessions/verifications`: complete a two-factor challenge.
@@ -12518,7 +12574,7 @@ export const verifyLogin = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /sessions/{id}`: revoke one of the caller's sessions.
@@ -12534,7 +12590,7 @@ export const revokeSession = <ThrowOnError extends boolean = false>(
     RevokeSessionResponses,
     RevokeSessionErrors,
     ThrowOnError
-  >({ url: "/api/v1/sessions/{id}", ...options });
+  >({ url: "/api/v1/sessions/{id}", ...options })
 
 /**
  * `PATCH /sessions/{id}`: rename one of the caller's sessions.
@@ -12557,7 +12613,7 @@ export const renameSession = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /settings`: the runtime settings grouped by area.
@@ -12577,7 +12633,7 @@ export const getPanelSettings = <ThrowOnError extends boolean = false>(
     GetPanelSettingsResponses,
     GetPanelSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/settings", ...options });
+  >({ url: "/api/v1/settings", ...options })
 
 /**
  * `PUT /settings`: change runtime panel settings.
@@ -12606,7 +12662,7 @@ export const updatePanelSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /settings/branding`: the full branding settings.
@@ -12622,7 +12678,7 @@ export const getBranding = <ThrowOnError extends boolean = false>(
     GetBrandingResponses,
     GetBrandingErrors,
     ThrowOnError
-  >({ url: "/api/v1/settings/branding", ...options });
+  >({ url: "/api/v1/settings/branding", ...options })
 
 /**
  * `PATCH /settings/branding`: change the branding settings.
@@ -12646,7 +12702,7 @@ export const updateBranding = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /settings/theme`: the appearance mode to apply for the caller.
@@ -12665,7 +12721,7 @@ export const getEffectiveTheme = <ThrowOnError extends boolean = false>(
     GetEffectiveThemeResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/settings/theme", ...options });
+  >({ url: "/api/v1/settings/theme", ...options })
 
 /**
  * `GET /settings/{key}`: read a panel setting.
@@ -12681,7 +12737,7 @@ export const getSetting = <ThrowOnError extends boolean = false>(
     GetSettingResponses,
     GetSettingErrors,
     ThrowOnError
-  >({ url: "/api/v1/settings/{key}", ...options });
+  >({ url: "/api/v1/settings/{key}", ...options })
 
 /**
  * `PUT /settings/{key}`: save a panel setting.
@@ -12704,7 +12760,7 @@ export const saveSetting = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sftp/authenticate`: verify SFTP credentials against the panel.
@@ -12731,7 +12787,7 @@ export const authenticateSftp = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /signed/backups/{token}`: download a backup archive through a signed
@@ -12753,7 +12809,7 @@ export const downloadSignedBackup = <ThrowOnError extends boolean = false>(
     DownloadSignedBackupResponses,
     DownloadSignedBackupErrors,
     ThrowOnError
-  >({ url: "/api/v1/signed/backups/{token}", ...options });
+  >({ url: "/api/v1/signed/backups/{token}", ...options })
 
 /**
  * `GET /signed/files/{token}`: download a file through a signed URL.
@@ -12776,7 +12832,7 @@ export const downloadSignedFile = <ThrowOnError extends boolean = false>(
     DownloadSignedFileResponses,
     DownloadSignedFileErrors,
     ThrowOnError
-  >({ url: "/api/v1/signed/files/{token}", ...options });
+  >({ url: "/api/v1/signed/files/{token}", ...options })
 
 /**
  * `PUT /signed/files/{token}`: upload a file through a signed URL.
@@ -12805,7 +12861,7 @@ export const uploadSignedFile = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/octet-stream",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/authorizations`: start an OIDC or social sign-in.
@@ -12829,7 +12885,7 @@ export const startSsoSignIn = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/callbacks`: complete an OIDC or social sign-in and start a
@@ -12857,7 +12913,7 @@ export const completeSsoSignIn = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/discovery`: email-first SSO discovery.
@@ -12876,7 +12932,7 @@ export const discoverSso = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/handoffs`: issue a signed, expiring handoff token.
@@ -12899,7 +12955,7 @@ export const issueHandoff = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/handoffs/redemption`: redeem a handoff token and start a panel
@@ -12923,7 +12979,7 @@ export const redeemHandoff = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /sso/identities`: the caller's linked external identities.
@@ -12939,7 +12995,7 @@ export const listLinkedIdentities = <ThrowOnError extends boolean = false>(
     ListLinkedIdentitiesResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/sso/identities", ...options });
+  >({ url: "/api/v1/sso/identities", ...options })
 
 /**
  * `POST /sso/identities`: link an external identity to the caller's account.
@@ -12962,7 +13018,7 @@ export const linkIdentity = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /sso/identities/{subject}`: unlink an external identity.
@@ -12978,7 +13034,7 @@ export const unlinkIdentity = <ThrowOnError extends boolean = false>(
     UnlinkIdentityResponses,
     UnlinkIdentityErrors,
     ThrowOnError
-  >({ url: "/api/v1/sso/identities/{subject}", ...options });
+  >({ url: "/api/v1/sso/identities/{subject}", ...options })
 
 /**
  * `GET /sso/oauth-providers`: OAuth providers contributed by enabled
@@ -12999,7 +13055,7 @@ export const listSsoOAuthProviders = <ThrowOnError extends boolean = false>(
     ListSsoOAuthProvidersResponses,
     ListSsoOAuthProvidersErrors,
     ThrowOnError
-  >({ url: "/api/v1/sso/oauth-providers", ...options });
+  >({ url: "/api/v1/sso/oauth-providers", ...options })
 
 /**
  * `GET /sso/providers`: every provider configuration, for administration.
@@ -13019,7 +13075,7 @@ export const listSsoProviders = <ThrowOnError extends boolean = false>(
     ListSsoProvidersResponses,
     ListSsoProvidersErrors,
     ThrowOnError
-  >({ url: "/api/v1/sso/providers", ...options });
+  >({ url: "/api/v1/sso/providers", ...options })
 
 /**
  * `POST /sso/providers`: create a provider configuration.
@@ -13047,7 +13103,7 @@ export const createSsoProvider = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /sso/providers/{id}`: remove a provider configuration.
@@ -13063,7 +13119,7 @@ export const deleteSsoProvider = <ThrowOnError extends boolean = false>(
     DeleteSsoProviderResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/sso/providers/{id}", ...options });
+  >({ url: "/api/v1/sso/providers/{id}", ...options })
 
 /**
  * `GET /sso/providers/{id}`: one provider configuration.
@@ -13079,7 +13135,7 @@ export const getSsoProvider = <ThrowOnError extends boolean = false>(
     GetSsoProviderResponses,
     GetSsoProviderErrors,
     ThrowOnError
-  >({ url: "/api/v1/sso/providers/{id}", ...options });
+  >({ url: "/api/v1/sso/providers/{id}", ...options })
 
 /**
  * `PATCH /sso/providers/{id}`: change a provider configuration.
@@ -13107,7 +13163,7 @@ export const updateSsoProvider = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /sso/providers/{id}/enablement`: turn a provider on or off.
@@ -13135,7 +13191,7 @@ export const setSsoProviderEnabled = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /sso/sign-in-providers`: the enabled providers offered on the
@@ -13152,7 +13208,7 @@ export const listSignInProviders = <ThrowOnError extends boolean = false>(
     ListSignInProvidersResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/sso/sign-in-providers", ...options });
+  >({ url: "/api/v1/sso/sign-in-providers", ...options })
 
 /**
  * `POST /storage/nodes/{id}/capacity`: refresh pool capacity from a node.
@@ -13172,7 +13228,7 @@ export const refreshStorageCapacity = <ThrowOnError extends boolean = false>(
     RefreshStorageCapacityResponses,
     RefreshStorageCapacityErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/nodes/{id}/capacity", ...options });
+  >({ url: "/api/v1/storage/nodes/{id}/capacity", ...options })
 
 /**
  * `GET /storage/nodes/{id}/health`: SMART and RAID health.
@@ -13192,7 +13248,7 @@ export const nodeStorageHealth = <ThrowOnError extends boolean = false>(
     NodeStorageHealthResponses,
     NodeStorageHealthErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/nodes/{id}/health", ...options });
+  >({ url: "/api/v1/storage/nodes/{id}/health", ...options })
 
 /**
  * `POST /storage/nodes/{id}/health`: refresh SMART and RAID reports.
@@ -13212,7 +13268,7 @@ export const refreshNodeStorageHealth = <ThrowOnError extends boolean = false>(
     RefreshNodeStorageHealthResponses,
     RefreshNodeStorageHealthErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/nodes/{id}/health", ...options });
+  >({ url: "/api/v1/storage/nodes/{id}/health", ...options })
 
 /**
  * `POST /storage/nodes/{id}/orphans`: refresh orphaned disks from a node.
@@ -13232,7 +13288,7 @@ export const refreshOrphanedDisks = <ThrowOnError extends boolean = false>(
     RefreshOrphanedDisksResponses,
     RefreshOrphanedDisksErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/nodes/{id}/orphans", ...options });
+  >({ url: "/api/v1/storage/nodes/{id}/orphans", ...options })
 
 /**
  * `GET /storage/orphans`: orphaned disks.
@@ -13252,7 +13308,7 @@ export const listOrphanedDisks = <ThrowOnError extends boolean = false>(
     ListOrphanedDisksResponses,
     ListOrphanedDisksErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/orphans", ...options });
+  >({ url: "/api/v1/storage/orphans", ...options })
 
 /**
  * `DELETE /storage/orphans/{id}`: remove an orphaned disk with confirmation.
@@ -13273,7 +13329,7 @@ export const removeOrphanedDisk = <ThrowOnError extends boolean = false>(
     RemoveOrphanedDiskResponses,
     RemoveOrphanedDiskErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/orphans/{id}", ...options });
+  >({ url: "/api/v1/storage/orphans/{id}", ...options })
 
 /**
  * `GET /storage/pools`: every storage pool.
@@ -13293,7 +13349,7 @@ export const listStoragePools = <ThrowOnError extends boolean = false>(
     ListStoragePoolsResponses,
     ListStoragePoolsErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/pools", ...options });
+  >({ url: "/api/v1/storage/pools", ...options })
 
 /**
  * `POST /storage/pools`: register a pool.
@@ -13320,7 +13376,7 @@ export const createStoragePool = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /storage/pools/{id}`: delete a pool.
@@ -13341,7 +13397,7 @@ export const deleteStoragePool = <ThrowOnError extends boolean = false>(
     DeleteStoragePoolResponses,
     DeleteStoragePoolErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/pools/{id}", ...options });
+  >({ url: "/api/v1/storage/pools/{id}", ...options })
 
 /**
  * `GET /storage/servers`: every storage server.
@@ -13361,7 +13417,7 @@ export const listStorageServers = <ThrowOnError extends boolean = false>(
     ListStorageServersResponses,
     ListStorageServersErrors,
     ThrowOnError
-  >({ url: "/api/v1/storage/servers", ...options });
+  >({ url: "/api/v1/storage/servers", ...options })
 
 /**
  * `POST /storage/servers`: register a storage server.
@@ -13388,7 +13444,7 @@ export const createStorageServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /task-types`: every registered schedule task action, built-in and
@@ -13405,7 +13461,7 @@ export const listTaskTypes = <ThrowOnError extends boolean = false>(
     ListTaskTypesResponses,
     ListTaskTypesErrors,
     ThrowOnError
-  >({ url: "/api/v1/task-types", ...options });
+  >({ url: "/api/v1/task-types", ...options })
 
 /**
  * `GET /tasks`: tasks visible to the caller.
@@ -13421,7 +13477,7 @@ export const listTasks = <ThrowOnError extends boolean = false>(
     ListTasksResponses,
     ListTasksErrors,
     ThrowOnError
-  >({ url: "/api/v1/tasks", ...options });
+  >({ url: "/api/v1/tasks", ...options })
 
 /**
  * `POST /tasks`: queue a task.
@@ -13444,7 +13500,7 @@ export const queueTask = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /tasks/{id}`: one task.
@@ -13458,7 +13514,7 @@ export const getTask = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetTaskResponses, GetTaskErrors, ThrowOnError> =>
   (options.client ?? client).get<GetTaskResponses, GetTaskErrors, ThrowOnError>(
     { url: "/api/v1/tasks/{id}", ...options },
-  );
+  )
 
 /**
  * `POST /tasks/{id}/cancel`: cancel a queued or running task.
@@ -13474,7 +13530,7 @@ export const cancelTask = <ThrowOnError extends boolean = false>(
     CancelTaskResponses,
     CancelTaskErrors,
     ThrowOnError
-  >({ url: "/api/v1/tasks/{id}/cancel", ...options });
+  >({ url: "/api/v1/tasks/{id}/cancel", ...options })
 
 /**
  * `POST /tasks/{id}/fail`: fail a task.
@@ -13497,7 +13553,7 @@ export const failTask = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /tasks/{id}/progress`: report progress.
@@ -13524,7 +13580,7 @@ export const reportTaskProgress = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /tasks/{id}/start`: start a queued task.
@@ -13540,7 +13596,7 @@ export const startTask = <ThrowOnError extends boolean = false>(
     StartTaskResponses,
     StartTaskErrors,
     ThrowOnError
-  >({ url: "/api/v1/tasks/{id}/start", ...options });
+  >({ url: "/api/v1/tasks/{id}/start", ...options })
 
 /**
  * `POST /tasks/{id}/succeed`: complete a task.
@@ -13563,7 +13619,7 @@ export const succeedTask = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /templates`: the templates visible to the caller.
@@ -13579,7 +13635,7 @@ export const listTemplates = <ThrowOnError extends boolean = false>(
     ListTemplatesResponses,
     ListTemplatesErrors,
     ThrowOnError
-  >({ url: "/api/v1/templates", ...options });
+  >({ url: "/api/v1/templates", ...options })
 
 /**
  * `POST /templates`: register a template.
@@ -13603,7 +13659,7 @@ export const createTemplate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /templates/{id}`: delete a template.
@@ -13620,7 +13676,7 @@ export const deleteTemplate = <ThrowOnError extends boolean = false>(
     DeleteTemplateResponses,
     DeleteTemplateErrors,
     ThrowOnError
-  >({ url: "/api/v1/templates/{id}", ...options });
+  >({ url: "/api/v1/templates/{id}", ...options })
 
 /**
  * `PATCH /templates/{id}`: edit template metadata.
@@ -13644,7 +13700,7 @@ export const updateTemplate = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /transfer-batches/{id}`: cancel a batch transfer.
@@ -13664,7 +13720,7 @@ export const cancelTransferBatch = <ThrowOnError extends boolean = false>(
     CancelTransferBatchResponses,
     CancelTransferBatchErrors,
     ThrowOnError
-  >({ url: "/api/v1/transfer-batches/{id}", ...options });
+  >({ url: "/api/v1/transfer-batches/{id}", ...options })
 
 /**
  * `GET /usernames/{username}/availability`: whether a username is free.
@@ -13678,7 +13734,7 @@ export const checkUsername = <ThrowOnError extends boolean = false>(
 ): RequestResult<CheckUsernameResponses, unknown, ThrowOnError> =>
   (options.client ?? client).get<CheckUsernameResponses, unknown, ThrowOnError>(
     { url: "/api/v1/usernames/{username}/availability", ...options },
-  );
+  )
 
 /**
  * `GET /users`: every account, for an administrator.
@@ -13694,7 +13750,7 @@ export const listUsers = <ThrowOnError extends boolean = false>(
     ListUsersResponses,
     ListUsersErrors,
     ThrowOnError
-  >({ url: "/api/v1/users", ...options });
+  >({ url: "/api/v1/users", ...options })
 
 /**
  * `POST /users`: register an account.
@@ -13718,7 +13774,7 @@ export const registerUser = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /users/external/{external_id}`: look up an account by its external
@@ -13739,7 +13795,7 @@ export const getUserByExternalId = <ThrowOnError extends boolean = false>(
     GetUserByExternalIdResponses,
     GetUserByExternalIdErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/external/{external_id}", ...options });
+  >({ url: "/api/v1/users/external/{external_id}", ...options })
 
 /**
  * `GET /users/me`: the logged-in account.
@@ -13754,7 +13810,7 @@ export const getMe = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<GetMeResponses, GetMeErrors, ThrowOnError>({
     url: "/api/v1/users/me",
     ...options,
-  });
+  })
 
 /**
  * `PATCH /users/me`: change the logged-in account's profile preferences.
@@ -13777,7 +13833,7 @@ export const updateMe = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /users/me/email`: change the email, requiring the current password.
@@ -13801,7 +13857,7 @@ export const changeEmail = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /users/me/email-verifications`: send a verification link.
@@ -13817,7 +13873,7 @@ export const requestEmailVerification = <ThrowOnError extends boolean = false>(
     RequestEmailVerificationResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/users/me/email-verifications", ...options });
+  >({ url: "/api/v1/users/me/email-verifications", ...options })
 
 /**
  * `PUT /users/me/password`: change the password.
@@ -13840,7 +13896,7 @@ export const changePassword = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /users/me/two-factor`: turn 2FA off.
@@ -13868,7 +13924,7 @@ export const disableTwoFactor = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /users/me/two-factor`: start activation.
@@ -13884,7 +13940,7 @@ export const beginTwoFactor = <ThrowOnError extends boolean = false>(
     BeginTwoFactorResponses,
     BeginTwoFactorErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/me/two-factor", ...options });
+  >({ url: "/api/v1/users/me/two-factor", ...options })
 
 /**
  * `DELETE /users/me/two-factor/email`: disable the emailed-code second
@@ -13908,7 +13964,7 @@ export const disableEmailTwoFactor = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /users/me/two-factor/email`: enable the emailed-code second factor.
@@ -13924,7 +13980,7 @@ export const enableEmailTwoFactor = <ThrowOnError extends boolean = false>(
     EnableEmailTwoFactorResponses,
     unknown,
     ThrowOnError
-  >({ url: "/api/v1/users/me/two-factor/email", ...options });
+  >({ url: "/api/v1/users/me/two-factor/email", ...options })
 
 /**
  * `POST /users/me/two-factor/recovery-codes`: regenerate recovery codes.
@@ -13951,7 +14007,7 @@ export const regenerateRecoveryCodes = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /users/me/two-factor/verifications`: confirm activation, returning
@@ -13980,7 +14036,7 @@ export const confirmTwoFactor = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `PUT /users/me/username`: change the username, requiring the current
@@ -14005,7 +14061,7 @@ export const changeUsername = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /users/{id}`: remove an account.
@@ -14022,7 +14078,7 @@ export const removeUser = <ThrowOnError extends boolean = false>(
     RemoveUserResponses,
     RemoveUserErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/{id}", ...options });
+  >({ url: "/api/v1/users/{id}", ...options })
 
 /**
  * `GET /users/{id}`: one account.
@@ -14036,7 +14092,7 @@ export const getUser = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetUserResponses, GetUserErrors, ThrowOnError> =>
   (options.client ?? client).get<GetUserResponses, GetUserErrors, ThrowOnError>(
     { url: "/api/v1/users/{id}", ...options },
-  );
+  )
 
 /**
  * `PATCH /users/{id}`: change an account.
@@ -14061,7 +14117,7 @@ export const updateUser = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /users/{id}/password-reset-links`: send a password reset link.
@@ -14082,7 +14138,7 @@ export const sendUserPasswordReset = <ThrowOnError extends boolean = false>(
     SendUserPasswordResetResponses,
     SendUserPasswordResetErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/{id}/password-reset-links", ...options });
+  >({ url: "/api/v1/users/{id}/password-reset-links", ...options })
 
 /**
  * `POST /users/{id}/roles`: assign a role to a user.
@@ -14106,7 +14162,7 @@ export const assignRole = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /users/{id}/roles/{role_id}`: remove a role from a user.
@@ -14123,7 +14179,7 @@ export const unassignRole = <ThrowOnError extends boolean = false>(
     UnassignRoleResponses,
     UnassignRoleErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/{id}/roles/{role_id}", ...options });
+  >({ url: "/api/v1/users/{id}/roles/{role_id}", ...options })
 
 /**
  * `GET /virtai/effective`: the provider configuration an assistant request
@@ -14144,7 +14200,7 @@ export const getEffectiveVirtAi = <ThrowOnError extends boolean = false>(
     GetEffectiveVirtAiResponses,
     GetEffectiveVirtAiErrors,
     ThrowOnError
-  >({ url: "/api/v1/virtai/effective", ...options });
+  >({ url: "/api/v1/virtai/effective", ...options })
 
 /**
  * `GET /virtai/override`.
@@ -14164,7 +14220,7 @@ export const getVirtAiOverride = <ThrowOnError extends boolean = false>(
     GetVirtAiOverrideResponses,
     GetVirtAiOverrideErrors,
     ThrowOnError
-  >({ url: "/api/v1/virtai/override", ...options });
+  >({ url: "/api/v1/virtai/override", ...options })
 
 /**
  * `PUT /virtai/override`.
@@ -14191,7 +14247,7 @@ export const saveVirtAiOverride = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /virtai/settings`.
@@ -14211,7 +14267,7 @@ export const getVirtAiSettings = <ThrowOnError extends boolean = false>(
     GetVirtAiSettingsResponses,
     GetVirtAiSettingsErrors,
     ThrowOnError
-  >({ url: "/api/v1/virtai/settings", ...options });
+  >({ url: "/api/v1/virtai/settings", ...options })
 
 /**
  * `PUT /virtai/settings`.
@@ -14239,7 +14295,7 @@ export const saveVirtAiSettings = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /volumes`: every volume.
@@ -14255,7 +14311,7 @@ export const listVolumes = <ThrowOnError extends boolean = false>(
     ListVolumesResponses,
     ListVolumesErrors,
     ThrowOnError
-  >({ url: "/api/v1/volumes", ...options });
+  >({ url: "/api/v1/volumes", ...options })
 
 /**
  * `POST /volumes`: create a volume.
@@ -14279,7 +14335,7 @@ export const createVolume = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /volumes/{id}`: delete a detached volume.
@@ -14295,7 +14351,7 @@ export const deleteVolume = <ThrowOnError extends boolean = false>(
     DeleteVolumeResponses,
     DeleteVolumeErrors,
     ThrowOnError
-  >({ url: "/api/v1/volumes/{id}", ...options });
+  >({ url: "/api/v1/volumes/{id}", ...options })
 
 /**
  * `POST /volumes/{id}/attach`: attach a volume to a server.
@@ -14320,7 +14376,7 @@ export const attachVolume = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /volumes/{id}/detach`: detach a volume from its server.
@@ -14344,7 +14400,7 @@ export const detachVolume = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /volumes/{id}/resize`: grow a volume.
@@ -14368,7 +14424,7 @@ export const resizeVolume = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /vpc-peerings`: request peering between two VPCs.
@@ -14395,7 +14451,7 @@ export const requestVpcPeering = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /vpc-peerings/{id}/accept`: accept a pending peering.
@@ -14415,7 +14471,7 @@ export const acceptVpcPeering = <ThrowOnError extends boolean = false>(
     AcceptVpcPeeringResponses,
     AcceptVpcPeeringErrors,
     ThrowOnError
-  >({ url: "/api/v1/vpc-peerings/{id}/accept", ...options });
+  >({ url: "/api/v1/vpc-peerings/{id}/accept", ...options })
 
 /**
  * `GET /vpcs`: VPCs visible to the caller.
@@ -14431,7 +14487,7 @@ export const listVpcs = <ThrowOnError extends boolean = false>(
     ListVpcsResponses,
     ListVpcsErrors,
     ThrowOnError
-  >({ url: "/api/v1/vpcs", ...options });
+  >({ url: "/api/v1/vpcs", ...options })
 
 /**
  * `POST /vpcs`: create a VPC.
@@ -14454,7 +14510,7 @@ export const createVpc = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `DELETE /vpcs/{id}`: delete a VPC.
@@ -14470,7 +14526,7 @@ export const deleteVpc = <ThrowOnError extends boolean = false>(
     DeleteVpcResponses,
     DeleteVpcErrors,
     ThrowOnError
-  >({ url: "/api/v1/vpcs/{id}", ...options });
+  >({ url: "/api/v1/vpcs/{id}", ...options })
 
 /**
  * `POST /vpcs/{id}/nat`: create a NAT gateway.
@@ -14493,7 +14549,7 @@ export const createVpcNat = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /vpcs/{id}/servers`: attach a server to a VPC.
@@ -14520,7 +14576,7 @@ export const attachVpcServer = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `POST /vpcs/{id}/subnets`: add a subnet to a VPC.
@@ -14544,7 +14600,7 @@ export const addVpcSubnet = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /webhooks`.
@@ -14560,7 +14616,7 @@ export const listWebhooks = <ThrowOnError extends boolean = false>(
     ListWebhooksResponses,
     ListWebhooksErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks", ...options });
+  >({ url: "/api/v1/webhooks", ...options })
 
 /**
  * `POST /webhooks`.
@@ -14583,7 +14639,7 @@ export const createWebhook = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /webhooks/events`.
@@ -14603,7 +14659,7 @@ export const listWebhookEvents = <ThrowOnError extends boolean = false>(
     ListWebhookEventsResponses,
     ListWebhookEventsErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/events", ...options });
+  >({ url: "/api/v1/webhooks/events", ...options })
 
 /**
  * `GET /webhooks/types`.
@@ -14623,7 +14679,7 @@ export const listWebhookTypes = <ThrowOnError extends boolean = false>(
     ListWebhookTypesResponses,
     ListWebhookTypesErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/types", ...options });
+  >({ url: "/api/v1/webhooks/types", ...options })
 
 /**
  * `DELETE /webhooks/{id}`.
@@ -14639,7 +14695,7 @@ export const deleteWebhook = <ThrowOnError extends boolean = false>(
     DeleteWebhookResponses,
     DeleteWebhookErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}", ...options });
+  >({ url: "/api/v1/webhooks/{id}", ...options })
 
 /**
  * `GET /webhooks/{id}`.
@@ -14655,7 +14711,7 @@ export const getWebhook = <ThrowOnError extends boolean = false>(
     GetWebhookResponses,
     GetWebhookErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}", ...options });
+  >({ url: "/api/v1/webhooks/{id}", ...options })
 
 /**
  * `PATCH /webhooks/{id}`.
@@ -14679,7 +14735,7 @@ export const updateWebhook = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  });
+  })
 
 /**
  * `GET /webhooks/{id}/deliveries`.
@@ -14699,7 +14755,7 @@ export const listWebhookDeliveries = <ThrowOnError extends boolean = false>(
     ListWebhookDeliveriesResponses,
     ListWebhookDeliveriesErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}/deliveries", ...options });
+  >({ url: "/api/v1/webhooks/{id}/deliveries", ...options })
 
 /**
  * `POST /webhooks/{id}/replicate`.
@@ -14719,7 +14775,7 @@ export const replicateWebhook = <ThrowOnError extends boolean = false>(
     ReplicateWebhookResponses,
     ReplicateWebhookErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}/replicate", ...options });
+  >({ url: "/api/v1/webhooks/{id}/replicate", ...options })
 
 /**
  * `POST /webhooks/{id}/restore`.
@@ -14735,7 +14791,7 @@ export const restoreWebhook = <ThrowOnError extends boolean = false>(
     RestoreWebhookResponses,
     RestoreWebhookErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}/restore", ...options });
+  >({ url: "/api/v1/webhooks/{id}/restore", ...options })
 
 /**
  * `POST /webhooks/{id}/test`.
@@ -14751,7 +14807,7 @@ export const testWebhook = <ThrowOnError extends boolean = false>(
     TestWebhookResponses,
     TestWebhookErrors,
     ThrowOnError
-  >({ url: "/api/v1/webhooks/{id}/test", ...options });
+  >({ url: "/api/v1/webhooks/{id}/test", ...options })
 
 /**
  * `GET /health`: report overall health to an external monitor.
@@ -14770,4 +14826,4 @@ export const publicHealth = <ThrowOnError extends boolean = false>(
     PublicHealthResponses,
     PublicHealthErrors,
     ThrowOnError
-  >({ url: "/health", ...options });
+  >({ url: "/health", ...options })
