@@ -19,7 +19,7 @@ Every recipe that runs cargo does it through `docker compose run`, so the same c
 
 ## Dev stack
 
-The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
+The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The Rust build stage keeps the Cargo registry and target directory in BuildKit cache mounts, so rebuilding after a backend source edit reuses the downloaded crates and compiled dependencies and recompiles only changed crates. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
 
 - `just dev-up` starts the mock stack with three containers: Postgres, the panel (API and worker), and the mock `agent` at `agent:7171`.
 - `just dev-real` starts the real-node stack with three containers: Postgres, the panel (API and worker), and the `node` container running the real-provider agent and Wings. The panel maps `node-1` to the host gateway so it reaches the node's agent port over mTLS.

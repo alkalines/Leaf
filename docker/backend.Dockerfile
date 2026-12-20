@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # Backend toolchain image: pinned nightly with the Cranelift codegen backend,
 # mold, protoc and the pinned cargo tools. Source is bind-mounted at run time,
 # so editing code never rebuilds the image. Runbook: docs/agents/environment.md
@@ -23,7 +25,9 @@ RUN apt-get update \
 # /usr/local/cargo (image layer). This must happen before CARGO_HOME moves to
 # the cargo-cache volume, whose mount would shadow anything installed there,
 # and before the pinned nightly becomes the default toolchain.
-RUN cargo install --locked cargo-nextest --version "${NEXT_VERSION}" \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo install --locked cargo-nextest --version "${NEXT_VERSION}" \
     && cargo install --locked cargo-hakari --version "${HAKARI_VERSION}"
 
 # The channel and its components are pinned once, in backend/rust-toolchain.toml.

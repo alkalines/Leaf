@@ -35,8 +35,22 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' /tmp/toolchain/rust-toolc
 ENV SQLX_OFFLINE=true
 WORKDIR /workspace/backend
 COPY backend/ /workspace/backend/
-RUN cargo build --release --locked \
-        -p leaf-api -p leaf-agent -p leaf-worker -p db-migration
+# The Cargo registry, git checkouts and target directory live in BuildKit cache
+# mounts, so rebuilding after a source edit reuses the downloaded crates and the
+# compiled dependencies instead of compiling the workspace from scratch. The
+# binaries are copied out of the cache mount into the layer for the runtime
+# images to copy; the cache itself never enters the runtime images.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/workspace/backend/target,sharing=locked \
+    cargo build --release --locked \
+        -p leaf-api -p leaf-agent -p leaf-worker -p db-migration \
+    && mkdir -p /out/bin \
+    && cp /workspace/backend/target/release/leaf-api \
+          /workspace/backend/target/release/leaf-agent \
+          /workspace/backend/target/release/leaf-worker \
+          /workspace/backend/target/release/db-migration \
+          /out/bin/
 # The panel runtime image runs as the unprivileged DEV_UID user; create the
 # default `./data` directory after the build so the cargo layer stays cached.
 RUN mkdir -p /out/data
@@ -62,10 +76,10 @@ ENV HOME=/tmp
 WORKDIR /var/lib/leaf
 COPY --chmod=0755 --from=busybox /bin/busybox /usr/local/bin/busybox
 COPY --chmod=0755 docker/panel-entrypoint.sh /usr/local/bin/panel-entrypoint.sh
-COPY --from=rust-build /workspace/backend/target/release/leaf-api /usr/local/bin/leaf-api
-COPY --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
-COPY --from=rust-build /workspace/backend/target/release/leaf-worker /usr/local/bin/leaf-worker
-COPY --from=rust-build /workspace/backend/target/release/db-migration /usr/local/bin/db-migration
+COPY --from=rust-build /out/bin/leaf-api /usr/local/bin/leaf-api
+COPY --from=rust-build /out/bin/leaf-agent /usr/local/bin/leaf-agent
+COPY --from=rust-build /out/bin/leaf-worker /usr/local/bin/leaf-worker
+COPY --from=rust-build /out/bin/db-migration /usr/local/bin/db-migration
 COPY --chown=${DEV_UID}:${DEV_GID} --from=rust-build /out/data /var/lib/leaf/data
 USER ${DEV_UID}:${DEV_GID}
 ENTRYPOINT ["/usr/local/bin/busybox", "sh", "/usr/local/bin/panel-entrypoint.sh"]
@@ -83,7 +97,7 @@ RUN apt-get update \
         bash ca-certificates curl iproute2 nftables \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --chmod=0755 --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
+COPY --chmod=0755 --from=rust-build /out/bin/leaf-agent /usr/local/bin/leaf-agent
 COPY --chmod=0755 --from=wings-build /out/wings /usr/local/bin/wings
 COPY --chmod=0755 --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chmod=0755 docker/node-entrypoint.sh /usr/local/bin/node-entrypoint.sh
