@@ -2079,6 +2079,31 @@ impl From<domain_servers::Allocation> for AllocationView {
     }
 }
 
+/// The node's hostname, used to replace an unspecified allocation bind IP.
+async fn node_hostname(state: &AppState, node: NodeId) -> Option<String> {
+    state
+        .nodes
+        .get(node)
+        .await
+        .ok()
+        .map(|node| node.hostname().to_owned())
+}
+
+/// A server allocation view with an unspecified bind IP replaced by the node
+/// hostname, so the user gets a connectable address instead of `0.0.0.0`.
+fn server_allocation_view(allocation: Allocation, hostname: Option<&str>) -> AllocationView {
+    let unspecified = allocation.ip().is_unspecified();
+    let mut view = AllocationView::from(allocation);
+    if unspecified && let Some(hostname) = hostname {
+        view.address = if view.show_port {
+            format!("{hostname}:{}", view.port)
+        } else {
+            hostname.to_owned()
+        };
+    }
+    view
+}
+
 /// What a caller changes about an allocation.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateAllocation {
@@ -2123,6 +2148,7 @@ pub async fn list_allocations(
         &["port", "address", "alias", "id"],
     )?;
     let direction = SortDirection::parse(query.direction.as_deref())?;
+    let hostname = node_hostname(&state, server.node_id()).await;
     let allocations = state
         .servers
         .servers()
@@ -2131,7 +2157,7 @@ pub async fn list_allocations(
         .map_err(ApiError::from)?
         .into_iter()
         .filter(|allocation| allocation.server_id() == Some(server.id()))
-        .map(AllocationView::from)
+        .map(|allocation| server_allocation_view(allocation, hostname.as_deref()))
         .filter(|view| text_matches(&view.ip, ip.as_deref()))
         .filter(|view| {
             alias.as_deref().is_none_or(|needle| {
@@ -2280,7 +2306,11 @@ pub async fn add_allocation(
         serde_json::json!({ "allocation": bound.id().to_string() }),
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(AllocationView::from(bound))))
+    let hostname = node_hostname(&state, server.node_id()).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(server_allocation_view(bound, hostname.as_deref())),
+    ))
 }
 
 /// `PATCH /servers/{id}/allocations/{allocation}`: edit notes, primary, or
@@ -2327,7 +2357,12 @@ pub async fn update_allocation(
         allocation.set_notes(notes);
     }
     if let Some(alias) = request.alias {
-        allocation.set_alias(Some(alias));
+        let alias = alias.trim();
+        allocation.set_alias(if alias.is_empty() {
+            None
+        } else {
+            Some(alias.to_owned())
+        });
     }
     if let Some(show) = request.show_port {
         allocation.set_show_port(show);
@@ -2370,7 +2405,11 @@ pub async fn update_allocation(
         serde_json::json!({ "allocation": allocation.id().to_string() }),
     )
     .await?;
-    Ok(Json(AllocationView::from(allocation)))
+    let hostname = node_hostname(&state, server.node_id()).await;
+    Ok(Json(server_allocation_view(
+        allocation,
+        hostname.as_deref(),
+    )))
 }
 
 /// `DELETE /servers/{id}/allocations/{allocation}`: release an allocation.

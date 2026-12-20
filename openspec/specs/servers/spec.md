@@ -692,3 +692,29 @@ Advanced mode in the Firewall section SHALL show Action, Source, Destination, Po
 #### Scenario: Advanced mode stages adds and removes until Save
 - **WHEN** an administrator chooses Edit, adds or removes rules, and chooses Save
 - **THEN** no rule request is sent before Save and the table reflects the saved list after Save
+
+### Requirement: Server allocation display address
+Server allocation views SHALL show the node's hostname instead of an unspecified allocation IP (`0.0.0.0` or `::`), appending the port unless port display is disabled.
+
+#### Scenario: Wildcard allocation shows the node hostname
+- **WHEN** a server allocation binds `0.0.0.0` on port `25565` on a node whose hostname is `host.docker.internal`
+- **THEN** the server allocation view reports `host.docker.internal:25565`
+
+#### Scenario: Wildcard allocation with hidden port
+- **WHEN** a server allocation binding `0.0.0.0` disables port display
+- **THEN** the server allocation view reports only the node hostname
+
+#### Scenario: Explicit allocation IP stays unchanged
+- **WHEN** a server allocation binds `10.0.0.5` on port `25565`
+- **THEN** the server allocation view reports `10.0.0.5:25565`
+
+### Requirement: Server allocation alias editing
+A caller with allocation update access SHALL be able to set or clear an allocation's alias from the server Network page, and the server pages SHALL show the alias as the address host with the port when one is set.
+
+#### Scenario: Alias set from the server Network page
+- **WHEN** the owner edits an allocation alias to `play.example.com`
+- **THEN** the allocation view stores `play.example.com` and the server Network page shows `play.example.com:25565`
+
+#### Scenario: Blank alias clears the alias
+- **WHEN** the owner submits a blank alias for an allocation that has one
+- **THEN** the stored alias is cleared and the server pages show the resolved address alone

@@ -2535,6 +2535,106 @@ async fn owner_allocations_add_update_release_and_keep_one() {
 }
 
 #[tokio::test]
+async fn server_allocations_resolve_wildcard_ip_to_node_hostname() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId as Id;
+
+    let fixture = fixture().await;
+    let allocation = Allocation::new(
+        Id::new(),
+        fixture.node,
+        "0.0.0.0".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    fixture
+        .harness
+        .servers
+        .bind_allocation(allocation.id(), fixture.server)
+        .await
+        .expect("bound");
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: serde_json::Value = response_json(response).await;
+    assert_eq!(listed["data"][0]["address"], "10.0.0.5:25565", "{listed}");
+
+    let allocation_id = listed["data"][0]["id"].as_str().expect("id").to_owned();
+    let hidden = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"show_port":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(hidden.status(), StatusCode::OK);
+    let hidden: serde_json::Value = response_json(hidden).await;
+    assert_eq!(hidden["address"], "10.0.0.5", "{hidden}");
+
+    let aliased = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"alias":" play.example.com "}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(aliased.status(), StatusCode::OK);
+    let aliased: serde_json::Value = response_json(aliased).await;
+    assert_eq!(aliased["alias"], "play.example.com", "{aliased}");
+
+    let cleared = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"alias":"   "}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared: serde_json::Value = response_json(cleared).await;
+    assert!(cleared["alias"].is_null(), "{cleared}");
+}
+
+#[tokio::test]
 async fn client_allocation_creation_is_rate_limited_per_server() {
     use domain_servers::{Allocation, FeatureLimits};
     use leaf_kernel::id::AllocationId as Id;
