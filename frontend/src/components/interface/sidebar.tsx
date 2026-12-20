@@ -180,45 +180,6 @@ function SidebarLinkAnchor({
 /// `params` type-checked against the generated route tree.
 export const SidebarLink = createLink(SidebarLinkAnchor)
 
-/// A content block inside the sidebar, used for the server identity and its
-/// controls.
-export function SidebarSection({
-  className,
-  children,
-}: {
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      data-slot="sidebar-section"
-      className={cn("flex flex-col gap-2", className)}
-    >
-      {children}
-    </div>
-  )
-}
-
-/// A sidebar heading row: the truncated title and optional trailing content
-/// such as a status badge.
-export function SidebarHeading({
-  title,
-  children,
-}: {
-  title: string
-  children?: ReactNode
-}) {
-  return (
-    <div
-      data-slot="sidebar-heading"
-      className="flex items-center gap-2 px-2 py-1 text-sm font-medium"
-    >
-      <span className="truncate">{title}</span>
-      {children}
-    </div>
-  )
-}
-
 /// The sidebar bottom section pinned to the end of the column, separated from
 /// the navigation by a border.
 export function SidebarFooter({

@@ -13,9 +13,8 @@ import { ServerSidebar } from "@/features/servers/server-sidebar"
 import { BrandingFooter } from "@/lib/branding"
 
 /// The shell for server detail routes: a server-scoped sidebar whose pages
-/// follow the server's kind and the caller's server access, with power controls
-/// and live usage under the server name and the single account and
-/// organization menu at the bottom.
+/// follow the server's kind and the caller's server access, and the single
+/// account and organization menu at the bottom.
 export function ServerShell({
   serverId,
   children,

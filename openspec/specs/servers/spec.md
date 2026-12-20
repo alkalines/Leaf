@@ -196,7 +196,7 @@ The interface SHALL list the user's servers with their state in a virtual machin
 - **THEN** only their servers appear
 
 ### Requirement: Server detail with power and charts
-The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page; the sidebar SHALL show the power group below the name and above the usage tiles. State follows the API, never a client-side guess.
+The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page. State follows the API, never a client-side guess.
 
 #### Scenario: Power from the detail screen
 - **WHEN** the user presses Stop on a running server
@@ -216,7 +216,7 @@ The server detail SHALL show the server's state, offer a dynamic power button gr
 
 #### Scenario: Header only on the Console page
 - **WHEN** the user opens a server page other than Console
-- **THEN** the page body has no server name, status badges, or power header, and the sidebar keeps the name, status, and power button group
+- **THEN** the page body has no server name, status badges, or power header, and the sidebar shows only the back link and page links
 
 #### Scenario: Charts update live
 - **WHEN** the Monitoring page is open for a running server
