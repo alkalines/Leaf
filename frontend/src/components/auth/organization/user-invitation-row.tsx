@@ -1,21 +1,13 @@
 import { Check, Clock, X } from "lucide-react"
 import { toast } from "sonner"
-
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-} from "@/components/ui/item"
-import { errorMessage } from "@/features/sessions/hooks"
+import { Item, ItemActions, ItemMedia } from "@/components/ui/item"
 import {
   useAcceptInvitation,
   useRejectInvitation,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
+import { InvitationSummary } from "./invitation-summary"
 
 export type UserInvitation = {
   id: string
@@ -57,19 +49,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
       <ItemMedia variant="icon">
         <Clock />
       </ItemMedia>
-      <ItemContent>
-        <ItemTitle>
-          {invitation.email}
-          <Badge variant="secondary">{invitation.role}</Badge>
-        </ItemTitle>
-        <ItemDescription>
-          Expires{" "}
-          {new Date(invitation.expires_at).toLocaleString(undefined, {
-            dateStyle: "medium",
-            timeStyle: "short",
-          })}
-        </ItemDescription>
-      </ItemContent>
+      <InvitationSummary invitation={invitation} withTime />
       <ItemActions>
         <Button
           variant="outline"
