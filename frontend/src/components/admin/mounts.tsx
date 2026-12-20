@@ -13,27 +13,20 @@ import {
   removeMountServer,
   updateMount,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, useAction, useList } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
-import { ErrorAlert } from "./common"
+
 import { hasPermission } from "./permissions"
 
 type MountDraft = {
@@ -54,6 +47,80 @@ const emptyMountDraft: MountDraft = {
   userMountable: false,
 }
 
+/// One association list: the current members, their remove buttons, and the
+/// field that adds another id.
+function AssociationSection({
+  title,
+  emptyLabel,
+  values,
+  removing,
+  onRemove,
+  fieldId,
+  fieldLabel,
+  value,
+  onValueChange,
+  addLabel,
+  adding,
+  onAdd,
+}: {
+  title: string
+  emptyLabel: string
+  values: string[]
+  removing: boolean
+  onRemove: (value: string) => void
+  fieldId: string
+  fieldLabel: string
+  value: string
+  onValueChange: (value: string) => void
+  addLabel: string
+  adding: boolean
+  onAdd: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">{title}</h3>
+      {values.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{emptyLabel}</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {values.map((item) => (
+            <Button
+              key={item}
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={removing}
+              onClick={() => onRemove(item)}
+            >
+              {item}
+              <X className="size-3" />
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <Field
+            id={fieldId}
+            label={fieldLabel}
+            value={value}
+            onChange={onValueChange}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={adding || value.trim() === ""}
+          onClick={onAdd}
+        >
+          <Plus className="size-4" />
+          {addLabel}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 /// Shared mounts, their paths, flags, and node, egg, and server associations.
 export function MountsSection() {
   const account = useSession().data
@@ -61,8 +128,14 @@ export function MountsSection() {
   const canUpdate = account ? hasPermission(account, "mount update") : false
   const canDelete = account ? hasPermission(account, "mount delete") : false
 
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<MountDraft>(emptyMountDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyMountDraft)
   const [associationsId, setAssociationsId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<MountView | null>(null)
   const [nodeId, setNodeId] = useState("")
@@ -171,75 +244,45 @@ export function MountsSection() {
   }, invalidate)
 
   const columns = useMemo<ColumnDef<DataGridFeatures, MountView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        id: "paths",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Paths" column={column} visibility />
-        ),
-        cell: ({ row }) => `${row.original.source} → ${row.original.target}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "flags",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Flags" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          [
-            row.original.read_only ? "read-only" : "read-write",
-            row.original.user_mountable ? "user-mountable" : "admin-only",
-          ].join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.nodes.join(", ") || "all",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "eggs",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Eggs" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.eggs.join(", ") || "all",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "servers",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Servers" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.servers.join(", ") || "none",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<MountView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "paths",
+          title: "Paths",
+          cell: (row) => `${row.source} → ${row.target}`,
+        },
+        {
+          id: "flags",
+          title: "Flags",
+          cell: (row) =>
+            [
+              row.read_only ? "read-only" : "read-write",
+              row.user_mountable ? "user-mountable" : "admin-only",
+            ].join(", "),
+        },
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => row.nodes.join(", ") || "all",
+        },
+        {
+          id: "eggs",
+          title: "Eggs",
+          cell: (row) => row.eggs.join(", ") || "all",
+        },
+        {
+          id: "servers",
+          title: "Servers",
+          cell: (row) => row.servers.join(", ") || "none",
+        },
+      ]),
     [],
   )
 
@@ -277,8 +320,7 @@ export function MountsSection() {
                   label: "Create mount",
                   icon: Plus,
                   onClick: () => {
-                    setDraft(emptyMountDraft)
-                    setCreating(true)
+                    openSheet()
                   },
                 },
               ]
@@ -323,8 +365,7 @@ export function MountsSection() {
         onSubmit={() =>
           create.mutate(draft, {
             onSuccess: () => {
-              setCreating(false)
-              setDraft(emptyMountDraft)
+              closeSheet()
             },
           })
         }
@@ -387,167 +428,73 @@ export function MountsSection() {
         <ErrorAlert error={associationFailure} />
         {selected ? (
           <>
-            <div className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">Nodes</h3>
-              {selected.nodes.length === 0 ? (
-                <p className="text-sm text-muted-foreground">All nodes.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {selected.nodes.map((value) => (
-                    <Button
-                      key={value}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={unassociateNode.isPending}
-                      onClick={() => unassociateNode.mutate(value)}
-                    >
-                      {value}
-                      <X className="size-3" />
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Field
-                    id="mount-node-id"
-                    label="Node id"
-                    value={nodeId}
-                    onChange={setNodeId}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={associateNode.isPending || nodeId.trim() === ""}
-                  onClick={() => associateNode.mutate(undefined)}
-                >
-                  <Plus className="size-4" />
-                  Add node
-                </Button>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">Eggs</h3>
-              {selected.eggs.length === 0 ? (
-                <p className="text-sm text-muted-foreground">All eggs.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {selected.eggs.map((value) => (
-                    <Button
-                      key={value}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={unassociateEgg.isPending}
-                      onClick={() => unassociateEgg.mutate(value)}
-                    >
-                      {value}
-                      <X className="size-3" />
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Field
-                    id="mount-egg-id"
-                    label="Egg id"
-                    value={eggId}
-                    onChange={setEggId}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={associateEgg.isPending || eggId.trim() === ""}
-                  onClick={() => associateEgg.mutate(undefined)}
-                >
-                  <Plus className="size-4" />
-                  Add egg
-                </Button>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">Servers</h3>
-              {selected.servers.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No direct servers.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {selected.servers.map((value) => (
-                    <Button
-                      key={value}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={unassociateServer.isPending}
-                      onClick={() => unassociateServer.mutate(value)}
-                    >
-                      {value}
-                      <X className="size-3" />
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Field
-                    id="mount-server-id"
-                    label="Server id"
-                    value={serverId}
-                    onChange={setServerId}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={associateServer.isPending || serverId.trim() === ""}
-                  onClick={() => associateServer.mutate(undefined)}
-                >
-                  <Plus className="size-4" />
-                  Add server
-                </Button>
-              </div>
-            </div>
+            <AssociationSection
+              title="Nodes"
+              emptyLabel="All nodes."
+              values={selected.nodes}
+              removing={unassociateNode.isPending}
+              onRemove={(value) => unassociateNode.mutate(value)}
+              fieldId="mount-node-id"
+              fieldLabel="Node id"
+              value={nodeId}
+              onValueChange={setNodeId}
+              addLabel="Add node"
+              adding={associateNode.isPending}
+              onAdd={() => associateNode.mutate(undefined)}
+            />
+            <AssociationSection
+              title="Eggs"
+              emptyLabel="All eggs."
+              values={selected.eggs}
+              removing={unassociateEgg.isPending}
+              onRemove={(value) => unassociateEgg.mutate(value)}
+              fieldId="mount-egg-id"
+              fieldLabel="Egg id"
+              value={eggId}
+              onValueChange={setEggId}
+              addLabel="Add egg"
+              adding={associateEgg.isPending}
+              onAdd={() => associateEgg.mutate(undefined)}
+            />
+            <AssociationSection
+              title="Servers"
+              emptyLabel="No direct servers."
+              values={selected.servers}
+              removing={unassociateServer.isPending}
+              onRemove={(value) => unassociateServer.mutate(value)}
+              fieldId="mount-server-id"
+              fieldLabel="Server id"
+              value={serverId}
+              onValueChange={setServerId}
+              addLabel="Add server"
+              adding={associateServer.isPending}
+              onAdd={() => associateServer.mutate(undefined)}
+            />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">Loading mount.</p>
         )}
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete mount</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Servers that use it lose the shared
-              volume.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  remove.mutate(deleting.id, {
-                    onSuccess: () => setDeleting(null),
-                  })
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete mount"
+        description={
+          <>
+            Delete {deleting?.name}? Servers that use it lose the shared volume.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }
