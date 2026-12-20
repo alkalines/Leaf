@@ -1,9 +1,9 @@
-import { cn } from "cn"
 import { Link2, Unlink } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
+import { SettingsCard } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { CardContent } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -14,12 +14,12 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useLinkedIdentities,
   useLinkIdentity,
   useUnlinkIdentity,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type LinkedAccountsProps = {
   className?: string
@@ -63,79 +63,74 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
   }
 
   return (
-    <div>
-      <h2 className="mb-3 text-sm font-semibold">Linked accounts</h2>
-      <Card className={cn(className)}>
-        <CardContent className="flex flex-col gap-4">
-          {list.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No linked identities.
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {list.map((identity) => (
-                <Item key={`${identity.provider_id}-${identity.subject}`}>
-                  <ItemMedia variant="icon">
-                    <Link2 />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{identity.provider_id}</ItemTitle>
-                    <ItemDescription>
-                      {identity.email || identity.subject}
-                    </ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={unlink.isPending}
-                      onClick={() => void remove(identity.subject)}
-                    >
-                      <Unlink className="size-4" />
-                      Unlink
-                    </Button>
-                  </ItemActions>
-                </Item>
-              ))}
-            </div>
-          )}
+    <SettingsCard title="Linked accounts" className={className}>
+      <CardContent className="flex flex-col gap-4">
+        {list.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No linked identities.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {list.map((identity) => (
+              <Item key={`${identity.provider_id}-${identity.subject}`}>
+                <ItemMedia variant="icon">
+                  <Link2 />
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{identity.provider_id}</ItemTitle>
+                  <ItemDescription>
+                    {identity.email || identity.subject}
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={unlink.isPending}
+                    onClick={() => void remove(identity.subject)}
+                  >
+                    <Unlink className="size-4" />
+                    Unlink
+                  </Button>
+                </ItemActions>
+              </Item>
+            ))}
+          </div>
+        )}
 
-          <form onSubmit={submit} className="flex flex-col gap-3 border-t pt-4">
-            <Field>
-              <FieldLabel htmlFor="link-provider">Provider</FieldLabel>
-              <Input
-                id="link-provider"
-                value={providerId}
-                onChange={(event) => setProviderId(event.target.value)}
-                placeholder="oidc"
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="link-subject">Subject</FieldLabel>
-              <Input
-                id="link-subject"
-                value={subject}
-                onChange={(event) => setSubject(event.target.value)}
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="link-email">Email (optional)</FieldLabel>
-              <Input
-                id="link-email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-            <Button type="submit" size="sm" disabled={link.isPending}>
-              Link identity
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+        <form onSubmit={submit} className="flex flex-col gap-3 border-t pt-4">
+          <Field>
+            <FieldLabel htmlFor="link-provider">Provider</FieldLabel>
+            <Input
+              id="link-provider"
+              value={providerId}
+              onChange={(event) => setProviderId(event.target.value)}
+              placeholder="oidc"
+              required
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="link-subject">Subject</FieldLabel>
+            <Input
+              id="link-subject"
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+              required
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="link-email">Email (optional)</FieldLabel>
+            <Input
+              id="link-email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" size="sm" disabled={link.isPending}>
+            Link identity
+          </Button>
+        </form>
+      </CardContent>
+    </SettingsCard>
   )
 }
