@@ -1,3 +1,4 @@
+// server-paging: allowed — startup variables come from the server configuration document
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Pencil } from "lucide-react"
@@ -269,7 +270,6 @@ export function StartupPage({ serverId }: { serverId: string }) {
           { key: "user_editable", label: "Editable", type: "boolean" },
         ]}
         showRowActions={false}
-        empty="No user-viewable variables."
         actions={
           access.can("startup.update")
             ? [

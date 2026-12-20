@@ -78,6 +78,11 @@ type SharedRule = {
 
 const SHARED_COMPONENT_RULES: readonly SharedRule[] = [
   {
+    name: "page-level tabs",
+    pattern: /from "@\/components\/ui\/tabs"|<Tabs\b/,
+    allowed: { "components/ui/tabs.tsx": true },
+  },
+  {
     name: "raw confirmation dialog",
     pattern: /<AlertDialog\b/,
     allowed: {
@@ -469,11 +474,54 @@ export function createComponentDuplicationRule() {
 
 export const componentDuplicationRule = createComponentDuplicationRule()
 
+const SERVER_PAGING_ESCAPE = /server-paging:\s*allowed\s*[—–-]\s*\S/
+const SERVER_PAGING_PATTERN =
+  /\b(?:fetchAllPages|clientPage)\s*(?:<[^>\n]*>)?\s*\(/
+
+/// Reject fetching every page or paginating a collection in the browser.
+/// Single-endpoint lists page on the server through `fetchPage`; merged views
+/// and non-paged endpoints carry an explicit escape comment with the reason.
+export const serverPagingRule = defineRule({
+  meta: {
+    docs: {
+      description:
+        "Reject fetchAllPages and clientPage outside the shared query helper unless the line carries a reason.",
+    },
+    messages: {
+      violation:
+        "Server paging: client-side pagination or fetch-all is forbidden in screens. Use fetchPage or add `// server-paging: allowed — <reason>`. See docs/agents/interface-design.md.",
+    },
+  },
+  create(context) {
+    return {
+      Program() {
+        const relativePath = relative(SOURCE_ROOT, context.filename)
+          .split(sep)
+          .join("/")
+        if (relativePath === "features/admin/query.ts") return
+
+        const lines = context.sourceCode.text.split("\n")
+        if (lines.slice(0, 3).some((line) => SERVER_PAGING_ESCAPE.test(line)))
+          return
+        lines.forEach((line, index) => {
+          if (!SERVER_PAGING_PATTERN.test(line)) return
+          if (SERVER_PAGING_ESCAPE.test(line)) return
+          const previous = index > 0 ? (lines[index - 1] ?? "") : ""
+          if (SERVER_PAGING_ESCAPE.test(previous)) return
+          const column = line.search(SERVER_PAGING_PATTERN)
+          reportLine(context, index + 1, column, "violation", {})
+        })
+      },
+    }
+  },
+})
+
 export default definePlugin({
   meta: { name: "leaf" },
   rules: {
     "interface-style": interfaceStyleRule,
     "shared-components": sharedComponentsRule,
     "component-duplication": componentDuplicationRule,
+    "server-paging": serverPagingRule,
   },
 })

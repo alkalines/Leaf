@@ -4,6 +4,7 @@ import { describe, it } from "vitest"
 import {
   createComponentDuplicationRule,
   interfaceStyleRule,
+  serverPagingRule,
   sharedComponentsRule,
 } from "./oxlint-plugin-leaf"
 
@@ -246,6 +247,89 @@ tester.run("leaf/shared-components", sharedComponentsRule, {
       name: "rejects a raw confirmation dialog outside the shared module",
       filename: join(ROOT, "src/features/admin/confirm.tsx"),
       code: `export const View = () => <AlertDialog />\n`,
+      errors: [{ messageId: "violation", line: 1 }],
+    },
+  ],
+})
+
+tester.run("leaf/interface-style", interfaceStyleRule, {
+  valid: [
+    {
+      name: "allows opacity feedback",
+      filename: "src/features/motion.tsx",
+      code: `export const View = () => <div className="animate-in fade-in-0 duration-150 ease-out" />\n`,
+    },
+  ],
+  invalid: [
+    {
+      name: "rejects slide and zoom animations",
+      filename: "src/features/motion.tsx",
+      code: `export const View = () => <div className="motion-safe:data-open:zoom-in-[0.97] motion-safe:slide-in-from-bottom-1" />\n`,
+      errors: [
+        { messageId: "violation", line: 1 },
+        { messageId: "violation", line: 1 },
+      ],
+    },
+    {
+      name: "rejects transform transitions and press scale",
+      filename: "src/features/motion.tsx",
+      code: `export const View = () => <button className="transition-transform motion-safe:active:scale-[0.97]" />\n`,
+      errors: [
+        { messageId: "violation", line: 1 },
+        { messageId: "violation", line: 1 },
+      ],
+    },
+    {
+      name: "rejects drawer easing tokens",
+      filename: "src/features/motion.tsx",
+      code: `export const View = () => <div className="motion-safe:ease-drawer" />\n`,
+      errors: [{ messageId: "violation", line: 1 }],
+    },
+  ],
+})
+
+tester.run("leaf/shared-components", sharedComponentsRule, {
+  valid: [
+    {
+      name: "allows the tabs primitive module",
+      filename: join(ROOT, "src/components/ui/tabs.tsx"),
+      code: `export const View = () => <Tabs />\n`,
+    },
+  ],
+  invalid: [
+    {
+      name: "rejects page-level tabs outside the primitive",
+      filename: join(ROOT, "src/features/admin/tabs-screen.tsx"),
+      code: `import { Tabs } from "@/components/ui/tabs"\n`,
+      errors: [{ messageId: "violation", line: 1 }],
+    },
+  ],
+})
+
+tester.run("leaf/server-paging", serverPagingRule, {
+  valid: [
+    {
+      name: "allows the shared query helper",
+      filename: join(ROOT, "src/features/admin/query.ts"),
+      code: `export const page = clientPage(items, request, label)\n`,
+    },
+    {
+      name: "honors the escape comment for merged views",
+      filename: join(ROOT, "src/features/admin/merged.tsx"),
+      code: `// server-paging: allowed — merges four endpoints\nconst rows = await fetchAllPages(path, { perPage: 200 })\n`,
+    },
+  ],
+  invalid: [
+    {
+      name: "rejects fetching every page in a screen",
+      filename: join(ROOT, "src/features/admin/paging-screen.tsx"),
+      code: `const rows = await fetchAllPages(path, { perPage: 200 })\n`,
+      errors: [{ messageId: "violation", line: 1 }],
+    },
+    {
+      name: "rejects browser pagination in a screen",
+      filename: join(ROOT, "src/features/admin/paging-screen.tsx"),
+      code: `const page = clientPage(rows, request, label)\n`,
       errors: [{ messageId: "violation", line: 1 }],
     },
   ],

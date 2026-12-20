@@ -61,8 +61,8 @@ import {
 import {
   clientPage,
   fetchAllPages,
-  type Page,
-  type PageRequest,
+  fetchPage,
+  type FilterGroup,
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useDraftSheet } from "@/features/admin/use-draft-sheet"
@@ -80,19 +80,6 @@ function useRead<T>(
   enabled: boolean,
 ) {
   return useQueryData(queryKey, fetcher, { enabled })
-}
-
-/// Fetch every page of a collection, narrow it locally, and return one page.
-async function fetchFilteredPage<T extends object>(
-  path: string,
-  request: PageRequest,
-  label: (item: T) => string,
-  transform?: (items: T[]) => T[],
-): Promise<Page<T>> {
-  const items = await fetchAllPages<T>(path, { perPage: 200 })
-  const base = transform ? transform(items) : items
-
-  return clientPage(base, request, label)
 }
 
 type AllocationDraft = { ip: string; port: string; alias: string }
@@ -516,6 +503,7 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
               ([name, result]) => ({ name, result }),
             )
 
+            // server-paging: allowed — node diagnostic checks arrive in one report
             return clientPage(checks, request, (check) =>
               [check.name, check.result].join(" "),
             )
@@ -525,7 +513,6 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
             { key: "name", label: "Endpoint", type: "text" },
             { key: "result", label: "Result", type: "text" },
           ]}
-          empty="No endpoint checks."
           showRowActions={false}
         />
       ) : null}
@@ -616,13 +603,9 @@ function NodeAllocations({
         getRowLabel={(allocation) => `${allocation.ip}:${allocation.port}`}
         queryKey={keys.allocations(nodeId)}
         query={(request) =>
-          fetchFilteredPage<AllocationView>(
+          fetchPage<AllocationView>(
             `/api/v1/nodes/${nodeId}/allocations`,
             request,
-            (allocation) =>
-              allocation.show_port === false
-                ? allocation.ip
-                : `${allocation.ip}:${allocation.port}`,
           )
         }
         searchPlaceholder="Search allocations…"
@@ -772,6 +755,7 @@ function NodeServers({ node }: { node: NodeView }) {
   const [outcomes, setOutcomes] = useState<BulkPowerOutcome[]>([])
 
   const targets = useList(keys.nodes, () =>
+    // server-paging: allowed — node targets for the bulk action form are not paged
     fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
   )
 
@@ -849,14 +833,20 @@ function NodeServers({ node }: { node: NodeView }) {
         getRowId={(server) => server.id}
         getRowLabel={(server) => server.name}
         queryKey={["nodes", node.id, "servers"]}
-        query={(request) =>
-          fetchFilteredPage<ServerView>(
-            "/api/v1/admin/servers",
-            request,
-            (server) => `${server.name} ${server.status}`,
-            (servers) => servers.filter((server) => server.node_id === node.id),
-          )
-        }
+        query={(request) => {
+          const fixed: FilterGroup = {
+            combinator: "and",
+            rules: [
+              { field: "node_id", op: "eq", value: node.id },
+              ...(request.filter?.rules ?? []),
+            ],
+          }
+
+          return fetchPage<ServerView>("/api/v1/admin/servers", {
+            ...request,
+            filter: fixed,
+          })
+        }}
         searchPlaceholder="Search servers…"
         filters={[
           { key: "name", label: "Name", type: "text" },
@@ -879,7 +869,6 @@ function NodeServers({ node }: { node: NodeView }) {
             },
           },
         ]}
-        empty="No servers on this node."
         showRowActions={false}
       />
 
@@ -1016,16 +1005,13 @@ function NodeTransferBatches({
         getRowLabel={(batch) => batch.id}
         queryKey={["nodes", nodeId, "batches"]}
         query={(request) =>
-          fetchFilteredPage<BatchView>(
+          fetchPage<BatchView>(
             `/api/v1/nodes/${nodeId}/transfer-batches`,
             request,
-            (batch) =>
-              `${batch.id} ${batch.status} ${batch.source_node} ${batch.target_node}`,
           )
         }
         searchPlaceholder="Search transfer batches…"
         filters={[{ key: "status", label: "Status", type: "text" }]}
-        empty="No transfer batches."
         showRowActions={canCancel}
         rowActions={(batch): RowAction[] => [
           {

@@ -99,7 +99,7 @@ export function EnableTwoFactorDialog({
         </DialogHeader>
 
         {step === "start" && (
-          <div className="flex justify-end gap-2 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
+          <div className="flex justify-end gap-2 animate-in fade-in-0 duration-[160ms] ease-out">
             <DialogClose asChild>
               <Button type="button" variant="outline">
                 Cancel
@@ -118,7 +118,7 @@ export function EnableTwoFactorDialog({
         {step === "verify" && activation && (
           <form
             onSubmit={verify}
-            className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+            className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out"
           >
             <Field>
               <FieldLabel htmlFor="two-factor-secret">Setup key</FieldLabel>
@@ -171,7 +171,7 @@ export function EnableTwoFactorDialog({
         )}
 
         {step === "backupCodes" && (
-          <div className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
+          <div className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out">
             <BackupCodes codes={codes} />
             <DialogFooter>
               <Button type="button" onClick={() => handleOpenChange(false)}>

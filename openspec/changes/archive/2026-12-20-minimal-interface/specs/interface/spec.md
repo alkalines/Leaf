@@ -23,7 +23,7 @@ The interface SHALL use a flat, neutral visual language: surfaces share neutral 
 
 #### Scenario: Restrained motion
 - **WHEN** a menu, dialog, or screen updates
-- **THEN** motion is limited to brief color or opacity feedback without slide or zoom animation
+- **THEN** motion is limited to brief color or opacity feedback, and no slide, zoom, scale, or transform transition runs
 
 ### Requirement: Concise interface copy
 Interface text SHALL be concise and direct: titles and labels name the thing or action in sentence case, descriptions state what a control does or when to use it in one sentence, and screens SHALL NOT contain marketing prose, filler, or repeated labels.
@@ -165,7 +165,7 @@ Every server SHALL have Console, Monitoring, Activity Log, Network, Access Contr
 - **THEN** no Containers page is offered or routed
 
 ### Requirement: Server-driven data grids
-Administration data lists SHALL read their rows from the resource's dedicated endpoint with server-side pagination, search, and filters. Each request SHALL carry the page, page size, and search term, and the grid SHALL show the total reported by the response metadata. A list SHALL NOT truncate to the first server page or paginate a fully loaded collection in the browser.
+Administration data lists SHALL read their rows from the resource's dedicated endpoint with server-side pagination, search, and filters. Each request SHALL carry the page, page size, and search term, and the grid SHALL show the total reported by the response metadata. A single-endpoint list SHALL NOT fetch every page to paginate in the browser; a list merging several endpoints or an embedded array MAY paginate in memory.
 
 #### Scenario: More rows than one page
 - **WHEN** an administrator opens a list with more rows than the page size
@@ -189,6 +189,10 @@ Administration data lists SHALL read their rows from the resource's dedicated en
 #### Scenario: No generic query endpoint
 - **WHEN** a screen queries a resource list
 - **THEN** it calls that resource's own endpoint, which enforces the permission and visibility rules for that resource
+
+#### Scenario: Merged lists search and paginate their rows
+- **WHEN** an administrator opens a table that merges rows from several endpoints
+- **THEN** the table searches and paginates across the merged rows and no single endpoint is fetched page by page
 
 ### Requirement: Shared data table behavior
 Every data table SHALL use the shared table component, which owns its card header, toolbar, table body, empty state, and pagination footer. The table SHALL fit its container without horizontal scrolling, truncating long cell content, and SHALL keep the pagination footer visible in loading, empty, and populated states. A table with no rows SHALL render "This table has no data." where rows normally appear.
@@ -314,7 +318,7 @@ Account Security settings and organization settings SHALL render an inert API ke
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated application shell
-Outside administration the interface SHALL render a sidebar with the brand home link, primary navigation, and one account and organization menu at the bottom. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The brand link opens the Dashboard, not a sidebar entry; the account and organization menu SHALL be the only account menu outside administration, holding both the account actions and the organization list; a regular member SHALL NOT see any administration entry.
+Outside administration the interface SHALL render a sidebar with the brand home link, primary navigation, and one account and organization menu at the bottom. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The brand link opens the Dashboard; the account and organization menu SHALL be the only account menu outside administration, and a regular member SHALL NOT see any administration entry.
 
 #### Scenario: Sidebar layout
 - **WHEN** a signed-in user opens the dashboard

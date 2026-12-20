@@ -601,6 +601,7 @@ pub async fn list(
 const SERVER_FILTER_FIELDS: &[(&str, &[FilterOperator])] = &[
     ("owner_id", &[FilterOperator::Eq]),
     ("organization_id", &[FilterOperator::Eq]),
+    ("node_id", &[FilterOperator::Eq]),
     ("state", &[FilterOperator::Eq]),
     ("kind", &[FilterOperator::Eq]),
     ("tag", &[FilterOperator::Eq]),
@@ -621,6 +622,7 @@ fn apply_filter(
             group.matches(|rule| match rule.field.as_str() {
                 "owner_id" => Some(view.owner_id.clone()),
                 "organization_id" => view.organization_id.clone(),
+                "node_id" => Some(view.node_id.clone()),
                 "state" => Some(view.status.clone()),
                 "kind" => Some(view.kind.clone()),
                 "tag" => view
@@ -648,7 +650,8 @@ fn apply_filter(
         ("organization_id" = Option<String>, Query, description = "Only this organization's servers"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
         ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
-        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization"),
+        ("filter" = Option<String>, Query, description = "URL-encoded JSON describing a FilterGroup")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 403, description = "refused"))
 )]

@@ -17,6 +17,7 @@ import {
   deleteServerScheduleTask,
   executeServerSchedule,
   exportServerSchedule,
+  getServerSchedule,
   importServerSchedule,
   type ScheduleTaskView,
   type ScheduleView,
@@ -40,7 +41,7 @@ import {
   SelectOption,
   useQueryData,
 } from "@/features/admin/kit"
-import { clientPage, fetchAllPages } from "@/features/admin/query"
+import { clientPage, fetchPage, fetchAllPages } from "@/features/admin/query"
 import {
   ResourceTable,
   type ResourceTableAction,
@@ -75,24 +76,27 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
   const [taskPayload, setTaskPayload] = useState("")
   const [taskOffset, setTaskOffset] = useState("0")
 
-  const schedules = useQueryData(
-    ["server", serverId, "schedules"],
+  const selectedSchedule = useQueryData(
+    ["server", serverId, "schedules", "selected", selectedId],
     async () => {
-      return await fetchAllPages<ScheduleView>(
-        `/api/v1/servers/${serverId}/schedules`,
-        { perPage: 200 },
-      )
+      if (selectedId === null) return null
+      const { data } = await getServerSchedule({
+        path: { id: serverId, schedule: selectedId },
+        throwOnError: true,
+      })
+      return data
     },
+    { enabled: selectedId !== null },
   )
 
   const taskTypes = useQueryData(["task-types"], async () => {
+    // server-paging: allowed — task type options are not paged
     return await fetchAllPages<TaskTypeView>("/api/v1/task-types", {
       perPage: 200,
     })
   })
 
-  const scheduleRows = schedules.data ?? []
-  const selected = scheduleRows.find((schedule) => schedule.id === selectedId)
+  const selected = selectedSchedule.data ?? null
   const registeredTaskTypes = taskTypes.data ?? []
   const selectedTaskAction = registeredTaskTypes.some(
     (type) => type.action === taskAction,
@@ -310,7 +314,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
   )
 
   const failure =
-    schedules.error ??
+    selectedSchedule.error ??
     taskTypes.error ??
     create.error ??
     remove.error ??
@@ -352,28 +356,14 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
       <ErrorAlert error={failure} />
       <ResourceTable
         title="Schedules"
-        description="Scheduled actions for this server."
         columns={scheduleColumns}
         getRowId={(schedule) => schedule.id}
         getRowLabel={(schedule) => schedule.name}
-        queryKey={[
-          "server",
-          serverId,
-          "schedules",
-          "table",
-          scheduleRows
-            .map(
-              (schedule) =>
-                `${schedule.id}:${schedule.active}:${schedule.tasks.length}`,
-            )
-            .join(","),
-        ]}
-        query={async (request) =>
-          clientPage(
-            scheduleRows,
+        queryKey={["server", serverId, "schedules", "table"]}
+        query={(request) =>
+          fetchPage<ScheduleView>(
+            `/api/v1/servers/${serverId}/schedules`,
             request,
-            (schedule) =>
-              `${schedule.name} ${schedule.timezone} ${schedule.next_run_at}`,
           )
         }
         searchPlaceholder="Search schedules…"
@@ -383,7 +373,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
           { key: "timezone", label: "Timezone", type: "text" },
           { key: "next_run_at", label: "Next run", type: "text" },
         ]}
-        empty="No schedules yet."
         actions={scheduleActions.length > 0 ? scheduleActions : undefined}
         rowActions={(schedule) => {
           const actions: RowAction[] = [
@@ -454,6 +443,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
               .join(","),
           ]}
           query={async (request) =>
+            // server-paging: allowed — tasks are embedded in the selected schedule document
             clientPage(
               tasks,
               request,
@@ -467,7 +457,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
             { key: "payload", label: "Payload", type: "text" },
             { key: "offset", label: "Offset", type: "number" },
           ]}
-          empty="No tasks."
           showRowActions={access.can("schedule.update")}
           actions={
             access.can("schedule.update")

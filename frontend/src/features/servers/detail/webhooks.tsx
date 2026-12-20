@@ -15,9 +15,8 @@ import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field } from "@/features/admin/kit"
-import { clientPage, fetchAllPages } from "@/features/admin/query"
+import { fetchPage, type FilterGroup } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { toApiError } from "@/lib/api"
 
 /// The Notifications card in Server Settings: server-scoped webhook deliveries
 /// in one ResourceTable. The caller must hold the administrator `log list`
@@ -119,26 +118,20 @@ export function ServerWebhooksCard({
         getRowId={(webhook) => webhook.id}
         getRowLabel={(webhook) => webhook.name}
         queryKey={["server", serverId, "webhooks"]}
-        query={async (request) => {
-          try {
-            const all = await fetchAllPages<WebhookView>("/api/v1/webhooks", {
-              perPage: 200,
-              filters: { scope: "server" },
-            })
-            const scoped = all.filter(
-              (webhook) =>
-                webhook.scope === "server" && webhook.server_id === serverId,
-            )
-
-            return clientPage(
-              scoped,
-              request,
-              (webhook) =>
-                `${webhook.name} ${webhook.endpoint} ${webhook.events.join(" ")}`,
-            )
-          } catch (error) {
-            throw toApiError(error)
+        query={(request) => {
+          const fixed: FilterGroup = {
+            combinator: "and",
+            rules: [
+              { field: "server_id", op: "eq", value: serverId },
+              ...(request.filter?.rules ?? []),
+            ],
           }
+
+          return fetchPage<WebhookView>("/api/v1/webhooks", {
+            ...request,
+            filter: fixed,
+            filters: { scope: "server" },
+          })
         }}
         searchPlaceholder="Search webhooks…"
         filters={[
@@ -146,7 +139,6 @@ export function ServerWebhooksCard({
           { key: "endpoint", label: "Endpoint", type: "text" },
           { key: "events", label: "Events", type: "text" },
         ]}
-        empty="No webhooks for this server."
         actions={[
           {
             label: "Create webhook",

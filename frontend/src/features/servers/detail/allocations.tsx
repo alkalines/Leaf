@@ -131,7 +131,6 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
           { key: "alias", label: "Alias", type: "text" },
           { key: "show_port", label: "Show port", type: "boolean" },
         ]}
-        empty="No allocations bound."
         actions={
           access.can("allocation.create")
             ? [

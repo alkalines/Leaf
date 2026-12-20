@@ -272,5 +272,9 @@ e2e: dev-db
     MSYS_NO_PATHCONV=1 {{run-db-pki}} cargo run -q -p leaf-api -- pki issue-node agent
     bash scripts/e2e-web.sh
 
+# Validate every OpenSpec change and spec.
+spec-check:
+    openspec validate --all --strict
+
 # Everything CI runs.
-verify: fmt-check lint test test-db e2e
+verify: fmt-check lint test test-db e2e spec-check

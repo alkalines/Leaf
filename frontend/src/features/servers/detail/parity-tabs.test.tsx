@@ -342,6 +342,10 @@ describe("the server parity pages", () => {
         json(page([schedule])),
       )
       panel.on(
+        `GET /api/v1/servers/${server.id}/schedules/${schedule.id}`,
+        () => json(schedule),
+      )
+      panel.on(
         `POST /api/v1/servers/${server.id}/schedules/${schedule.id}/tasks`,
         async (request) => {
           addedTask = await request.json()

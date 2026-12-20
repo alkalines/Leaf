@@ -143,7 +143,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
           {mode === "password" ? (
             <div
               key="password"
-              className="flex flex-col gap-6 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+              className="flex flex-col gap-6 animate-in fade-in-0 duration-[160ms] ease-out"
             >
               <form onSubmit={submit} noValidate>
                 <FieldGroup>
@@ -215,7 +215,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
           ) : (
             <div
               key="sso"
-              className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+              className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out"
             >
               <Button
                 type="button"

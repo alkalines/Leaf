@@ -86,11 +86,15 @@ A logged-in user SHALL be able to change their password by presenting the curren
 - **THEN** the response is 204 and that session stops authenticating
 
 ### Requirement: Login and registration screens
-The interface SHALL offer a sign-in view accepting email or username and a registration view. A successful login lands on the authenticated area; a login needing a second factor routes to a two-factor challenge view before authentication; a failed login shows an error that does not say whether the identifier or the password was wrong.
+The interface SHALL offer a sign-in view with email or username and password in the same form, no remember-me option, and an explicit "Sign in with SSO" action; submitting the standard form SHALL NOT call SSO discovery. It SHALL also offer a registration view. A successful login lands on the authenticated area, a login needing a second factor routes to a two-factor challenge view before authentication, and a failed login shows an error that does not name the wrong field.
 
 #### Scenario: Login through the interface
-- **WHEN** a registered user submits the login form with the right credentials
+- **WHEN** a registered user submits the sign-in form with the right email or username and password
 - **THEN** the interface shows the authenticated area
+
+#### Scenario: No remember-me option
+- **WHEN** a visitor opens the sign-in view
+- **THEN** the form shows email or username and password without a remember-me control
 
 #### Scenario: Wrong credentials
 - **WHEN** the login form is submitted with a wrong password
@@ -101,7 +105,7 @@ The interface SHALL offer a sign-in view accepting email or username and a regis
 - **THEN** the account exists and the user can log in with it
 
 ### Requirement: Device session management
-Each login SHALL create a tracked device session carrying a name, IP address, user agent, creation time, and last active time. A user SHALL list their sessions, rename one, revoke one, and revoke all others. A revoked session SHALL stop authenticating requests. Sessions SHALL persist across panel restarts and SHALL expire after a configured inactivity period and remember-me sessions after a configured absolute period.
+Each login SHALL create a tracked device session with name, address, user agent, creation time, and last active time. Users SHALL list, rename, revoke, and revoke other sessions; a revoked session SHALL stop authenticating. Sessions SHALL survive panel restarts; remembered sessions expire after an absolute period and non-remembered sessions after inactivity. Sign-in, two-factor verification, and SSO SHALL create remembered sessions with a persistent cookie `Max-Age`.
 
 #### Scenario: List sessions
 - **WHEN** a user logs in from two clients and lists sessions
@@ -115,8 +119,16 @@ Each login SHALL create a tracked device session carrying a name, IP address, us
 - **WHEN** the panel restarts while a user is logged in
 - **THEN** the session still authenticates requests
 
+#### Scenario: Browser restart keeps the session
+- **WHEN** a signed-in user closes and reopens the browser before the session's absolute expiry
+- **THEN** the browser presents the persistent session cookie and the user remains authenticated
+
+#### Scenario: Remembered session expires
+- **WHEN** a remembered session is past its configured absolute expiry
+- **THEN** its next request is unauthenticated
+
 #### Scenario: Inactive session expires
-- **WHEN** a session has been inactive beyond the configured period
+- **WHEN** a non-remembered session has been inactive beyond the configured period
 - **THEN** its next request is unauthenticated
 
 ### Requirement: Credential changes revoke other sessions

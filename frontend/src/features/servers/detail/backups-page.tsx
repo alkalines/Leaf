@@ -7,7 +7,6 @@ import {
   createBackup,
   type DestinationView,
   listBackupDestinations,
-  listServerBackups,
   restoreBackup,
 } from "@/client"
 import { hasAnyPermission } from "@/components/admin/permissions"
@@ -22,33 +21,14 @@ import {
   useQueryData,
   useText,
 } from "@/features/admin/kit"
-import { clientPage, type Page, type PageRequest } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
 import { useServer } from "./server"
 
 const backupsKey = (serverId: string) =>
   ["server", serverId, "backups"] as const
 
-async function fetchBackupsPage(
-  serverId: string,
-  request: PageRequest,
-): Promise<Page<BackupView>> {
-  try {
-    const { data } = await listServerBackups({
-      path: { id: serverId },
-      throwOnError: true,
-    })
-    const backups = data?.data ?? []
-
-    return clientPage(backups, request, (backup) =>
-      [backup.backup_type, backup.status, backup.created_at].join(" "),
-    )
-  } catch (error) {
-    throw toApiError(error)
-  }
-}
 
 /// The server Backups page: backup history, restore, and manual backup creation.
 export function BackupsPage({ serverId }: { serverId: string }) {
@@ -156,7 +136,9 @@ export function BackupsPage({ serverId }: { serverId: string }) {
         getRowId={(backup) => backup.id}
         getRowLabel={(backup) => backup.id}
         queryKey={backupsKey(serverId)}
-        query={(request) => fetchBackupsPage(serverId, request)}
+        query={(request) =>
+          fetchPage<BackupView>(`/api/v1/servers/${serverId}/backups`, request)
+        }
         searchPlaceholder="Search backups…"
         filters={[
           { key: "backup_type", label: "Type", type: "text" },

@@ -119,7 +119,7 @@ export function PanelLogsSection() {
 
       <ResourceTable
         title="Panel logs"
-        description="Panel log files, recent lines, downloads, deletion, and support uploads."
+        description="Panel log files and support uploads."
         columns={columns}
         getRowId={(row) => row.name}
         getRowLabel={(row) => row.name}

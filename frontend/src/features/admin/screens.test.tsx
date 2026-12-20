@@ -1715,9 +1715,14 @@ describe("the admin authentication screen", () => {
     } satisfies ProviderView
 
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/sso/providers", () =>
-      json(page([github, organizationProvider])),
-    )
+    panel.on("GET /api/v1/sso/providers", (request) => {
+      const panelOnly =
+        new URL(request.url).searchParams.get("panel") === "true"
+
+      return json(
+        page(panelOnly ? [github] : [github, organizationProvider]),
+      )
+    })
     panel.on("GET /api/v1/security/ldap", () => json(null))
 
     renderApp("/admin/settings/authentication")

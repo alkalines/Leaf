@@ -36,12 +36,14 @@ export function NetworkScreen() {
     : false
   const nodesQuery = useQuery({
     queryKey: ["network", "node-options"],
+    // server-paging: allowed — node options are not paged
     queryFn: () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
     enabled: canReadNodes,
   })
   const groupsQuery = useQuery({
     queryKey: ["network", "node-group-options"],
     queryFn: () =>
+      // server-paging: allowed — node-group options are not paged
       fetchAllPages<NodeGroupView>("/api/v1/node-groups", { perPage: 200 }),
     enabled: canReadGroups,
   })

@@ -50,11 +50,15 @@ A user with server rebuild permission or an administrator SHALL rebuild a server
 - **THEN** a reinstall entry is recorded for the server and OS
 
 ### Requirement: Server clone
-A user with server clone permission or an administrator SHALL clone a server, stopped or running, into a new server on the same node or a chosen node. The clone SHALL copy the source configuration, image, resources, and, when requested, its disks. A live clone SHALL use an internal snapshot and SHALL fail if the snapshot cannot be created. The new server SHALL appear in the provisioning state and follow the normal provisioning flow. Cloning a locked server SHALL be refused.
+An administrator SHALL clone a server, stopped or running, into a new server on the same node or a chosen node; non-administrators SHALL be refused. The clone SHALL copy the source configuration, image, resources, and optionally its disks. A live clone SHALL use an internal snapshot and SHALL fail if the snapshot cannot be created. The new server SHALL appear in provisioning and follow the normal provisioning flow. Cloning a locked server SHALL be refused.
 
 #### Scenario: Clone stopped server
-- **WHEN** the owner clones a stopped server with disks included
+- **WHEN** an administrator clones a stopped server with disks included
 - **THEN** a new server is created with the same configuration and becomes running
+
+#### Scenario: Non-administrator clone refused
+- **WHEN** a non-administrator requests a clone of their server
+- **THEN** the response is 403
 
 #### Scenario: Live clone snapshot failure
 - **WHEN** a live clone cannot create the snapshot
@@ -65,7 +69,7 @@ A user with server clone permission or an administrator SHALL clone a server, st
 - **THEN** the request is rejected with 409
 
 #### Scenario: Clone of locked server refused
-- **WHEN** the owner clones a locked server
+- **WHEN** an administrator clones a locked server
 - **THEN** the response is 409
 
 ### Requirement: Rescue mode

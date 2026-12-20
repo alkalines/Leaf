@@ -17,7 +17,8 @@ A task is done when:
 2. every new behavior was born from a red test;
 3. `just verify` is **green**;
 4. the report to the user shows the red test, then the green, and the `just verify` output;
-5. there is a commit for it, on a task branch.
+5. there is a commit for it, on a task branch;
+6. the change's delta specs are synced and the change is archived in the same pull request once its tasks are complete, or every incomplete or blocked task is named in the report.
 
 A failing test is information: fix the code, or fix the test with justification. Keep every test active: no `#[ignore]`, no `.skip`, no loosened asserts. If something cannot run, report the task as incomplete.
 
@@ -43,7 +44,7 @@ Ports & adapters, with dependencies pointing inward:
 - Errors: `thiserror` in libs, `anyhow` in bins, `?` instead of `unwrap()` outside tests.
 - Logs with `tracing` and structured fields.
 - Dependencies: add with `cargo add`/`bun add` (they pick the current version), declare in `[workspace.dependencies]` and run `cargo hakari generate`.
-- Frontend: `bun` for everything. Every screen and component follows the shared interface specification in `openspec/specs/interface/spec.md`, the guide in `docs/agents/interface.md`, and the design contract in `docs/agents/interface-design.md`: use the shared primitives and shells, keep page-level navigation free of tabs, keep administration navigation in permission-filtered categories, and run the interface style guard through `bun run lint`.
+- Frontend: `bun` for everything. Every screen and component follows the shared interface specification in `openspec/specs/interface/spec.md`, the guide in `docs/agents/interface.md`, and the design contract in `docs/agents/interface-design.md`: use the shared primitives and shells, keep page-level navigation free of tabs, keep administration navigation in permission-filtered categories, keep motion to color and opacity feedback, page single-endpoint lists on the server through `fetchPage`, and run the interface guards through `bun run lint`. The design contract is normative: any change to visuals, motion, navigation, tables, or copy updates `docs/agents/interface-design.md` and the interface spec in the same change, and every machine-checkable rule gets a lint guard instead of prose alone.
 
 ## Git
 
@@ -59,9 +60,12 @@ Spec-driven development via [OpenSpec](https://github.com/Fission-AI/OpenSpec): 
 
 - Propose: `openspec-propose` (`/openspec-propose "your idea"`; `$openspec-propose` in Codex). Explore before proposing with `openspec-explore`.
 - Implement: `openspec-apply-change`, one task at a time; amend the plan with `openspec-update-change`.
-- Finish: `openspec validate --all --strict`, then `openspec-archive-change` so the delta merges into `openspec/specs/`. Keep specs in sync with `openspec-sync-specs`.
+- Finish: `openspec validate --all --strict`, then `openspec-archive-change` so the delta merges into `openspec/specs/`. Keep specs in sync with `openspec-sync-specs`. Archive a change as soon as its tasks are complete: never leave a completed change active across sessions or pull requests, and never merge a pull request that implements a change without archiving it or recording why it stays open.
+- One change per feature: never append unrelated feature work to an active change just because it is open; create a new change off `main` when the work is not part of the active change's proposal.
+- Decisions agreed in chat belong in the change's `design.md`, the owning spec, `docs/agents/interface-design.md`, and a lint guard when machine-checkable — written in the same change, not left implicit in code.
 - Specs state observable behavior with WHEN/THEN scenarios mapped to tests. Implementation choices belong in the change's `design.md`, never in a spec. Pure refactors and pure docs changes may set `skip_specs: true` with the reason recorded.
-- When behavior changes, update the owning spec in the same change. When code and spec disagree, surface the conflict instead of silently deciding which is right.
+- When behavior changes, update the owning spec in the same change. When code and spec disagree, fix the code or amend the delta spec with the decision recorded before archiving; never silently decide which is right.
+- A task stays unchecked when its named verification could not run; state the blocked command and why in the report instead of marking it complete.
 - Manage profiles and workflows with `openspec config profile`.
 - Everything OpenSpec writes is in English, per the Language section.
 

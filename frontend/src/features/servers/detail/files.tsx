@@ -1,3 +1,4 @@
+// server-paging: allowed — the directory listing is one endpoint response
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
@@ -322,7 +323,7 @@ export function ServerFileTools({
       <ErrorAlert error={failure} />
       <SettingsGroup
         title="File tools"
-        description="Search, directories, copy, archives, remote pull, and signed URLs."
+        description="Search, directories, archives, and transfers."
       >
         <SettingsRow
           title="Search files"
@@ -864,7 +865,6 @@ export function FilesPage({ serverId }: { serverId: string }) {
           { key: "size_bytes", label: "Size", type: "number" },
           { key: "permissions", label: "Permissions", type: "text" },
         ]}
-        empty="This directory is empty."
         actions={actions.length > 0 ? actions : undefined}
         rowActions={(entry) => {
           const rowActions: RowAction[] = []

@@ -1,6 +1,6 @@
 # Interface design
 
-The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. The Leaf Oxlint plugin in `frontend/scripts/oxlint-plugin-leaf.ts` exposes `leaf/interface-style` for the forbidden-utility list in TS/TSX, `leaf/shared-components` for the shared building blocks, and `leaf/component-duplication` for repeated JSX blocks, all through `bun run lint`. `frontend/scripts/check-interface-style-css.ts` applies the same `leaf/interface-style` rule list to CSS through PostCSS, sharing the patterns from `frontend/scripts/interface-style-rules.ts`.
+The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. The Leaf Oxlint plugin in `frontend/scripts/oxlint-plugin-leaf.ts` exposes `leaf/interface-style` for the forbidden-utility list in TS/TSX, `leaf/shared-components` for the shared building blocks, `leaf/component-duplication` for repeated JSX blocks, and `leaf/server-paging` for server-driven data grids, all through `bun run lint`. `frontend/scripts/check-interface-style-css.ts` applies the same `leaf/interface-style` rule list to CSS through PostCSS, sharing the patterns from `frontend/scripts/interface-style-rules.ts`.
 
 ## Token roles
 
@@ -10,6 +10,10 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 - **Radius:** `--radius` is `0.375rem`; surfaces and controls use `rounded-md`, small elements use `rounded-sm`. Do not use `rounded-xl` or larger in application components.
 - **Type scale:** page title `text-xl font-semibold tracking-tight`, section title `text-sm font-medium`, body `text-sm`, meta `text-xs text-muted-foreground`.
 
+## Motion
+
+Motion is limited to brief color or opacity feedback. Overlays, menus, dialogs, sheets, sidebars, and step transitions fade or change color; they never slide, zoom, scale, or transition transforms. Loading indicators such as spinners and skeletons may pulse or spin. Do not add custom easing tokens for spatial animation.
+
 ## Allowed primitives
 
 - **`PageHeader`:** opens every screen with one title, an optional description, and right-aligned actions.
@@ -18,6 +22,7 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 - **`EmptyState`:** inert empty and placeholder surfaces; an empty state exposes no controls beyond an explicit action.
 - **`StatCard`:** summary metric card; the tone colors only the value text and the small icon.
 - **`Badge`:** compact status label (`rounded-sm border px-1.5 text-xs`); use the semantic variants (`success`, `warning`, `info`, `destructive`) for status and `outline`/`secondary` for neutral metadata. Never use filled pills.
+- **Page-level tabs:** never import `@/components/ui/tabs` or render `<Tabs` in a screen; use routes, stacked sections, or `aria-pressed` segmented buttons instead.
 - **`MultiValueInput`:** the only multi-value field: removable chips in one bordered input with optional filtered suggestions and free-form entry; never ask for comma-separated text or build a separate checkbox dropdown.
 
 ## Forbidden utilities
@@ -29,6 +34,7 @@ The style guard rejects these in application source unless the line carries an e
 - `rounded-xl`, `rounded-2xl`, `rounded-3xl`, and `rounded-4xl` (including directional variants such as `rounded-t-xl`).
 - `shadow-*` outside floating overlays; prefer borders over shadows. When a floating overlay needs separation, escape that line with a reason.
 - Tinted semantic backgrounds such as `bg-success/5` or `bg-destructive/10`; use `text-*` and `border-*/40` for status.
+- `zoom-in*`, `zoom-out*`, `slide-in-from-*`, `slide-out-to-*`, `transition-transform`, `active:scale-*`, and `ease-drawer`; motion stays color and opacity only.
 
 ## Shared component guard
 
@@ -55,6 +61,15 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - A legitimate exception carries `// component-duplication: allowed — <reason>` on the line of the JSX opening tag or directly above it.
 - Extract a local component when the copy stays in one file; promote it to a shared module when a second file needs it.
 
+## Server paging guard
+
+`leaf/server-paging` runs in `bun run lint` and rejects every `fetchAllPages(` and `clientPage(` call outside `frontend/src/features/admin/query.ts`. A single-endpoint list calls `fetchPage` against its resource endpoint so the server applies page, search, and structured filters. A legitimate exception carries `// server-paging: allowed — <reason>` on the call line or in the first three lines of the file when the whole module merges endpoints or renders an inline array from one document.
+
+- **Server-paged lists:** every administration and server list backed by one resource endpoint uses `fetchPage` with the endpoint's own `page`, `per_page`, `search`, and `filter` parameters, and renders the total from the response metadata.
+- **Fetch-all exceptions:** `fetchAllPages` is allowed only for option lists that are not paged (nodes, node groups, eggs, task types) and for merged views that need every source row; the escape comment names the reason.
+- **Client-paging exceptions:** `clientPage` is allowed only for merged multi-endpoint views (unified Storages, unified Backups, server Volumes & Disks, server Access Control, server Schedules) and inline arrays returned inside one document (tasks, firewall rules, startup variables, directory entries, health checks); the escape comment names the reason.
+- **Never fetch all to page:** a new single-endpoint list that fetches every page and slices in the browser is a defect; add the endpoint query parameters instead.
+
 ## Composition rules
 
 - One bordered surface per region: do not nest cards inside cards or wrap a `Surface` in another bordered container.
@@ -70,4 +85,7 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - Check every new screen composes `PageHeader` and `Surface`/`SettingsGroup` instead of hand-built cards.
 - Check status colors appear only on text, compact badges, dots, or metric values.
 - Check there are no nested bordered surfaces and no page-level tabs.
+- Check motion stays color and opacity only: no slide, zoom, scale, or transform transition classes.
+- Check every new list calls `fetchPage` against its endpoint; any `fetchAllPages` or `clientPage` exception carries a `server-paging: allowed` reason.
+- Check tables render the shared "This table has no data." empty message instead of per-screen empty copy.
 - Check light and dark modes in a browser at desktop and narrow widths; the header and sidebar must be opaque with readable contrast.

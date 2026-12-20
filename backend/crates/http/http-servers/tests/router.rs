@@ -4722,6 +4722,46 @@ async fn structured_filters_narrow_servers_and_reject_unknown_fields() {
     assert_eq!(items.len(), 1, "{page}");
     assert_eq!(items[0]["name"], "mine");
 
+    let by_node = format!(
+        "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22node_id%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22{}%22%7D%5D%7D",
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(by_node)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    assert_eq!(page["data"].as_array().expect("a list").len(), 1, "{page}");
+
+    let other_node = format!(
+        "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22node_id%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22{}%22%7D%5D%7D",
+        NodeId::new()
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(other_node)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    assert_eq!(page["data"].as_array().expect("a list").len(), 0, "{page}");
+
     let unknown = "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22password%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22secret%22%7D%5D%7D";
     let response = send(
         &app,

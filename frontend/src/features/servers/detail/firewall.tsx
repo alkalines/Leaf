@@ -1,3 +1,4 @@
+// server-paging: allowed — firewall rules are an inline list saved as a whole
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {

@@ -84,3 +84,7 @@ A server's owner, an organization member, an administrator with `server update`,
 #### Scenario: Administrator without server update refused
 - **WHEN** an administrator without `server update` who is not the owner or a permitted subuser calls the clone endpoint
 - **THEN** the response is 403
+
+#### Scenario: Non-administrator clone refused
+- **WHEN** a non-administrator who is not the owner, a permitted organization member, or a subuser with `settings.clone` requests a clone
+- **THEN** the response is 403

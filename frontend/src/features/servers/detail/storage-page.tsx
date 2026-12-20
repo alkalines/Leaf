@@ -1,3 +1,4 @@
+// server-paging: allowed — merges server volumes, disks, and mounts into one table
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Plus, Unlink } from "lucide-react"
@@ -234,7 +235,6 @@ export function StoragePage({ serverId }: { serverId: string }) {
           { key: "size_gb", label: "Size GB", type: "number" },
           { key: "format", label: "Format", type: "text" },
         ]}
-        empty="No volumes, disks, or mounts attached."
         actions={
           access.can("mount.update")
             ? [

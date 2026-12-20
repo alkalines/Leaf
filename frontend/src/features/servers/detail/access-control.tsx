@@ -1,3 +1,4 @@
+// server-paging: allowed — merges the owner and organization rows with the server subusers
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Building2, Pencil, Trash2, User, UserPlus } from "lucide-react"
@@ -236,7 +237,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
       ) : null}
       <ResourceTable
         title="Accounts"
-        description="Users and organizations with access to this server."
         columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.label}

@@ -259,8 +259,11 @@ describe("the server firewall page", () => {
         ),
       ).toBe(true)
     })
+    const firewallCard = (
+      await screen.findByRole("heading", { name: "Firewall" })
+    ).closest('[data-slot="card"]') as HTMLElement
     expect(
-      await screen.findByText("This table has no data."),
+      await within(firewallCard).findByText("This table has no data."),
     ).toBeInTheDocument()
   })
 
@@ -290,8 +293,11 @@ describe("the server firewall page", () => {
         ),
       ).toBe(true)
     })
+    const firewallCard = (
+      await screen.findByRole("heading", { name: "Firewall" })
+    ).closest('[data-slot="card"]') as HTMLElement
     expect(
-      await screen.findByText("This table has no data."),
+      await within(firewallCard).findByText("This table has no data."),
     ).toBeInTheDocument()
   })
 

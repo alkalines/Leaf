@@ -143,6 +143,7 @@ export function MountsSection() {
   const [serverId, setServerId] = useState("")
 
   const allMounts = useList(["admin", "mounts", "all"], () =>
+    // server-paging: allowed — loads mount associations for the dialog
     fetchAllPages<MountView>("/api/v1/mounts", { perPage: 200 }),
   )
   const selected =

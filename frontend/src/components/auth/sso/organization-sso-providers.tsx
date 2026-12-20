@@ -34,7 +34,7 @@ export function OrganizationSsoProviders({
   className,
   organizationId,
 }: OrganizationSsoProvidersProps) {
-  const providers = useSsoProviders()
+  const providers = useSsoProviders(organizationId)
   const create = useCreateSsoProvider()
   const remove = useDeleteSsoProvider()
   const account = useSession().data
@@ -48,9 +48,7 @@ export function OrganizationSsoProviders({
   const [clientSecret, setClientSecret] = useState("")
   const [callbackUrl, setCallbackUrl] = useState("")
 
-  const list = (providers.data ?? []).filter(
-    (provider) => provider.organization_id === organizationId,
-  )
+  const list = providers.data ?? []
 
   async function submit(event: { preventDefault: () => void }) {
     event.preventDefault()

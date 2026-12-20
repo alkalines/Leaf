@@ -144,7 +144,7 @@ export function TwoFactorChallenge({
             {isBackup ? (
               <Field
                 key="backup"
-                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+                className="animate-in fade-in-0 duration-[160ms] ease-out"
               >
                 <FieldLabel htmlFor="backup-code">Backup code</FieldLabel>
                 <Input
@@ -159,7 +159,7 @@ export function TwoFactorChallenge({
             ) : (
               <OtpField
                 key={method}
-                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+                className="animate-in fade-in-0 duration-[160ms] ease-out"
                 label="Authentication code"
                 length={codeLength}
                 value={code}

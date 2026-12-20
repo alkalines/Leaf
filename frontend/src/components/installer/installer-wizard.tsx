@@ -344,7 +344,7 @@ export function InstallerWizard() {
 
       <Surface className="flex flex-col gap-4 p-4">
         {step === "requirements" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Requirements</h2>
             <ul className="flex flex-col gap-2 text-sm">
               {requirements.requirements.map((requirement) => (
@@ -379,7 +379,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "environment" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Environment</h2>
             <Field>
               <FieldLabel htmlFor="installer-panel-name">Panel name</FieldLabel>
@@ -458,7 +458,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "database" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Database</h2>
             <Field>
               <FieldLabel htmlFor="installer-db-host">Host</FieldLabel>
@@ -519,7 +519,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "content" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Initial content</h2>
             <p className="text-sm text-muted-foreground">
               Choose the eggs to install.
@@ -563,7 +563,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "cache" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Cache</h2>
             <Field>
               <FieldLabel htmlFor="installer-cache-driver">Driver</FieldLabel>
@@ -601,7 +601,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "queue" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Queue</h2>
             <Field>
               <FieldLabel htmlFor="installer-queue-driver">Driver</FieldLabel>
@@ -638,7 +638,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "session" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Session</h2>
             <Field>
               <FieldLabel htmlFor="installer-session-driver">Driver</FieldLabel>
@@ -679,7 +679,7 @@ export function InstallerWizard() {
         ) : null}
 
         {step === "admin" ? (
-          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-[220ms]">
+          <div className="flex flex-col gap-3 animate-in fade-in-0 duration-[160ms] ease-out">
             <h2 className="text-sm font-medium">Administrator</h2>
             <Field>
               <FieldLabel htmlFor="installer-admin-email">Email</FieldLabel>

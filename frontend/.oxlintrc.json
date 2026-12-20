@@ -50,7 +50,8 @@
       ],
       "rules": {
         "leaf/interface-style": "error",
-        "leaf/shared-components": "error"
+        "leaf/shared-components": "error",
+        "leaf/server-paging": "error"
       }
     },
     {

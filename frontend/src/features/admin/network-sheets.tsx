@@ -95,6 +95,7 @@ export function IpGroupSheet({
   const addressesQuery = useQuery({
     queryKey: ["network", "pool-addresses", poolId],
     queryFn: () =>
+      // server-paging: allowed — pool addresses load into the edit sheet
       fetchAllPages<PoolIpView>(`/api/v1/ip-pools/${poolId}/addresses`, {
         perPage: 200,
       }),

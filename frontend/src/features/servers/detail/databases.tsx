@@ -157,7 +157,6 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
           { key: "remote", label: "Remote", type: "text" },
           { key: "host_id", label: "Host", type: "text" },
         ]}
-        empty="No databases yet."
         actions={
           access.can("database.create")
             ? [

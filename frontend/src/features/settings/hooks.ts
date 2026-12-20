@@ -379,12 +379,15 @@ export function useUnlinkIdentity() {
   })
 }
 
-/// Every SSO provider configuration the caller may read.
-export function useSsoProviders() {
+/// SSO provider configurations the caller may read, optionally for one organization.
+export function useSsoProviders(organizationId?: string) {
   return useQuery({
-    queryKey: keys.ssoProviders,
+    queryKey: [...keys.ssoProviders, organizationId ?? "all"],
     queryFn: async () => {
-      const { data } = await listSsoProviders({ throwOnError: true })
+      const { data } = await listSsoProviders({
+        query: organizationId ? { organization_id: organizationId } : undefined,
+        throwOnError: true,
+      })
 
       return data.data
     },

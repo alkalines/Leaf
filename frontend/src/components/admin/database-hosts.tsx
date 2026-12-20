@@ -69,6 +69,7 @@ export function DatabaseHostsScreen() {
   const canReadNodes = account ? hasPermission(account, "node list") : false
   const nodes = useList(
     ["admin", "database-hosts", "node-options"],
+    // server-paging: allowed — node options for the database host form
     () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
     editor !== null && canReadNodes,
   )

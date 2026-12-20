@@ -64,7 +64,7 @@ export function AdminServersScreen() {
 
       <ResourceTable
         title="VM inventory"
-        description="Filter by owner or organization to narrow the list."
+        description="Filter by owner or organization."
         columns={columns}
         getRowId={serverId}
         queryKey={adminKeys.servers}

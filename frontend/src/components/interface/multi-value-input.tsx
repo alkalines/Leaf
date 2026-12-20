@@ -247,7 +247,7 @@ export function MultiValueInput({
           <div
             id={listboxId}
             role="listbox"
-            className="absolute top-full left-0 z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground animate-in fade-in-0 duration-[125ms] ease-out motion-safe:slide-in-from-top-1"
+            className="absolute top-full left-0 z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground animate-in fade-in-0 duration-[125ms] ease-out"
           >
             {visibleOptions.length === 0 ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">

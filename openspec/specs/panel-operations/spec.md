@@ -81,7 +81,7 @@ An administrator SHALL grant timed support access to the panel and SHALL revoke 
 - **THEN** the repair runs and its result is reported
 
 ### Requirement: Universal search
-The panel SHALL offer a single search across servers, users, nodes, templates, ISOs, and IPs, restricted to records the searching actor may see.
+The panel SHALL offer a single search across servers, users, nodes, templates, ISOs, IP pools, and IPs, restricted to records the searching actor may see. IP pools and IPs SHALL appear only to administrators.
 
 #### Scenario: Search finds own server
 - **WHEN** a user searches part of a server name
@@ -90,6 +90,10 @@ The panel SHALL offer a single search across servers, users, nodes, templates, I
 #### Scenario: Search respects visibility
 - **WHEN** a user searches a server they do not own
 - **THEN** it does not appear in the results
+
+#### Scenario: Search finds IP pools for administrators
+- **WHEN** an administrator searches part of an IP pool name
+- **THEN** the matching IP pool appears with kind `ip-pool`, and a non-administrator search returns no IP pool hit
 
 ### Requirement: Multi-virtualization settings
 An administrator SHALL configure which virtualization kinds each node serves, and a node SHALL accept creation only for its configured kinds.

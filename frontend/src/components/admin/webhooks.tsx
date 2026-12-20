@@ -56,7 +56,6 @@ export function WebhooksScreen() {
       />
       <ResourceTable
         title="Global webhooks"
-        description="Deliver global events to external endpoints."
         placeholder={
           <EmptyState
             icon={Construction}

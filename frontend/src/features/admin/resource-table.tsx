@@ -125,7 +125,6 @@ export type ResourceTableProps<TData extends object> = {
   searchPlaceholder?: string
   filters?: ResourceTableFilter[]
   onFilterChange?: (filter: FilterGroup | undefined) => void
-  empty?: string
   initialPageSize?: number
   refetchInterval?: (page: Page<TData> | undefined) => number | false
   /// Cells render inline editors instead of truncated text: the grid skips
@@ -281,7 +280,6 @@ export function ResourceTable<TData extends object>({
   searchPlaceholder = "Search…",
   filters,
   onFilterChange,
-  empty = "This table has no data.",
   initialPageSize = 50,
   refetchInterval,
   editable = false,
@@ -613,8 +611,11 @@ export function ResourceTable<TData extends object>({
       recordCount={total}
       isLoading={result.isLoading}
       loadingMode="skeleton"
-      emptyMessage={empty}
-      tableClassNames={{ edgeCell: "px-4" }}
+      emptyMessage="This table has no data."
+      tableClassNames={{
+        edgeCell: "px-4",
+        headerSticky: "sticky top-0 z-40 bg-background",
+      }}
       tableLayout={{
         width: "fixed",
         columnsPinnable: false,

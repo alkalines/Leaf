@@ -350,7 +350,7 @@ export function EggsScreen() {
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="Eggs"
-        description="Game templates, variables, document import and export, and the cached catalog."
+        description="Game templates, variables, and the cached catalog."
       />
 
       <ErrorAlert error={failure} />
@@ -741,7 +741,7 @@ export function EggsScreen() {
         open={repositoryOpen}
         onOpenChange={setRepositoryOpen}
         title="Set repository"
-        description="Point the egg catalog at a Pelican index URL, a GitHub organization, or a GitHub repository and refresh it. GitHub sources are crawled to find their egg documents."
+        description="Point the catalog at a Pelican index, GitHub organization, or GitHub repository."
         submitLabel="Save repository"
         pending={saveRepository.isPending}
         error={saveRepository.error}

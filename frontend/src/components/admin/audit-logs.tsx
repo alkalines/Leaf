@@ -30,7 +30,7 @@ export function AuditLogsSection() {
     <AuditLogView
       scope={GLOBAL_SCOPE}
       title="Audit Logs"
-      description="Immutable record of administrative, organization, system, security, operational, and task actions. Newest first; filters, search, and page paging are applied by the API."
+      description="Administrative, organization, system, security, and task actions, newest first."
       detailLoader={canViewDetail ? loadEntry : undefined}
     />
   )

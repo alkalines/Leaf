@@ -56,7 +56,7 @@ An administrator SHALL add a template from a URL or an existing file, edit its m
 - **THEN** the response is 422
 
 ### Requirement: Distributions
-An administrator SHALL manage distributions (name, short name, description, logo, screenshot) and associate templates with them. A distribution referenced by a template SHALL NOT be deleted.
+An administrator SHALL manage distributions (name, short name, description, logo, screenshot) and associate templates with them. The distribution artwork SHALL be used automatically for its templates in the Operating Systems grid, with a generic fallback when absent. A distribution referenced by a template SHALL NOT be deleted.
 
 #### Scenario: Distribution added
 - **WHEN** an administrator adds a distribution
@@ -65,6 +65,14 @@ An administrator SHALL manage distributions (name, short name, description, logo
 #### Scenario: Distribution in use protected
 - **WHEN** an administrator deletes a distribution used by a template
 - **THEN** the response is 409
+
+#### Scenario: Distribution artwork is used automatically
+- **WHEN** an operating system template belongs to a distribution with artwork
+- **THEN** the Operating Systems grid shows that artwork for the template
+
+#### Scenario: Generic artwork is the fallback
+- **WHEN** an operating system template has no distribution artwork
+- **THEN** the Operating Systems grid shows the generic operating-system image
 
 ### Requirement: Image selection at creation
 Creating a server SHALL require choosing an available template or image for the selected node and kind. A request naming an unknown or unavailable template SHALL be rejected with 422. The created server SHALL record the template it came from.
@@ -83,3 +91,14 @@ Creating, adding, editing, downloading, and deleting a template SHALL each recor
 #### Scenario: Template deletion logged
 - **WHEN** an administrator deletes a template
 - **THEN** a template deletion activity record exists
+
+### Requirement: Template virtualization kind
+Every template SHALL record its virtualization kind, `vm` or `container`, defaulting to `vm` for stored templates without one. Adding a template SHALL require a known kind and reject a missing or unknown kind with 422. The template view SHALL expose the kind and the list SHALL accept a `kind` filter.
+
+#### Scenario: Missing or unknown kind rejected
+- **WHEN** an administrator adds a template without a kind or with an unknown kind
+- **THEN** the response is 422
+
+#### Scenario: Template list filters by kind
+- **WHEN** a caller lists templates with `kind=container`
+- **THEN** only container templates are returned and each template carries its kind

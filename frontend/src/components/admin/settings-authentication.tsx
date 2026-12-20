@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch"
 import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field } from "@/features/admin/kit"
-import { clientPage, fetchAllPages } from "@/features/admin/query"
+import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { hasPermission } from "./permissions"
@@ -177,31 +177,23 @@ export function AdminAuthenticationScreen() {
     <div className="flex flex-col gap-8">
       <AdminPageHeader
         title="Authentication"
-        description="Panel-wide social OAuth, OIDC, and LDAP directory sign-in. Organization SSO is configured in organization settings."
+        description="Panel-wide social, OIDC, and LDAP sign-in."
       />
       <ErrorAlert error={failure} />
       {canSsoList ? (
         <ResourceTable
           title="Social providers"
-          description="Panel-wide social OAuth and OIDC providers offered on the sign-in view."
+          description="Providers offered on the sign-in view."
           columns={columns}
           getRowId={(provider) => provider.id}
           getRowLabel={(provider) => `${provider.provider_id} ${provider.kind}`}
           queryKey={adminKeys.ssoProviders}
-          query={async (request) => {
-            const all = await fetchAllPages<ProviderView>(
-              "/api/v1/sso/providers",
-              { perPage: 200 },
-            )
-            const panelWide = all.filter(
-              (provider) => provider.organization_id === null,
-            )
-            return clientPage(
-              panelWide,
-              request,
-              (provider) => `${provider.provider_id} ${provider.kind}`,
-            )
-          }}
+          query={(request) =>
+            fetchPage<ProviderView>("/api/v1/sso/providers", {
+              ...request,
+              filters: { panel: "true" },
+            })
+          }
           searchPlaceholder="Search providers…"
           filters={[
             { key: "provider_id", label: "Provider", type: "text" },
@@ -266,7 +258,7 @@ export function AdminAuthenticationScreen() {
           if (!open) setEditor(null)
         }}
         title={editor?.provider ? "Edit provider" : "Add provider"}
-        description="Configure a panel-wide social OAuth or OIDC sign-in provider."
+        description="Configure a social OAuth or OIDC provider."
         submitLabel="Save provider"
         pending={saveProvider.isPending}
         error={saveProvider.error}

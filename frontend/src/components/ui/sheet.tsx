@@ -52,10 +52,8 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          "fixed inset-y-0 z-50 flex h-full w-full max-w-[calc(100%-2rem)] flex-col gap-4 bg-popover p-4 text-sm text-popover-foreground duration-[160ms] ease-out outline-none sm:max-w-md motion-safe:duration-300 motion-safe:ease-drawer data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-          side === "right"
-            ? "right-0 border-l motion-safe:data-open:slide-in-from-right-full motion-safe:data-closed:slide-out-to-right-full"
-            : "left-0 border-r motion-safe:data-open:slide-in-from-left-full motion-safe:data-closed:slide-out-to-left-full",
+          "fixed inset-y-0 z-50 flex h-full w-full max-w-[calc(100%-2rem)] flex-col gap-4 bg-popover p-4 text-sm text-popover-foreground duration-[160ms] ease-out outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+          side === "right" ? "right-0 border-l" : "left-0 border-r",
           className,
         )}
         {...props}

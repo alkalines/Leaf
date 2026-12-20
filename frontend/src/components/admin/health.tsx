@@ -1,3 +1,4 @@
+// server-paging: allowed — panel health checks arrive in one report
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { RefreshCw } from "lucide-react"

@@ -101,6 +101,24 @@ pub struct PasskeyListQuery {
     pub filter: Option<String>,
 }
 
+/// The filters and page of the administration provider list.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ProviderListQuery {
+    /// Only panel-wide providers when true, or organization-scoped providers when false.
+    pub panel: Option<bool>,
+    /// Only providers scoped to this organization.
+    pub organization_id: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 200.
+    pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the provider slug or kind.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
+}
+
 /// What an administrator posts to save a provider configuration.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ProviderRequest {
@@ -365,19 +383,46 @@ pub async fn list_oauth_providers(
     get,
     path = "/api/v1/sso/providers",
     operation_id = "listSsoProviders",
-    params(SearchPageQuery),
+    params(ProviderListQuery),
     responses((status = 200, body = http_core::PageOf<ProviderView>), (status = 403, description = "refused"))
 )]
 pub async fn list_providers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<SearchPageQuery>,
+    query: Query<ProviderListQuery>,
 ) -> Result<Json<Page<ProviderView>>, ApiError> {
     actor.require(Permission::SsoList)?;
+    let organization = match query.organization_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<OrganizationId>()
+                .map_err(|_| ApiError::bad_request("malformed organization id"))?
+                .to_string(),
+        ),
+        None => None,
+    };
     let providers = state.sso.list_providers().await.map_err(ApiError::from)?;
-    let views: Vec<ProviderView> = providers.iter().map(provider_view).collect();
+    let views: Vec<ProviderView> = providers
+        .iter()
+        .map(provider_view)
+        .filter(|view| {
+            query
+                .panel
+                .is_none_or(|panel| view.organization_id.is_none() == panel)
+        })
+        .filter(|view| {
+            organization
+                .as_deref()
+                .is_none_or(|organization| view.organization_id.as_deref() == Some(organization))
+        })
+        .collect();
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
 
-    Ok(Json(query.0.filter_and_paginate(views, |view| {
+    Ok(Json(search.filter_and_paginate(views, |view| {
         format!("{} {}", view.provider_id, view.kind)
     })))
 }

@@ -120,6 +120,49 @@ async fn an_administrator_saves_an_enabled_oidc_provider_with_its_callback() {
 }
 
 #[tokio::test]
+async fn provider_lists_filter_panel_wide_and_organization_scoped() {
+    let (_, app) = admin_harness().await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let saved = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/sso/providers")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(oidc_body(true)))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+
+    let panel = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sso/providers?panel=true")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(panel.status(), StatusCode::OK);
+    assert_eq!(json(panel).await["meta"]["total"], 1);
+
+    let organization = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sso/providers?panel=false")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(organization.status(), StatusCode::OK);
+    assert_eq!(json(organization).await["meta"]["total"], 0);
+}
+
+#[tokio::test]
 async fn enabling_an_incomplete_provider_is_422() {
     let (_, app) = admin_harness().await;
     let cookie = login(&app, "admin@example.com", "pw").await;

@@ -131,14 +131,14 @@ export function SidebarGroup({
         <span className="whitespace-nowrap">{label}</span>
         <ChevronDown
           className={cn(
-            "ml-auto size-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "ml-auto size-3.5",
             open && "rotate-180",
           )}
         />
       </button>
       <div
         className={cn(
-          "grid transition-opacity duration-[160ms] ease-out motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200",
+          "grid",
           open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         )}
       >

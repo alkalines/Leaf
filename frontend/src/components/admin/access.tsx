@@ -51,6 +51,7 @@ export function AdminAccessScreen() {
 
   const nodes = useQuery({
     queryKey: adminKeys.roleNodes,
+    // server-paging: allowed — node options for the role restriction field
     queryFn: () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 100 }),
     enabled: editor !== null,
   })

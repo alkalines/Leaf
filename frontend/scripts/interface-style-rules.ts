@@ -20,6 +20,11 @@ export const INTERFACE_STYLE_RULES: readonly InterfaceStyleRule[] = [
     name: "tinted semantic background",
     pattern: /\bbg-(?:success|warning|info|destructive)(?:\/|\b)/,
   },
+  { name: "zoom animation", pattern: /\bzoom-(?:in|out)\b/ },
+  { name: "slide animation", pattern: /\bslide-(?:in-from|out-to)-/ },
+  { name: "transform transition", pattern: /\btransition-transform\b/ },
+  { name: "press scale animation", pattern: /\bactive:scale-/ },
+  { name: "drawer easing", pattern: /\bease-drawer\b/ },
 ]
 
 export const INTERFACE_STYLE_ESCAPE = /interface-style:\s*allowed\s*[—–-]\s*\S/

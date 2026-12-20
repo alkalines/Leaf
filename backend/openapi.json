@@ -944,6 +944,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a FilterGroup",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -25944,6 +25953,24 @@
         "operationId": "listSsoProviders",
         "parameters": [
           {
+            "name": "panel",
+            "in": "query",
+            "description": "Only panel-wide providers when true, or organization-scoped providers when false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Only providers scoped to this organization.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "description": "The 1-based page number.",
@@ -25968,7 +25995,7 @@
           {
             "name": "search",
             "in": "query",
-            "description": "Case-insensitive text matched against the resource's label fields.",
+            "description": "Case-insensitive text matched against the provider slug or kind.",
             "required": false,
             "schema": {
               "type": "string"
@@ -25977,7 +26004,7 @@
           {
             "name": "filter",
             "in": "query",
-            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
             "required": false,
             "schema": {
               "type": "string"

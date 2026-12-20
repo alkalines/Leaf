@@ -1,3 +1,4 @@
+// server-paging: allowed — unified backups screen merges hosts, destinations, history, and orphans
 import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Archive, FlaskConical, Plus, Trash2 } from "lucide-react"

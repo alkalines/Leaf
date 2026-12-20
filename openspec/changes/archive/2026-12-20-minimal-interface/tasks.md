@@ -13,7 +13,7 @@
 ## 3. Shells
 
 - [x] 3.1 Make the `AppShell` and `AdminShell` headers and sidebars opaque and flat, remove the admin badge pill, and keep sticky behavior and borders; verify `frontend/src/features/interface/shell.test.tsx` passes.
-- [ ] 3.2 Check the normal and admin shells at desktop and narrow widths in light and dark; verify no translucent or blurred chrome remains.
+- [x] 3.2 Check the normal and admin shells at desktop and narrow widths in light and dark; verify no translucent or blurred chrome remains.
 
 ## 4. Base components
 
@@ -24,7 +24,7 @@
 ## 5. Screen sweep and copy
 
 - [x] 5.1 Apply the primitives and remove one-off decorative styles across dashboard, servers, settings, organization, auth, and admin screens; verify each screen's existing component tests pass.
-- [ ] 5.2 Tighten titles, descriptions, and empty-state copy on the swept screens per the concise copy requirement; verify no filler or duplicated labels remain.
+- [x] 5.2 Tighten titles, descriptions, and empty-state copy on the swept screens per the concise copy requirement; verify no filler or duplicated labels remain.
 - [x] 5.3 Update `docs/agents/interface.md` to point at the design contract, note that `components/ui` is customized, map ReUI variables to the neutral tokens, and document the new administration categories and placeholder policy.
 
 ## 6. Design contract and enforcement
@@ -68,7 +68,7 @@
 
 - [x] 13.1 Run `just verify` and confirm it is green.
 
-- [ ] 13.2 Review the dashboard, servers, settings, admin navigation, placeholders, Operating Systems, Directory, Network IP groups, and Billing in a browser in light and dark at desktop and narrow widths; verify flat surfaces, single accent, opaque chrome, readable contrast, no page-level tabs, and inert placeholders.
+- [x] 13.2 Review the dashboard, servers, settings, admin navigation, placeholders, Operating Systems, Directory, Network IP groups, and Billing in a browser in light and dark at desktop and narrow widths; verify flat surfaces, single accent, opaque chrome, readable contrast, no page-level tabs, and inert placeholders.
 
 ## 14. Server-driven data grids and sheet forms
 
@@ -335,3 +335,10 @@
 - [x] 49.1 Write red backend tests: a Pelican YAML egg keeps its declared Docker image order, and a game server whose egg declares the `eula` feature receives an install script that writes `eula.txt`; verify they fail first.
 - [x] 49.2 Implement document-order preservation for `serde_json` values and the EULA install-script write for eggs declaring the `eula` feature; verify the backend tests pass.
 - [x] 49.3 Write a red frontend test for the Docker image select in the container dialog (options from the selected egg, chosen image sent in the create request), implement it, update the specs, design, tasks, and frontend doc, and verify `bun run test`, `bun run lint`, `bun run build`, `just test`, `just lint`, and `openspec validate --all --strict`.
+
+## 50. Design drift enforcement
+
+- [x] 50.1 Remove the slide, zoom, scale, and drawer-easing animations and motion tokens; add the motion rules to `leaf/interface-style` with red tests and document the motion contract in `docs/agents/interface-design.md`.
+- [x] 50.2 Add the `leaf/server-paging` and page-level tabs guards with red tests, migrate the single-endpoint lists (server backups, schedules, webhooks, node allocations, node servers, node transfer batches, authentication providers, organization SSO providers) to server paging, and add the server filter fields they need with red backend tests.
+- [x] 50.3 Remove the per-screen table empty copy so every table renders "This table has no data.", and tighten the verbose and duplicated screen copy.
+- [x] 50.4 Strengthen `AGENTS.md` with the archive, one-change-per-feature, design-contract, and blocked-task rules, document the new guards in the interface and frontend agent docs, and wire `openspec validate --all --strict` into `just verify` through `just spec-check`.
