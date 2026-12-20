@@ -139,7 +139,12 @@ export function SignIn({ className, redirectTo }: SignInProps) {
       <CardContent>
         <div className="flex flex-col gap-6">
           {step === "identifier" ? (
-            <form onSubmit={continueWithIdentifier} noValidate>
+            <form
+              key="identifier"
+              onSubmit={continueWithIdentifier}
+              noValidate
+              className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+            >
               <FieldGroup>
                 <Field>
                   <FieldLabel htmlFor="identifier">
@@ -166,7 +171,10 @@ export function SignIn({ className, redirectTo }: SignInProps) {
               </FieldGroup>
             </form>
           ) : (
-            <>
+            <div
+              key="password"
+              className="flex flex-col gap-6 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+            >
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="truncate text-muted-foreground">
                   {identifier}
@@ -249,7 +257,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                   </div>
                 </>
               ) : null}
-            </>
+            </div>
           )}
         </div>
 

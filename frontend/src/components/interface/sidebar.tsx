@@ -119,7 +119,7 @@ export function SidebarGroup({
   children: ReactNode
 }) {
   return (
-    <div data-slot="sidebar-group" className="flex flex-col gap-0.5">
+    <div data-slot="sidebar-group" className="flex flex-col">
       <button
         type="button"
         aria-expanded={open}
@@ -131,19 +131,28 @@ export function SidebarGroup({
         <span className="whitespace-nowrap">{label}</span>
         <ChevronDown
           className={cn(
-            "ml-auto size-3.5 transition-transform",
+            "ml-auto size-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none",
             open && "rotate-180",
           )}
         />
       </button>
-      {open ? (
+      <div
+        className={cn(
+          "grid transition-opacity duration-[160ms] ease-out motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200",
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
         <div
           id={controlsId}
-          className="ml-3 flex flex-col gap-0.5 border-l pl-2"
+          aria-hidden={!open}
+          inert={!open}
+          className="min-h-0 overflow-hidden"
         >
-          {children}
+          <div className="ml-3 flex flex-col gap-0.5 border-l pt-0.5 pl-2">
+            {children}
+          </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
 }
