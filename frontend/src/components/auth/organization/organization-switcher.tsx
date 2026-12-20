@@ -1,10 +1,9 @@
 import { useNavigate } from "@tanstack/react-router"
-import { cn } from "cn"
-import { ChevronsUpDown } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 import { UserMenuItems } from "@/components/auth/user/user-menu-items"
 import { UserView } from "@/components/auth/user/user-view"
+import { SidebarAccountTrigger } from "@/components/interface/sidebar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,13 +43,9 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
-          <button
-            type="button"
+          <SidebarAccountTrigger
             aria-label="Account menu"
-            className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg border border-transparent px-2 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-              className,
-            )}
+            className={className}
           >
             {pending ? (
               <Skeleton className="size-7 shrink-0 rounded-lg" />
@@ -79,8 +74,7 @@ export function OrganizationSwitcher({ className }: { className?: string }) {
                 </>
               )}
             </span>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
-          </button>
+          </SidebarAccountTrigger>
         </DropdownMenuTrigger>
 
         <DropdownMenuContent

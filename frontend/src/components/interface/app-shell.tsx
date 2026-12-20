@@ -1,12 +1,17 @@
-import { Link, useRouterState } from "@tanstack/react-router"
+import { useRouterState } from "@tanstack/react-router"
 import { cn } from "cn"
-import { ChevronDown, Container, Monitor, Server, Settings } from "lucide-react"
+import { Container, Monitor, Server, Settings } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
-import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
-
-const navClass =
-  "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+import {
+  Sidebar,
+  SidebarBrand,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarLink,
+  SidebarNav,
+} from "@/components/interface/sidebar"
+import { BrandingFooter, BrandLink, useBranding } from "@/lib/branding"
 
 /// The authenticated shell used outside the administration area: a sidebar
 /// with the brand home link, primary navigation and the single account and
@@ -36,51 +41,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [inServers])
 
   const navigation = (
-    <nav
-      aria-label="Main"
-      className={cn(
-        "no-scrollbar flex items-center gap-1 overflow-x-auto",
-        !topNavigation && "md:flex-col md:items-stretch md:overflow-visible",
-      )}
-    >
-      <div className="flex flex-col gap-0.5">
-        <button
-          type="button"
-          aria-expanded={serversOpen}
-          aria-controls="main-servers"
-          onClick={() => setServersOpen(!serversOpen)}
-          className={navClass}
-        >
-          <Server className="size-4" />
-          <span className="whitespace-nowrap">Servers</span>
-          <ChevronDown
-            className={cn(
-              "ml-auto size-3.5 transition-transform",
-              serversOpen && "rotate-180",
-            )}
-          />
-        </button>
-        {serversOpen ? (
-          <div
-            id="main-servers"
-            className="ml-3 flex flex-col gap-0.5 border-l pl-2"
-          >
-            <Link to="/servers/vms" className={navClass}>
-              <Monitor className="size-4" />
-              Virtual machines
-            </Link>
-            <Link to="/servers/containers" className={navClass}>
-              <Container className="size-4" />
-              Containers
-            </Link>
-          </div>
-        ) : null}
-      </div>
-      <Link to="/settings/account" className={navClass}>
-        <Settings className="size-4" />
+    <SidebarNav label="Main" variant={topNavigation ? "top" : "sidebar"}>
+      <SidebarGroup
+        label="Servers"
+        icon={Server}
+        open={serversOpen}
+        onToggle={() => setServersOpen(!serversOpen)}
+        controlsId="main-servers"
+      >
+        <SidebarLink to="/servers/vms" icon={Monitor}>
+          Virtual machines
+        </SidebarLink>
+        <SidebarLink to="/servers/containers" icon={Container}>
+          Containers
+        </SidebarLink>
+      </SidebarGroup>
+      <SidebarLink to="/settings/account" icon={Settings}>
         Settings
-      </Link>
-    </nav>
+      </SidebarLink>
+    </SidebarNav>
   )
 
   if (topNavigation) {
@@ -91,12 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         data-navigation-layout={branding.navigation_layout}
       >
         <header className="sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b bg-background px-4 py-2">
-          <Link
-            to="/"
-            className="flex shrink-0 items-center gap-2 px-1 text-sm font-semibold"
-          >
-            <Brandmark className="truncate" />
-          </Link>
+          <BrandLink to="/" className="shrink-0 px-1" />
           {navigation}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <OrganizationSwitcher />
@@ -120,20 +94,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       data-display-width={branding.display_width}
       data-navigation-layout={branding.navigation_layout}
     >
-      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-60 md:border-r md:border-b-0 md:p-3">
-        <Link
-          to="/"
-          className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
-        >
-          <Brandmark className="truncate" />
-        </Link>
+      <Sidebar>
+        <SidebarBrand to="/" />
 
         {navigation}
 
-        <div className="mt-auto border-t pt-2">
+        <SidebarFooter>
           <OrganizationSwitcher />
-        </div>
-      </aside>
+        </SidebarFooter>
+      </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <main

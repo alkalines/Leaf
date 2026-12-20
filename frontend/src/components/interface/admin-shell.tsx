@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router"
+import { useRouterState } from "@tanstack/react-router"
 import { cn } from "cn"
 import {
   Activity,
@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Boxes,
   Building2,
-  ChevronDown,
   Container,
   Cpu,
   CreditCard,
@@ -37,8 +36,16 @@ import {
   visibleCategories,
 } from "@/components/admin/permissions"
 import { AccountMenu } from "@/components/auth/user/account-menu"
+import {
+  Sidebar,
+  SidebarBrand,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarLink,
+  SidebarNav,
+} from "@/components/interface/sidebar"
 import { useSession } from "@/features/sessions/hooks"
-import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
+import { BrandingFooter, useBranding } from "@/lib/branding"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   network: Network,
@@ -78,9 +85,6 @@ const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {
   settings: Settings,
   billing: CreditCard,
 }
-
-const subnavClass =
-  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
 /// The dedicated administration shell: it replaces the normal sidebar and
 /// organization switcher with category-based admin navigation, keeps the brand
@@ -126,77 +130,45 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
-      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-64 md:border-r md:border-b-0 md:p-3">
-        <Link
-          to="/admin"
-          className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
-        >
-          <Brandmark className="truncate" />
-          <span className="ml-auto text-xs text-muted-foreground">Admin</span>
-        </Link>
+      <Sidebar width="wide">
+        <SidebarBrand to="/admin" label="Admin" />
 
-        <Link to="/" className={subnavClass}>
-          <ArrowLeft className="size-4" />
+        <SidebarLink to="/" icon={ArrowLeft}>
           Back to dashboard
-        </Link>
+        </SidebarLink>
 
-        <nav
-          aria-label="Administration"
-          className="no-scrollbar flex items-center gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:items-stretch md:overflow-x-hidden md:overflow-y-auto"
-        >
+        <SidebarNav label="Administration" variant="fill">
           {categories.map((category) => {
-            const CategoryIcon = categoryIcons[category.key]
             const open = Boolean(openCategories[category.key])
-            const listId = `admin-category-${category.key}`
 
             return (
-              <div key={category.key} className="flex flex-col gap-0.5">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={listId}
-                  onClick={() => toggle(category)}
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <CategoryIcon className="size-4" />
-                  <span className="whitespace-nowrap">{category.label}</span>
-                  <ChevronDown
-                    className={cn(
-                      "ml-auto size-3.5 transition-transform",
-                      open && "rotate-180",
-                    )}
-                  />
-                </button>
-                {open ? (
-                  <div
-                    id={listId}
-                    className="ml-3 flex flex-col gap-0.5 border-l pl-2"
+              <SidebarGroup
+                key={category.key}
+                label={category.label}
+                icon={categoryIcons[category.key]}
+                open={open}
+                onToggle={() => toggle(category)}
+                controlsId={`admin-category-${category.key}`}
+              >
+                {category.sections.map((section) => (
+                  <SidebarLink
+                    key={section.key}
+                    to={section.to}
+                    activeOptions={{ exact: true }}
+                    icon={sectionIcons[section.key]}
                   >
-                    {category.sections.map((section) => {
-                      const SectionIcon = sectionIcons[section.key]
-                      return (
-                        <Link
-                          key={section.key}
-                          to={section.to}
-                          activeOptions={{ exact: true }}
-                          className={subnavClass}
-                        >
-                          <SectionIcon className="size-4" />
-                          {section.label}
-                        </Link>
-                      )
-                    })}
-                  </div>
-                ) : null}
-              </div>
+                    {section.label}
+                  </SidebarLink>
+                ))}
+              </SidebarGroup>
             )
           })}
-        </nav>
+        </SidebarNav>
 
-        <div className="mt-auto border-t pt-2">
+        <SidebarFooter>
           <AccountMenu />
-        </div>
-      </aside>
+        </SidebarFooter>
+      </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
