@@ -657,6 +657,22 @@ impl ProvisioningService {
         Ok(())
     }
 
+    /// Push a game server's configuration before asking the node to power it,
+    /// so a node that lost its state can restore the server Wings syncs.
+    async fn power_outcome(
+        &self,
+        stored: &Server,
+        provider_id: &str,
+        action: PowerAction,
+    ) -> Result<(), DomainError> {
+        if let (Some(configurator), ServerKind::Game) = (&self.configurator, stored.kind()) {
+            configurator.apply_configuration(stored).await?;
+        }
+        self.gateway
+            .power_instance(stored.node_id(), provider_id, node_action(action))
+            .await
+    }
+
     /// Apply a power action and leave the server in the state it produced.
     async fn power(&self, id: ServerId, action: PowerAction) -> Result<(), DomainError> {
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
@@ -690,10 +706,7 @@ impl ProvisioningService {
             return Ok(());
         };
 
-        let outcome = self
-            .gateway
-            .power_instance(stored.node_id(), &provider_id, node_action(action))
-            .await;
+        let outcome = self.power_outcome(&stored, &provider_id, action).await;
 
         match outcome {
             Ok(()) => {

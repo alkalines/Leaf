@@ -33,11 +33,14 @@ pub trait InstanceProvider: Send + Sync {
 - The `incus-client` crate (generated from the official OpenAPI, still 0.1.x) stays encapsulated in the `IncusApi` struct: the rest of the crate only knows `IncusApi`, so swapping in a custom client is a local change.
 - Writes return an *operation*; wait with `/1.0/operations/{id}/wait` and forward progress to the `ProgressSink`.
 - Incus console and exec are websockets (`tokio-tungstenite`).
+- Instance stats come from `/1.0/instances/{name}/state`: CPU is the delta of `cpu.usage` nanoseconds over wall time (percentage of one core), memory and disk come from the instance's own usage, network sums non-loopback interface counters, and the memory limit is parsed from the instance's `limits.memory` config. Wings reports each game server's own CPU, memory, and network from its server API and measures the server's data directory for disk usage, because Wings' `disk_bytes` only tracks writes made through its file manager.
 
 ## Wings (`provider-wings` + `wings-shim`)
 
 - The Wings fork listens on `127.0.0.1`. `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config.
 - Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
+- The provider persists each server's spec and shim record in `.leaf-servers.json` under the data directory and reloads it when the agent starts, publishing every record to the shim before Wings fetches its list. Without this file an agent restart leaves Wings unable to sync a server it still knows, and a node reboot leaves Wings with no servers to load.
+- Configuration updates carry the same provider extras as creation (`name`, install script, invocation, environment, process configuration, primary address) and restore an unknown game server from the update, so a server whose state file was lost can be recovered by the panel's next configuration push. The worker pushes a game server's configuration before every power action.
 - The endpoints the `remote` package calls, with the expected fields, are documented in `crates/node/wings-shim/ENDPOINTS.md`. That file is the shim's source of truth; update it together with the code.
 
 `AGENT_PROVIDER=real` (`just agent-real`) registers both real providers and
