@@ -433,8 +433,8 @@ pub struct StatsMessage {
     pub memory_limit_mb: u64,
     /// Memory the instance may use, in the configured display units.
     pub memory_limit_display: String,
-    /// Disk in use, in gigabytes.
-    pub disk_used_gb: u64,
+    /// Disk in use, in bytes.
+    pub disk_used_bytes: u64,
     /// Bytes received by the instance.
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
@@ -1511,7 +1511,7 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                     .current_panel_settings()
                     .display_units()
                     .format_memory_mb(reading.memory_limit_mb),
-                disk_used_gb: reading.disk_used_gb,
+                disk_used_bytes: reading.disk_used_bytes,
                 rx_bytes: reading.rx_bytes,
                 tx_bytes: reading.tx_bytes,
             },
@@ -1933,7 +1933,7 @@ pub async fn resources(
         memory_used_mb: reading.memory_used_mb,
         memory_limit_mb: reading.memory_limit_mb,
         memory_limit_display: display_units.format_memory_mb(reading.memory_limit_mb),
-        disk_used_gb: reading.disk_used_gb,
+        disk_used_bytes: reading.disk_used_bytes,
         rx_bytes: reading.rx_bytes,
         tx_bytes: reading.tx_bytes,
     }))

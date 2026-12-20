@@ -618,7 +618,7 @@ impl AgentPool {
             cpu_centi: percent_to_centi(reading.cpu_percent),
             memory_used_mb: reading.memory_used_mb,
             memory_limit_mb: reading.memory_limit_mb,
-            disk_used_gb: reading.disk_used_gb,
+            disk_used_bytes: reading.disk_used_bytes,
             rx_bytes: reading.rx_bytes,
             tx_bytes: reading.tx_bytes,
         })

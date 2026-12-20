@@ -218,8 +218,8 @@ pub struct InstanceStats {
     pub memory_used_mb: u64,
     /// Memory the instance may use, in megabytes.
     pub memory_limit_mb: u64,
-    /// Disk in use, in gigabytes.
-    pub disk_used_gb: u64,
+    /// Disk in use, in bytes.
+    pub disk_used_bytes: u64,
     /// Bytes received by the instance.
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.

@@ -20,6 +20,10 @@ A call that opens a node stats stream SHALL return node-level resource readings 
 - **WHEN** the panel holds an instance stats stream open
 - **THEN** it receives more than one reading while the stream is open
 
+#### Scenario: Instance readings describe the instance
+- **WHEN** the panel reads an instance's stats stream
+- **THEN** the readings carry that instance's own CPU, memory, disk, and network usage, not the host's
+
 ### Requirement: Creation reports progress
 A call to create an instance SHALL return a progress stream: step-by-step provisioning progress, ending in success with the provider id, or failure with an error. The panel can rely on the final message to tell those apart.
 

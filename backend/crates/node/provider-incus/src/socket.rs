@@ -14,8 +14,8 @@ use incus_client::unix_socket::unix_socket_configuration;
 use serde_json::{Value, json};
 
 use crate::api::{
-    IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation, IncusStatus,
-    IncusTransport,
+    IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
+    IncusTransport, parse_size_mb, status_of,
 };
 
 /// Incus' API version prefix.
@@ -145,17 +145,6 @@ fn image_source(image: &str) -> Value {
     }
 }
 
-/// The status word Incus reports, as the API's own enum.
-fn status_of(word: &str) -> IncusStatus {
-    match word {
-        "Running" => IncusStatus::Running,
-        "Stopped" | "Frozen" => IncusStatus::Stopped,
-        "Error" => IncusStatus::Error,
-        "Deleting" => IncusStatus::Deleting,
-        _ => IncusStatus::Creating,
-    }
-}
-
 #[async_trait]
 impl IncusTransport for UnixSocketTransport {
     async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
@@ -245,10 +234,22 @@ impl IncusTransport for UnixSocketTransport {
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let memory_limit_mb = metadata
+            .get("config")
+            .and_then(|config| config.get("limits.memory"))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                metadata
+                    .get("expanded_config")
+                    .and_then(|config| config.get("limits.memory"))
+                    .and_then(Value::as_str)
+            })
+            .map_or(0, parse_size_mb);
 
         Ok(IncusInstance {
             name: name.to_owned(),
             status: status_of(status),
+            memory_limit_mb,
         })
     }
 
@@ -345,6 +346,7 @@ impl IncusTransport for UnixSocketTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{IncusStatus, status_of};
 
     #[test]
     fn an_operation_url_yields_its_id() {

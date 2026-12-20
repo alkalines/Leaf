@@ -50317,7 +50317,7 @@
           "memory_used_mb",
           "memory_limit_mb",
           "memory_limit_display",
-          "disk_used_gb",
+          "disk_used_bytes",
           "rx_bytes",
           "tx_bytes"
         ],
@@ -50328,10 +50328,10 @@
             "description": "CPU in use, as hundredths of one core.",
             "minimum": 0
           },
-          "disk_used_gb": {
+          "disk_used_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Disk in use, in gigabytes.",
+            "description": "Disk in use, in bytes.",
             "minimum": 0
           },
           "memory_limit_display": {

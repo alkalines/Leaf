@@ -405,7 +405,7 @@ async fn instance_stats_stream_repeats_readings_for_a_created_instance() {
     assert_eq!(first.memory_limit_mb, 512);
     assert_eq!(first.rx_bytes, 1_024);
     assert_eq!(first.tx_bytes, 2_048);
-    assert_eq!(second.disk_used_gb, 2);
+    assert_eq!(second.disk_used_bytes, 2 * 1024 * 1024 * 1024);
 }
 
 #[tokio::test]

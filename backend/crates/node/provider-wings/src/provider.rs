@@ -328,6 +328,39 @@ impl WingsProvider {
         self.data_directory.join(id.as_str())
     }
 
+    /// The bytes used by this server's own files, measured on the node and
+    /// cached briefly. Wings' utilization block only tracks writes made
+    /// through its file manager, so its `disk_bytes` misses files the server
+    /// writes itself.
+    async fn disk_used_bytes(&self, id: &ExternalId) -> u64 {
+        let cached = self
+            .disk_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id.as_str())
+            .filter(|sample| sample.measured_at.elapsed() < DISK_USAGE_TTL)
+            .map(|sample| sample.bytes);
+        if let Some(bytes) = cached {
+            return bytes;
+        }
+        let root = self.server_root(id);
+        let bytes = tokio::task::spawn_blocking(move || directory_size(&root))
+            .await
+            .unwrap_or(0);
+        self.disk_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id.as_str().to_owned(),
+                DiskUsageSample {
+                    bytes,
+                    measured_at: Instant::now(),
+                },
+            );
+
+        bytes
+    }
+
     /// The HTTP client used to pull remote files into a server.
     pub(crate) fn fetcher(&self) -> &Arc<dyn UrlFetcher> {
         &self.fetcher
@@ -357,6 +390,26 @@ impl WingsProvider {
 /// The uuid Wings uses for a server, which is the external id.
 fn uuid_of(id: &ExternalId) -> &str {
     id.as_str()
+}
+
+/// Sum the regular file sizes under `path`, never following symlinks.
+fn directory_size(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_dir() {
+            total = total.saturating_add(directory_size(&entry.path()));
+        } else if metadata.is_file() {
+            total = total.saturating_add(metadata.len());
+        }
+    }
+
+    total
 }
 
 /// Turn a client failure into the domain's vocabulary.
@@ -757,7 +810,7 @@ impl InstanceProvider for WingsProvider {
             cpu_percent: server.utilization.cpu_absolute,
             memory_used_mb: server.utilization.memory_bytes / (1024 * 1024),
             memory_limit_mb: limit.max(1),
-            disk_used_gb: server.utilization.disk_bytes / (1024 * 1024 * 1024),
+            disk_used_bytes: self.disk_used_bytes(id).await,
             rx_bytes: server.utilization.network.rx_bytes,
             tx_bytes: server.utilization.network.tx_bytes,
         })
@@ -2012,6 +2065,51 @@ mod tests {
             directory.join(id.as_str()).is_dir(),
             "the server base directory is created"
         );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn stats_measure_each_servers_own_directory() {
+        let directory = temp_directory("disk");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone());
+        let spec = || {
+            InstanceSpec::new(
+                InstanceKind::Game,
+                1,
+                512,
+                5,
+                "pelican:vanilla",
+                BTreeMap::new(),
+            )
+            .expect("a valid spec")
+        };
+        let first = provider
+            .create(
+                spec(),
+                Box::new(agent_core::provider::RecordingSink::default()),
+            )
+            .await
+            .expect("the first server");
+        let second = provider
+            .create(
+                spec(),
+                Box::new(agent_core::provider::RecordingSink::default()),
+            )
+            .await
+            .expect("the second server");
+        let first_root = directory.join(first.as_str());
+        let second_root = directory.join(second.as_str());
+        std::fs::create_dir_all(first_root.join("world")).expect("the first world");
+        std::fs::write(first_root.join("server.jar"), vec![0_u8; 1_000]).expect("the first jar");
+        std::fs::write(first_root.join("world/level.dat"), vec![0_u8; 500])
+            .expect("the first world file");
+        std::fs::write(second_root.join("server.jar"), vec![0_u8; 2_500]).expect("the second jar");
+
+        let first_stats = provider.stats(&first).await.expect("the first stats");
+        let second_stats = provider.stats(&second).await.expect("the second stats");
+
+        assert_eq!(first_stats.disk_used_bytes, 1_500);
+        assert_eq!(second_stats.disk_used_bytes, 2_500);
         let _ = std::fs::remove_dir_all(&directory);
     }
 

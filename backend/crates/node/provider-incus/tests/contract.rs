@@ -15,11 +15,22 @@ use provider_incus::{
     IncusStatus, IncusTransport,
 };
 
+/// The usage the fake daemon reports for its instances.
+#[derive(Clone, Default)]
+struct FakeUsage {
+    cpu_usage_ns: u64,
+    memory_usage_bytes: u64,
+    disk_usage_bytes: u64,
+    rx_bytes: u64,
+    tx_bytes: u64,
+}
+
 /// A daemon that keeps instances in a map, like Incus does.
 #[derive(Clone, Default)]
 struct FakeIncus {
     instances: Arc<Mutex<Vec<IncusInstance>>>,
     created: Arc<Mutex<Vec<IncusCreateRequest>>>,
+    usage: Arc<Mutex<FakeUsage>>,
 }
 
 impl FakeIncus {
@@ -40,8 +51,29 @@ impl FakeIncus {
             None => instances.push(IncusInstance {
                 name: name.to_owned(),
                 status,
+                memory_limit_mb: 0,
             }),
         }
+    }
+
+    fn set_with_memory(&self, name: &str, status: IncusStatus, memory_limit_mb: u64) {
+        let mut instances = self.instances.lock().expect("not poisoned");
+
+        match instances.iter_mut().find(|instance| instance.name == name) {
+            Some(instance) => {
+                instance.status = status;
+                instance.memory_limit_mb = memory_limit_mb;
+            }
+            None => instances.push(IncusInstance {
+                name: name.to_owned(),
+                status,
+                memory_limit_mb,
+            }),
+        }
+    }
+
+    fn set_usage(&self, usage: FakeUsage) {
+        *self.usage.lock().expect("not poisoned") = usage;
     }
 }
 
@@ -52,7 +84,7 @@ impl IncusTransport for FakeIncus {
             .lock()
             .expect("not poisoned")
             .push(request.clone());
-        self.set(&request.name, IncusStatus::Stopped);
+        self.set_with_memory(&request.name, IncusStatus::Stopped, request.memory_mb);
 
         Ok(IncusOperation {
             id: "op-create".to_owned(),
@@ -126,6 +158,41 @@ impl IncusTransport for FakeIncus {
             return Ok(serde_json::json!({}));
         }
 
+        if method == "GET" && path.ends_with("/state") {
+            let name = path
+                .trim_start_matches("/instances/")
+                .trim_end_matches("/state");
+            if self.find(name).is_none() {
+                return Err(IncusError::Refused {
+                    status: 404,
+                    detail: "no such instance".to_owned(),
+                });
+            }
+            let usage = self.usage.lock().expect("not poisoned").clone();
+            return Ok(serde_json::json!({
+                "metadata": {
+                    "status": "Running",
+                    "cpu": { "usage": usage.cpu_usage_ns },
+                    "memory": { "usage": usage.memory_usage_bytes },
+                    "disk": { "root": { "usage": usage.disk_usage_bytes } },
+                    "network": {
+                        "lo": {
+                            "counters": {
+                                "bytes_received": 999,
+                                "bytes_sent": 999,
+                            },
+                        },
+                        "eth0": {
+                            "counters": {
+                                "bytes_received": usage.rx_bytes,
+                                "bytes_sent": usage.tx_bytes,
+                            },
+                        },
+                    },
+                },
+            }));
+        }
+
         Err(IncusError::Refused {
             status: 501,
             detail: "the fake does not serve this operation".to_owned(),
@@ -183,6 +250,38 @@ async fn a_container_is_created_under_the_panels_prefix() {
         provider.status(&id).await.expect("created"),
         InstanceState::Running
     );
+}
+
+#[tokio::test]
+async fn stats_report_the_instances_own_usage() {
+    let fake = FakeIncus::default();
+    fake.set_usage(FakeUsage {
+        cpu_usage_ns: 0,
+        memory_usage_bytes: 256 * 1024 * 1024,
+        disk_usage_bytes: 3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024,
+        rx_bytes: 4_096,
+        tx_bytes: 2_048,
+    });
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake) as Arc<dyn IncusTransport>
+    )));
+    let id = provider
+        .create(
+            agent_core::provider::spec(InstanceKind::Container),
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect("created");
+
+    let stats = provider.stats(&id).await.expect("stats");
+
+    assert_eq!(stats.provider_id, id.as_str());
+    assert_eq!(stats.memory_used_mb, 256);
+    assert_eq!(stats.memory_limit_mb, 512);
+    assert_eq!(stats.disk_used_bytes, 3_758_096_384);
+    assert_eq!(stats.rx_bytes, 4_096);
+    assert_eq!(stats.tx_bytes, 2_048);
+    assert_eq!(stats.cpu_percent, 0.0, "the first reading has no delta");
 }
 
 #[tokio::test]

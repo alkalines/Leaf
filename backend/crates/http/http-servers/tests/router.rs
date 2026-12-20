@@ -796,6 +796,11 @@ async fn the_owner_receives_stats_frames() {
 
     assert_eq!(stats["memory_limit_mb"], 1024, "{stats}");
     assert_eq!(stats["cpu_centi"], 25, "{stats}");
+    assert_eq!(
+        stats["disk_used_bytes"],
+        2_u64 * 1024 * 1024 * 1024,
+        "{stats}"
+    );
     assert_eq!(stats["rx_bytes"], 4096, "{stats}");
     assert_eq!(stats["tx_bytes"], 2048, "{stats}");
 }
@@ -2220,6 +2225,11 @@ async fn resources_return_the_latest_reading() {
         .expect("body");
     let stats: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert!(stats["memory_limit_mb"].is_number());
+    assert_eq!(
+        stats["disk_used_bytes"],
+        2_u64 * 1024 * 1024 * 1024,
+        "{stats}"
+    );
     assert_eq!(stats["rx_bytes"], 4096, "{stats}");
     assert_eq!(stats["tx_bytes"], 2048, "{stats}");
 }

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use agent_core::kind::InstanceKind;
 use agent_core::provider::{
@@ -58,6 +59,7 @@ pub struct IncusProvider {
     vnc_host: String,
     fetcher: Arc<dyn UrlFetcher>,
     transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
+    cpu_samples: Arc<Mutex<BTreeMap<String, (u64, Instant)>>>,
 }
 
 impl IncusProvider {
@@ -70,6 +72,7 @@ impl IncusProvider {
             vnc_host: "127.0.0.1".to_owned(),
             fetcher: Arc::new(HttpFetcher),
             transfers: Arc::new(Mutex::new(BTreeMap::new())),
+            cpu_samples: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -162,6 +165,28 @@ fn state_of(status: IncusStatus) -> InstanceState {
         IncusStatus::Error => InstanceState::Error,
         IncusStatus::Deleting => InstanceState::Deleting,
     }
+}
+
+/// The CPU load between two cumulative Incus readings, as a percentage of one
+/// core. The first reading has no previous sample and reports zero.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "nanosecond counters become a percentage where f64 precision is enough"
+)]
+fn cpu_percent(previous: Option<(u64, Instant)>, current_ns: u64, now: Instant) -> f64 {
+    let Some((previous_ns, previous_at)) = previous else {
+        return 0.0;
+    };
+    if current_ns < previous_ns {
+        return 0.0;
+    }
+    let elapsed_ns = now.duration_since(previous_at).as_nanos() as f64;
+    if elapsed_ns <= 0.0 {
+        return 0.0;
+    }
+    let used_ns = (current_ns - previous_ns) as f64;
+
+    (used_ns / elapsed_ns) * 100.0
 }
 
 #[async_trait]
@@ -282,26 +307,32 @@ impl InstanceProvider for IncusProvider {
     }
 
     async fn stats(&self, id: &ExternalId) -> Result<InstanceStats, DomainError> {
-        // Incus reports live usage through its state endpoint; the reading is
-        // filled by the transport that has it, and a provider without one
-        // reports the instance's existence with an empty usage.
+        let name = Self::name_of(id);
         let instance = self
             .api
-            .get(&Self::name_of(id))
+            .get(&name)
             .await
             .map_err(|error| domain_error(&error))?;
+        let state = self
+            .api
+            .state(&name)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let now = Instant::now();
+        let previous = self
+            .cpu_samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name, (state.cpu_usage_ns, now));
 
         Ok(InstanceStats {
             provider_id: id.as_str().to_owned(),
-            cpu_percent: 0.0,
-            memory_used_mb: 0,
-            memory_limit_mb: match instance.status {
-                IncusStatus::Running | IncusStatus::Stopped => 1,
-                _ => 0,
-            },
-            disk_used_gb: 0,
-            rx_bytes: 0,
-            tx_bytes: 0,
+            cpu_percent: cpu_percent(previous, state.cpu_usage_ns, now),
+            memory_used_mb: state.memory_usage_bytes / (1024 * 1024),
+            memory_limit_mb: instance.memory_limit_mb,
+            disk_used_bytes: state.disk_usage_bytes,
+            rx_bytes: state.rx_bytes,
+            tx_bytes: state.tx_bytes,
         })
     }
 
@@ -360,5 +391,26 @@ mod tests {
     #[test]
     fn an_instance_name_carries_the_panels_prefix() {
         assert_eq!(IncusProvider::name_of(&ExternalId::new("b1")), "leaf-b1");
+    }
+
+    #[test]
+    fn cpu_usage_is_the_delta_over_wall_time_as_one_core() {
+        let start = Instant::now();
+        let now = start + std::time::Duration::from_secs(1);
+
+        assert_eq!(cpu_percent(None, 1_000_000_000, now), 0.0);
+        assert!(
+            (cpu_percent(Some((0, start)), 500_000_000, now) - 50.0).abs() < f64::EPSILON,
+            "half a core over one second is 50 percent"
+        );
+        assert!(
+            (cpu_percent(Some((0, start)), 2_000_000_000, now) - 200.0).abs() < f64::EPSILON,
+            "two cores over one second is 200 percent of one core"
+        );
+        assert_eq!(
+            cpu_percent(Some((1_000, start)), 500, now),
+            0.0,
+            "a counter reset reports zero instead of a negative load"
+        );
     }
 }

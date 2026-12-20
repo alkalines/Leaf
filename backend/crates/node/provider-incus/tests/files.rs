@@ -92,6 +92,7 @@ impl IncusTransport for FakeIncus {
         Ok(IncusInstance {
             name: name.to_owned(),
             status: IncusStatus::Running,
+            memory_limit_mb: 512,
         })
     }
 

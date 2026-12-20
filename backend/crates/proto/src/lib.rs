@@ -122,7 +122,7 @@ mod tests {
             cpu_percent: 3.25,
             memory_used_mb: 512,
             memory_limit_mb: 4096,
-            disk_used_gb: 8,
+            disk_used_bytes: 8_589_934_592,
             observed_at_unix_ms: 1_766_000_000_000,
             rx_bytes: 4096,
             tx_bytes: 8192,

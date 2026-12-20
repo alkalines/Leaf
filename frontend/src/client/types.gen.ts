@@ -14315,9 +14315,9 @@ export type StatsMessage = {
      */
     cpu_centi: number;
     /**
-     * Disk in use, in gigabytes.
+     * Disk in use, in bytes.
      */
-    disk_used_gb: number;
+    disk_used_bytes: number;
     /**
      * Memory the instance may use, in the configured display units.
      */

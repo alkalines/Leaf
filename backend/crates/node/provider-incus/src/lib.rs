@@ -12,7 +12,8 @@ pub use vnc::{VncPorts, fresh_password, ports as vnc_ports, raw_qemu};
 
 pub use api::{
     IncusApi, IncusCreate, IncusCreateRequest, IncusError, IncusFileKind, IncusFileMeta,
-    IncusFileResponse, IncusInstance, IncusKind, IncusOperation, IncusStatus, IncusTransport,
+    IncusFileResponse, IncusInstance, IncusInstanceState, IncusKind, IncusOperation, IncusStatus,
+    IncusTransport,
 };
 pub use files::UrlFetcher;
 
