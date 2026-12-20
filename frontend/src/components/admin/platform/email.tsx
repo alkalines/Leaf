@@ -1,20 +1,22 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Plus, RotateCcw } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo } from "react"
 import {
   createEmailTemplate,
   type EmailTemplateView,
   updateEmailTemplate,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
 const templatesKey = ["platform", "email-templates"] as const
 
@@ -33,8 +35,14 @@ const emptyDraft: TemplateDraft = {
 /// Email templates used for outgoing mail.
 export function EmailTemplatesSettings() {
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<TemplateDraft>(emptyDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyDraft)
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: templatesKey })
   }
@@ -51,8 +59,7 @@ export function EmailTemplatesSettings() {
       })
     },
     onSuccess: () => {
-      setCreating(false)
-      setDraft(emptyDraft)
+      closeSheet()
       refresh()
     },
   })
@@ -70,32 +77,23 @@ export function EmailTemplatesSettings() {
   const templateFailure = createTemplate.error ?? resetTemplate.error
 
   const columns = useMemo<ColumnDef<DataGridFeatures, EmailTemplateView>[]>(
-    () => [
-      {
-        accessorKey: "kind",
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.kind}</span>
-        ),
-        minSize: 160,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "subject",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Subject" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.subject,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<EmailTemplateView>([
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => <span className="font-medium">{row.kind}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "subject",
+          title: "Subject",
+          cell: (row) => row.subject,
+        },
+      ]),
     [],
   )
 
@@ -130,8 +128,7 @@ export function EmailTemplatesSettings() {
             label: "Add template",
             icon: Plus,
             onClick: () => {
-              setDraft(emptyDraft)
-              setCreating(true)
+              openSheet()
             },
           },
         ]}
@@ -147,8 +144,7 @@ export function EmailTemplatesSettings() {
         error={createTemplate.error}
         onSubmit={() => createTemplate.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="template-kind">Kind</Label>
+        <Field id="template-kind" label="Kind">
           <Input
             id="template-kind"
             required
@@ -157,9 +153,8 @@ export function EmailTemplatesSettings() {
               setDraft({ ...draft, kind: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="template-subject">Subject</Label>
+        </Field>
+        <Field id="template-subject" label="Subject">
           <Input
             id="template-subject"
             required
@@ -168,9 +163,8 @@ export function EmailTemplatesSettings() {
               setDraft({ ...draft, subject: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="template-body">Body</Label>
+        </Field>
+        <Field id="template-body" label="Body">
           <Input
             id="template-body"
             required
@@ -179,7 +173,7 @@ export function EmailTemplatesSettings() {
               setDraft({ ...draft, body: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
     </div>
   )

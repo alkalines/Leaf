@@ -3,24 +3,17 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { createRecipe, deleteRecipe, type RecipeView } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
 const recipesKey = ["platform", "recipes"] as const
 
@@ -39,8 +32,14 @@ const emptyDraft: RecipeDraft = {
 /// Post-install recipes.
 export function RecipesSettings() {
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<RecipeDraft>(emptyDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyDraft)
   const [deleting, setDeleting] = useState<RecipeView | null>(null)
 
   const create = useMutation({
@@ -55,8 +54,7 @@ export function RecipesSettings() {
       })
     },
     onSuccess: () => {
-      setCreating(false)
-      setDraft(emptyDraft)
+      closeSheet()
       void queryClient.invalidateQueries({ queryKey: recipesKey })
     },
   })
@@ -74,36 +72,23 @@ export function RecipesSettings() {
   const failure = create.error ?? remove.error
 
   const columns = useMemo<ColumnDef<DataGridFeatures, RecipeView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 160,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "description",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Description"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.description,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<RecipeView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "description",
+          title: "Description",
+          cell: (row) => row.description,
+        },
+      ]),
     [],
   )
 
@@ -137,8 +122,7 @@ export function RecipesSettings() {
             label: "Add recipe",
             icon: Plus,
             onClick: () => {
-              setDraft(emptyDraft)
-              setCreating(true)
+              openSheet()
             },
           },
         ]}
@@ -154,8 +138,7 @@ export function RecipesSettings() {
         error={create.error}
         onSubmit={() => create.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="recipe-name">Name</Label>
+        <Field id="recipe-name" label="Name">
           <Input
             id="recipe-name"
             required
@@ -164,9 +147,8 @@ export function RecipesSettings() {
               setDraft({ ...draft, name: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="recipe-description">Description</Label>
+        </Field>
+        <Field id="recipe-description" label="Description">
           <Input
             id="recipe-description"
             value={draft.description}
@@ -174,9 +156,8 @@ export function RecipesSettings() {
               setDraft({ ...draft, description: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="recipe-script">Script</Label>
+        </Field>
+        <Field id="recipe-script" label="Script">
           <Input
             id="recipe-script"
             required
@@ -185,34 +166,22 @@ export function RecipesSettings() {
               setDraft({ ...draft, script: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete recipe</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? Servers using it lose the recipe.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete recipe"
+        description={
+          <>Delete {deleting?.name}? Servers using it lose the recipe.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+      />
     </div>
   )
 }
