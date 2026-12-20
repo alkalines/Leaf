@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Server lists by kind
-The servers area SHALL split lists by server kind: `/servers/vms` lists virtual machines and `/servers/containers` lists containers, and `/servers` SHALL redirect to `/servers/vms`. Each list SHALL request only its own kind, SHALL NOT render a kind column or kind filter, and its creation dialog SHALL fix the kind and omit the kind choice.
+The servers area SHALL split lists by server kind: `/servers/vms` lists virtual machines and `/servers/containers` lists containers, which are Wings game servers, and `/servers` SHALL redirect to `/servers/vms`. Each list SHALL request only its own kind, SHALL NOT render a kind column or kind filter, and its creation dialog SHALL fix the kind and omit the kind choice.
 
 #### Scenario: Servers root redirects
 - **WHEN** a user opens `/servers`
@@ -15,11 +15,41 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 
 #### Scenario: Container list filters by kind
 - **WHEN** a user opens the containers list
-- **THEN** the list requests servers with kind `container` and creates new servers as containers
+- **THEN** the list requests servers of kind `game` and creates new containers from an egg on Wings
 
 #### Scenario: Creation dialog omits the kind choice
 - **WHEN** the user opens the creation dialog from either list
 - **THEN** the dialog has no kind control and creates the list's kind
+
+### Requirement: Container creation dialog
+The container creation dialog SHALL offer Pelican's create-server fields with an Egg select, a Startup command select, and a Docker image select drawn from the selected egg, SHALL omit Template, ISO, Hostname, Plan, and IPv6, and SHALL create a kind `game` request carrying the chosen egg, startup command, and image.
+
+#### Scenario: Container dialog asks the Pelican fields with an egg
+- **WHEN** the user opens the creation dialog from the containers list
+- **THEN** it shows Name, External ID, Node, Owner, Egg, Startup command, Docker image, Cores, Memory MB, Disk GB, Swap, CPU threads, OOM killer, Allocation limit, Database limit, and Backup limit, and shows no Template, ISO, Hostname, Plan, or IPv6
+
+#### Scenario: Startup command and image follow the egg
+- **WHEN** the user picks an egg in the container dialog
+- **THEN** the Startup command options are that egg's startup commands and the Docker image options are that egg's images, each with its first option selected
+
+#### Scenario: Container creation sends its egg and startup
+- **WHEN** the user fills the container dialog and submits it
+- **THEN** the request carries kind `game`, the chosen `egg_id`, `startup`, and `image`, and no template, ISO, hostname, plan, or IPv6
+
+#### Scenario: Container creation requires an egg
+- **WHEN** no egg is chosen in the container dialog
+- **THEN** the Create action is disabled
+
+### Requirement: Virtual machine creation dialog
+The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Template, ISO, Plan, IPv6, and the resource fields. Its Template options SHALL be VM templates only.
+
+#### Scenario: Virtual machine dialog keeps the ISO field
+- **WHEN** the user opens the creation dialog from the virtual machines list
+- **THEN** it shows ISO, Hostname, Plan, and IPv6
+
+#### Scenario: Virtual machine dialog lists only VM templates
+- **WHEN** the user opens the Template select from the virtual machines list
+- **THEN** it lists VM templates and omits container templates
 
 ### Requirement: Server pages
 The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue for virtual machines. Network SHALL combine Firewall and Allocations, Volumes & Disks SHALL include mounts, and Server settings SHALL carry the Notifications placeholder card for permitted administrators.

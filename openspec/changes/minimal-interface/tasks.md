@@ -291,3 +291,47 @@
 - [x] 42.2 Update the navigation and backups tests for Backups under Servers, Backup Settings under Settings, the unified Server backups table, Backend DB backups, and no backup plans or settings requests on Backups; verify they fail first and pass after the implementation.
 - [x] 42.3 Move Backups to the Servers category, add Backup Settings at `/admin/settings/backups`, rebuild `/admin/backups` as unified Server backups and Backend DB backups tables, delete the obsolete backup extra sections, and update the e2e parity navigation.
 - [x] 42.4 Update the minimal-interface delta specs, design, proposal, tasks, and agent docs, then run focused frontend tests, lint, format check, build, and OpenSpec validation.
+
+## 43. Kind-specific server creation dialog
+
+- [x] 43.1 Write red component tests for the kind-specific creation dialog: the container dialog asks Pelican's fields and no ISO, Hostname, Plan, or IPv6, the virtual machine dialog keeps ISO, and the container request carries its limits with no VM-only fields; verify they fail first.
+- [x] 43.2 Split the server creation dialog by kind in `frontend/src/features/servers/list.tsx` and submit the container limits; verify the focused tests pass.
+- [x] 43.3 Update the servers delta spec, design, and frontend agent doc, then run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 44. Template virtualization kind
+
+- [x] 44.1 Write red backend tests: template kind parses `vm` and `container` and defaults to `vm` for legacy payloads, template create rejects a missing or unknown kind with 422, the template view carries the kind and the list filters by it, and server creation rejects a template whose kind does not match the server kind with 422; verify they fail first.
+- [x] 44.2 Implement the backend template kind: domain enum and template field, service create and list filter, HTTP create/view/list, server create kind check, and regenerate `backend/openapi.json` and the frontend client; verify the backend tests pass.
+- [x] 44.3 Write red frontend tests: the admin template sheet asks for the kind and sends it, the template table shows it, and the container and VM creation dialogs list only templates of their kind; verify they fail first.
+- [x] 44.4 Implement the frontend template kind field, table column, and kind-filtered creation dialog options, update the frontend agent doc, and run the focused tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 45. Pelican egg import
+
+- [x] 45.1 Write red backend tests for Pelican egg import: a Pelican JSON document maps its nested configuration and pipe rules, rewrites reserved environment names, drops base64 icons, rejects an unknown `meta.version`, and imports through the document, URL, and catalog paths; verify they fail first.
+- [x] 45.2 Implement Pelican egg normalization in the egg document importer and the `/eggs/import` handler; verify the backend tests pass.
+- [x] 45.3 Add a red frontend test and update the admin Eggs import sheet copy and payload for Pelican documents; verify the focused test passes.
+
+## 46. Egg catalog repository
+
+- [x] 46.1 Write red backend tests for the catalog repository: setting a URL refreshes from it and remembers it, refresh reuses the remembered URL, a failed set leaves the catalog and URL unchanged, and the HTTP source endpoints expose and update the URL with permission checks; verify they fail first.
+- [x] 46.2 Implement the catalog source URL in the domain source trait, catalog service, and HTTP routes; verify the backend tests pass.
+- [x] 46.3 Add a red frontend test and a repository form in the admin Eggs screen that saves the URL and refreshes the catalog; regenerate the client, update the specs and docs, and run the focused tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 47. Pelican default catalog and repository discovery
+
+- [x] 47.1 Write red backend tests: a Pelican `nests` index parses into entries with slug identifiers, nest tags, versions, and download URLs, duplicate names receive suffixes, GitHub repository URLs parse, a Pelican YAML egg imports, a GitHub repository crawl indexes only egg documents, and a repository without eggs leaves the catalog unchanged; verify they fail first.
+- [x] 47.2 Implement the Pelican index parser, GitHub URL parser, repository document port and fake, YAML document parsing and normalization, and repository discovery in the catalog service (preferring Pelican eggs over Pterodactyl duplicates); verify the domain and app tests pass.
+- [x] 47.3 Implement the GitHub organization and repository crawl in the HTTP catalog source, default the catalog to Pelican's index, and convert GitHub blob URLs to raw document URLs; verify the adapter and HTTP tests pass.
+- [x] 47.4 Update the admin repository sheet copy and test for GitHub repository URLs, update the eggs spec, design, tasks, and frontend doc, and run the focused tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+- [x] 47.5 Write a red test for a Pelican YAML egg whose variable has empty-map `rules` (as exported by the Minecraft eggs) and normalize empty-map or null `rules` to an empty list; verify the test passes and run the backend tests, lint, and `openspec validate --all --strict`.
+
+## 48. Container list as Wings egg servers
+
+- [x] 48.1 Write red frontend tests: the Servers category links Containers to `/servers/containers`, and the containers list's creation dialog asks Pelican's fields with an Egg select and a Startup command select from the egg's commands (no Template, ISO, Hostname, Plan, or IPv6) and creates kind `game` with `egg_id` and `startup`; verify they fail first.
+- [x] 48.2 Implement the containers list as Wings game servers: fetch eggs for the dialog, render the Egg and Startup command fields with the Pelican limits, send the game creation payload, drop the Incus container dialog and any separate game server route, and keep the VM dialog with VM templates only; update the servers and interface specs, the frontend doc, and verify the focused tests, `bun run test`, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 49. Minecraft server provisioning fixes
+
+- [x] 49.1 Write red backend tests: a Pelican YAML egg keeps its declared Docker image order, and a game server whose egg declares the `eula` feature receives an install script that writes `eula.txt`; verify they fail first.
+- [x] 49.2 Implement document-order preservation for `serde_json` values and the EULA install-script write for eggs declaring the `eula` feature; verify the backend tests pass.
+- [x] 49.3 Write a red frontend test for the Docker image select in the container dialog (options from the selected egg, chosen image sent in the create request), implement it, update the specs, design, tasks, and frontend doc, and verify `bun run test`, `bun run lint`, `bun run build`, `just test`, `just lint`, and `openspec validate --all --strict`.
