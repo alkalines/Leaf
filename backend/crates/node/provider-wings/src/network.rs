@@ -12,7 +12,7 @@ use tokio::process::Command;
 /// Ensures and removes the dedicated bridge network for a game container.
 #[async_trait]
 pub trait ContainerNetworkProvisioner: Send + Sync {
-    /// Ensure `name` exists with the fixed `subnet` and `gateway`.
+    /// Ensure `name` exists with the fixed IPv4 and IPv6 subnets and gateways.
     ///
     /// # Errors
     ///
@@ -23,6 +23,8 @@ pub trait ContainerNetworkProvisioner: Send + Sync {
         name: &str,
         subnet: &str,
         gateway: &str,
+        subnet_v6: &str,
+        gateway_v6: &str,
     ) -> Result<(), DomainError>;
 
     /// Remove `name` when it exists.
@@ -40,7 +42,13 @@ pub struct DockerCliNetworkProvisioner;
 
 /// The arguments to `docker network create` for a container bridge.
 #[must_use]
-pub fn create_args(name: &str, subnet: &str, gateway: &str) -> Vec<String> {
+pub fn create_args(
+    name: &str,
+    subnet: &str,
+    gateway: &str,
+    subnet_v6: &str,
+    gateway_v6: &str,
+) -> Vec<String> {
     vec![
         "network".to_owned(),
         "create".to_owned(),
@@ -50,6 +58,11 @@ pub fn create_args(name: &str, subnet: &str, gateway: &str) -> Vec<String> {
         subnet.to_owned(),
         "--gateway".to_owned(),
         gateway.to_owned(),
+        "--ipv6".to_owned(),
+        "--subnet".to_owned(),
+        subnet_v6.to_owned(),
+        "--gateway".to_owned(),
+        gateway_v6.to_owned(),
         name.to_owned(),
     ]
 }
@@ -61,9 +74,11 @@ impl ContainerNetworkProvisioner for DockerCliNetworkProvisioner {
         name: &str,
         subnet: &str,
         gateway: &str,
+        subnet_v6: &str,
+        gateway_v6: &str,
     ) -> Result<(), DomainError> {
         let output = Command::new("docker")
-            .args(create_args(name, subnet, gateway))
+            .args(create_args(name, subnet, gateway, subnet_v6, gateway_v6))
             .output()
             .await
             .map_err(|error| DomainError::unavailable(format!("docker network create: {error}")))?;
@@ -107,7 +122,13 @@ mod tests {
 
     #[test]
     fn create_args_pin_the_driver_subnet_and_gateway() {
-        let args = create_args("ip-10-0-0-20", "10.102.7.0/24", "10.102.7.1");
+        let args = create_args(
+            "ip-10-0-0-20",
+            "10.102.7.0/24",
+            "10.102.7.1",
+            "fd66:7::/64",
+            "fd66:7::1",
+        );
         assert_eq!(
             args,
             [
@@ -119,6 +140,11 @@ mod tests {
                 "10.102.7.0/24",
                 "--gateway",
                 "10.102.7.1",
+                "--ipv6",
+                "--subnet",
+                "fd66:7::/64",
+                "--gateway",
+                "fd66:7::1",
                 "ip-10-0-0-20",
             ]
         );

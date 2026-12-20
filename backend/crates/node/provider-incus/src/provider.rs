@@ -215,7 +215,13 @@ impl InstanceProvider for IncusProvider {
         };
         if let Err(error) = self
             .api
-            .ensure_network(&network, private.gateway(), private.address())
+            .ensure_network(
+                &network,
+                private.gateway(),
+                private.address(),
+                private.v6_gateway(),
+                private.v6_address(),
+            )
             .await
         {
             let error = domain_error(&error);

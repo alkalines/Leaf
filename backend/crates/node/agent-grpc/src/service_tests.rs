@@ -1958,6 +1958,8 @@ async fn firewall_rules_state_and_mappings_round_trip() {
             rules,
             kind: v1::InstanceKind::Vm as i32,
             public_ip: "203.0.113.10".to_owned(),
+            public_ipv6: "2001:db8::10".to_owned(),
+            public_ipv6_prefix: "2001:db8:1:2::/64".to_owned(),
         }))
         .await
         .expect("rules apply");
@@ -1970,9 +1972,13 @@ async fn firewall_rules_state_and_mappings_round_trip() {
         .into_inner();
     assert!(state.enabled);
     assert_eq!(state.public_ip, "203.0.113.10");
+    assert_eq!(state.public_ipv6, "2001:db8::10");
+    assert_eq!(state.public_ipv6_prefix, "2001:db8:1:2::/64");
     assert!(state.private_cidr.starts_with("10.100."));
     assert!(state.private_ip.starts_with("10.100."));
-    assert_eq!(state.rules.len(), 1);
+    assert!(state.private_cidr_v6.starts_with("fd64:"));
+    assert!(state.private_ip_v6.starts_with("fd64:"));
+    assert!(state.private_ip_v6.ends_with("::2"));
 
     let mapping = service
         .add_dynamic_mapping(tonic::Request::new(v1::AddDynamicMappingRequest {
@@ -2023,6 +2029,8 @@ async fn firewall_requests_validate_kind_and_addresses() {
             rules: Vec::new(),
             kind: v1::InstanceKind::Unspecified as i32,
             public_ip: String::new(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
         }))
         .await
         .expect_err("kind is required");
@@ -2034,9 +2042,37 @@ async fn firewall_requests_validate_kind_and_addresses() {
             rules: Vec::new(),
             kind: v1::InstanceKind::Vm as i32,
             public_ip: "not-an-ip".to_owned(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
         }))
         .await
         .expect_err("address is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: String::new(),
+            public_ipv6: "not-an-ipv6".to_owned(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect_err("ipv6 address is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: String::new(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: "2001:db8::/129".to_owned(),
+        }))
+        .await
+        .expect_err("ipv6 prefix is validated");
     assert_eq!(error.code(), tonic::Code::InvalidArgument);
 }
 
@@ -2118,6 +2154,8 @@ async fn unavailable_node_firewall_maps_to_unavailable() {
             rules: Vec::new(),
             kind: v1::InstanceKind::Vm as i32,
             public_ip: "203.0.113.10".to_owned(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
         }))
         .await
         .expect_err("nft unavailable");

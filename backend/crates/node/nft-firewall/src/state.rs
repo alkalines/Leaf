@@ -1,11 +1,11 @@
 //! Validated firewall state shared by the renderer and the manager.
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallState, InstanceFirewallTarget,
-    PrivateNetwork, ValidatedRule, validate_mapping,
+    Ipv6Prefix, PrivateNetwork, ValidatedRule, validate_mapping,
 };
 use agent_core::kind::InstanceKind;
 use agent_core::network::FirewallRuleSpec;
@@ -19,8 +19,12 @@ pub struct InstanceEntry {
     pub provider_id: String,
     /// The instance kind.
     pub kind: InstanceKind,
-    /// The assigned public address, when any.
+    /// The assigned public IPv4 address, when any.
     pub public_ip: Option<Ipv4Addr>,
+    /// The assigned individual public IPv6 address, when any.
+    pub public_ipv6: Option<Ipv6Addr>,
+    /// The delegated public IPv6 router prefix, when any.
+    pub public_ipv6_prefix: Option<Ipv6Prefix>,
     /// The private network derived for this instance.
     pub network: PrivateNetwork,
     /// Whether filtering is enforced; false means bypass.
@@ -39,6 +43,8 @@ impl InstanceEntry {
             provider_id: self.provider_id.clone(),
             kind: self.kind,
             public_ip: self.public_ip,
+            public_ipv6: self.public_ipv6,
+            public_ipv6_prefix: self.public_ipv6_prefix,
             network: self.network,
             enabled: self.enabled,
             rules: self.rules.clone(),
@@ -76,6 +82,12 @@ impl FirewallState {
         if let Some(public_ip) = target.public_ip {
             validate_public_ip(public_ip, &network)?;
         }
+        if let Some(public_ipv6) = target.public_ipv6 {
+            validate_public_ipv6(public_ipv6, &network)?;
+        }
+        if let Some(prefix) = target.public_ipv6_prefix {
+            validate_public_prefix(&prefix, &network)?;
+        }
         for rule in rules {
             ValidatedRule::parse(rule)?;
         }
@@ -95,6 +107,8 @@ impl FirewallState {
             provider_id: target.provider_id.clone(),
             kind: target.kind,
             public_ip: target.public_ip,
+            public_ipv6: target.public_ipv6,
+            public_ipv6_prefix: target.public_ipv6_prefix,
             network,
             enabled: true,
             rules: rules.to_vec(),
@@ -262,6 +276,61 @@ pub fn validate_public_ip(
     Ok(())
 }
 
+/// Reject IPv6 addresses that cannot act as a public mapping target.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] for an unspecified, loopback,
+/// multicast, link-local, or unique-local address, or one inside the instance
+/// private IPv6 subnet.
+pub fn validate_public_ipv6(
+    public_ipv6: Ipv6Addr,
+    network: &PrivateNetwork,
+) -> Result<(), DomainError> {
+    let segments = public_ipv6.segments();
+    let invalid = public_ipv6.is_unspecified()
+        || public_ipv6.is_loopback()
+        || public_ipv6.is_multicast()
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] & 0xfe00) == 0xfc00
+        || network.v6_contains(public_ipv6);
+    if invalid {
+        return Err(DomainError::validation(
+            "public_ipv6",
+            format!("{public_ipv6} cannot be used as a public ipv6 address"),
+        ));
+    }
+    Ok(())
+}
+
+/// Reject IPv6 prefixes that cannot act as a delegated public prefix.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] for an unspecified, loopback,
+/// multicast, link-local, or unique-local prefix, or one overlapping the
+/// instance private IPv6 subnet.
+pub fn validate_public_prefix(
+    prefix: &Ipv6Prefix,
+    network: &PrivateNetwork,
+) -> Result<(), DomainError> {
+    let private_prefix = Ipv6Prefix::parse(&network.v6_cidr())?;
+    let segments = prefix.network().segments();
+    let invalid = prefix.network().is_unspecified()
+        || prefix.network().is_loopback()
+        || prefix.network().is_multicast()
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] & 0xfe00) == 0xfc00
+        || prefix.overlaps(&private_prefix);
+    if invalid {
+        return Err(DomainError::validation(
+            "public_ipv6_prefix",
+            format!("{prefix} cannot be used as a public ipv6 prefix"),
+        ));
+    }
+    Ok(())
+}
+
 fn is_instance_private_range(address: Ipv4Addr) -> bool {
     let octets = address.octets();
     octets[0] == 10 && (100..=102).contains(&octets[1])
@@ -290,6 +359,23 @@ mod tests {
             provider_id: provider_id.to_owned(),
             kind,
             public_ip,
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+        }
+    }
+
+    fn target_v6(
+        provider_id: &str,
+        kind: InstanceKind,
+        public_ipv6: Option<Ipv6Addr>,
+        public_ipv6_prefix: Option<Ipv6Prefix>,
+    ) -> InstanceFirewallTarget {
+        InstanceFirewallTarget {
+            provider_id: provider_id.to_owned(),
+            kind,
+            public_ip: None,
+            public_ipv6,
+            public_ipv6_prefix,
         }
     }
 
@@ -382,5 +468,58 @@ mod tests {
             .expect("mapping");
         state.bypass("game-2").expect("bypass");
         assert!(state.add_mapping("game-2", &request, 3_000).is_err());
+    }
+
+    #[test]
+    fn ipv6_public_addresses_and_prefixes_are_validated() {
+        let mut state = FirewallState::new();
+        let vm = target_v6(
+            "vm-1",
+            InstanceKind::Vm,
+            Some("2001:db8::10".parse().expect("v6")),
+            Some(Ipv6Prefix::parse("2001:db8:1:2::/64").expect("prefix")),
+        );
+        state.set_rules(&vm, &[]).expect("a valid entry");
+        let reported = state.instances["vm-1"].to_state();
+        assert_eq!(reported.public_ipv6, vm.public_ipv6);
+        assert_eq!(reported.public_ipv6_prefix, vm.public_ipv6_prefix);
+
+        let network = PrivateNetwork::for_instance(InstanceKind::Vm, "vm-2").expect("network");
+        for public in [
+            "::1".parse().expect("loopback"),
+            "fe80::1".parse().expect("link-local"),
+            "fd00::5".parse().expect("unique local"),
+            network.v6_address(),
+        ] {
+            let error = state
+                .set_rules(
+                    &target_v6("vm-2", InstanceKind::Vm, Some(public), None),
+                    &[],
+                )
+                .expect_err("refused public ipv6");
+            assert!(error.to_string().contains("public_ipv6"), "{error}");
+        }
+        let overlapping = Ipv6Prefix::parse(&network.v6_cidr()).expect("prefix");
+        assert!(
+            state
+                .set_rules(
+                    &target_v6("vm-2", InstanceKind::Vm, None, Some(overlapping)),
+                    &[],
+                )
+                .is_err()
+        );
+        assert!(
+            state
+                .set_rules(
+                    &target_v6(
+                        "vm-2",
+                        InstanceKind::Vm,
+                        None,
+                        Some(Ipv6Prefix::parse("fd00::/64").expect("prefix"))
+                    ),
+                    &[],
+                )
+                .is_err()
+        );
     }
 }

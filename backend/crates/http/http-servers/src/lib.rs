@@ -454,6 +454,8 @@ pub struct ServerAddressView {
     pub primary: bool,
     /// Whether the address is IPv6.
     pub ipv6: bool,
+    /// Whether the allocation is a delegated IPv6 router prefix.
+    pub router: bool,
 }
 
 /// `GET /servers/{id}/addresses`: the addresses a server holds.
@@ -500,6 +502,7 @@ pub async fn addresses(
             pool_id: address.pool_id,
             primary: address.primary,
             ipv6: address.ipv6,
+            router: address.router,
         })
         .filter(|view| text_matches(&view.address, address.as_deref()))
         .filter(|view| query.ipv6.is_none_or(|ipv6| view.ipv6 == ipv6))

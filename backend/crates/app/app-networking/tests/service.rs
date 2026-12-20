@@ -13,7 +13,9 @@ use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
-use domain_networking::{NodeGroupId as NetworkingNodeGroupId, ServerGroupId};
+use domain_networking::{
+    Ipv6Mode, Ipv6Subnet, NodeGroupId as NetworkingNodeGroupId, ServerGroupId,
+};
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
@@ -29,7 +31,8 @@ use domain_platform::{
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::spec::ServerSpec;
 use domain_servers::{
-    Allocation, BandwidthLimitGb, Server, ServerKind, ServerOwner, ServerRepository as _,
+    Allocation, BandwidthLimitGb, Server, ServerAddressAllocator, ServerKind, ServerOwner,
+    ServerRepository as _,
 };
 use domain_users::fakes::InMemoryUserRepository;
 use domain_users::{PasswordHash, User, UserRepository as _};
@@ -755,6 +758,7 @@ async fn node_group_associations_serve_their_member_nodes() {
             dns_servers: Vec::new(),
             nodes: Vec::new(),
             node_groups: vec![networking_group],
+            mode: Ipv6Mode::Address,
         })
         .await
         .expect("subnet");
@@ -791,6 +795,7 @@ async fn ipv6_subnets_store_and_update_nameservers_and_scope() {
             dns_servers: dns.clone(),
             nodes: vec![node],
             node_groups: vec![group],
+            mode: Ipv6Mode::Address,
         })
         .await
         .expect("subnet");
@@ -809,6 +814,7 @@ async fn ipv6_subnets_store_and_update_nameservers_and_scope() {
                 dns_servers: Vec::new(),
                 nodes: Vec::new(),
                 node_groups: vec![replacement],
+                mode: None,
             },
         )
         .await
@@ -832,8 +838,239 @@ async fn ipv6_subnets_store_and_update_nameservers_and_scope() {
             ],
             nodes: Vec::new(),
             node_groups: Vec::new(),
+            mode: Ipv6Mode::Address,
         })
         .await
         .expect_err("three dns servers");
     assert!(matches!(too_many, DomainError::Validation { field, .. } if field == "dns_servers"));
+}
+
+fn server_on(node: NodeId, owner: ServerOwner) -> Server {
+    Server::new(
+        ServerId::new(),
+        owner,
+        node,
+        "web".to_owned(),
+        ServerKind::Container,
+        ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(5)
+            .image("alpine")
+            .build()
+            .expect("spec"),
+    )
+    .expect("server")
+}
+
+async fn create_v6_subnet(
+    fixture: &Fixture,
+    node: NodeId,
+    cidr: &str,
+    gateway: &str,
+    mode: Ipv6Mode,
+) -> Ipv6Subnet {
+    fixture
+        .service
+        .create_ipv6(NewIpv6Subnet {
+            name: "public-v6".to_owned(),
+            cidr: cidr.to_owned(),
+            gateway: gateway.parse().expect("gateway"),
+            dns_servers: Vec::new(),
+            nodes: vec![node],
+            node_groups: Vec::new(),
+            mode,
+        })
+        .await
+        .expect("subnet")
+}
+
+#[tokio::test]
+async fn ipv6_address_mode_allocates_lists_and_releases_server_address() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let actor = UserId::new();
+    let server = server_on(node, ServerOwner::User(actor));
+    fixture.servers.create(&server).await.expect("server");
+    let subnet = create_v6_subnet(
+        &fixture,
+        node,
+        "2001:db8:1::/64",
+        "2001:db8:1::1",
+        Ipv6Mode::Address,
+    )
+    .await;
+
+    let allocated =
+        ServerAddressAllocator::allocate(&fixture.service, node, server.id(), actor, true)
+            .await
+            .expect("allocated");
+    assert_eq!(allocated.len(), 1);
+    assert_eq!(allocated[0].address, "2001:db8:1::2");
+    assert!(allocated[0].ipv6);
+    assert!(!allocated[0].router);
+
+    let listed = ServerAddressAllocator::list(&fixture.service, server.id())
+        .await
+        .expect("list");
+    assert_eq!(listed, allocated);
+
+    ServerAddressAllocator::release(&fixture.service, server.id(), actor)
+        .await
+        .expect("release");
+    let after_release = ServerAddressAllocator::list(&fixture.service, server.id())
+        .await
+        .expect("list");
+    assert_eq!(after_release, Vec::new());
+    let stored = fixture.service.list_ipv6().await.expect("subnets");
+    assert_eq!(stored[0].id(), subnet.id());
+    assert_eq!(stored[0].allocated().len(), 0);
+
+    let again = ServerAddressAllocator::allocate(&fixture.service, node, server.id(), actor, true)
+        .await
+        .expect("again");
+    assert_eq!(again[0].address, "2001:db8:1::2");
+}
+
+#[tokio::test]
+async fn ipv6_router_mode_allocates_a_delegated_prefix() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let actor = UserId::new();
+    let server = server_on(node, ServerOwner::User(actor));
+    fixture.servers.create(&server).await.expect("server");
+    create_v6_subnet(
+        &fixture,
+        node,
+        "2001:db8:1::/56",
+        "2001:db8:1::1",
+        Ipv6Mode::Router,
+    )
+    .await;
+
+    let allocated =
+        ServerAddressAllocator::allocate(&fixture.service, node, server.id(), actor, true)
+            .await
+            .expect("allocated");
+    assert_eq!(allocated.len(), 1);
+    assert_eq!(allocated[0].address, "2001:db8:1:1::/64");
+    assert!(allocated[0].ipv6);
+    assert!(allocated[0].router);
+
+    let listed = ServerAddressAllocator::list(&fixture.service, server.id())
+        .await
+        .expect("list");
+    assert_eq!(listed, allocated);
+
+    ServerAddressAllocator::release(&fixture.service, server.id(), actor)
+        .await
+        .expect("release");
+    let stored = fixture.service.list_ipv6().await.expect("subnets");
+    assert!(stored[0].router_prefixes().is_empty());
+}
+
+#[tokio::test]
+async fn ipv6_mixed_mode_defaults_to_address_and_grants_router_prefix() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let actor = UserId::new();
+    let server = server_on(node, ServerOwner::User(actor));
+    fixture.servers.create(&server).await.expect("server");
+    let subnet = create_v6_subnet(
+        &fixture,
+        node,
+        "2001:db8:1::/56",
+        "2001:db8:1::1",
+        Ipv6Mode::Mixed,
+    )
+    .await;
+
+    let allocated =
+        ServerAddressAllocator::allocate(&fixture.service, node, server.id(), actor, true)
+            .await
+            .expect("allocated");
+    assert_eq!(allocated[0].address, "2001:db8:1::2");
+    assert!(!allocated[0].router);
+
+    let prefix = fixture
+        .service
+        .allocate_router_prefix(subnet.id(), server.id(), actor)
+        .await
+        .expect("prefix");
+    assert_eq!(
+        format!("{}/{}", prefix.network(), prefix.prefix()),
+        "2001:db8:1:1::/64"
+    );
+    let listed = ServerAddressAllocator::list(&fixture.service, server.id())
+        .await
+        .expect("list");
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed.iter().any(|address| address.router
+            && address.address == "2001:db8:1:1::/64"
+            && address.ipv6)
+    );
+
+    let duplicate = fixture
+        .service
+        .allocate_router_prefix(subnet.id(), server.id(), actor)
+        .await
+        .expect_err("already has a prefix");
+    assert!(matches!(duplicate, DomainError::Conflict(_)));
+}
+
+#[tokio::test]
+async fn ipv6_router_prefix_refused_for_address_mode_or_foreign_server() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let actor = UserId::new();
+    let server = server_on(node, ServerOwner::User(actor));
+    fixture.servers.create(&server).await.expect("server");
+    let address_subnet = create_v6_subnet(
+        &fixture,
+        node,
+        "2001:db8:1::/64",
+        "2001:db8:1::1",
+        Ipv6Mode::Address,
+    )
+    .await;
+
+    let refused = fixture
+        .service
+        .allocate_router_prefix(address_subnet.id(), server.id(), actor)
+        .await
+        .expect_err("address mode");
+    assert!(matches!(refused, DomainError::Validation { field, .. } if field == "mode"));
+
+    let router_subnet = create_v6_subnet(
+        &fixture,
+        node,
+        "2001:db8:2::/56",
+        "2001:db8:2::1",
+        Ipv6Mode::Router,
+    )
+    .await;
+    let foreign = server_on(NodeId::new(), ServerOwner::User(actor));
+    fixture.servers.create(&foreign).await.expect("foreign");
+    let outside = fixture
+        .service
+        .allocate_router_prefix(router_subnet.id(), foreign.id(), actor)
+        .await
+        .expect_err("foreign node");
+    assert!(matches!(outside, DomainError::Validation { field, .. } if field == "server"));
+
+    let small = fixture
+        .service
+        .create_ipv6(NewIpv6Subnet {
+            name: "too-small".to_owned(),
+            cidr: "2001:db8:3::/64".to_owned(),
+            gateway: "2001:db8:3::1".parse().expect("gateway"),
+            dns_servers: Vec::new(),
+            nodes: vec![node],
+            node_groups: Vec::new(),
+            mode: Ipv6Mode::Router,
+        })
+        .await
+        .expect_err("too small");
+    assert!(matches!(small, DomainError::Validation { field, .. } if field == "mode"));
 }

@@ -1719,9 +1719,7 @@ describe("the admin authentication screen", () => {
       const panelOnly =
         new URL(request.url).searchParams.get("panel") === "true"
 
-      return json(
-        page(panelOnly ? [github] : [github, organizationProvider]),
-      )
+      return json(page(panelOnly ? [github] : [github, organizationProvider]))
     })
     panel.on("GET /api/v1/security/ldap", () => json(null))
 
@@ -2665,11 +2663,13 @@ describe("the admin network screen", () => {
     cidr: "2001:db8:1::/64",
     gateway: "2001:db8:1::1",
     netmask: "ffff:ffff:ffff:ffff::",
+    mode: "address",
     dns_servers: ["2606:4700:4700::1111"],
     nodes: [node.id],
     node_groups: ["group-1"],
     allocated: 1,
     addresses: ["2001:db8:1::2"],
+    router_prefixes: [],
   } satisfies Ipv6SubnetView
   const nodeGroup = {
     id: "group-1",
@@ -2996,6 +2996,7 @@ describe("the admin network screen", () => {
       name: "public-v6",
       cidr: "2001:db8:1::/64",
       gateway: "2001:db8:1::1",
+      mode: "address",
       dns_servers: ["2606:4700:4700::1111"],
       nodes: [node.id],
       node_groups: ["group-1"],
@@ -3033,9 +3034,105 @@ describe("the admin network screen", () => {
     })
     expect(updateBody).toEqual({
       name: "renamed-v6",
+      mode: "address",
       dns_servers: ["2606:4700:4700::1111"],
       nodes: [node.id],
       node_groups: ["group-1"],
     })
+  })
+
+  it("shows the subnet mode and grants a router prefix to a server", async () => {
+    let grantBody: Record<string, unknown> | undefined
+    const mixed = {
+      ...subnet,
+      cidr: "2001:db8:1::/56",
+      mode: "mixed",
+      router_prefixes: ["2001:db8:1:1::/64"],
+    } satisfies Ipv6SubnetView
+    const host = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+      name: "alpha",
+      kind: "container",
+      cores: 2,
+      memory_mb: 1024,
+      disk_gb: 10,
+      image: "images:alpine/3.22",
+      node_id: node.id,
+      owner_id: admin.id,
+      owner_type: "user",
+      organization_id: null,
+      status: "running",
+      advanced: {
+        boot_order: [],
+        cpu_mode: "host-passthrough",
+        cpu_pinning: [],
+        disk_cache: "none",
+        io_mode: "threads",
+        mac_anti_spoofing: false,
+        memory_overcommit_percent: 100,
+        numa: false,
+      },
+      bandwidth_limit_gb: 0,
+      bandwidth_suspended: false,
+      bandwidth_used_bytes: 0,
+      locked: false,
+      notes: "",
+      reinstall_count: 0,
+      reinstall_limit: 0,
+      rescue_enabled: false,
+      speed_cap_download_mbps: 0,
+      speed_cap_interface_mbps: 0,
+      speed_cap_upload_mbps: 0,
+      suspended: false,
+      tags: [],
+      vnc_keymap: "en-us",
+      short_id: "alpha001",
+      skip_install_scripts: false,
+      installed: true,
+      docker_labels: {},
+      swap_mb: 0,
+      io_weight: 500,
+      cpu_percent: 0,
+      oom_killer: true,
+      database_limit: 0,
+      allocation_limit: 0,
+      backup_limit: 0,
+    } satisfies ServerView
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/ip-pools", () => json(page([pool])))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([mixed])))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/node-groups", () => json(page([nodeGroup])))
+    panel.on("GET /api/v1/servers", () => json(page([host])))
+    panel.on(
+      "POST /api/v1/ipv6-subnets/subnet-1/router-prefixes",
+      async (request) => {
+        grantBody = (await request.json()) as Record<string, unknown>
+        return json(
+          { prefix: "2001:db8:1:2::/64", router: "2001:db8:1:2::1" },
+          201,
+        )
+      },
+    )
+
+    renderApp("/admin/network")
+
+    expect(await screen.findByText("Both")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for public-v6" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("2001:db8:1:1::/64")).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByLabelText("Server"))
+    await userEvent.click(await screen.findByRole("option", { name: "alpha" }))
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Grant prefix" }),
+    )
+    await waitFor(() => {
+      expect(grantBody).toBeDefined()
+    })
+    expect(grantBody).toEqual({ server_id: host.id })
   })
 })

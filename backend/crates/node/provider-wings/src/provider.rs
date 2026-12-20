@@ -611,6 +611,8 @@ impl InstanceProvider for WingsProvider {
                     &outgoing_network_name(&allocation_ip),
                     &private.cidr(),
                     &private.gateway().to_string(),
+                    &private.v6_cidr(),
+                    &private.v6_gateway().to_string(),
                 )
                 .await
             {
@@ -2704,9 +2706,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
+    type EnsuredNetwork = (String, String, String, String, String);
+
     #[derive(Default)]
     struct FakeNetworks {
-        ensured: Mutex<Vec<(String, String, String)>>,
+        ensured: Mutex<Vec<EnsuredNetwork>>,
         removed: Mutex<Vec<String>>,
     }
 
@@ -2717,11 +2721,15 @@ mod tests {
             name: &str,
             subnet: &str,
             gateway: &str,
+            subnet_v6: &str,
+            gateway_v6: &str,
         ) -> Result<(), DomainError> {
             self.ensured.lock().expect("not poisoned").push((
                 name.to_owned(),
                 subnet.to_owned(),
                 gateway.to_owned(),
+                subnet_v6.to_owned(),
+                gateway_v6.to_owned(),
             ));
             Ok(())
         }
@@ -2788,7 +2796,9 @@ mod tests {
             vec![(
                 "ip-10-0-0-20".to_owned(),
                 expected.cidr(),
-                expected.gateway().to_string()
+                expected.gateway().to_string(),
+                expected.v6_cidr(),
+                expected.v6_gateway().to_string(),
             )]
         );
 

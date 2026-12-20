@@ -5,7 +5,7 @@
 //! contract suite runs over a fake and only the real client touches the socket.
 
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -349,6 +349,8 @@ impl IncusApi {
         name: &str,
         gateway: Ipv4Addr,
         address: Ipv4Addr,
+        gateway_v6: Ipv6Addr,
+        address_v6: Ipv6Addr,
     ) -> Result<(), IncusError> {
         let body = json!({
             "name": name,
@@ -357,7 +359,11 @@ impl IncusApi {
                 "ipv4.address": format!("{gateway}/24"),
                 "ipv4.nat": "false",
                 "ipv4.dhcp.ranges": format!("{address}-{address}"),
-                "ipv6.address": "none",
+                "ipv6.address": format!("{gateway_v6}/64"),
+                "ipv6.nat": "false",
+                "ipv6.dhcp": "true",
+                "ipv6.dhcp.stateful": "true",
+                "ipv6.dhcp.ranges": format!("{address_v6}-{address_v6}"),
             },
         });
         match self.request("POST", "/networks", Some(body)).await {

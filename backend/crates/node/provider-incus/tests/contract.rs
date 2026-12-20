@@ -297,6 +297,19 @@ async fn an_instance_gets_its_own_network_and_removes_it() {
             .as_str()
             .is_some_and(|range| range.ends_with("-10.100.") || range.contains(".2-10.100."))
     );
+    assert_eq!(body["config"]["ipv6.nat"], "false");
+    assert_eq!(body["config"]["ipv6.dhcp"], "true");
+    assert_eq!(body["config"]["ipv6.dhcp.stateful"], "true");
+    assert!(
+        body["config"]["ipv6.address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("fd64:") && address.ends_with("/64"))
+    );
+    assert!(
+        body["config"]["ipv6.dhcp.ranges"]
+            .as_str()
+            .is_some_and(|range| range.starts_with("fd64:") && range.contains("-fd64:"))
+    );
 
     provider.delete(&id).await.expect("deleted");
     let networks = fake.networks.lock().expect("not poisoned").clone();

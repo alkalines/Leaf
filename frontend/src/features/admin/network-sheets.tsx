@@ -6,12 +6,14 @@ import { useEffect, useState } from "react"
 import {
   addPoolAddress,
   addPoolAddressRange,
+  allocateIpv6RouterPrefix,
   createIpPool,
   createIpv6Subnet,
   type IpPoolView,
   type Ipv6SubnetView,
   type PoolIpView,
   removePoolAddress,
+  type ServerView,
   updateIpPool,
   updateIpv6Subnet,
 } from "@/client"
@@ -27,7 +29,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field } from "@/features/admin/kit"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import {
   expandIpv4Range,
   netmaskFromCidr,
@@ -443,6 +445,41 @@ export function IpGroupSheet({
   )
 }
 
+function AllocationTable({
+  title,
+  column,
+  rows,
+  empty,
+}: {
+  title: string
+  column: string
+  rows: string[]
+  empty: string
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">{title}</h3>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{column}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((row) => (
+            <TableRow key={row}>
+              <TableCell>{row}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      ) : null}
+    </div>
+  )
+}
+
 /// Create or edit an IPv6 subnet with the same fields as an IP group.
 export function Ipv6SubnetSheet({
   open,
@@ -455,10 +492,12 @@ export function Ipv6SubnetSheet({
   const [name, setName] = useState("")
   const [cidr, setCidr] = useState("")
   const [gateway, setGateway] = useState("")
+  const [mode, setMode] = useState("address")
   const [dns1, setDns1] = useState("")
   const [dns2, setDns2] = useState("")
   const [nodes, setNodes] = useState<string[]>([])
   const [nodeGroups, setNodeGroups] = useState<string[]>([])
+  const [serverId, setServerId] = useState("")
 
   useEffect(() => {
     if (!open) {
@@ -467,11 +506,22 @@ export function Ipv6SubnetSheet({
     setName(subnet?.name ?? "")
     setCidr(subnet?.cidr ?? "")
     setGateway(subnet?.gateway ?? "")
+    setMode(subnet?.mode ?? "address")
     setDns1(subnet?.dns_servers[0] ?? "")
     setDns2(subnet?.dns_servers[1] ?? "")
     setNodes(subnet?.nodes ?? [])
     setNodeGroups(subnet?.node_groups ?? [])
+    setServerId("")
   }, [open, subnet])
+
+  const routerMode = subnet !== null && (mode === "router" || mode === "mixed")
+  const serversQuery = useQuery({
+    queryKey: ["network", "server-options"],
+    queryFn: () =>
+      // server-paging: allowed — server options for the router-prefix grant are not a paged table
+      fetchAllPages<ServerView>("/api/v1/servers", { perPage: 200 }),
+    enabled: open && routerMode,
+  })
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["network", "ipv6"] })
@@ -484,6 +534,7 @@ export function Ipv6SubnetSheet({
           name,
           cidr,
           gateway,
+          mode,
           dns_servers: dnsList(dns1, dns2),
           nodes,
           node_groups: nodeGroups,
@@ -506,6 +557,7 @@ export function Ipv6SubnetSheet({
         path: { id: subnet.id },
         body: {
           name,
+          mode,
           dns_servers: dnsList(dns1, dns2),
           nodes,
           node_groups: nodeGroups,
@@ -519,8 +571,26 @@ export function Ipv6SubnetSheet({
     },
   })
 
-  const error = createSubnet.error ?? updateSubnet.error
+  const grantPrefix = useMutation({
+    mutationFn: async () => {
+      if (subnet === null) {
+        return
+      }
+      await allocateIpv6RouterPrefix({
+        path: { id: subnet.id },
+        body: { server_id: serverId },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      invalidate()
+      setServerId("")
+    },
+  })
+
+  const error = createSubnet.error ?? updateSubnet.error ?? grantPrefix.error
   const allocated = subnet?.addresses ?? []
+  const prefixes = subnet?.router_prefixes ?? []
 
   return (
     <FormSheet
@@ -569,6 +639,14 @@ export function Ipv6SubnetSheet({
         onChange={() => {}}
         readOnly
       />
+      <Field id="subnet-mode" label="Mode">
+        {/* component-duplication: allowed — the IPv6 mode select is the subnet's own field */}
+        <SelectInput id="subnet-mode" value={mode} onChange={setMode}>
+          <SelectOption value="address">Individual addresses</SelectOption>
+          <SelectOption value="router">Router subnets</SelectOption>
+          <SelectOption value="mixed">Both</SelectOption>
+        </SelectInput>
+      </Field>
       <Field
         id="subnet-dns-1"
         label="Nameserver 1"
@@ -601,27 +679,44 @@ export function Ipv6SubnetSheet({
       />
 
       {subnet !== null ? (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium">Allocated addresses</h3>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Address</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {allocated.map((address) => (
-                <TableRow key={address}>
-                  <TableCell>{address}</TableCell>
-                </TableRow>
+        <AllocationTable
+          title="Allocated addresses"
+          column="Address"
+          rows={allocated}
+          empty="No addresses allocated."
+        />
+      ) : null}
+      {routerMode ? (
+        <AllocationTable
+          title="Router prefixes"
+          column="Prefix"
+          rows={prefixes}
+          empty="No router prefixes allocated."
+        />
+      ) : null}
+      {routerMode ? (
+        <div className="flex items-end gap-2">
+          <Field id="subnet-router-server" label="Server" className="flex-1">
+            <SelectInput
+              id="subnet-router-server"
+              value={serverId}
+              onChange={setServerId}
+            >
+              {(serversQuery.data ?? []).map((server) => (
+                <SelectOption key={server.id} value={server.id}>
+                  {server.name}
+                </SelectOption>
               ))}
-            </TableBody>
-          </Table>
-          {allocated.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No addresses allocated.
-            </p>
-          ) : null}
+            </SelectInput>
+          </Field>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={serverId === "" || grantPrefix.isPending}
+            onClick={() => grantPrefix.mutate()}
+          >
+            Grant prefix
+          </Button>
         </div>
       ) : null}
     </FormSheet>

@@ -78,6 +78,7 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - **Console header:** the VM console header centers its VNC/Serial Select, aligns the active mode's action `ButtonGroup` to the right side, and gives every button a visible label; the header Reconnect button is hidden while VNC is connected, and automatic VNC reconnect disables both reconnect buttons until its 10-retry budget is exhausted.
 - Shells are opaque (`bg-background`, `bg-sidebar`) with sticky headers and a border; never blur the header or sidebar.
 - Copy is short and literal: one title per screen, no filler descriptions, no duplicated labels; keep field labels and helper text that explain behavior.
+- **IPv6 subnet sheet:** the subnet mode uses the shared `SelectInput`, allocated addresses and router prefixes render read-only in the sheet's table, and router or mixed subnets offer a server select and a neutral Grant prefix action.
 
 ## Review checklist
 

@@ -6,7 +6,7 @@
 //! id, so the panel never has to carry private addressing.
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 #[cfg(any(test, feature = "mock"))]
 use std::sync::{Arc, Mutex};
 
@@ -118,6 +118,48 @@ impl PrivateNetwork {
     #[must_use]
     pub fn overlaps(&self, other: &Self) -> bool {
         self.subnet.octets()[0..3] == other.subnet.octets()[0..3]
+    }
+
+    /// The private IPv6 network address: a `/64` derived from the kind and the
+    /// same hash octet as the IPv4 subnet.
+    #[must_use]
+    pub fn v6_subnet(&self) -> Ipv6Addr {
+        let group = match self.kind {
+            InstanceKind::Vm => 0xfd64,
+            InstanceKind::Container => 0xfd65,
+            InstanceKind::Game => 0xfd66,
+        };
+        Ipv6Addr::new(group, u16::from(self.subnet.octets()[2]), 0, 0, 0, 0, 0, 0)
+    }
+
+    /// The private IPv6 subnet in CIDR form.
+    #[must_use]
+    pub fn v6_cidr(&self) -> String {
+        format!("{}/64", self.v6_subnet())
+    }
+
+    /// The gateway address on the private IPv6 subnet.
+    #[must_use]
+    pub fn v6_gateway(&self) -> Ipv6Addr {
+        let subnet = self.v6_subnet().segments();
+        Ipv6Addr::new(
+            subnet[0], subnet[1], subnet[2], subnet[3], subnet[4], subnet[5], subnet[6], 1,
+        )
+    }
+
+    /// The instance's private IPv6 address.
+    #[must_use]
+    pub fn v6_address(&self) -> Ipv6Addr {
+        let subnet = self.v6_subnet().segments();
+        Ipv6Addr::new(
+            subnet[0], subnet[1], subnet[2], subnet[3], subnet[4], subnet[5], subnet[6], 2,
+        )
+    }
+
+    /// Whether `address` lies in the private IPv6 subnet.
+    #[must_use]
+    pub fn v6_contains(&self, address: Ipv6Addr) -> bool {
+        self.v6_subnet().segments()[0..4] == address.segments()[0..4]
     }
 }
 
@@ -314,6 +356,25 @@ fn parse_port(text: &str) -> Result<u16, DomainError> {
     Ok(port)
 }
 
+/// A validated source or destination match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressMatch {
+    /// An IPv4 address or CIDR.
+    Ipv4(String),
+    /// An IPv6 address or CIDR.
+    Ipv6(String),
+}
+
+impl AddressMatch {
+    /// The address or CIDR text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Ipv4(text) | Self::Ipv6(text) => text,
+        }
+    }
+}
+
 /// A validated firewall rule ready to render.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedRule {
@@ -321,10 +382,10 @@ pub struct ValidatedRule {
     pub action: FirewallAction,
     /// Transport protocol.
     pub protocol: FirewallProtocol,
-    /// Source address or CIDR, or `None` for any source.
-    pub source: Option<String>,
-    /// Destination address or CIDR, or `None` for any destination.
-    pub destination: Option<String>,
+    /// Source match, or `None` for any source.
+    pub source: Option<AddressMatch>,
+    /// Destination match, or `None` for any destination.
+    pub destination: Option<AddressMatch>,
     /// Port constraint.
     pub ports: FirewallPorts,
 }
@@ -358,33 +419,147 @@ impl ValidatedRule {
     }
 }
 
-fn parse_address_or_any(text: &str, field: &'static str) -> Result<Option<String>, DomainError> {
+fn parse_address_or_any(
+    text: &str,
+    field: &'static str,
+) -> Result<Option<AddressMatch>, DomainError> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed == "any" {
+    if trimmed.is_empty() || trimmed == "any" || trimmed == "0.0.0.0/0" {
         return Ok(None);
     }
     let (address, prefix) = match trimmed.split_once('/') {
         Some((address, prefix)) => (address, Some(prefix)),
         None => (trimmed, None),
     };
-    if address.parse::<Ipv4Addr>().is_err() {
+    if address.parse::<Ipv4Addr>().is_ok() {
+        validate_prefix(prefix, 32, trimmed, field)?;
+        return Ok(Some(AddressMatch::Ipv4(trimmed.to_owned())));
+    }
+    if address.parse::<Ipv6Addr>().is_ok() {
+        validate_prefix(prefix, 128, trimmed, field)?;
+        return Ok(Some(AddressMatch::Ipv6(trimmed.to_owned())));
+    }
+    Err(DomainError::validation(
+        field,
+        format!("`{trimmed}` is not an IP address or CIDR"),
+    ))
+}
+
+fn validate_prefix(
+    prefix: Option<&str>,
+    maximum: u8,
+    text: &str,
+    field: &'static str,
+) -> Result<(), DomainError> {
+    let Some(prefix) = prefix else {
+        return Ok(());
+    };
+    let prefix = prefix.parse::<u8>().map_err(|_| {
+        DomainError::validation(field, format!("`{text}` has an invalid prefix length"))
+    })?;
+    if prefix > maximum {
         return Err(DomainError::validation(
             field,
-            format!("`{trimmed}` is not an IPv4 address or CIDR"),
+            format!("`{text}` has a prefix length above {maximum}"),
         ));
     }
-    if let Some(prefix) = prefix {
-        let prefix = prefix.parse::<u8>().map_err(|_| {
-            DomainError::validation(field, format!("`{trimmed}` has an invalid prefix length"))
-        })?;
-        if prefix > 32 {
+    Ok(())
+}
+
+/// A validated delegated IPv6 prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Ipv6Prefix {
+    network: Ipv6Addr,
+    length: u8,
+}
+
+impl Ipv6Prefix {
+    /// Parse a delegated prefix no longer than `/64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed address, a missing
+    /// prefix, or a prefix length above 64.
+    pub fn parse(text: &str) -> Result<Self, DomainError> {
+        let (address, length) = text
+            .trim()
+            .split_once('/')
+            .ok_or_else(|| DomainError::validation("prefix", "missing prefix length"))?;
+        let address: Ipv6Addr = address
+            .parse()
+            .map_err(|_| DomainError::validation("prefix", "not an ipv6 address"))?;
+        let length: u8 = length
+            .parse()
+            .map_err(|_| DomainError::validation("prefix", "invalid prefix length"))?;
+        if length > 64 {
             return Err(DomainError::validation(
-                field,
-                format!("`{trimmed}` has a prefix length above 32"),
+                "prefix",
+                "a delegated prefix cannot be longer than /64",
             ));
         }
+        let mask = if length == 0 {
+            0
+        } else {
+            u128::MAX << (128 - u32::from(length))
+        };
+        Ok(Self {
+            network: Ipv6Addr::from(u128::from(address) & mask),
+            length,
+        })
     }
-    Ok(Some(trimmed.to_owned()))
+
+    /// The masked network address.
+    #[must_use]
+    pub fn network(&self) -> Ipv6Addr {
+        self.network
+    }
+
+    /// The prefix length.
+    #[must_use]
+    pub fn length(&self) -> u8 {
+        self.length
+    }
+
+    /// The router address: the first host of the prefix.
+    #[must_use]
+    pub fn router(&self) -> Ipv6Addr {
+        Ipv6Addr::from(u128::from(self.network) + 1)
+    }
+
+    /// Whether `address` lies inside the prefix.
+    #[must_use]
+    pub fn contains(&self, address: Ipv6Addr) -> bool {
+        let mask = if self.length == 0 {
+            0
+        } else {
+            u128::MAX << (128 - u32::from(self.length))
+        };
+        (u128::from(address) & mask) == u128::from(self.network)
+    }
+
+    /// Whether two prefixes share any address.
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
+        let length = self.length.min(other.length);
+        let mask = if length == 0 {
+            0
+        } else {
+            u128::MAX << (128 - u32::from(length))
+        };
+        (u128::from(self.network) & mask) == (u128::from(other.network) & mask)
+    }
+
+    /// The prefix in CIDR form.
+    #[must_use]
+    pub fn cidr(&self) -> String {
+        format!("{}/{}", self.network, self.length)
+    }
+}
+
+impl fmt::Display for Ipv6Prefix {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.cidr())
+    }
 }
 
 /// A temporary port mapping requested for an instance.
@@ -424,8 +599,12 @@ pub struct InstanceFirewallTarget {
     pub provider_id: String,
     /// The instance kind.
     pub kind: InstanceKind,
-    /// The assigned public address, when the instance has one.
+    /// The assigned public IPv4 address, when the instance has one.
     pub public_ip: Option<Ipv4Addr>,
+    /// The assigned individual public IPv6 address, when the instance has one.
+    pub public_ipv6: Option<Ipv6Addr>,
+    /// The delegated public IPv6 router prefix, when the instance has one.
+    pub public_ipv6_prefix: Option<Ipv6Prefix>,
 }
 
 /// The firewall state of one instance as the agent reports it.
@@ -435,8 +614,12 @@ pub struct InstanceFirewallState {
     pub provider_id: String,
     /// The instance kind.
     pub kind: InstanceKind,
-    /// The assigned public address, when any.
+    /// The assigned public IPv4 address, when any.
     pub public_ip: Option<Ipv4Addr>,
+    /// The assigned individual public IPv6 address, when any.
+    pub public_ipv6: Option<Ipv6Addr>,
+    /// The delegated public IPv6 router prefix, when any.
+    pub public_ipv6_prefix: Option<Ipv6Prefix>,
     /// The instance's private network.
     pub network: PrivateNetwork,
     /// Whether filtering is enforced; false means bypass mode.
@@ -639,6 +822,8 @@ impl InstanceFirewallProvider for MockInstanceFirewall {
                 provider_id: target.provider_id.clone(),
                 kind: target.kind,
                 public_ip: target.public_ip,
+                public_ipv6: target.public_ipv6,
+                public_ipv6_prefix: target.public_ipv6_prefix,
                 network,
                 enabled: true,
                 rules: rules.to_vec(),
@@ -781,6 +966,31 @@ mod tests {
     }
 
     #[test]
+    fn private_ipv6_is_derived_alongside_ipv4() {
+        let vm = PrivateNetwork::for_instance(InstanceKind::Vm, "vm-1").expect("a network");
+        let container =
+            PrivateNetwork::for_instance(InstanceKind::Container, "ct-1").expect("a network");
+        let game = PrivateNetwork::for_instance(InstanceKind::Game, "game-1").expect("a network");
+
+        assert_eq!(vm.v6_subnet().segments()[0], 0xfd64);
+        assert_eq!(container.v6_subnet().segments()[0], 0xfd65);
+        assert_eq!(game.v6_subnet().segments()[0], 0xfd66);
+        for network in [vm, container, game] {
+            assert_eq!(
+                network.v6_subnet().segments()[1],
+                u16::from(network.subnet().octets()[2])
+            );
+            assert!(network.v6_cidr().ends_with("/64"));
+            assert_eq!(network.v6_gateway().segments()[7], 1);
+            assert_eq!(network.v6_address().segments()[7], 2);
+            assert!(network.v6_contains(network.v6_address()));
+            assert!(network.v6_contains(network.v6_gateway()));
+        }
+        assert!(!vm.v6_contains(container.v6_address()));
+        assert!(!vm.v6_contains(game.v6_address()));
+    }
+
+    #[test]
     fn rules_are_validated_before_they_reach_nftables() {
         assert!(ValidatedRule::parse(&rule("allow", "tcp", "3389")).is_ok());
         assert!(ValidatedRule::parse(&rule("allow", "tcp", "8000-8100")).is_ok());
@@ -793,6 +1003,48 @@ mod tests {
         let mut bad_source = rule("allow", "tcp", "22");
         bad_source.source = "not-an-address".to_owned();
         assert!(ValidatedRule::parse(&bad_source).is_err());
+    }
+
+    #[test]
+    fn rules_accept_ipv6_addresses_and_classify_the_family() {
+        let mut v6 = rule("allow", "tcp", "443");
+        v6.source = "2001:db8::/32".to_owned();
+        let validated = ValidatedRule::parse(&v6).expect("ipv6 rule");
+        assert_eq!(
+            validated.source,
+            Some(AddressMatch::Ipv6("2001:db8::/32".to_owned()))
+        );
+
+        let mut v4 = rule("allow", "tcp", "443");
+        v4.source = "198.51.100.0/24".to_owned();
+        let validated = ValidatedRule::parse(&v4).expect("ipv4 rule");
+        assert_eq!(
+            validated.source,
+            Some(AddressMatch::Ipv4("198.51.100.0/24".to_owned()))
+        );
+
+        let mut too_long = rule("allow", "tcp", "443");
+        too_long.source = "2001:db8::/129".to_owned();
+        assert!(ValidatedRule::parse(&too_long).is_err());
+    }
+
+    #[test]
+    fn ipv6_prefix_parses_masks_and_validates() {
+        let prefix = Ipv6Prefix::parse("2001:db8:1:2::1/64").expect("prefix");
+        assert_eq!(
+            prefix.network(),
+            "2001:db8:1:2::".parse::<Ipv6Addr>().expect("v6")
+        );
+        assert_eq!(prefix.length(), 64);
+        assert_eq!(
+            prefix.router(),
+            "2001:db8:1:2::1".parse::<Ipv6Addr>().expect("v6")
+        );
+        assert!(prefix.contains("2001:db8:1:2::99".parse().expect("v6")));
+        assert!(!prefix.contains("2001:db8:1:3::1".parse().expect("v6")));
+        assert!(Ipv6Prefix::parse("2001:db8::/65").is_err());
+        assert!(Ipv6Prefix::parse("not-a-prefix").is_err());
+        assert!(Ipv6Prefix::parse("2001:db8::").is_err());
     }
 
     #[test]
@@ -837,6 +1089,8 @@ mod tests {
             provider_id: "vm-1".to_owned(),
             kind: InstanceKind::Vm,
             public_ip: Some(Ipv4Addr::new(203, 0, 113, 10)),
+            public_ipv6: Some("2001:db8::10".parse().expect("v6")),
+            public_ipv6_prefix: Some(Ipv6Prefix::parse("2001:db8:1:2::/64").expect("prefix")),
         };
         firewall
             .apply_rules(&target, &[rule("allow", "tcp", "3389")])
@@ -862,6 +1116,8 @@ mod tests {
         assert!(state.enabled);
         assert_eq!(state.rules.len(), 1);
         assert_eq!(state.mappings.len(), 1);
+        assert_eq!(state.public_ipv6, target.public_ipv6);
+        assert_eq!(state.public_ipv6_prefix, target.public_ipv6_prefix);
 
         firewall.bypass("vm-1").await.expect("bypass");
         let state = firewall.state("vm-1").await.expect("state");

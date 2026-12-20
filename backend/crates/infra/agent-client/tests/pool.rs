@@ -215,6 +215,8 @@ async fn firewall_target_reaches_the_agent() {
     let target = domain_nodes::gateway::FirewallTargetSpec {
         kind: "vm".to_owned(),
         public_ip: Some("203.0.113.10".to_owned()),
+        public_ipv6: Some("2001:db8::10".to_owned()),
+        public_ipv6_prefix: Some("2001:db8:1:2::/64".to_owned()),
     };
     let rules = [domain_nodes::gateway::FirewallRuleSpec {
         action: "allow".to_owned(),

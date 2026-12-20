@@ -1,13 +1,22 @@
 //! Render the firewall state as one atomic nftables script.
 
 use std::fmt::Write as _;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
-use agent_core::firewall::{FirewallAction, FirewallPorts, FirewallProtocol, ValidatedRule};
+use agent_core::firewall::{
+    AddressMatch, FirewallAction, FirewallPorts, FirewallProtocol, ValidatedRule,
+};
 
 use crate::state::{FirewallState, InstanceEntry};
 
 /// The table name the firewall owns.
 pub const TABLE: &str = "inet leaf";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Family {
+    V4,
+    V6,
+}
 
 /// Render `state` as an nftables script that replaces the owned table.
 ///
@@ -32,6 +41,7 @@ pub fn render(
     .expect("writing to a string");
     for entry in state.instances.values() {
         render_prerouting(&mut script, entry);
+        render_prerouting_v6(&mut script, entry);
     }
     writeln!(script, "  }}").expect("writing to a string");
     writeln!(script, "  chain postrouting {{").expect("writing to a string");
@@ -42,6 +52,7 @@ pub fn render(
     .expect("writing to a string");
     for entry in state.instances.values() {
         render_postrouting(&mut script, entry, uplink);
+        render_postrouting_v6(&mut script, entry, uplink);
     }
     writeln!(script, "  }}").expect("writing to a string");
     writeln!(script, "  chain forward {{").expect("writing to a string");
@@ -54,9 +65,14 @@ pub fn render(
         writeln!(script, "    ip saddr {subnets} ip daddr {subnets} drop")
             .expect("writing to a string");
     }
+    if let Some(subnets) = instance_subnet_set_v6(state) {
+        writeln!(script, "    ip6 saddr {subnets} ip6 daddr {subnets} drop")
+            .expect("writing to a string");
+    }
     writeln!(script, "    ct state established,related accept").expect("writing to a string");
     for entry in state.instances.values() {
         render_forward(&mut script, entry);
+        render_forward_v6(&mut script, entry);
     }
     writeln!(script, "  }}").expect("writing to a string");
     writeln!(script, "  chain input {{").expect("writing to a string");
@@ -68,30 +84,26 @@ pub fn render(
     writeln!(script, "    ct state established,related accept").expect("writing to a string");
     writeln!(script, "    iif lo accept").expect("writing to a string");
     for entry in state.instances.values() {
-        let subnet = entry.network.cidr();
-        let gateway = entry.network.gateway();
-        writeln!(
-            script,
-            "    ip saddr {subnet} ip daddr {gateway} udp dport 67 accept"
-        )
-        .expect("writing to a string");
-        writeln!(
-            script,
-            "    ip saddr {subnet} ip daddr {gateway} udp dport 53 accept"
-        )
-        .expect("writing to a string");
-        writeln!(
-            script,
-            "    ip saddr {subnet} ip daddr {gateway} tcp dport 53 accept"
-        )
-        .expect("writing to a string");
+        render_input_gateway(&mut script, entry);
+        render_input_gateway_v6(&mut script, entry);
     }
     if let Some(subnets) = instance_subnet_set(state) {
         writeln!(script, "    ip saddr {subnets} ct state new drop").expect("writing to a string");
     }
+    if let Some(subnets) = instance_subnet_set_v6(state) {
+        writeln!(script, "    ip6 saddr {subnets} ct state new drop").expect("writing to a string");
+    }
     for entry in state.instances.values() {
         if let Some(public_ip) = entry.public_ip {
             writeln!(script, "    ip daddr {public_ip} ct state new drop")
+                .expect("writing to a string");
+        }
+        if let Some(public_ipv6) = entry.public_ipv6 {
+            writeln!(script, "    ip6 daddr {public_ipv6} ct state new drop")
+                .expect("writing to a string");
+        }
+        if let Some(prefix) = entry.public_ipv6_prefix {
+            writeln!(script, "    ip6 daddr {} ct state new drop", prefix.cidr())
                 .expect("writing to a string");
         }
     }
@@ -105,6 +117,18 @@ fn instance_subnet_set(state: &FirewallState) -> Option<String> {
         .instances
         .values()
         .map(|entry| entry.network.cidr())
+        .collect();
+    if subnets.is_empty() {
+        return None;
+    }
+    Some(format!("{{ {} }}", subnets.join(", ")))
+}
+
+fn instance_subnet_set_v6(state: &FirewallState) -> Option<String> {
+    let subnets: Vec<String> = state
+        .instances
+        .values()
+        .map(|entry| entry.network.v6_cidr())
         .collect();
     if subnets.is_empty() {
         return None;
@@ -128,6 +152,51 @@ fn validate_uplink(uplink: &str) -> Result<(), leaf_kernel::error::DomainError> 
     }
 }
 
+fn render_input_gateway(script: &mut String, entry: &InstanceEntry) {
+    let subnet = entry.network.cidr();
+    let gateway = entry.network.gateway();
+    writeln!(
+        script,
+        "    ip saddr {subnet} ip daddr {gateway} udp dport 67 accept"
+    )
+    .expect("writing to a string");
+    writeln!(
+        script,
+        "    ip saddr {subnet} ip daddr {gateway} udp dport 53 accept"
+    )
+    .expect("writing to a string");
+    writeln!(
+        script,
+        "    ip saddr {subnet} ip daddr {gateway} tcp dport 53 accept"
+    )
+    .expect("writing to a string");
+}
+
+fn render_input_gateway_v6(script: &mut String, entry: &InstanceEntry) {
+    let subnet = entry.network.v6_cidr();
+    let gateway = entry.network.v6_gateway();
+    writeln!(
+        script,
+        "    ip6 saddr {subnet} ip6 daddr {gateway} udp dport 547 accept"
+    )
+    .expect("writing to a string");
+    writeln!(
+        script,
+        "    ip6 saddr {subnet} ip6 daddr {gateway} udp dport 53 accept"
+    )
+    .expect("writing to a string");
+    writeln!(
+        script,
+        "    ip6 saddr {subnet} ip6 daddr {gateway} tcp dport 53 accept"
+    )
+    .expect("writing to a string");
+    writeln!(
+        script,
+        "    ip6 saddr {subnet} icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert }} accept"
+    )
+    .expect("writing to a string");
+}
+
 fn render_prerouting(script: &mut String, entry: &InstanceEntry) {
     let Some(public_ip) = entry.public_ip else {
         return;
@@ -142,7 +211,7 @@ fn render_prerouting(script: &mut String, entry: &InstanceEntry) {
         let Ok(validated) = ValidatedRule::parse(rule) else {
             continue;
         };
-        if validated.action != FirewallAction::Allow {
+        if validated.action != FirewallAction::Allow || !rule_matches(&validated, Family::V4) {
             continue;
         }
         render_dnat(script, public_ip, private_ip, &validated);
@@ -159,6 +228,53 @@ fn render_prerouting(script: &mut String, entry: &InstanceEntry) {
     }
 }
 
+fn render_prerouting_v6(script: &mut String, entry: &InstanceEntry) {
+    let private_ip = entry.network.v6_address();
+    if let Some(public_ipv6) = entry.public_ipv6 {
+        if entry.enabled {
+            for rule in &entry.rules {
+                let Ok(validated) = ValidatedRule::parse(rule) else {
+                    continue;
+                };
+                if validated.action != FirewallAction::Allow
+                    || !rule_matches(&validated, Family::V6)
+                {
+                    continue;
+                }
+                render_dnat_v6(script, public_ipv6, private_ip, &validated);
+            }
+        } else {
+            writeln!(
+                script,
+                "    ip6 daddr {public_ipv6} dnat ip6 to {private_ip}"
+            )
+            .expect("writing to a string");
+        }
+    }
+    if let Some(prefix) = entry.public_ipv6_prefix {
+        writeln!(
+            script,
+            "    ip6 daddr {} dnat ip6 to {private_ip}",
+            prefix.cidr()
+        )
+        .expect("writing to a string");
+    }
+}
+
+fn rule_matches(rule: &ValidatedRule, family: Family) -> bool {
+    let source_matches = match &rule.source {
+        None => true,
+        Some(AddressMatch::Ipv4(_)) => family == Family::V4,
+        Some(AddressMatch::Ipv6(_)) => family == Family::V6,
+    };
+    let destination_matches = match &rule.destination {
+        None => true,
+        Some(AddressMatch::Ipv4(_)) => family == Family::V4,
+        Some(AddressMatch::Ipv6(_)) => family == Family::V6,
+    };
+    source_matches && destination_matches
+}
+
 fn protocol_clause(protocol: FirewallProtocol, ports: FirewallPorts) -> String {
     match protocol {
         FirewallProtocol::Any if ports != FirewallPorts::Any => {
@@ -171,10 +287,22 @@ fn protocol_clause(protocol: FirewallProtocol, ports: FirewallPorts) -> String {
     }
 }
 
+fn protocol_clause_v6(protocol: FirewallProtocol, ports: FirewallPorts) -> String {
+    match protocol {
+        FirewallProtocol::Any if ports != FirewallPorts::Any => {
+            " meta l4proto { tcp, udp }".to_owned()
+        }
+        FirewallProtocol::Any => String::new(),
+        FirewallProtocol::Icmp => " meta l4proto icmpv6".to_owned(),
+        FirewallProtocol::Tcp => " meta l4proto tcp".to_owned(),
+        FirewallProtocol::Udp => " meta l4proto udp".to_owned(),
+    }
+}
+
 fn render_dnat(
     script: &mut String,
-    public_ip: std::net::Ipv4Addr,
-    private_ip: std::net::Ipv4Addr,
+    public_ip: Ipv4Addr,
+    private_ip: Ipv4Addr,
     rule: &ValidatedRule,
 ) {
     let mut line = format!("    ip daddr {public_ip}");
@@ -185,6 +313,23 @@ fn render_dnat(
     write!(line, " dnat ip to {private_ip}").expect("writing to a string");
     if let Some(ports) = rule.ports.nft_expr() {
         write!(line, ":{ports}").expect("writing to a string");
+    }
+    writeln!(script, "{line}").expect("writing to a string");
+}
+
+fn render_dnat_v6(
+    script: &mut String,
+    public_ipv6: Ipv6Addr,
+    private_ip: Ipv6Addr,
+    rule: &ValidatedRule,
+) {
+    let mut line = format!("    ip6 daddr {public_ipv6}");
+    line.push_str(&protocol_clause_v6(rule.protocol, rule.ports));
+    if let Some(ports) = rule.ports.nft_expr() {
+        write!(line, " th dport {ports}").expect("writing to a string");
+        write!(line, " dnat ip6 to [{private_ip}]:{ports}").expect("writing to a string");
+    } else {
+        write!(line, " dnat ip6 to {private_ip}").expect("writing to a string");
     }
     writeln!(script, "{line}").expect("writing to a string");
 }
@@ -201,6 +346,28 @@ fn render_postrouting(script: &mut String, entry: &InstanceEntry, uplink: &str) 
     .expect("writing to a string");
 }
 
+fn render_postrouting_v6(script: &mut String, entry: &InstanceEntry, uplink: &str) {
+    let public = entry
+        .public_ipv6
+        .or_else(|| entry.public_ipv6_prefix.map(|prefix| prefix.router()));
+    if let Some(public) = public {
+        writeln!(
+            script,
+            "    ip6 saddr {} oifname \"{uplink}\" snat ip6 to {public}",
+            entry.network.v6_cidr()
+        )
+        .expect("writing to a string");
+    }
+    if let Some(prefix) = entry.public_ipv6_prefix {
+        writeln!(
+            script,
+            "    ip6 saddr {} oifname \"{uplink}\" accept",
+            prefix.cidr()
+        )
+        .expect("writing to a string");
+    }
+}
+
 fn render_forward(script: &mut String, entry: &InstanceEntry) {
     let subnet = entry.network.cidr();
     let private_ip = entry.network.address();
@@ -212,7 +379,9 @@ fn render_forward(script: &mut String, entry: &InstanceEntry) {
     writeln!(script, "    ip saddr {subnet} accept").expect("writing to a string");
     let mut validated = Vec::new();
     for rule in &entry.rules {
-        if let Ok(rule) = ValidatedRule::parse(rule) {
+        if let Ok(rule) = ValidatedRule::parse(rule)
+            && rule_matches(&rule, Family::V4)
+        {
             validated.push(rule);
         }
     }
@@ -235,28 +404,86 @@ fn render_forward(script: &mut String, entry: &InstanceEntry) {
     writeln!(script, "    ip daddr {subnet} drop").expect("writing to a string");
 }
 
-fn render_forward_rule(script: &mut String, private_ip: std::net::Ipv4Addr, rule: &ValidatedRule) {
+fn render_forward_v6(script: &mut String, entry: &InstanceEntry) {
+    let subnet = entry.network.v6_cidr();
+    let private_ip = entry.network.v6_address();
+    let prefix = entry.public_ipv6_prefix.map(|prefix| prefix.cidr());
+    if !entry.enabled {
+        writeln!(script, "    ip6 saddr {subnet} accept").expect("writing to a string");
+        writeln!(script, "    ip6 daddr {subnet} accept").expect("writing to a string");
+        if let Some(prefix) = &prefix {
+            writeln!(script, "    ip6 saddr {prefix} accept").expect("writing to a string");
+        }
+        return;
+    }
+    writeln!(script, "    ip6 saddr {subnet} accept").expect("writing to a string");
+    if let Some(prefix) = &prefix {
+        writeln!(script, "    ip6 saddr {prefix} accept").expect("writing to a string");
+        writeln!(script, "    ct original ip6 daddr {prefix} accept").expect("writing to a string");
+    }
+    let mut validated = Vec::new();
+    for rule in &entry.rules {
+        if let Ok(rule) = ValidatedRule::parse(rule)
+            && rule_matches(&rule, Family::V6)
+        {
+            validated.push(rule);
+        }
+    }
+    validated.sort_by_key(|rule| match rule.action {
+        FirewallAction::Deny => 0_u8,
+        FirewallAction::Allow => 1_u8,
+    });
+    for rule in &validated {
+        render_forward_rule_v6(script, private_ip, rule);
+    }
+    writeln!(script, "    ip6 daddr {subnet} drop").expect("writing to a string");
+}
+
+fn render_forward_rule(script: &mut String, private_ip: Ipv4Addr, rule: &ValidatedRule) {
     let mut line = String::from("    ");
     if let Some(source) = &rule.source {
-        write!(line, "ip saddr {source} ").expect("writing to a string");
+        write!(line, "ip saddr {} ", source.text()).expect("writing to a string");
     }
     match &rule.destination {
-        Some(destination) if destination != "0.0.0.0/0" => {
-            write!(line, "ip daddr {destination}").expect("writing to a string");
+        Some(destination) => {
+            write!(line, "ip daddr {}", destination.text()).expect("writing to a string");
         }
-        _ => write!(line, "ip daddr {private_ip}").expect("writing to a string"),
+        None => write!(line, "ip daddr {private_ip}").expect("writing to a string"),
     }
     line.push_str(&protocol_clause(rule.protocol, rule.ports));
     if let Some(ports) = rule.ports.nft_expr() {
         write!(line, " th dport {ports}").expect("writing to a string");
     }
-    let verdict = match rule.action {
+    line.push(' ');
+    line.push_str(verdict(rule.action));
+    writeln!(script, "{line}").expect("writing to a string");
+}
+
+fn render_forward_rule_v6(script: &mut String, private_ip: Ipv6Addr, rule: &ValidatedRule) {
+    let mut line = String::from("    ");
+    if let Some(source) = &rule.source {
+        write!(line, "ip6 saddr {} ", source.text()).expect("writing to a string");
+    }
+    match &rule.destination {
+        Some(destination) => {
+            write!(line, "ip6 daddr {}", destination.text()).expect("writing to a string");
+        }
+        None => write!(line, "ip6 daddr {private_ip}").expect("writing to a string"),
+    }
+    line.push_str(&protocol_clause_v6(rule.protocol, rule.ports));
+    if let Some(ports) = rule.ports.nft_expr() {
+        write!(line, " th dport {ports}").expect("writing to a string");
+    }
+    line.push(' ');
+    line.push_str(verdict(rule.action));
+    writeln!(script, "{line}").expect("writing to a string");
+}
+
+fn verdict(action: FirewallAction) -> &'static str {
+    match action {
         FirewallAction::Allow => "accept",
         FirewallAction::Deny => "drop",
-    };
-    line.push(' ');
-    line.push_str(verdict);
-    writeln!(script, "{line}").expect("writing to a string");
+    }
 }
 
 /// Render a script that restores a previously captured table listing.
@@ -304,6 +531,23 @@ mod tests {
             provider_id: provider_id.to_owned(),
             kind,
             public_ip: Some(public_ip),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+        }
+    }
+
+    fn target_v6(
+        provider_id: &str,
+        kind: InstanceKind,
+        public_ipv6: Option<std::net::Ipv6Addr>,
+        public_ipv6_prefix: Option<agent_core::firewall::Ipv6Prefix>,
+    ) -> InstanceFirewallTarget {
+        InstanceFirewallTarget {
+            provider_id: provider_id.to_owned(),
+            kind,
+            public_ip: None,
+            public_ipv6,
+            public_ipv6_prefix,
         }
     }
 
@@ -444,5 +688,103 @@ mod tests {
     fn invalid_uplink_is_rejected() {
         let state = FirewallState::new();
         assert!(render(&state, "eth0; flush ruleset").is_err());
+    }
+
+    #[test]
+    fn enabled_instance_renders_ipv6_dnat_snat_and_isolation() {
+        let mut state = FirewallState::new();
+        let vm = target_v6(
+            "vm-1",
+            InstanceKind::Vm,
+            Some("2001:db8::10".parse().expect("v6")),
+            None,
+        );
+        state
+            .set_rules(&vm, &[rule("allow", "tcp", "3389")])
+            .expect("entry");
+        let script = render(&state, "eth0").expect("a script");
+        assert!(
+            script.contains(
+                "ip6 daddr 2001:db8::10 meta l4proto tcp th dport 3389 dnat ip6 to [fd64:"
+            ),
+            "{script}"
+        );
+        assert!(script.contains("]:3389"), "{script}");
+        assert!(script.contains("snat ip6 to 2001:db8::10"), "{script}");
+        assert!(script.contains("ip6 saddr { fd64:"), "{script}");
+        assert!(
+            script.contains("ip6 saddr { fd64:") && script.contains("ip6 daddr { fd64:"),
+            "{script}"
+        );
+        assert!(script.contains("udp dport 547 accept"), "{script}");
+        assert!(script.contains("icmpv6"), "{script}");
+        assert!(
+            script.contains("ip6 daddr 2001:db8::10 ct state new drop"),
+            "{script}"
+        );
+        let forward = script.find("chain forward").expect("forward chain");
+        let established = script
+            .find("ct state established,related accept")
+            .expect("established");
+        assert!(
+            script[forward..established].contains("ip6 saddr {"),
+            "ipv6 isolation must precede established acceptance:\n{script}"
+        );
+    }
+
+    #[test]
+    fn ipv6_router_prefix_is_forwarded_and_egress_keeps_client_addresses() {
+        let mut state = FirewallState::new();
+        let vm = target_v6(
+            "vm-1",
+            InstanceKind::Vm,
+            None,
+            Some(agent_core::firewall::Ipv6Prefix::parse("2001:db8:1:2::/64").expect("prefix")),
+        );
+        state.set_rules(&vm, &[]).expect("entry");
+        let script = render(&state, "eth0").expect("a script");
+        assert!(
+            script.contains("ip6 daddr 2001:db8:1:2::/64 dnat ip6 to fd64:"),
+            "{script}"
+        );
+        assert!(
+            script.contains("ip6 saddr 2001:db8:1:2::/64 oifname \"eth0\" accept"),
+            "{script}"
+        );
+        assert!(script.contains("snat ip6 to 2001:db8:1:2::1"), "{script}");
+        assert!(
+            script.contains("ct original ip6 daddr 2001:db8:1:2::/64 accept"),
+            "{script}"
+        );
+        assert!(
+            script.contains("ip6 daddr 2001:db8:1:2::/64 ct state new drop"),
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn ipv6_rules_apply_only_to_their_address_family() {
+        let mut state = FirewallState::new();
+        let vm = target_v6(
+            "vm-1",
+            InstanceKind::Vm,
+            Some("2001:db8::10".parse().expect("v6")),
+            None,
+        );
+        let mut v6_rule = rule("allow", "tcp", "443");
+        v6_rule.source = "2001:db8:abcd::/48".to_owned();
+        let mut v4_rule = rule("allow", "tcp", "80");
+        v4_rule.source = "198.51.100.0/24".to_owned();
+        let icmp = rule("allow", "icmp", "any");
+        state
+            .set_rules(&vm, &[v6_rule, v4_rule, icmp])
+            .expect("entry");
+        let script = render(&state, "eth0").expect("a script");
+        assert!(script.contains("ip6 saddr 2001:db8:abcd::/48"), "{script}");
+        assert!(!script.contains("ip saddr 2001:db8:abcd::/48"), "{script}");
+        assert!(script.contains("ip saddr 198.51.100.0/24"), "{script}");
+        assert!(!script.contains("ip6 saddr 198.51.100.0/24"), "{script}");
+        assert!(script.contains("meta l4proto icmp accept"), "{script}");
+        assert!(script.contains("meta l4proto icmpv6 accept"), "{script}");
     }
 }

@@ -324,10 +324,12 @@ impl FirewallService {
             return Ok(());
         };
         let specs: Vec<FirewallRuleSpec> = firewall.rules().iter().map(rule_spec).collect();
-        let public_ip = self.public_ip(server).await;
+        let (public_ip, public_ipv6, public_ipv6_prefix) = self.public_addresses(server).await;
         let target = FirewallTargetSpec {
             kind: server.kind().as_str().to_owned(),
             public_ip,
+            public_ipv6,
+            public_ipv6_prefix,
         };
         let gateway = Arc::clone(&self.gateway);
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
@@ -336,14 +338,30 @@ impl FirewallService {
             .await
     }
 
-    async fn public_ip(&self, server: &Server) -> Option<String> {
-        let addresses = self.addresses.as_ref()?;
-        let addresses = addresses.list(server.id()).await.ok()?;
-        addresses
+    async fn public_addresses(
+        &self,
+        server: &Server,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        let Some(addresses) = self.addresses.as_ref() else {
+            return (None, None, None);
+        };
+        let Ok(addresses) = addresses.list(server.id()).await else {
+            return (None, None, None);
+        };
+        let public_ip = addresses
             .iter()
             .find(|address| address.primary && !address.ipv6)
             .or_else(|| addresses.iter().find(|address| !address.ipv6))
-            .map(|address| address.address.clone())
+            .map(|address| address.address.clone());
+        let public_ipv6 = addresses
+            .iter()
+            .find(|address| address.ipv6 && !address.router)
+            .map(|address| address.address.clone());
+        let public_ipv6_prefix = addresses
+            .iter()
+            .find(|address| address.ipv6 && address.router)
+            .map(|address| address.address.clone());
+        (public_ip, public_ipv6, public_ipv6_prefix)
     }
 }
 

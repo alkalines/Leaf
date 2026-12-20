@@ -411,8 +411,12 @@ pub struct RaidArrayInfo {
 pub struct FirewallTargetSpec {
     /// The instance kind: `vm`, `container`, or `game`.
     pub kind: String,
-    /// The assigned public address, when the instance has one.
+    /// The assigned public IPv4 address, when the instance has one.
     pub public_ip: Option<String>,
+    /// The assigned individual public IPv6 address, when the instance has one.
+    pub public_ipv6: Option<String>,
+    /// The delegated public IPv6 router prefix, when the instance has one.
+    pub public_ipv6_prefix: Option<String>,
 }
 
 /// A firewall rule as the panel sends it.

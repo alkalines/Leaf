@@ -652,6 +652,8 @@ impl NodeGatewayParity for AgentPool {
             rules,
             kind: kind as i32,
             public_ip: target.public_ip.clone().unwrap_or_default(),
+            public_ipv6: target.public_ipv6.clone().unwrap_or_default(),
+            public_ipv6_prefix: target.public_ipv6_prefix.clone().unwrap_or_default(),
         };
         parity_call!(self, node, request, apply_firewall).map(|_response| ())
     }

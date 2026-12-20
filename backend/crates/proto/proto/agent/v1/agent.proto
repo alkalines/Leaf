@@ -718,6 +718,10 @@ message ApplyFirewallRequest {
   repeated FirewallRuleSpec rules = 2;
   InstanceKind kind = 3;
   string public_ip = 4;
+  // The server's individual public IPv6 address, when it has one.
+  string public_ipv6 = 5;
+  // The server's delegated IPv6 router prefix, when it has one.
+  string public_ipv6_prefix = 6;
 }
 
 message ApplyFirewallResponse {}
@@ -749,6 +753,10 @@ message InstanceFirewallState {
   bool enabled = 6;
   repeated FirewallRuleSpec rules = 7;
   repeated DynamicPortMapping mappings = 8;
+  string public_ipv6 = 9;
+  string public_ipv6_prefix = 10;
+  string private_cidr_v6 = 11;
+  string private_ip_v6 = 12;
 }
 
 message AddDynamicMappingRequest {

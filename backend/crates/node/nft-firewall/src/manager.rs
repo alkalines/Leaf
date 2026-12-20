@@ -421,6 +421,8 @@ mod tests {
             provider_id: provider_id.to_owned(),
             kind,
             public_ip: Some(public_ip),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
         }
     }
 

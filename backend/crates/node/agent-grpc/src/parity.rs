@@ -7,12 +7,12 @@
 //! and leave as `UNIMPLEMENTED` so the panel surfaces a `422`.
 
 use std::future::Future;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallState as CoreInstanceFirewallState,
-    InstanceFirewallTarget,
+    InstanceFirewallTarget, Ipv6Prefix,
 };
 use agent_core::lifecycle::{
     CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
@@ -1041,11 +1041,15 @@ impl NodeAgentService {
             }
             let kind = kind_from_proto(request.kind).map_err(|error| status_from_error(&error))?;
             let public_ip = parse_public_ip(&request.public_ip)?;
+            let public_ipv6 = parse_public_ipv6(&request.public_ipv6)?;
+            let public_ipv6_prefix = parse_public_ipv6_prefix(&request.public_ipv6_prefix)?;
             let rules = firewall_rules_from_proto(request.rules);
             let target = InstanceFirewallTarget {
                 provider_id: request.provider_id,
                 kind,
                 public_ip,
+                public_ipv6,
+                public_ipv6_prefix,
             };
             firewall
                 .apply_rules(&target, &rules)
@@ -2149,6 +2153,27 @@ fn parse_public_ip(text: &str) -> Result<Option<Ipv4Addr>, tonic::Status> {
         .map_err(|_| tonic::Status::invalid_argument(format!("invalid public_ip `{trimmed}`")))
 }
 
+fn parse_public_ipv6(text: &str) -> Result<Option<Ipv6Addr>, tonic::Status> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<Ipv6Addr>()
+        .map(Some)
+        .map_err(|_| tonic::Status::invalid_argument(format!("invalid public_ipv6 `{trimmed}`")))
+}
+
+fn parse_public_ipv6_prefix(text: &str) -> Result<Option<Ipv6Prefix>, tonic::Status> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    Ipv6Prefix::parse(trimmed).map(Some).map_err(|_| {
+        tonic::Status::invalid_argument(format!("invalid public_ipv6_prefix `{trimmed}`"))
+    })
+}
+
 fn port_from_u32(port: u32) -> Result<u16, tonic::Status> {
     u16::try_from(port)
         .ok()
@@ -2205,5 +2230,13 @@ fn instance_firewall_to_proto(state: &CoreInstanceFirewallState) -> v1::Instance
             .iter()
             .map(dynamic_mapping_to_proto)
             .collect(),
+        public_ipv6: state
+            .public_ipv6
+            .map_or_default(|address| address.to_string()),
+        public_ipv6_prefix: state
+            .public_ipv6_prefix
+            .map_or_default(|prefix| prefix.cidr()),
+        private_cidr_v6: state.network.v6_cidr(),
+        private_ip_v6: state.network.v6_address().to_string(),
     }
 }

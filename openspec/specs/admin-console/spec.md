@@ -526,7 +526,8 @@ Creating or editing a role SHALL open a side sheet with the role name, a grouped
 - **THEN** every node in that location is added to the restriction and can be removed individually
 
 ### Requirement: Network management screen
-The admin Network screen SHALL manage IP groups and IPv6 subnets as stacked `ResourceTable` sections without page-level tabs. Both SHALL carry name, network CIDR, gateway, netmask derived from the CIDR, at most two DNS nameservers, associated nodes, and associated node groups. Nodes and node groups SHALL use multi-value chip inputs instead of typed ids, and IP groups SHALL NOT carry server group associations.
+
+The admin Network screen SHALL manage IP groups and IPv6 subnets as stacked `ResourceTable` sections without page-level tabs. Both SHALL carry name, network CIDR, gateway, netmask derived from the CIDR, at most two DNS nameservers, associated nodes, and associated node groups; IPv6 subnets SHALL also carry a mode of individual addresses, router subnets, or both. Nodes and node groups SHALL use multi-value chip inputs instead of typed ids, and IP groups SHALL NOT carry server group associations.
 
 #### Scenario: Network sections are visible
 - **WHEN** an administrator opens Network
@@ -538,7 +539,7 @@ The admin Network screen SHALL manage IP groups and IPv6 subnets as stacked `Res
 
 #### Scenario: IPv6 subnet form has the same fields
 - **WHEN** an administrator opens Add IPv6 subnet
-- **THEN** name, CIDR, gateway, nameservers, nodes, and node groups are offered with the same chip inputs, and the IPv6 table shows netmask, nameservers, nodes, and node groups
+- **THEN** name, CIDR, gateway, nameservers, nodes, and node groups are offered with the same chip inputs plus the subnet mode, and the IPv6 table shows netmask, mode, nameservers, nodes, and node groups
 
 #### Scenario: Removed network features are not requested
 - **WHEN** an administrator opens Network
@@ -560,11 +561,20 @@ The Add and Edit IP group sheet SHALL include an addresses table inside the shee
 - **THEN** the sheet addresses table lists each address with its state and holder, Add range and Add IP call the pool address endpoints, and only free addresses offer Remove
 
 ### Requirement: IPv6 subnet sheet
-The Add and Edit IPv6 subnet sheet SHALL carry the same fields as an IP group and SHALL show the subnet's allocated addresses read-only.
+
+The Add and Edit IPv6 subnet sheet SHALL carry the same fields as an IP group plus a mode select with individual addresses as the default, and SHALL show the subnet's allocated addresses and router prefixes read-only. For a router or mixed subnet, the sheet SHALL offer granting a router prefix to a server.
 
 #### Scenario: IPv6 subnet sheet shows allocated addresses
 - **WHEN** an administrator opens Edit on an IPv6 subnet
-- **THEN** the sheet shows the subnet's allocated addresses read-only
+- **THEN** the sheet shows the subnet's allocated addresses and router prefixes read-only
+
+#### Scenario: IPv6 subnet sheet selects a mode
+- **WHEN** an administrator creates an IPv6 subnet
+- **THEN** the mode defaults to individual addresses and the request carries the selected mode
+
+#### Scenario: IPv6 subnet sheet grants a router prefix
+- **WHEN** an administrator grants a router prefix on a router or mixed subnet to a chosen server
+- **THEN** the sheet calls the router-prefix endpoint and shows the new prefix after the list refreshes
 
 ### Requirement: Node firewalls placeholder
 The admin Firewalls screen SHALL render a to-be-constructed empty state over a blurred inert table for node host firewall management, SHALL make no API calls, and SHALL expose no firewall-plan controls. Node firewall management is planned in the `add-node-firewall` change.

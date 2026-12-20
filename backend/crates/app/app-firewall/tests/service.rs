@@ -139,4 +139,23 @@ async fn firewall_uses_the_primary_ipv4_address() {
         .expect("rules applied");
     let calls = gateway.firewall_calls();
     assert_eq!(calls[0].1.public_ip.as_deref(), Some("198.51.100.10"));
+    assert_eq!(calls[0].1.public_ipv6.as_deref(), Some("2001:db8::10"));
+    assert_eq!(calls[0].1.public_ipv6_prefix, None);
+}
+
+#[tokio::test]
+async fn firewall_carries_the_delegated_ipv6_router_prefix() {
+    let (service, _servers, gateway, addresses, server_id) = fixture().await;
+    addresses.set_router_prefix(server_id, "2001:db8:1:2::/64");
+    service
+        .set_server_rules(server_id, vec![allow_rdp()])
+        .await
+        .expect("rules applied");
+    let calls = gateway.firewall_calls();
+    assert_eq!(calls[0].1.public_ip.as_deref(), Some("198.51.100.10"));
+    assert_eq!(calls[0].1.public_ipv6, None);
+    assert_eq!(
+        calls[0].1.public_ipv6_prefix.as_deref(),
+        Some("2001:db8:1:2::/64")
+    );
 }

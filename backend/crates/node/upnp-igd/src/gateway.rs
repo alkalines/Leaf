@@ -204,6 +204,8 @@ mod tests {
             provider_id: "game-1".to_owned(),
             kind: InstanceKind::Game,
             public_ip: Some(Ipv4Addr::new(203, 0, 113, 20)),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
         };
         firewall
             .apply_rules(

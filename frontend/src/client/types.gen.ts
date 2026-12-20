@@ -2666,6 +2666,11 @@ export type CreateIpv6 = {
      */
     gateway: string;
     /**
+     * The allocation mode: `address`, `router`, or `mixed`; defaults to
+     * `address`.
+     */
+    mode?: string;
+    /**
      * The subnet name.
      */
     name: string;
@@ -4741,6 +4746,16 @@ export type GeneralSettingsResponse = {
 };
 
 /**
+ * What an administrator posts to grant a router prefix to a server.
+ */
+export type GrantRouterPrefix = {
+    /**
+     * The server receiving the delegated prefix.
+     */
+    server_id: string;
+};
+
+/**
  * What an administrator posts to grant support access.
  */
 export type GrantSupportAccess = {
@@ -5385,6 +5400,20 @@ export type IpPoolView = {
 };
 
 /**
+ * One delegated IPv6 router prefix.
+ */
+export type Ipv6PrefixView = {
+    /**
+     * The delegated prefix CIDR.
+     */
+    prefix: string;
+    /**
+     * The router address inside the prefix.
+     */
+    router: string;
+};
+
+/**
  * One IPv6 subnet as the API renders it.
  */
 export type Ipv6SubnetView = {
@@ -5413,6 +5442,10 @@ export type Ipv6SubnetView = {
      */
     id: string;
     /**
+     * How the subnet hands public addresses to servers.
+     */
+    mode: string;
+    /**
      * The subnet name.
      */
     name: string;
@@ -5428,6 +5461,10 @@ export type Ipv6SubnetView = {
      * Associated node ids.
      */
     nodes: Array<string>;
+    /**
+     * Delegated router prefixes.
+     */
+    router_prefixes: Array<string>;
 };
 
 /**
@@ -8946,6 +8983,10 @@ export type PageOfIpv6SubnetView = {
          */
         id: string;
         /**
+         * How the subnet hands public addresses to servers.
+         */
+        mode: string;
+        /**
          * The subnet name.
          */
         name: string;
@@ -8961,6 +9002,10 @@ export type PageOfIpv6SubnetView = {
          * Associated node ids.
          */
         nodes: Array<string>;
+        /**
+         * Delegated router prefixes.
+         */
+        router_prefixes: Array<string>;
     }>;
     /**
      * Where this page sits in the whole.
@@ -10271,6 +10316,10 @@ export type PageOfServerAddressView = {
          * Whether it is the server's primary IPv4 address.
          */
         primary: boolean;
+        /**
+         * Whether the allocation is a delegated IPv6 router prefix.
+         */
+        router: boolean;
     }>;
     /**
      * Where this page sits in the whole.
@@ -13379,6 +13428,10 @@ export type ServerAddressView = {
      * Whether it is the server's primary IPv4 address.
      */
     primary: boolean;
+    /**
+     * Whether the allocation is a delegated IPv6 router prefix.
+     */
+    router: boolean;
 };
 
 /**
@@ -14990,6 +15043,11 @@ export type UpdateIpv6 = {
      */
     dns_servers?: Array<string>;
     /**
+     * The allocation mode: `address`, `router`, or `mixed`; absent keeps the
+     * current mode.
+     */
+    mode?: string | null;
+    /**
      * The subnet name.
      */
     name: string;
@@ -16038,9 +16096,6 @@ export type VpcSubnetView = {
     servers: Array<string>;
 };
 
-/**
- * One VPC as the API renders it.
- */
 export type VpcView = {
     /**
      * The VPC id.
@@ -22395,6 +22450,47 @@ export type AllocateIpv6Responses = {
 };
 
 export type AllocateIpv6Response = AllocateIpv6Responses[keyof AllocateIpv6Responses];
+
+export type AllocateIpv6RouterPrefixData = {
+    body: GrantRouterPrefix;
+    path: {
+        /**
+         * The subnet id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/ipv6-subnets/{id}/router-prefixes';
+};
+
+export type AllocateIpv6RouterPrefixErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
+    /**
+     * validation
+     */
+    422: unknown;
+};
+
+export type AllocateIpv6RouterPrefixResponses = {
+    201: Ipv6PrefixView;
+};
+
+export type AllocateIpv6RouterPrefixResponse = AllocateIpv6RouterPrefixResponses[keyof AllocateIpv6RouterPrefixResponses];
 
 export type ListIsosData = {
     body?: never;

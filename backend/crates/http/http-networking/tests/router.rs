@@ -349,7 +349,15 @@ async fn ipv6_subnets_validate_and_allocate() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let subnet = json(created).await;
     assert_eq!(subnet["cidr"], "2001:db8::/64");
+    assert_eq!(subnet["mode"], "address");
     assert_eq!(subnet["allocated"], 0);
+    assert_eq!(
+        subnet["router_prefixes"]
+            .as_array()
+            .expect("prefixes")
+            .len(),
+        0
+    );
     let id = subnet["id"].as_str().expect("an id");
 
     let outside = call(
@@ -1537,4 +1545,109 @@ async fn ipv6_subnets_store_nameservers_scope_and_allocated_addresses() {
     )
     .await;
     assert_eq!(blank_name.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn ipv6_subnet_modes_and_router_prefix_grant() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let too_small = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ipv6-subnets",
+        Some(serde_json::json!({
+            "name": "small",
+            "cidr": "2001:db8:1::/64",
+            "gateway": "2001:db8:1::1",
+            "mode": "router"
+        })),
+    )
+    .await;
+    assert_eq!(too_small.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ipv6-subnets",
+        Some(serde_json::json!({
+            "name": "mixed-v6",
+            "cidr": "2001:db8:1::/56",
+            "gateway": "2001:db8:1::1",
+            "mode": "mixed",
+            "nodes": [fixture.node.to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let subnet = json(created).await;
+    assert_eq!(subnet["mode"], "mixed");
+    assert_eq!(
+        subnet["router_prefixes"]
+            .as_array()
+            .expect("prefixes")
+            .len(),
+        0
+    );
+    let id = subnet["id"].as_str().expect("an id");
+
+    let record = server(fixture.owner_id, fixture.node, "router-host");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
+
+    let forbidden = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/ipv6-subnets/{id}/router-prefixes"),
+        Some(serde_json::json!({ "server_id": server_id })),
+    )
+    .await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    let granted = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/ipv6-subnets/{id}/router-prefixes"),
+        Some(serde_json::json!({ "server_id": server_id })),
+    )
+    .await;
+    assert_eq!(granted.status(), StatusCode::CREATED);
+    let granted = json(granted).await;
+    assert_eq!(granted["prefix"], "2001:db8:1:1::/64");
+    assert_eq!(granted["router"], "2001:db8:1:1::1");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/ipv6-subnets", None).await).await;
+    assert_eq!(listed["data"][0]["router_prefixes"][0], "2001:db8:1:1::/64");
+
+    let incompatible = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/ipv6-subnets/{id}"),
+        Some(serde_json::json!({ "name": "mixed-v6", "mode": "address" })),
+    )
+    .await;
+    assert_eq!(incompatible.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let kept = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/ipv6-subnets/{id}"),
+        Some(serde_json::json!({ "name": "renamed" })),
+    )
+    .await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    let kept = json(kept).await;
+    assert_eq!(kept["mode"], "mixed");
+    assert_eq!(kept["router_prefixes"][0], "2001:db8:1:1::/64");
 }
