@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Download, Eye, Trash2, Upload, X } from "lucide-react"
 import { useMemo, useState } from "react"
@@ -9,27 +8,36 @@ import {
   tailPanelLog,
   uploadPanelLog,
 } from "@/client"
-import { Surface } from "@/components/interface/primitives"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert, Surface } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { useAction } from "@/features/admin/kit"
+import { tableColumns } from "@/features/admin/columns"
+import { useAction, useQueryData } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+
 import { hasPermission } from "./permissions"
+
+/// The header of a downloaded or uploaded log panel.
+function LogPanelHeader({
+  title,
+  onClose,
+}: {
+  title: string
+  onClose: () => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="text-sm font-medium">{title}</h2>
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+        <X className="size-4" />
+        Close
+      </Button>
+    </div>
+  )
+}
 
 /// Panel log files: listing with level counts, tail, download, delete, and
 /// support upload.
@@ -42,26 +50,21 @@ export function PanelLogsSection() {
   const [downloaded, setDownloaded] = useState<string | null>(null)
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null)
 
-  const tail = useQuery({
-    queryKey: ["admin", "logs", selectedName, "tail"],
-    enabled: selectedName !== null && canView,
-    queryFn: async () => {
+  const tail = useQueryData(
+    ["admin", "logs", selectedName, "tail"],
+    async () => {
       if (selectedName === null) {
         return null
       }
-      try {
-        const { data } = await tailPanelLog({
-          path: { name: selectedName },
-          query: { lines: 200 },
-          throwOnError: true,
-        })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
+      const { data } = await tailPanelLog({
+        path: { name: selectedName },
+        query: { lines: 200 },
+        throwOnError: true,
+      })
+      return data
     },
-  })
+    { enabled: selectedName !== null && canView },
+  )
 
   const remove = useAction(
     (name: string) => deletePanelLog({ path: { name }, throwOnError: true }),
@@ -83,43 +86,28 @@ export function PanelLogsSection() {
   }, [])
 
   const columns = useMemo<ColumnDef<DataGridFeatures, PanelLogView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="File" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "size_bytes",
-        id: "size_bytes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "levels",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Levels" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          `info ${row.original.levels.info}, warning ${row.original.levels.warning}, error ${row.original.levels.error}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<PanelLogView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "File",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "size_bytes",
+          accessorKey: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+        {
+          id: "levels",
+          title: "Levels",
+          cell: (row) =>
+            `info ${row.levels.info}, warning ${row.levels.warning}, error ${row.levels.error}`,
+        },
+      ]),
     [],
   )
 
@@ -198,18 +186,10 @@ export function PanelLogsSection() {
 
       {downloaded !== null ? (
         <Surface className="flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-medium">Downloaded log</h2>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDownloaded(null)}
-            >
-              <X className="size-4" />
-              Close
-            </Button>
-          </div>
+          <LogPanelHeader
+            title="Downloaded log"
+            onClose={() => setDownloaded(null)}
+          />
           <pre className="max-h-96 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
             {downloaded || "Empty file."}
           </pre>
@@ -218,57 +198,37 @@ export function PanelLogsSection() {
 
       {uploadedUrl ? (
         <Surface className="flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-medium">Uploaded log</h2>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setUploadedUrl(null)}
-            >
-              <X className="size-4" />
-              Close
-            </Button>
-          </div>
+          <LogPanelHeader
+            title="Uploaded log"
+            onClose={() => setUploadedUrl(null)}
+          />
           <p className="text-sm break-all">{uploadedUrl}</p>
         </Surface>
       ) : null}
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete log file</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deleting?.name}? The file cannot be recovered.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) {
-                  const name = deleting.name
-                  remove.mutate(name, {
-                    onSuccess: () => {
-                      setDeleting(null)
-                      if (selectedName === name) {
-                        setSelectedName(null)
-                      }
-                    },
-                  })
+        title="Delete log file"
+        description={
+          <>Delete {deleting?.name}? The file cannot be recovered.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            const name = deleting.name
+            remove.mutate(name, {
+              onSuccess: () => {
+                setDeleting(null)
+                if (selectedName === name) {
+                  setSelectedName(null)
                 }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              },
+            })
+          }
+        }}
+      />
     </div>
   )
 }

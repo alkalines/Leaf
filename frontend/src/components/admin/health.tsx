@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { RefreshCw } from "lucide-react"
 import { useMemo } from "react"
@@ -7,45 +7,25 @@ import {
   type HealthReportView,
   refreshPanelHealth,
 } from "@/client"
-import { StatCard } from "@/components/interface/primitives"
+import { ErrorAlert, StatCard } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge, type BadgeVariant } from "@/components/ui/badge"
+import { healthTone, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { filterItems } from "@/features/admin/query"
+import { tableColumns } from "@/features/admin/columns"
+import { useQueryData } from "@/features/admin/kit"
+import { clientPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
-import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+
+import { AdminPageHeader } from "./common"
 
 type HealthCheck = HealthReportView["checks"][number]
-
-function healthTone(status: string): BadgeVariant {
-  switch (status) {
-    case "ok":
-      return "outline"
-    case "warning":
-      return "secondary"
-    case "failed":
-      return "destructive"
-    default:
-      return "secondary"
-  }
-}
 
 /// The panel health checks and a refresh action.
 export function HealthScreen() {
   const queryClient = useQueryClient()
-  const health = useQuery({
-    queryKey: ["admin", "health"],
-    queryFn: async () => {
-      try {
-        const { data } = await getPanelHealth({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const health = useQueryData(["admin", "health"], async () => {
+    const { data } = await getPanelHealth({ throwOnError: true })
+    return data
   })
   const refresh = useMutation({
     mutationFn: async () => {
@@ -67,47 +47,32 @@ export function HealthScreen() {
     : 0
 
   const columns = useMemo<ColumnDef<DataGridFeatures, HealthCheck>[]>(
-    () => [
-      {
-        accessorKey: "title",
-        id: "title",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Check" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.title}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "status",
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={healthTone(row.original.status)}>
-            {row.original.status}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "message",
-        id: "message",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Message" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.message,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<HealthCheck>([
+        {
+          id: "title",
+          accessorKey: "title",
+          title: "Check",
+          cell: (row) => <span className="font-medium">{row.title}</span>,
+          hideable: false,
+        },
+        {
+          id: "status",
+          accessorKey: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={healthTone(row.status)}>
+              {row.status}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "message",
+          accessorKey: "message",
+          title: "Message",
+          cell: (row) => row.message,
+        },
+      ]),
     [],
   )
 
@@ -135,7 +100,9 @@ export function HealthScreen() {
           label="Overall status"
           value={
             report ? (
-              <Badge variant={healthTone(report.status)}>{report.status}</Badge>
+              <StatusBadge tone={healthTone(report.status)}>
+                {report.status}
+              </StatusBadge>
             ) : (
               "Loading"
             )
@@ -152,29 +119,11 @@ export function HealthScreen() {
         getRowId={(check) => check.id}
         getRowLabel={(check) => check.title}
         queryKey={["admin", "health", "checks", report]}
-        query={async (request) => {
-          const checks = report?.checks ?? []
-          const term = request.search?.trim().toLowerCase() ?? ""
-          const searched =
-            term === ""
-              ? checks
-              : checks.filter((check) =>
-                  [check.title, check.status, check.message].some((value) =>
-                    value.toLowerCase().includes(term),
-                  ),
-                )
-          const filtered = filterItems(searched, request.filter)
-          const start = (request.page - 1) * request.perPage
-
-          return {
-            data: filtered.slice(start, start + request.perPage),
-            meta: {
-              page: request.page,
-              per_page: request.perPage,
-              total: filtered.length,
-            },
-          }
-        }}
+        query={async (request) =>
+          clientPage(report?.checks ?? [], request, (check) =>
+            [check.title, check.status, check.message].join(" "),
+          )
+        }
         searchPlaceholder="Search checks…"
         filters={[
           { key: "title", label: "Check", type: "text" },
