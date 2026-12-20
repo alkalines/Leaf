@@ -9,25 +9,18 @@ import {
   type UserPlanView,
   type VpsPlanView,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
 const vpsPlansKey = ["platform", "vps-plans"] as const
 const userPlansKey = ["platform", "user-plans"] as const
@@ -61,11 +54,23 @@ const emptyUserPlanDraft: UserPlanDraft = {
 /// VPS and user plans.
 export function PlansSettings() {
   const queryClient = useQueryClient()
-  const [creatingVps, setCreatingVps] = useState(false)
-  const [vpsDraft, setVpsDraft] = useState<VpsPlanDraft>(emptyVpsPlanDraft)
+  const {
+    open: creatingVps,
+    setOpen: setCreatingVps,
+    draft: vpsDraft,
+    setDraft: setVpsDraft,
+    openSheet: openVpsSheet,
+    closeSheet: closeVpsSheet,
+  } = useDraftSheet(emptyVpsPlanDraft)
   const [deletingVps, setDeletingVps] = useState<VpsPlanView | null>(null)
-  const [creatingUser, setCreatingUser] = useState(false)
-  const [userDraft, setUserDraft] = useState<UserPlanDraft>(emptyUserPlanDraft)
+  const {
+    open: creatingUser,
+    setOpen: setCreatingUser,
+    draft: userDraft,
+    setDraft: setUserDraft,
+    openSheet: openUserSheet,
+    closeSheet: closeUserSheet,
+  } = useDraftSheet(emptyUserPlanDraft)
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: vpsPlansKey })
@@ -89,8 +94,7 @@ export function PlansSettings() {
       })
     },
     onSuccess: () => {
-      setCreatingVps(false)
-      setVpsDraft(emptyVpsPlanDraft)
+      closeVpsSheet()
       invalidate()
     },
   })
@@ -113,8 +117,7 @@ export function PlansSettings() {
       })
     },
     onSuccess: () => {
-      setCreatingUser(false)
-      setUserDraft(emptyUserPlanDraft)
+      closeUserSheet()
       invalidate()
     },
   })
@@ -123,100 +126,63 @@ export function PlansSettings() {
   const userFailure = createUser.error
 
   const vpsColumns = useMemo<ColumnDef<DataGridFeatures, VpsPlanView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 160,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "cores",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Cores" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.resources.cores,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "memory",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Memory" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.resources.memory_mb,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "disk",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Disk" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.resources.disk_gb,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "enabled",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Enabled" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={row.original.enabled ? "default" : "outline"}>
-            {row.original.enabled ? "yes" : "no"}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<VpsPlanView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "cores",
+          title: "Cores",
+          cell: (row) => row.resources.cores,
+        },
+        {
+          id: "memory",
+          title: "Memory",
+          cell: (row) => row.resources.memory_mb,
+        },
+        {
+          id: "disk",
+          title: "Disk",
+          cell: (row) => row.resources.disk_gb,
+        },
+        {
+          id: "enabled",
+          title: "Enabled",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(row.enabled)}>
+              {row.enabled ? "yes" : "no"}
+            </StatusBadge>
+          ),
+        },
+      ]),
     [],
   )
 
   const userColumns = useMemo<ColumnDef<DataGridFeatures, UserPlanView>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 160,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "max_servers",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Max servers"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.caps.max_servers ?? "unlimited",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<UserPlanView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "max_servers",
+          title: "Max servers",
+          cell: (row) => row.caps.max_servers ?? "unlimited",
+        },
+      ]),
     [],
   )
 
@@ -259,8 +225,7 @@ export function PlansSettings() {
             label: "Add VPS plan",
             icon: Plus,
             onClick: () => {
-              setVpsDraft(emptyVpsPlanDraft)
-              setCreatingVps(true)
+              openVpsSheet()
             },
           },
         ]}
@@ -288,8 +253,7 @@ export function PlansSettings() {
             label: "Add user plan",
             icon: Plus,
             onClick: () => {
-              setUserDraft(emptyUserPlanDraft)
-              setCreatingUser(true)
+              openUserSheet()
             },
           },
         ]}
@@ -305,8 +269,7 @@ export function PlansSettings() {
         error={createVps.error}
         onSubmit={() => createVps.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-name">Name</Label>
+        <Field id="vps-plan-name" label="Name">
           <Input
             id="vps-plan-name"
             required
@@ -315,9 +278,8 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, name: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-cores">Cores</Label>
+        </Field>
+        <Field id="vps-plan-cores" label="Cores">
           <Input
             id="vps-plan-cores"
             type="number"
@@ -327,9 +289,8 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, cores: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-memory">Memory MB</Label>
+        </Field>
+        <Field id="vps-plan-memory" label="Memory MB">
           <Input
             id="vps-plan-memory"
             type="number"
@@ -339,9 +300,8 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, memory: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-disk">Disk GB</Label>
+        </Field>
+        <Field id="vps-plan-disk" label="Disk GB">
           <Input
             id="vps-plan-disk"
             type="number"
@@ -351,9 +311,8 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, disk: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-bandwidth">Bandwidth GB</Label>
+        </Field>
+        <Field id="vps-plan-bandwidth" label="Bandwidth GB">
           <Input
             id="vps-plan-bandwidth"
             type="number"
@@ -363,9 +322,8 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, bandwidth: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="vps-plan-reinstall">Reinstall limit</Label>
+        </Field>
+        <Field id="vps-plan-reinstall" label="Reinstall limit">
           <Input
             id="vps-plan-reinstall"
             type="number"
@@ -375,7 +333,7 @@ export function PlansSettings() {
               setVpsDraft({ ...vpsDraft, reinstall: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
 
       <FormSheet
@@ -388,8 +346,7 @@ export function PlansSettings() {
         error={createUser.error}
         onSubmit={() => createUser.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="user-plan-name">Name</Label>
+        <Field id="user-plan-name" label="Name">
           <Input
             id="user-plan-name"
             required
@@ -398,34 +355,24 @@ export function PlansSettings() {
               setUserDraft({ ...userDraft, name: event.target.value })
             }
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingVps !== null}
         onOpenChange={(open) => !open && setDeletingVps(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete VPS plan</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingVps?.name}? Servers using it keep their resources.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeVps.isPending}
-              onClick={() => {
-                if (deletingVps) removeVps.mutate(deletingVps.id)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete VPS plan"
+        description={
+          <>
+            Delete {deletingVps?.name}? Servers using it keep their resources.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeVps.isPending}
+        onConfirm={() => {
+          if (deletingVps) removeVps.mutate(deletingVps.id)
+        }}
+      />
     </div>
   )
 }

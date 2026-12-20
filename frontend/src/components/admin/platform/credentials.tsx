@@ -8,26 +8,18 @@ import {
   revokeApiCredential,
   updateApiCredential,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
 const credentialsKey = ["platform", "credentials"] as const
 
@@ -44,8 +36,14 @@ const emptyDraft: CredentialDraft = {
 /// Administrator API credentials: create, update the memo, and revoke.
 export function ApiCredentialsSettings() {
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState<CredentialDraft>(emptyDraft)
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyDraft)
   const [editing, setEditing] = useState<CredentialView | null>(null)
   const [editMemo, setEditMemo] = useState("")
   const [revoking, setRevoking] = useState<CredentialView | null>(null)
@@ -63,8 +61,7 @@ export function ApiCredentialsSettings() {
       })
     },
     onSuccess: () => {
-      setCreating(false)
-      setDraft(emptyDraft)
+      closeSheet()
       void queryClient.invalidateQueries({ queryKey: credentialsKey })
     },
   })
@@ -96,56 +93,37 @@ export function ApiCredentialsSettings() {
   const failure = create.error ?? updateMemo.error ?? revoke.error
 
   const columns = useMemo<ColumnDef<DataGridFeatures, CredentialView>[]>(
-    () => [
-      {
-        accessorKey: "key_id",
-        id: "key_id",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Key id" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.key_id}</span>
-        ),
-        minSize: 220,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "scope",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Scope" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.scope,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "memo",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Memo" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.memo,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={row.original.revoked ? "outline" : "default"}>
-            {row.original.revoked ? "revoked" : "active"}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<CredentialView>([
+        {
+          id: "key_id",
+          accessorKey: "key_id",
+          title: "Key id",
+          cell: (row) => <span className="font-medium">{row.key_id}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 220,
+        },
+        {
+          id: "scope",
+          title: "Scope",
+          cell: (row) => row.scope,
+        },
+        {
+          id: "memo",
+          title: "Memo",
+          cell: (row) => row.memo,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(!row.revoked)}>
+              {row.revoked ? "revoked" : "active"}
+            </StatusBadge>
+          ),
+        },
+      ]),
     [],
   )
 
@@ -195,8 +173,7 @@ export function ApiCredentialsSettings() {
             label: "Add credential",
             icon: Plus,
             onClick: () => {
-              setDraft(emptyDraft)
-              setCreating(true)
+              openSheet()
             },
           },
         ]}
@@ -212,8 +189,7 @@ export function ApiCredentialsSettings() {
         error={create.error}
         onSubmit={() => create.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="credential-scope">Scope</Label>
+        <Field id="credential-scope" label="Scope">
           <SelectInput
             id="credential-scope"
             value={draft.scope}
@@ -223,7 +199,7 @@ export function ApiCredentialsSettings() {
             <SelectOption value="end_user">End user</SelectOption>
             <SelectOption value="admin">Administrator</SelectOption>
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="credential-memo"
           label="Memo"
@@ -248,41 +224,28 @@ export function ApiCredentialsSettings() {
           }
         }}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="credential-target-memo">Memo</Label>
+        <Field id="credential-target-memo" label="Memo">
           <Input
             id="credential-target-memo"
             value={editMemo}
             onChange={(event) => setEditMemo(event.target.value)}
           />
-        </div>
+        </Field>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={revoking !== null}
         onOpenChange={(open) => !open && setRevoking(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Revoke credential</AlertDialogTitle>
-            <AlertDialogDescription>
-              Revoke {revoking?.key_id}? Calls using it will stop working.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={revoke.isPending}
-              onClick={() => {
-                if (revoking) revoke.mutate(revoking.id)
-              }}
-            >
-              Revoke
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Revoke credential"
+        description={
+          <>Revoke {revoking?.key_id}? Calls using it will stop working.</>
+        }
+        confirmLabel="Revoke"
+        pending={revoke.isPending}
+        onConfirm={() => {
+          if (revoking) revoke.mutate(revoking.id)
+        }}
+      />
     </div>
   )
 }
