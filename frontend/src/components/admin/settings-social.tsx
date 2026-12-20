@@ -10,23 +10,13 @@ import {
   setSsoProviderEnabled,
   updateSsoProvider,
 } from "@/client"
-import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
+import { AdminPageHeader } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -35,13 +25,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import {
-  fetchAllPages,
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { Field } from "@/features/admin/kit"
+import { clientPage, fetchAllPages } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { hasPermission } from "./permissions"
@@ -70,26 +57,6 @@ function providerDraft(provider: ProviderView | null): ProviderDraft {
     scopes: provider?.scopes ?? [],
     callbackUrl: provider?.callback_url ?? "",
     enabled: provider?.enabled ?? false,
-  }
-}
-
-function localPage<T extends object>(
-  items: T[],
-  request: PageRequest,
-  label: (item: T) => string,
-): Page<T> {
-  const search = (request.search ?? "").trim().toLowerCase()
-  const matching = filterItems(items, request.filter).filter(
-    (item) => search === "" || label(item).toLowerCase().includes(search),
-  )
-  const start = (request.page - 1) * request.perPage
-  return {
-    data: matching.slice(start, start + request.perPage),
-    meta: {
-      page: request.page,
-      per_page: request.perPage,
-      total: matching.length,
-    },
   }
 }
 
@@ -176,46 +143,31 @@ export function AdminSocialLoginsScreen() {
     saveProvider.error ?? toggleProvider.error ?? removeProvider.error
 
   const columns = useMemo<ColumnDef<DataGridFeatures, ProviderView>[]>(
-    () => [
-      {
-        accessorKey: "provider_id",
-        id: "provider",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Provider" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.provider_id}</span>
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "kind",
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={row.original.enabled ? "default" : "outline"}>
-            {row.original.enabled ? "enabled" : "disabled"}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ProviderView>([
+        {
+          id: "provider",
+          accessorKey: "provider_id",
+          title: "Provider",
+          cell: (row) => <span className="font-medium">{row.provider_id}</span>,
+          primary: true,
+        },
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(row.enabled)}>
+              {row.enabled ? "enabled" : "disabled"}
+            </StatusBadge>
+          ),
+        },
+      ]),
     [],
   )
 
@@ -242,7 +194,7 @@ export function AdminSocialLoginsScreen() {
             const panelWide = all.filter(
               (provider) => provider.organization_id === null,
             )
-            return localPage(
+            return clientPage(
               panelWide,
               request,
               (provider) => `${provider.provider_id} ${provider.kind}`,
@@ -323,8 +275,7 @@ export function AdminSocialLoginsScreen() {
           }
         }}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-kind">Kind</Label>
+        <Field id="social-kind" label="Kind">
           <Select
             value={form.kind}
             onValueChange={(value) => setForm({ ...form, kind: value })}
@@ -340,9 +291,8 @@ export function AdminSocialLoginsScreen() {
               ))}
             </SelectContent>
           </Select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-provider-id">Provider id</Label>
+        </Field>
+        <Field id="social-provider-id" label="Provider id">
           <Input
             id="social-provider-id"
             required
@@ -352,9 +302,8 @@ export function AdminSocialLoginsScreen() {
               setForm({ ...form, providerId: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-issuer">Issuer URL</Label>
+        </Field>
+        <Field id="social-issuer" label="Issuer URL">
           <Input
             id="social-issuer"
             value={form.issuer}
@@ -362,9 +311,8 @@ export function AdminSocialLoginsScreen() {
               setForm({ ...form, issuer: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-client-id">Client id</Label>
+        </Field>
+        <Field id="social-client-id" label="Client id">
           <Input
             id="social-client-id"
             required
@@ -373,9 +321,8 @@ export function AdminSocialLoginsScreen() {
               setForm({ ...form, clientId: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-client-secret">Client secret</Label>
+        </Field>
+        <Field id="social-client-secret" label="Client secret">
           <Input
             id="social-client-secret"
             type="password"
@@ -385,9 +332,8 @@ export function AdminSocialLoginsScreen() {
               setForm({ ...form, clientSecret: event.target.value })
             }
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="social-callback-url">Callback URL</Label>
+        </Field>
+        <Field id="social-callback-url" label="Callback URL">
           <Input
             id="social-callback-url"
             required
@@ -396,7 +342,7 @@ export function AdminSocialLoginsScreen() {
               setForm({ ...form, callbackUrl: event.target.value })
             }
           />
-        </div>
+        </Field>
         <MultiValueInput
           id="social-scopes"
           label="Scopes"
@@ -419,34 +365,24 @@ export function AdminSocialLoginsScreen() {
         </label>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove provider</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove {deleting?.provider_id}? Accounts that sign in through it
-              lose that method.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeProvider.isPending}
-              onClick={() => {
-                if (deleting) {
-                  removeProvider.mutate(deleting.id)
-                }
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Remove provider"
+        description={
+          <>
+            Remove {deleting?.provider_id}? Accounts that sign in through it
+            lose that method.
+          </>
+        }
+        confirmLabel="Remove"
+        pending={removeProvider.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            removeProvider.mutate(deleting.id)
+          }
+        }}
+      />
     </div>
   )
 }

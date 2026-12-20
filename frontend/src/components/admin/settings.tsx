@@ -1,8 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { type BrandingView, getBranding, updateBranding } from "@/client"
-import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
+import {
+  ErrorAlert,
+  SettingsGroup,
+  SettingsRow,
+} from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   ColorPicker,
@@ -30,9 +34,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useQueryData } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 import { PanelRuntimeSettings } from "./runtime-settings"
@@ -129,17 +133,9 @@ export function AdminGeneralSettingsSections() {
   const canUpdate = account ? hasPermission(account, "settings update") : false
   const [draft, setDraft] = useState<BrandingDraft | null>(null)
 
-  const branding = useQuery({
-    queryKey: adminKeys.branding,
-    queryFn: async () => {
-      try {
-        const { data } = await getBranding({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const branding = useQueryData(adminKeys.branding, async () => {
+    const { data } = await getBranding({ throwOnError: true })
+    return data
   })
 
   useEffect(() => {

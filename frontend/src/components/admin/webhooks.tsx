@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import { AdminPageHeader } from "@/components/admin/common"
 import { EmptyState } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import { tableColumns } from "@/features/admin/columns"
 import type { Page } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 
@@ -26,38 +26,25 @@ const emptyWebhookPage = async (): Promise<Page<WebhookRow>> => ({
 /// remain visible behind the empty state, and no API request is made.
 export function WebhooksScreen() {
   const columns = useMemo<ColumnDef<DataGridFeatures, WebhookRow>[]>(
-    () => [
-      {
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.name,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "endpoint",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Endpoint" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.endpoint,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "events",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Events" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.events,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<WebhookRow>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => row.name,
+          primary: true,
+        },
+        {
+          id: "endpoint",
+          title: "Endpoint",
+          cell: (row) => row.endpoint,
+        },
+        {
+          id: "events",
+          title: "Events",
+          cell: (row) => row.events,
+        },
+      ]),
     [],
   )
 

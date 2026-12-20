@@ -4,10 +4,12 @@ import {
   type PermissionGroup,
   PermissionList,
 } from "@/components/interface/permission-list"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { ErrorAlert } from "./common"
+import { Field } from "@/features/admin/kit"
+
 import { NodeRestrictionField } from "./node-restriction-field"
 
 export type RoleDraft = {
@@ -64,15 +66,14 @@ export function RoleEditorSheet({
       error={error}
       onSubmit={() => onSubmit({ name, permissions, nodeIds })}
     >
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="role-name">Name</Label>
+      <Field id="role-name" label="Name">
         <Input
           id="role-name"
           required
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-      </div>
+      </Field>
 
       <div className="flex flex-col gap-1.5">
         <Label>Permissions</Label>

@@ -1,15 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { getPanelSettings, updatePanelSettings } from "@/client"
-import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
+import {
+  ErrorAlert,
+  SettingsGroup,
+  SettingsRow,
+} from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { SelectInput, SelectOption, useQueryData } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+
 import { hasPermission } from "./permissions"
 
 type RateLimitDraft = {
@@ -52,17 +55,9 @@ export function PanelRuntimeSettings() {
   const canUpdate = account ? hasPermission(account, "settings update") : false
   const [draft, setDraft] = useState<RuntimeDraft | null>(null)
 
-  const settings = useQuery({
-    queryKey: ["admin", "settings"],
-    queryFn: async () => {
-      try {
-        const { data } = await getPanelSettings({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const settings = useQueryData(["admin", "settings"], async () => {
+    const { data } = await getPanelSettings({ throwOnError: true })
+    return data
   })
 
   useEffect(() => {
