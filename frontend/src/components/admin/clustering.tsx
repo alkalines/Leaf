@@ -45,7 +45,7 @@ export function AdminClusteringSections() {
   }
 
   const nodeGroupLookup = useQuery({
-    queryKey: [...["clustering", "node-groups"], "lookup"],
+    queryKey: ["clustering", "node-groups", "lookup"],
     queryFn: () =>
       fetchPage<NodeGroupView>("/api/v1/node-groups", {
         page: 1,
@@ -53,7 +53,7 @@ export function AdminClusteringSections() {
       }).then((page) => page.data),
   })
   const serverGroupLookup = useQuery({
-    queryKey: [...["clustering", "server-groups"], "lookup"],
+    queryKey: ["clustering", "server-groups", "lookup"],
     queryFn: () =>
       fetchPage<ServerGroupView>("/api/v1/server-groups", {
         page: 1,
@@ -61,7 +61,7 @@ export function AdminClusteringSections() {
       }).then((page) => page.data),
   })
   const importLookup = useQuery({
-    queryKey: [...["clustering", "imports"], "lookup"],
+    queryKey: ["clustering", "imports", "lookup"],
     queryFn: () =>
       fetchPage<ImportSourceView>("/api/v1/imports", {
         page: 1,

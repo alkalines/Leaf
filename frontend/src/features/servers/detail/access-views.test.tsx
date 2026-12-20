@@ -167,270 +167,302 @@ beforeEach(() => {
 })
 
 describe("the server detail pages for each kind of caller", () => {
-  it("shows the owner the server pages and no administrator-only links", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(owner, { full_access: true, permissions: [] })
+  it(
+    "shows the owner the server pages and no administrator-only links",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(owner, { full_access: true, permissions: [] })
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    const nav = await screen.findByRole("navigation", { name: "Server" })
-    for (const label of [
-      "Files",
-      "Schedules",
-      "Databases",
-      "Network",
-      "Startup",
-      "Volumes & Disks",
-      "Activity Log",
-    ]) {
-      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
-    }
-    for (const label of [
-      "Firewall",
-      "Allocations",
-      "Mounts",
-      "Notifications",
-      "Transfers",
-      "Webhooks",
-    ]) {
       expect(
-        within(nav).queryByRole("link", { name: label }),
-      ).not.toBeInTheDocument()
-    }
-  })
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of [
+        "Files",
+        "Schedules",
+        "Databases",
+        "Network",
+        "Startup",
+        "Volumes & Disks",
+        "Activity Log",
+      ]) {
+        expect(
+          within(nav).getByRole("link", { name: label }),
+        ).toBeInTheDocument()
+      }
+      for (const label of [
+        "Firewall",
+        "Allocations",
+        "Mounts",
+        "Notifications",
+        "Transfers",
+        "Webhooks",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+    },
+  )
 
-  it("opens allocations from the sidebar and lets the owner manage them", {
-    timeout: 60_000,
-  }, async () => {
-    let added = false
-    let madePrimary = false
-    let released = false
-    panel.on(`POST /api/v1/servers/${server.id}/allocations`, () => {
-      added = true
+  it(
+    "opens allocations from the sidebar and lets the owner manage them",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let added = false
+      let madePrimary = false
+      let released = false
+      panel.on(`POST /api/v1/servers/${server.id}/allocations`, () => {
+        added = true
 
-      return json(allocation, 201)
-    })
-    panel.on(
-      `PATCH /api/v1/servers/${server.id}/allocations/${allocation.id}`,
-      async (request) => {
-        const body = (await request.json()) as { primary?: boolean }
-        madePrimary = body.primary === true
+        return json(allocation, 201)
+      })
+      panel.on(
+        `PATCH /api/v1/servers/${server.id}/allocations/${allocation.id}`,
+        async (request) => {
+          const body = (await request.json()) as { primary?: boolean }
+          madePrimary = body.primary === true
 
-        return json(allocation)
-      },
-    )
-    panel.on(
-      `DELETE /api/v1/servers/${server.id}/allocations/${allocation.id}`,
-      () => {
-        released = true
+          return json(allocation)
+        },
+      )
+      panel.on(
+        `DELETE /api/v1/servers/${server.id}/allocations/${allocation.id}`,
+        () => {
+          released = true
 
-        return new Response(null, { status: 204 })
-      },
-    )
-    openServer(owner, { full_access: true, permissions: [] })
+          return new Response(null, { status: 204 })
+        },
+      )
+      openServer(owner, { full_access: true, permissions: [] })
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.click(
-      within(
-        await screen.findByRole("navigation", { name: "Server" }),
-      ).getByRole("link", { name: "Network" }),
-    )
-
-    expect(
-      await screen.findByRole("heading", { name: "Firewall", level: 2 }),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Add allocation" }),
-    ).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Add allocation" }),
-    )
-    await waitFor(() => {
-      expect(added).toBe(true)
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "Actions for 203.0.113.10:25565",
-      }),
-    )
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: "Make primary" }),
-    )
-    await waitFor(() => {
-      expect(madePrimary).toBe(true)
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "Actions for 203.0.113.10:25565",
-      }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Release" }))
-    const dialog = await screen.findByRole("alertdialog")
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Release" }),
-    )
-    await waitFor(() => {
-      expect(released).toBe(true)
-    })
-  })
-
-  it("hides what a subuser was not granted", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(subuser, {
-      full_access: false,
-      permissions: [
-        "websocket.connect",
-        "control.start",
-        "allocation.read",
-        "file.read",
-      ],
-    })
-
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    expect(
-      screen.getAllByRole("button", { name: "Start" }).length,
-    ).toBeGreaterThan(0)
-    for (const action of ["Stop", "Restart", "Kill", "Delete"]) {
-      expect(screen.queryByRole("button", { name: action })).toBeNull()
-    }
-    const nav = await screen.findByRole("navigation", { name: "Server" })
-    for (const label of [
-      "Schedules",
-      "Databases",
-      "Volumes & Disks",
-      "Startup",
-      "Access Control",
-      "Server settings",
-      "Firewall",
-      "Allocations",
-    ]) {
       expect(
-        within(nav).queryByRole("link", { name: label }),
-      ).not.toBeInTheDocument()
-    }
-    expect(
-      within(nav).getByRole("link", { name: "Network" }),
-    ).toBeInTheDocument()
-    expect(within(nav).getByRole("link", { name: "Files" })).toBeInTheDocument()
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        within(
+          await screen.findByRole("navigation", { name: "Server" }),
+        ).getByRole("link", { name: "Network" }),
+      )
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Network" }))
-    expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add allocation" })).toBeNull()
-    expect(
-      screen.queryByRole("button", {
-        name: "Actions for 203.0.113.10:25565",
-      }),
-    ).toBeNull()
-    expect(screen.queryByRole("group", { name: "Firewall mode" })).toBeNull()
-    expect(
-      panel.calls.some(
-        (call) =>
-          new URL(call.url).pathname ===
-          `/api/v1/servers/${server.id}/firewall`,
-      ),
-    ).toBe(false)
-  })
-
-  it("shows the webhooks card in Server Settings for an administrator", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(admin, { full_access: true, permissions: [] })
-
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    const nav = await screen.findByRole("navigation", { name: "Server" })
-    for (const label of ["Volumes & Disks", "Network"]) {
-      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
-    }
-    for (const label of [
-      "Firewall",
-      "Allocations",
-      "Transfers",
-      "Webhooks",
-      "Notifications",
-      "Mounts",
-    ]) {
       expect(
-        within(nav).queryByRole("link", { name: label }),
+        await screen.findByRole("heading", { name: "Firewall", level: 2 }),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Add allocation" }),
+      ).toBeInTheDocument()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add allocation" }),
+      )
+      await waitFor(() => {
+        expect(added).toBe(true)
+      })
+
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      )
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Make primary" }),
+      )
+      await waitFor(() => {
+        expect(madePrimary).toBe(true)
+      })
+
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Release" }))
+      const dialog = await screen.findByRole("alertdialog")
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Release" }),
+      )
+      await waitFor(() => {
+        expect(released).toBe(true)
+      })
+    },
+  )
+
+  it(
+    "hides what a subuser was not granted",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(subuser, {
+        full_access: false,
+        permissions: [
+          "websocket.connect",
+          "control.start",
+          "allocation.read",
+          "file.read",
+        ],
+      })
+
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        screen.getAllByRole("button", { name: "Start" }).length,
+      ).toBeGreaterThan(0)
+      for (const action of ["Stop", "Restart", "Kill", "Delete"]) {
+        expect(screen.queryByRole("button", { name: action })).toBeNull()
+      }
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of [
+        "Schedules",
+        "Databases",
+        "Volumes & Disks",
+        "Startup",
+        "Access Control",
+        "Server settings",
+        "Firewall",
+        "Allocations",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+      expect(
+        within(nav).getByRole("link", { name: "Network" }),
+      ).toBeInTheDocument()
+      expect(
+        within(nav).getByRole("link", { name: "Files" }),
+      ).toBeInTheDocument()
+
+      await userEvent.click(within(nav).getByRole("link", { name: "Network" }))
+      expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Add allocation" }),
+      ).toBeNull()
+      expect(
+        screen.queryByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      ).toBeNull()
+      expect(screen.queryByRole("group", { name: "Firewall mode" })).toBeNull()
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/firewall`,
+        ),
+      ).toBe(false)
+    },
+  )
+
+  it(
+    "shows the webhooks card in Server Settings for an administrator",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(admin, { full_access: true, permissions: [] })
+
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of ["Volumes & Disks", "Network"]) {
+        expect(
+          within(nav).getByRole("link", { name: label }),
+        ).toBeInTheDocument()
+      }
+      for (const label of [
+        "Firewall",
+        "Allocations",
+        "Transfers",
+        "Webhooks",
+        "Notifications",
+        "Mounts",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Server settings" }),
+      )
+      expect(
+        await screen.findByRole("heading", { name: "Notifications" }),
+      ).toBeInTheDocument()
+      expect(screen.getByText("To be constructed")).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Create webhook" }),
       ).not.toBeInTheDocument()
-    }
+    },
+  )
 
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Server settings" }),
-    )
-    expect(
-      await screen.findByRole("heading", { name: "Notifications" }),
-    ).toBeInTheDocument()
-    expect(screen.getByText("To be constructed")).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Create webhook" }),
-    ).not.toBeInTheDocument()
-  })
+  it(
+    "omits the port from an allocation whose port display is disabled",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
+        json(page([{ ...allocation, show_port: false }])),
+      )
+      openServer(
+        owner,
+        { full_access: true, permissions: [] },
+        `/servers/${server.id}/network`,
+      )
 
-  it("omits the port from an allocation whose port display is disabled", {
-    timeout: 60_000,
-  }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
-      json(page([{ ...allocation, show_port: false }])),
-    )
-    openServer(
-      owner,
-      { full_access: true, permissions: [] },
-      `/servers/${server.id}/network`,
-    )
+      expect(
+        (await screen.findAllByText("203.0.113.10")).length,
+      ).toBeGreaterThan(0)
+      expect(screen.queryByText("203.0.113.10:25565")).toBeNull()
+    },
+  )
 
-    expect((await screen.findAllByText("203.0.113.10")).length).toBeGreaterThan(
-      0,
-    )
-    expect(screen.queryByText("203.0.113.10:25565")).toBeNull()
-  })
+  it(
+    "reads the operational activity feed on the Activity Log page",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
+        json(page([activity])),
+      )
+      openServer(
+        owner,
+        { full_access: true, permissions: [] },
+        `/servers/${server.id}/activity`,
+      )
 
-  it("reads the operational activity feed on the Activity Log page", {
-    timeout: 60_000,
-  }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
-      json(page([activity])),
-    )
-    openServer(
-      owner,
-      { full_access: true, permissions: [] },
-      `/servers/${server.id}/activity`,
-    )
-
-    expect(
-      await screen.findByRole(
-        "heading",
-        { name: "Activity Log", level: 1 },
-        SLOW,
-      ),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("server:power.start")).toBeInTheDocument()
-    expect(
-      panel.calls.some(
-        (call) =>
-          new URL(call.url).pathname ===
-          `/api/v1/servers/${server.id}/activity`,
-      ),
-    ).toBe(true)
-    expect(
-      panel.calls.some(
-        (call) =>
-          new URL(call.url).pathname ===
-          `/api/v1/servers/${server.id}/audit-logs`,
-      ),
-    ).toBe(false)
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
-  })
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: "Activity Log", level: 1 },
+          SLOW,
+        ),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("server:power.start")).toBeInTheDocument()
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/activity`,
+        ),
+      ).toBe(true)
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/audit-logs`,
+        ),
+      ).toBe(false)
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+    },
+  )
 })

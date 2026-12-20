@@ -101,7 +101,7 @@ export function netmaskFromCidr(cidr: string): string {
 function compressIpv6(groups: readonly string[]): string {
   let bestStart = -1
   let bestLength = 0
-  for (let index = 0; index < groups.length; ) {
+  for (let index = 0; index < groups.length;) {
     if (groups[index] !== "0") {
       index += 1
       continue

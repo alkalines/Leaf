@@ -142,7 +142,10 @@ export function TwoFactorChallenge({
         <form onSubmit={finish} className="flex flex-col gap-4">
           <FieldGroup>
             {isBackup ? (
-              <Field>
+              <Field
+                key="backup"
+                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+              >
                 <FieldLabel htmlFor="backup-code">Backup code</FieldLabel>
                 <Input
                   id="backup-code"
@@ -155,6 +158,8 @@ export function TwoFactorChallenge({
               </Field>
             ) : (
               <OtpField
+                key={method}
+                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
                 label="Authentication code"
                 length={codeLength}
                 value={code}

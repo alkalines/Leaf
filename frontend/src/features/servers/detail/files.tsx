@@ -451,6 +451,7 @@ export function ServerFileTools({
 
       {signedUrl ? (
         <Surface className="p-3">
+          {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- status live region rendered as a paragraph; output would change its layout. */}
           <p role="status" className="text-xs break-all text-muted-foreground">
             {signedUrl}
           </p>

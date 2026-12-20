@@ -188,7 +188,16 @@ export function SettingsCard({
     <div>
       <h2 className="mb-3 text-sm font-semibold">{title}</h2>
       <Card className={className}>
-        {onSubmit ? <form onSubmit={onSubmit}>{body}</form> : body}
+        {onSubmit ? (
+          <form
+            onSubmit={onSubmit}
+            className="flex flex-col gap-(--card-spacing)"
+          >
+            {body}
+          </form>
+        ) : (
+          body
+        )}
       </Card>
     </div>
   )

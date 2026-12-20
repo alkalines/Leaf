@@ -225,12 +225,12 @@ hakari:
 # Check formatting.
 fmt-check:
     {{cargo-run}} fmt --all -- --check
-    cd {{frontend}} && bunx biome format
+    cd {{frontend}} && bun run format:check
 
 # Format everything.
 fmt:
     {{cargo-run}} fmt --all
-    cd {{frontend}} && bunx biome format --write
+    cd {{frontend}} && bun run format
 
 # Lint everything.
 lint:

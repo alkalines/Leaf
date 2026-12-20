@@ -885,6 +885,7 @@ function DataGridTableFillHeadCell({
   if (!props.tableLayout?.columnsResizable) return null
 
   return (
+    // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- layout filler cell for the resize handle, not a data column header.
     <th
       data-slot="data-grid-table-fill-head-cell"
       rowSpan={rowSpan && rowSpan > 1 ? rowSpan : undefined}
@@ -1021,7 +1022,6 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
    * handles width propagation without per-cell getSize() calls or React
    * re-renders of the body.
    */
-  // biome-ignore lint/correctness/useExhaustiveDependencies: columnSizing subscribes to width changes so the CSS variables recompute.
   const columnSizeVars = useMemo(() => {
     if (!props.tableLayout?.columnsResizable) return undefined
     // Head rows render the pinning families' headers, whose group and

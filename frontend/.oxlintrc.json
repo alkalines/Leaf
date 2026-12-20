@@ -1,0 +1,69 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "react",
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "jsx-a11y",
+    "promise"
+  ],
+  "jsPlugins": [
+    {
+      "name": "leaf",
+      "specifier": "./scripts/oxlint-plugin-leaf.ts"
+    }
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "browser": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "test-results/**",
+    "playwright-report/**",
+    "screenshots/**",
+    "src/client/**",
+    "src/routeTree.gen.ts"
+  ],
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/exhaustive-deps": "error",
+    "typescript/no-explicit-any": "error",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*.ts", "src/**/*.tsx"],
+      "excludeFiles": [
+        "src/**/client/**",
+        "src/**/reui/**",
+        "src/**/test/**",
+        "src/**/*.test.ts",
+        "src/**/*.test.tsx"
+      ],
+      "rules": {
+        "leaf/interface-style": "error",
+        "leaf/shared-components": "error"
+      }
+    },
+    {
+      "files": ["src/**/*.tsx"],
+      "excludeFiles": [
+        "src/**/client/**",
+        "src/**/reui/**",
+        "src/**/test/**",
+        "src/**/*.test.tsx"
+      ],
+      "rules": {
+        "leaf/component-duplication": "error"
+      }
+    }
+  ]
+}

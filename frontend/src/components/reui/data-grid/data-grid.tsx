@@ -196,7 +196,7 @@ export const dataGridFeatures = tableFeatures({
     text: sortFn_text,
     textCaseSensitive: sortFn_textCaseSensitive,
   },
-  // biome-ignore lint/suspicious/noExplicitAny: column meta is independent of the row shape.
+  // oxlint-disable-next-line typescript/no-explicit-any -- column meta is independent of the row shape.
   columnMeta: metaHelper<DataGridColumnMeta<any>>(),
 })
 
@@ -961,7 +961,7 @@ export interface DataGridProps<
 }
 
 const DataGridContext = createContext<
-  // biome-ignore lint/suspicious/noExplicitAny: the context erases TData and each consumer restores it.
+  // oxlint-disable-next-line typescript/no-explicit-any -- the context erases TData and each consumer restores it.
   DataGridContextProps<any> | undefined
 >(undefined)
 
@@ -972,12 +972,11 @@ const DataGridContext = createContext<
  * unifies with a concrete row type the way it did on v8.
  */
 function useDataGrid<
-  // biome-ignore lint/suspicious/noExplicitAny: v9 requires a concrete row type; callers supply TData.
+  // oxlint-disable-next-line typescript/no-explicit-any -- v9 requires a concrete row type; callers supply TData.
   TData extends object = any,
 >(): DataGridContextProps<TData> {
   const context = useContext(DataGridContext) as
-    | DataGridContextProps<TData>
-    | undefined
+    DataGridContextProps<TData> | undefined
   if (!context) {
     throw new Error("useDataGrid must be used within a DataGridProvider")
   }
@@ -1263,11 +1262,11 @@ function DataGrid<TFeatures extends TableFeatures, TData extends object>({
     ...props,
     tableLayout: {
       ...defaultProps.tableLayout,
-      ...(props.tableLayout || {}),
+      ...props.tableLayout,
     },
     tableClassNames: {
       ...defaultProps.tableClassNames,
-      ...(props.tableClassNames || {}),
+      ...props.tableClassNames,
     },
   }
 

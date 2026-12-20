@@ -41,8 +41,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
-interface DataGridColumnHeaderProps<TData extends object, TValue>
-  extends HTMLAttributes<HTMLDivElement> {
+interface DataGridColumnHeaderProps<
+  TData extends object,
+  TValue,
+> extends HTMLAttributes<HTMLDivElement> {
   column: Column<DataGridFeatures, TData, TValue>
   /** When omitted, uses `column.columnDef.meta.headerTitle`, then a string `columnDef.header`, then `column.id`. */
   title?: string
@@ -203,7 +205,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
     (props.tableLayout?.columnsPinnable && canPin) ||
     filter
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: column visibility changes must rebuild the checkbox items.
   const menuItems = useMemo(() => {
     const items: ReactNode[] = []
     let hasPreviousSection = false
@@ -412,7 +413,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
               className={headerButtonClassName}
               disabled={isLoading}
             >
-              {icon && icon}
+              {icon}
               {resolvedTitle}
               {sortIcon}
             </Button>
@@ -467,7 +468,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
           disabled={isLoading}
           onClick={handleSort}
         >
-          {icon && icon}
+          {icon}
           {resolvedTitle}
           {sortIcon}
         </Button>
@@ -477,7 +478,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
 
   return (
     <div className={headerLabelClassName}>
-      {icon && icon}
+      {icon}
       {resolvedTitle}
     </div>
   )

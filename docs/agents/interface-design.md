@@ -1,6 +1,6 @@
 # Interface design
 
-The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. `frontend/scripts/check-interface-style.ts` enforces the forbidden-utility list, `frontend/scripts/check-shared-components.ts` enforces the shared building blocks, and `frontend/scripts/check-component-duplication.ts` rejects repeated JSX blocks, all through `bun run lint`.
+The shared visual language for every Leaf screen: neutral flat surfaces, one radius scale, and color reserved for status and key values. The Leaf Oxlint plugin in `frontend/scripts/oxlint-plugin-leaf.ts` exposes `leaf/interface-style` for the forbidden-utility list in TS/TSX, `leaf/shared-components` for the shared building blocks, and `leaf/component-duplication` for repeated JSX blocks, all through `bun run lint`. `frontend/scripts/check-interface-style-css.ts` applies the same `leaf/interface-style` rule list to CSS through PostCSS, sharing the patterns from `frontend/scripts/interface-style-rules.ts`.
 
 ## Token roles
 
@@ -22,7 +22,7 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 
 ## Forbidden utilities
 
-The style guard rejects these in application source unless the line carries an explicit escape comment (`// interface-style: allowed — <reason>`):
+The style guard rejects these in application source unless the line carries an explicit escape comment (`// interface-style: allowed — <reason>` in TS/TSX, `/* interface-style: allowed — <reason> */` in CSS). In CSS, the guard checks at-rule parameters (`@apply`, `@utility`, `@source inline`, and other at-rules) and selectors; comments and declarations are not scanned:
 
 - `backdrop-blur*` and translucent shell chrome (`bg-background/95`, etc.); shells stay opaque.
 - `bg-gradient*`, `bg-clip-text`, and `text-transparent`.
@@ -47,7 +47,7 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 
 ## Component duplication guard
 
-`frontend/scripts/check-component-duplication.ts` runs in `bun run lint`. It parses every application `.tsx` file and rejects the same non-trivial JSX block (four or more elements) appearing in two or more places, in one file or across files. Repeated markup is a component waiting to be extracted.
+`leaf/component-duplication` runs in `bun run lint`. It visits every application `.tsx` file and rejects the same non-trivial JSX block (four or more elements) appearing in two or more places, in one file or across files. Repeated markup is a component waiting to be extracted.
 
 - The signature keeps tag names, attribute names, normalized `className` tokens, and child structure. Text children and expression contents become placeholders, so copies with different data still match; other string attribute values normalize to `"str"`.
 - Repeated blocks rooted at a shared primitive (`Field`, `FormSheet`, `SettingsRow`, `SettingsGroup`, `SettingsCard`, `DialogHeader`, `DialogFooter`, `SheetHeader`, `SheetFooter`, `CardHeader`, `CardFooter`, `AlertDialogHeader`, `AlertDialogFooter`, `Select`, `SelectContent`, `PageHeader`, `AdminPageHeader`, `ResourceTable`, `ConfirmDialog`) are ordinary composition and ignored.
@@ -65,8 +65,8 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 
 ## Review checklist
 
-- Run `bun run lint` and fix every `check-interface-style.ts` violation instead of adding escapes.
-- When `check-component-duplication.ts` reports a repeated JSX block, extract the component instead of adding an escape.
+- Run `bun run lint` and fix every `leaf/interface-style` violation instead of adding escapes.
+- When `leaf/component-duplication` reports a repeated JSX block, extract the component instead of adding an escape.
 - Check every new screen composes `PageHeader` and `Surface`/`SettingsGroup` instead of hand-built cards.
 - Check status colors appear only on text, compact badges, dots, or metric values.
 - Check there are no nested bordered surfaces and no page-level tabs.

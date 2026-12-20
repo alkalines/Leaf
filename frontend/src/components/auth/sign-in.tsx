@@ -141,7 +141,10 @@ export function SignIn({ className, redirectTo }: SignInProps) {
       <CardContent>
         <div className="flex flex-col gap-6">
           {mode === "password" ? (
-            <>
+            <div
+              key="password"
+              className="flex flex-col gap-6 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+            >
               <form onSubmit={submit} noValidate>
                 <FieldGroup>
                   <Field>
@@ -208,9 +211,12 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                   </Button>
                 ))}
               </div>
-            </>
+            </div>
           ) : (
-            <div className="flex flex-col gap-4">
+            <div
+              key="sso"
+              className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+            >
               <Button
                 type="button"
                 variant="outline"

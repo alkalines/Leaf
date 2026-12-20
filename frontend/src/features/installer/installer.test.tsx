@@ -48,42 +48,46 @@ beforeEach(() => {
 })
 
 describe("the installer screen", () => {
-  it("walks from requirements to environment and validates the step", {
-    timeout: 60_000,
-  }, async () => {
-    let environmentBody: unknown
-    panel.on("GET /api/v1/installer", () => json(status))
-    panel.on("GET /api/v1/installer/eggs", () => json({ categories: [] }))
-    panel.on("POST /api/v1/installer/steps/requirements", () =>
-      json({ next: "environment" }),
-    )
-    panel.on("POST /api/v1/installer/steps/environment", async (request) => {
-      environmentBody = await request.json()
-      return json({ next: "database" })
-    })
-
-    renderApp("/installer")
-
-    expect(
-      await screen.findByRole("heading", { name: "Requirements" }, SLOW),
-    ).toBeInTheDocument()
-    expect(screen.getByText("Runtime version")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
-
-    expect(
-      await screen.findByRole("heading", { name: "Environment" }),
-    ).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
-
-    await waitFor(() => {
-      expect(environmentBody).toMatchObject({
-        panel_name: "Leaf",
-        environment: "production",
-        language: "en-US",
+  it(
+    "walks from requirements to environment and validates the step",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let environmentBody: unknown
+      panel.on("GET /api/v1/installer", () => json(status))
+      panel.on("GET /api/v1/installer/eggs", () => json({ categories: [] }))
+      panel.on("POST /api/v1/installer/steps/requirements", () =>
+        json({ next: "environment" }),
+      )
+      panel.on("POST /api/v1/installer/steps/environment", async (request) => {
+        environmentBody = await request.json()
+        return json({ next: "database" })
       })
-    })
-    expect(
-      await screen.findByRole("heading", { name: "Database" }),
-    ).toBeInTheDocument()
-  })
+
+      renderApp("/installer")
+
+      expect(
+        await screen.findByRole("heading", { name: "Requirements" }, SLOW),
+      ).toBeInTheDocument()
+      expect(screen.getByText("Runtime version")).toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+      expect(
+        await screen.findByRole("heading", { name: "Environment" }),
+      ).toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+      await waitFor(() => {
+        expect(environmentBody).toMatchObject({
+          panel_name: "Leaf",
+          environment: "production",
+          language: "en-US",
+        })
+      })
+      expect(
+        await screen.findByRole("heading", { name: "Database" }),
+      ).toBeInTheDocument()
+    },
+  )
 })

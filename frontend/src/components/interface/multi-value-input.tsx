@@ -242,11 +242,12 @@ export function MultiValueInput({
             onKeyDown={handleKeyDown}
           />
         </div>
+        {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- the combobox listbox is a custom widget; a native select would change its behavior. */}
         {showOptions ? (
           <div
             id={listboxId}
             role="listbox"
-            className="absolute top-full left-0 z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground"
+            className="absolute top-full left-0 z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground animate-in fade-in-0 duration-[125ms] ease-out motion-safe:slide-in-from-top-1"
           >
             {visibleOptions.length === 0 ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">
@@ -269,6 +270,7 @@ export function MultiValueInput({
             )}
           </div>
         ) : null}
+        {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
       </div>
     </div>
   )
