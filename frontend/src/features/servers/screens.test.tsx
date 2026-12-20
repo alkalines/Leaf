@@ -186,6 +186,7 @@ describe("the server list", () => {
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/servers", async (request) => {
       body = (await request.json()) as Record<string, unknown>
@@ -208,6 +209,7 @@ describe("the server list", () => {
       "External ID",
       "Node",
       "Owner",
+      "Allocation",
       "Egg",
       "Startup command",
       "Docker image",
@@ -254,6 +256,150 @@ describe("the server list", () => {
     expect(body.iso_id).toBeUndefined()
   })
 
+  it("lets the container dialog pick the node allocation", async () => {
+    const egg = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e3",
+      name: "Paper",
+      identifier: "paper",
+      author: "support",
+      description: "Minecraft server",
+      docker_images: ["ghcr.io/pelican-eggs/yolks:java_21"],
+      startup_commands: ["java -jar server.jar"],
+      features: [],
+      file_denylist: [],
+      force_outgoing_ip: false,
+      tags: [],
+      version: "1.0.0",
+    }
+    const allocations = [
+      {
+        id: "allocation-1",
+        address: "host.docker.internal:25565",
+        port: 25565,
+        alias: null,
+        show_port: true,
+      },
+      {
+        id: "allocation-2",
+        address: "10.0.0.5:25566",
+        port: 25566,
+        alias: "play.example.com",
+        show_port: true,
+      },
+    ]
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page(allocations)))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/servers", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json({ ...server("provisioning"), kind: "game" }, 202)
+    })
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+    await userEvent.type(screen.getByLabelText("Name"), "minecraft-02")
+    await userEvent.click(screen.getByLabelText("Egg"))
+    await userEvent.click(await screen.findByRole("option", { name: "Paper" }))
+    await userEvent.click(screen.getByLabelText("Allocation"))
+    expect(
+      await screen.findByRole("option", {
+        name: "host.docker.internal:25565",
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("option", { name: "play.example.com:25566" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("option", { name: "play.example.com:25566" }),
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(body.kind).toBe("game")
+    })
+    expect(body.allocation_id).toBe("allocation-2")
+    const listed = panel.calls.find(
+      (call) => new URL(call.url).pathname === "/api/v1/allocations/available",
+    )
+    expect(listed).toBeDefined()
+    expect(new URL(listed!.url).searchParams.get("node_id")).toBe(node.id)
+  })
+
+  it("waits for a node before offering its allocations", async () => {
+    const secondNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-00000000000c",
+      name: "wsl",
+      hostname: "host.docker.internal",
+    }
+    const allocation = {
+      id: "allocation-1",
+      address: "host.docker.internal:25566",
+      port: 25566,
+      alias: "localhost",
+      show_port: true,
+    }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(
+        page([
+          { id: node.id, name: node.name, status: node.status },
+          {
+            id: secondNode.id,
+            name: secondNode.name,
+            status: secondNode.status,
+          },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([])))
+    panel.on("GET /api/v1/allocations/available", () =>
+      json(page([allocation])),
+    )
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+
+    const allocationControl = screen.getByLabelText("Allocation")
+    expect(allocationControl).toBeDisabled()
+    expect(screen.getByText("Pick a node first")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByLabelText("Node"))
+    await userEvent.click(await screen.findByRole("option", { name: "wsl" }))
+    expect(screen.getByLabelText("Allocation")).toBeEnabled()
+
+    await userEvent.click(screen.getByLabelText("Allocation"))
+    expect(
+      await screen.findByRole("option", { name: "localhost:25566" }),
+    ).toBeInTheDocument()
+    const listed = panel.calls.find(
+      (call) => new URL(call.url).pathname === "/api/v1/allocations/available",
+    )
+    expect(listed).toBeDefined()
+    expect(new URL(listed!.url).searchParams.get("node_id")).toBe(secondNode.id)
+  })
+
   it("keeps the ISO field in the virtual machine creation dialog", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes/placement", () =>
@@ -277,6 +423,7 @@ describe("the server list", () => {
     for (const label of ["ISO", "Hostname", "Plan", "IPv6"]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument()
     }
+    expect(screen.queryByLabelText("Allocation")).not.toBeInTheDocument()
     expect(screen.queryByLabelText("OOM killer")).not.toBeInTheDocument()
   })
 
@@ -360,6 +507,7 @@ describe("the server list", () => {
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/servers", async (request) => {
       body = (await request.json()) as Record<string, unknown>
@@ -406,6 +554,7 @@ describe("the server list", () => {
       "hostname",
       "ipv6",
       "template_id",
+      "allocation_id",
     ]) {
       expect(body).not.toHaveProperty(field)
     }
