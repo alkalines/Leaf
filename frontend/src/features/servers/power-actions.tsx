@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import { type LucideIcon, OctagonX, Pause, Play, RotateCw } from "lucide-react"
 import { useEffect, useRef } from "react"
@@ -11,8 +11,8 @@ import {
 } from "@/client"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
-import { errorMessage } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
+import { useQueryData } from "@/features/admin/kit"
+import { errorMessage, keys, toApiError } from "@/lib/api"
 
 type PowerAction = "start" | "stop" | "restart" | "kill"
 
@@ -112,26 +112,23 @@ function powerControls(
 /// the server query refreshes so the state and buttons follow the API.
 function usePowerActions(serverId: string) {
   const queryClient = useQueryClient()
-  const history = useQuery({
-    queryKey: keys.powerActions(serverId),
-    queryFn: async () => {
-      try {
-        const { data } = await listPowerActions({
-          path: { id: serverId },
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const history = useQueryData(
+    keys.powerActions(serverId),
+    async () => {
+      const { data } = await listPowerActions({
+        path: { id: serverId },
+        throwOnError: true,
+      })
+      return data?.data ?? []
     },
-    refetchInterval: (query) => {
-      const latest = query.state.data?.at(-1)
+    {
+      refetchInterval: (query) => {
+        const latest = query.state.data?.at(-1)
 
-      return latest?.status === "requested" ? 1_000 : false
+        return latest?.status === "requested" ? 1_000 : false
+      },
     },
-  })
+  )
 
   const latest = history.data?.at(-1)
   const pending =

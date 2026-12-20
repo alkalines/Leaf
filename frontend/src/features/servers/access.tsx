@@ -1,7 +1,6 @@
-import { useQuery } from "@tanstack/react-query"
 import { createContext, type ReactNode, useContext } from "react"
 import { getServerAccess } from "@/client"
-import { toApiError } from "@/lib/api"
+import { useQueryData } from "@/features/admin/kit"
 
 /// What the caller may do on one server, as the panel reports it.
 export type ServerAccess = {
@@ -36,20 +35,12 @@ const ServerAccessContext = createContext<ServerAccess>(
 
 /// Read the caller's access on one server.
 export function useServerAccessQuery(serverId: string) {
-  return useQuery({
-    queryKey: ["server", serverId, "access"],
-    queryFn: async () => {
-      try {
-        const { data } = await getServerAccess({
-          path: { id: serverId },
-          throwOnError: true,
-        })
-
-        return buildServerAccess(data.full_access, data.permissions)
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  return useQueryData(["server", serverId, "access"], async () => {
+    const { data } = await getServerAccess({
+      path: { id: serverId },
+      throwOnError: true,
+    })
+    return buildServerAccess(data.full_access, data.permissions)
   })
 }
 

@@ -13,6 +13,7 @@ import {
   openServerVncSession,
   sendServerCommand,
 } from "@/client"
+import { ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSession } from "@/features/sessions/hooks"
@@ -375,11 +376,7 @@ export function Console({
           Send
         </Button>
       </form>
-      {commandError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {commandError}
-        </p>
-      ) : null}
+      {commandError ? <ErrorText>{commandError}</ErrorText> : null}
     </div>
   )
 }

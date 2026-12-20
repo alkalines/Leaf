@@ -1,6 +1,10 @@
-import { PageHeader } from "@/components/interface/primitives"
+import {
+  ErrorAlert,
+  LoadingText,
+  PageHeader,
+} from "@/components/interface/primitives"
 import { useServerAccess } from "@/features/servers/access"
-import { errorMessage } from "@/features/sessions/hooks"
+
 import { AllocationsSection } from "./allocations"
 import { FirewallPanel } from "./firewall"
 import { useServer } from "./server"
@@ -12,15 +16,11 @@ export function NetworkPage({ serverId }: { serverId: string }) {
   const access = useServerAccess()
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   return (

@@ -1,8 +1,9 @@
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
+import { Badge, StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Console } from "@/features/servers/console"
 import { ServerPowerActions } from "@/features/servers/power-actions"
-import { errorMessage } from "@/features/sessions/hooks"
+
 import { useServer } from "./server"
 
 /// The server index: only the console. Usage charts live on Monitoring.
@@ -10,15 +11,11 @@ export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   const detail = server.data
@@ -28,9 +25,9 @@ export function ConsolePage({ serverId }: { serverId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{detail.name}</h1>
-          <Badge variant={serverStatusTone(detail.status)}>
+          <StatusBadge tone={serverStatusTone(detail.status)}>
             {detail.status}
-          </Badge>
+          </StatusBadge>
           {detail.locked ? <Badge variant="secondary">locked</Badge> : null}
           {detail.rescue_enabled ? (
             <Badge variant="secondary">rescue</Badge>

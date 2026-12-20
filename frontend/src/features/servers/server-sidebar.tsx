@@ -22,7 +22,7 @@ import {
   SidebarNav,
   SidebarSection,
 } from "@/components/interface/sidebar"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { useSession } from "@/features/sessions/hooks"
 import type { ServerAccess } from "./access"
 import { ServerPowerActions } from "./power-actions"
@@ -161,9 +161,9 @@ export function ServerSidebar({
       {server ? (
         <SidebarSection>
           <SidebarHeading title={server.name}>
-            <Badge variant={serverStatusTone(server.status)}>
+            <StatusBadge tone={serverStatusTone(server.status)}>
               {server.status}
-            </Badge>
+            </StatusBadge>
           </SidebarHeading>
           <ServerPowerActions server={server} className="w-full" />
           <SidebarUsage serverId={serverId} />

@@ -11,9 +11,9 @@ import {
   listVpsPlans,
   type ServerView,
 } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -24,7 +24,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -32,10 +31,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { tableColumns } from "@/features/admin/columns"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
-import { errorMessage } from "@/features/sessions/hooks"
+
 import { useOrganizations } from "@/features/settings/hooks"
 import { keys } from "@/lib/api"
 
@@ -53,43 +53,44 @@ const SERVER_STATES = [
   "restoring_backup",
 ]
 
-const serverColumns: ColumnDef<DataGridFeatures, ServerView>[] = [
-  {
-    accessorKey: "name",
-    id: "name",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Name" column={column} visibility />
-    ),
-    cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
-  },
-  {
-    id: "status",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Status" column={column} visibility />
-    ),
-    cell: ({ row }) => (
-      <Badge variant={serverStatusTone(row.original.status)}>
-        {row.original.status}
-      </Badge>
-    ),
-  },
-  {
-    accessorKey: "cores",
-    id: "cores",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Cores" column={column} visibility />
-    ),
-    cell: ({ row }) => row.original.cores,
-  },
-  {
-    accessorKey: "memory_mb",
-    id: "memory",
-    header: ({ column }) => (
-      <DataGridColumnHeader title="Memory" column={column} visibility />
-    ),
-    cell: ({ row }) => `${row.original.memory_mb} MB`,
-  },
-]
+const serverColumns: ColumnDef<DataGridFeatures, ServerView>[] =
+  tableColumns<ServerView>([
+    {
+      id: "name",
+      accessorKey: "name",
+      title: "Name",
+      cell: (row) => <span className="font-medium">{row.name}</span>,
+      resizable: true,
+      sorting: true,
+    },
+    {
+      id: "status",
+      title: "Status",
+      cell: (row) => (
+        <StatusBadge tone={serverStatusTone(row.status)}>
+          {row.status}
+        </StatusBadge>
+      ),
+      resizable: true,
+      sorting: true,
+    },
+    {
+      id: "cores",
+      accessorKey: "cores",
+      title: "Cores",
+      cell: (row) => row.cores,
+      resizable: true,
+      sorting: true,
+    },
+    {
+      id: "memory",
+      accessorKey: "memory_mb",
+      title: "Memory",
+      cell: (row) => `${row.memory_mb} MB`,
+      resizable: true,
+      sorting: true,
+    },
+  ])
 
 type ServerKind = "vm" | "container"
 
@@ -251,25 +252,22 @@ export function ServersList({ kind }: { kind: ServerKind }) {
               create.mutate()
             }}
           >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="name">Name</Label>
+            <Field id="name" label="Name">
               <Input
                 id="name"
                 required
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="hostname">Hostname</Label>
+            </Field>
+            <Field id="hostname" label="Hostname">
               <Input
                 id="hostname"
                 value={hostname}
                 onChange={(event) => setHostname(event.target.value)}
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="node">Node</Label>
+            </Field>
+            <Field id="node" label="Node">
               <Select
                 value={nodeId === "" ? undefined : nodeId}
                 onValueChange={setNodeId}
@@ -285,9 +283,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="organization">Owner</Label>
+            </Field>
+            <Field id="organization" label="Owner">
               <SelectInput
                 id="organization"
                 value={organizationId}
@@ -300,9 +297,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                   </SelectOption>
                 ))}
               </SelectInput>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="template">Template</Label>
+            </Field>
+            <Field id="template" label="Template">
               <SelectInput
                 id="template"
                 value={templateId}
@@ -317,9 +313,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     </SelectOption>
                   ))}
               </SelectInput>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="iso">ISO</Label>
+            </Field>
+            <Field id="iso" label="ISO">
               <SelectInput id="iso" value={isoId} onChange={setIsoId}>
                 <SelectOption value="">None</SelectOption>
                 {(isos.data ?? []).map((iso) => (
@@ -328,9 +323,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                   </SelectOption>
                 ))}
               </SelectInput>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="plan">Plan</Label>
+            </Field>
+            <Field id="plan" label="Plan">
               <SelectInput id="plan" value={planId} onChange={setPlanId}>
                 <SelectOption value="">None</SelectOption>
                 {(plans.data ?? []).map((plan) => (
@@ -339,18 +333,16 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                   </SelectOption>
                 ))}
               </SelectInput>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ipv6">IPv6</Label>
+            </Field>
+            <Field id="ipv6" label="IPv6">
               <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
                 <SelectOption value="no">No</SelectOption>
                 <SelectOption value="yes">Yes</SelectOption>
               </SelectInput>
-            </div>
+            </Field>
             {planChosen ? null : (
               <div className="grid grid-cols-3 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="cores">Cores</Label>
+                <Field id="cores" label="Cores">
                   <Input
                     id="cores"
                     type="number"
@@ -358,9 +350,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     value={cores}
                     onChange={(event) => setCores(event.target.value)}
                   />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="memory">Memory MB</Label>
+                </Field>
+                <Field id="memory" label="Memory MB">
                   <Input
                     id="memory"
                     type="number"
@@ -368,9 +359,8 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     value={memory}
                     onChange={(event) => setMemory(event.target.value)}
                   />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="disk">Disk GB</Label>
+                </Field>
+                <Field id="disk" label="Disk GB">
                   <Input
                     id="disk"
                     type="number"
@@ -378,15 +368,11 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     value={disk}
                     onChange={(event) => setDisk(event.target.value)}
                   />
-                </div>
+                </Field>
               </div>
             )}
 
-            {create.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(create.error)}
-              </p>
-            ) : null}
+            {create.isError ? <ErrorAlert error={create.error} /> : null}
 
             <DialogFooter>
               <Button

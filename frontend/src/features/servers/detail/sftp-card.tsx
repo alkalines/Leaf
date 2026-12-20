@@ -8,7 +8,8 @@ import {
   type SftpCredentialView,
 } from "@/client"
 import { client } from "@/client/client.gen"
-import { ErrorAlert } from "@/components/admin/common"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import {
@@ -19,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { useQueryData } from "@/features/admin/kit"
 import { toApiError } from "@/lib/api"
 
 async function fetchSftpCredentials(
@@ -77,21 +79,16 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
     queryKey: ["server", serverId, "sftp-credentials"],
     queryFn: () => fetchSftpCredentials(serverId),
   })
-  const addressesQuery = useQuery({
-    queryKey: ["server", serverId, "addresses"],
-    queryFn: async () => {
-      try {
-        const { data } = await listServerAddresses({
-          path: { id: serverId },
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const addressesQuery = useQueryData(
+    ["server", serverId, "addresses"],
+    async () => {
+      const { data } = await listServerAddresses({
+        path: { id: serverId },
+        throwOnError: true,
+      })
+      return data?.data ?? []
     },
-  })
+  )
 
   const generate = useMutation({
     mutationFn: async () => {

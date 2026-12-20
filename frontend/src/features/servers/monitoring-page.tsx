@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
+import { LoadingText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -35,7 +36,7 @@ export function MonitoringPage({ serverId }: { serverId: string }) {
   const data = monitoring.data
 
   if (!data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   const points = data.series[range]
