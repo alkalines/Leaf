@@ -476,11 +476,27 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 - **THEN** the dialog has no kind control and creates the list's kind
 
 ### Requirement: Container creation dialog
-The container creation dialog SHALL offer Pelican's create-server fields with an Egg select, a Startup command select, and a Docker image select drawn from the selected egg, SHALL omit Template, ISO, Hostname, Plan, and IPv6, and SHALL create a kind `game` request carrying the chosen egg, startup command, and image.
+The container creation dialog SHALL offer Pelican's create-server fields with an Egg select, a Startup command select, and a Docker image select drawn from the selected egg, SHALL offer an Allocation select listing Automatic plus the free allocations of the selected node once a node is chosen, SHALL omit Template, ISO, Hostname, Plan, and IPv6, and SHALL create a kind `game` request carrying the chosen egg, startup command, image, and, when one is selected, allocation id.
 
 #### Scenario: Container dialog asks the Pelican fields with an egg
 - **WHEN** the user opens the creation dialog from the containers list
-- **THEN** it shows Name, External ID, Node, Owner, Egg, Startup command, Docker image, Cores, Memory MB, Disk GB, Swap, CPU threads, OOM killer, Allocation limit, Database limit, and Backup limit, and shows no Template, ISO, Hostname, Plan, or IPv6
+- **THEN** it shows Name, External ID, Node, Owner, Allocation, Egg, Startup command, Docker image, Cores, Memory MB, Disk GB, Swap, CPU threads, OOM killer, Allocation limit, Database limit, and Backup limit, and shows no Template, ISO, Hostname, Plan, or IPv6
+
+#### Scenario: Allocation waits for a node
+- **WHEN** no node is chosen in the container dialog
+- **THEN** the Allocation select is disabled and shows `Pick a node first`
+
+#### Scenario: Allocation options follow the node
+- **WHEN** the user picks a node in the container dialog
+- **THEN** the Allocation select lists Automatic and the free allocations of that node as displayed addresses
+
+#### Scenario: Container creation sends the chosen allocation
+- **WHEN** the user selects a free allocation in the container dialog and submits it
+- **THEN** the request carries that allocation id
+
+#### Scenario: Automatic allocation omits the allocation id
+- **WHEN** the user leaves the Allocation select on Automatic and submits it
+- **THEN** the request omits the allocation id
 
 #### Scenario: Startup command and image follow the egg
 - **WHEN** the user picks an egg in the container dialog
@@ -495,7 +511,7 @@ The container creation dialog SHALL offer Pelican's create-server fields with an
 - **THEN** the Create action is disabled
 
 ### Requirement: Virtual machine creation dialog
-The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Template, ISO, Plan, IPv6, and the resource fields. Its Template options SHALL be VM templates only.
+The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Template, ISO, Plan, IPv6, and the resource fields, and SHALL NOT offer an Allocation select. Its Template options SHALL be VM templates only.
 
 #### Scenario: Virtual machine dialog keeps the ISO field
 - **WHEN** the user opens the creation dialog from the virtual machines list
@@ -504,6 +520,10 @@ The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Temp
 #### Scenario: Virtual machine dialog lists only VM templates
 - **WHEN** the user opens the Template select from the virtual machines list
 - **THEN** it lists VM templates and omits container templates
+
+#### Scenario: Virtual machine dialog omits the allocation select
+- **WHEN** the user opens the creation dialog from the virtual machines list
+- **THEN** no Allocation select appears
 
 ### Requirement: Server pages
 The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue for virtual machines. Network SHALL combine Firewall and Allocations, Volumes & Disks SHALL include mounts, and Server settings SHALL carry the Notifications placeholder card for permitted administrators.
