@@ -1,6 +1,6 @@
 //! Versioned portable egg documents for export and import.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use domain_eggs::{
@@ -11,6 +11,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{EggService, NewEgg, NewEggVariable};
 
@@ -91,6 +92,20 @@ pub fn decode_document<T: DeserializeOwned>(
     }
 }
 
+/// Parse a JSON or YAML egg document text into a JSON value.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the text is neither valid JSON nor
+/// valid YAML.
+pub fn parse_document_text(text: &str) -> Result<Value, DomainError> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => Ok(value),
+        Err(_) => serde_yaml::from_str::<Value>(text)
+            .map_err(|error| DomainError::validation("document", error.to_string())),
+    }
+}
+
 /// A portable egg definition and its variables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EggDocument {
@@ -114,8 +129,10 @@ pub struct EggDocument {
     #[serde(default)]
     pub icon: Option<String>,
     /// Docker images the egg may run, at least one.
+    #[serde(default)]
     pub docker_images: Vec<String>,
     /// Startup commands, at least one and distinct.
+    #[serde(default)]
     pub startup_commands: Vec<String>,
     /// Install script, when set.
     #[serde(default)]
@@ -308,7 +325,7 @@ impl EggService {
     }
 }
 
-fn egg_spec(document: &EggDocument) -> EggSpec {
+pub(crate) fn egg_spec(document: &EggDocument) -> EggSpec {
     EggSpec {
         version: document.egg_version.clone(),
         name: document.name.clone(),
@@ -409,148 +426,258 @@ pub trait EggDocumentImporter: Send + Sync {
     async fn import_document(&self, document: &str) -> Result<ImportedEgg, DomainError>;
 }
 
+/// Normalize a JSON egg document into the Leaf portable document shape.
+///
+/// Accepts Leaf documents (with `version`), Pelican egg exports (`meta` with
+/// `PLCN_v1` to `PLCN_v3` or `PTDL_v1` to `PTDL_v2`, nested `config` and
+/// `scripts`), and the flat catalog shape.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the document is not an object,
+/// names an unknown Pelican version, or carries a nested value that is not
+/// valid JSON.
+pub fn normalize_document(value: serde_json::Value) -> Result<EggDocument, DomainError> {
+    let Some(object) = value.as_object() else {
+        return Err(DomainError::validation("document", "expected an object"));
+    };
+    if object.contains_key("version") && !object.contains_key("meta") {
+        return serde_json::from_value(value)
+            .map_err(|error| DomainError::validation("document", error.to_string()));
+    }
+    let normalized = normalize_value(value)?;
+    serde_json::from_value(normalized)
+        .map_err(|error| DomainError::validation("document", error.to_string()))
+}
+
+fn normalize_value(value: serde_json::Value) -> Result<serde_json::Value, DomainError> {
+    let Value::Object(mut object) = value else {
+        return Err(DomainError::validation("document", "expected an object"));
+    };
+    if object.contains_key("meta")
+        || object.contains_key("config")
+        || object.contains_key("scripts")
+    {
+        normalize_pelican(&mut object)?;
+    }
+    normalize_lists(&mut object);
+    normalize_variables(&mut object);
+    for key in ["features", "file_denylist", "tags", "variables"] {
+        let empty = object.get(key).is_some_and(|value| {
+            value.is_null() || value.as_object().is_some_and(serde_json::Map::is_empty)
+        });
+        if empty {
+            object.insert(key.into(), Value::Array(Vec::new()));
+        }
+    }
+    object
+        .entry("version")
+        .or_insert_with(|| Value::from(EGG_DOCUMENT_VERSION));
+    Ok(Value::Object(object))
+}
+
+fn normalize_pelican(object: &mut serde_json::Map<String, Value>) -> Result<(), DomainError> {
+    let meta = object.get("meta").and_then(Value::as_object).cloned();
+    if let Some(meta) = meta {
+        if let Some(version) = meta.get("version").and_then(Value::as_str)
+            && !matches!(
+                version,
+                "PTDL_v1" | "PTDL_v2" | "PLCN_v1" | "PLCN_v2" | "PLCN_v3"
+            )
+        {
+            return Err(DomainError::validation(
+                "document",
+                format!("unsupported Pelican egg version `{version}`"),
+            ));
+        }
+        if let Some(update_url) = meta.get("update_url").and_then(Value::as_str) {
+            object
+                .entry("update_url")
+                .or_insert_with(|| Value::String(update_url.to_owned()));
+        }
+    }
+    if object
+        .get("image")
+        .and_then(Value::as_str)
+        .is_some_and(|image| image.starts_with("data:"))
+    {
+        object.remove("image");
+    }
+    if !object.contains_key("docker_images") {
+        if let Some(image) = object.remove("image") {
+            object.insert("docker_images".into(), Value::Array(vec![image]));
+        } else if let Some(images) = object.remove("images") {
+            object.insert("docker_images".into(), images);
+        }
+    }
+    normalize_pelican_config(object)?;
+    normalize_pelican_scripts(object)?;
+    if object
+        .get("icon")
+        .and_then(Value::as_str)
+        .is_some_and(|icon| icon.starts_with("data:"))
+    {
+        object.remove("icon");
+    }
+    Ok(())
+}
+
+fn normalize_pelican_config(
+    object: &mut serde_json::Map<String, Value>,
+) -> Result<(), DomainError> {
+    let Some(config) = object.remove("config") else {
+        return Ok(());
+    };
+    let config = nested_object(config)?;
+    if let Some(files) = config.get("files") {
+        let files = nested_value(files.clone())?;
+        if let Value::Object(map) = files {
+            let list = map
+                .into_iter()
+                .map(|(path, mut file)| {
+                    if let Value::Object(entry) = &mut file {
+                        entry.insert("path".into(), Value::String(path));
+                    }
+                    file
+                })
+                .collect();
+            object.insert("config_files".into(), Value::Array(list));
+        }
+    }
+    if let Some(startup) = config.get("startup") {
+        object.insert("startup_detection".into(), nested_value(startup.clone())?);
+    }
+    if let Some(logs) = config.get("logs") {
+        object.insert("log_configuration".into(), nested_value(logs.clone())?);
+    }
+    if let Some(stop) = config.get("stop") {
+        object.insert("stop_command".into(), stop.clone());
+    }
+    Ok(())
+}
+
+fn normalize_pelican_scripts(
+    object: &mut serde_json::Map<String, Value>,
+) -> Result<(), DomainError> {
+    let Some(scripts) = object.remove("scripts") else {
+        return Ok(());
+    };
+    let scripts = nested_object(scripts)?;
+    if let Some(installation) = scripts.get("installation") {
+        object.insert("install_script".into(), nested_value(installation.clone())?);
+    }
+    Ok(())
+}
+
+fn normalize_lists(object: &mut serde_json::Map<String, Value>) {
+    if let Some(images) = object.remove("docker_images") {
+        let images = match images {
+            Value::Object(map) => Value::Array(map.into_values().collect()),
+            other => other,
+        };
+        object.insert("docker_images".into(), images);
+    }
+    if let Some(commands) = object
+        .remove("startup_commands")
+        .or_else(|| object.remove("startup"))
+    {
+        let commands = match commands {
+            Value::Object(map) => {
+                let mut ordered = Vec::with_capacity(map.len());
+                if let Some(default) = map.get("Default") {
+                    ordered.push(default.clone());
+                }
+                for (key, value) in map {
+                    if key != "Default" {
+                        ordered.push(value);
+                    }
+                }
+                Value::Array(ordered)
+            }
+            Value::String(text) => Value::Array(vec![Value::String(text)]),
+            other => other,
+        };
+        object.insert("startup_commands".into(), commands);
+    }
+}
+
+fn normalize_variables(object: &mut serde_json::Map<String, Value>) {
+    if let Some(Value::Array(variables)) = object.remove("variables") {
+        let variables = variables
+            .into_iter()
+            .map(|mut variable| {
+                if let Value::Object(entry) = &mut variable {
+                    if !entry.contains_key("sort_order")
+                        && let Some(sort) = entry.remove("sort")
+                    {
+                        entry.insert("sort_order".into(), sort);
+                    }
+                    match entry.get("default_value").cloned() {
+                        Some(Value::Bool(flag)) => {
+                            entry.insert("default_value".into(), Value::String(flag.to_string()));
+                        }
+                        Some(Value::Number(number)) => {
+                            entry.insert("default_value".into(), Value::String(number.to_string()));
+                        }
+                        Some(Value::Null) => {
+                            entry.insert("default_value".into(), Value::String(String::new()));
+                        }
+                        _ => {}
+                    }
+                    let empty_rules = entry.get("rules").is_some_and(|rules| {
+                        rules.is_null() || rules.as_object().is_some_and(serde_json::Map::is_empty)
+                    });
+                    if empty_rules {
+                        entry.insert("rules".into(), Value::Array(Vec::new()));
+                    }
+                }
+                variable
+            })
+            .collect();
+        object.insert("variables".into(), Value::Array(variables));
+    }
+}
+
+fn nested_value(value: serde_json::Value) -> Result<serde_json::Value, DomainError> {
+    match value {
+        Value::String(text) => serde_json::from_str(&text)
+            .map_err(|error| DomainError::validation("document", error.to_string())),
+        other => Ok(other),
+    }
+}
+
+fn nested_object(
+    value: serde_json::Value,
+) -> Result<serde_json::Map<String, serde_json::Value>, DomainError> {
+    match nested_value(value)? {
+        Value::Object(map) => Ok(map),
+        _ => Err(DomainError::validation("document", "expected an object")),
+    }
+}
+
 /// A JSON egg document importer that validates through the egg domain.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JsonEggDocumentImporter;
 
-#[derive(Debug, Deserialize)]
-struct CatalogEggDocument {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    identifier: String,
-    #[serde(default)]
-    author: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    icon: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_docker_images")]
-    docker_images: Vec<String>,
-    #[serde(
-        default,
-        alias = "startup",
-        deserialize_with = "deserialize_startup_commands"
-    )]
-    startup_commands: Vec<String>,
-    #[serde(default)]
-    install_script: Option<InstallScript>,
-    #[serde(default)]
-    config_files: Option<Vec<ConfigFile>>,
-    #[serde(default)]
-    startup_detection: Option<StartupDetection>,
-    #[serde(default)]
-    stop_command: Option<String>,
-    #[serde(default)]
-    log_configuration: Option<LogConfiguration>,
-    #[serde(default)]
-    features: Vec<String>,
-    #[serde(default)]
-    file_denylist: Vec<String>,
-    #[serde(default)]
-    force_outgoing_ip: bool,
-    #[serde(default)]
-    update_url: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default)]
-    variables: Vec<VariableDocument>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VariableDocument {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    env_variable: String,
-    #[serde(default)]
-    default_value: String,
-    #[serde(default, deserialize_with = "deserialize_rules")]
-    rules: Vec<String>,
-    #[serde(default)]
-    sort_order: i32,
-    #[serde(default = "default_true")]
-    user_viewable: bool,
-    #[serde(default = "default_true")]
-    user_editable: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum DockerImagesDocument {
-    List(Vec<String>),
-    Map(BTreeMap<String, String>),
-}
-
-fn deserialize_docker_images<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<DockerImagesDocument>::deserialize(deserializer).map(|images| match images {
-        None => Vec::new(),
-        Some(DockerImagesDocument::List(images)) => images,
-        Some(DockerImagesDocument::Map(images)) => images.into_values().collect(),
-    })
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum StartupCommandsDocument {
-    One(String),
-    Many(Vec<String>),
-}
-
-fn deserialize_startup_commands<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<StartupCommandsDocument>::deserialize(deserializer).map(|commands| match commands {
-        None => Vec::new(),
-        Some(StartupCommandsDocument::One(command)) => vec![command],
-        Some(StartupCommandsDocument::Many(commands)) => commands,
-    })
-}
-
 #[async_trait]
 impl EggDocumentImporter for JsonEggDocumentImporter {
     async fn import_document(&self, document: &str) -> Result<ImportedEgg, DomainError> {
-        let document: CatalogEggDocument = serde_json::from_str(document)
-            .map_err(|error| DomainError::validation("document", error.to_string()))?;
+        let value = parse_document_text(document)?;
+        let mut document = normalize_document(value)?;
+        rewrite_reserved_names(&mut document.variables, &mut document.startup_commands);
 
-        let egg_spec = EggSpec {
-            version: domain_eggs::DEFAULT_EGG_VERSION.to_owned(),
-            name: document.name,
-            identifier: document.identifier,
-            author: document.author,
-            description: document.description,
-            icon: document.icon,
-            docker_images: document.docker_images,
-            startup_commands: document.startup_commands,
-            install_script: document.install_script,
-            config_files: document.config_files,
-            startup_detection: document.startup_detection,
-            stop_command: document.stop_command,
-            log_configuration: document.log_configuration,
-            features: document.features,
-            file_denylist: document.file_denylist,
-            force_outgoing_ip: document.force_outgoing_ip,
-            update_url: document.update_url,
-            tags: document.tags,
-            parent_id: None,
-        };
-        let egg = Egg::new(EggId::new(), egg_spec.clone())?;
+        let spec = egg_spec(&document);
+        let egg = Egg::new(EggId::new(), spec.clone())?;
 
         let mut env_names = BTreeSet::new();
         let mut variables = Vec::with_capacity(document.variables.len());
-        for variable in document.variables {
+        for variable in &document.variables {
             let spec = VariableSpec {
-                name: variable.name,
-                description: variable.description,
-                env_variable: variable.env_variable,
-                default_value: variable.default_value,
-                rules: variable.rules,
+                name: variable.name.clone(),
+                description: variable.description.clone(),
+                env_variable: variable.env_variable.clone(),
+                default_value: variable.default_value.clone(),
+                rules: variable.rules.clone(),
                 sort_order: variable.sort_order,
                 user_viewable: variable.user_viewable,
                 user_editable: variable.user_editable,
@@ -569,7 +696,7 @@ impl EggDocumentImporter for JsonEggDocumentImporter {
         }
 
         Ok(ImportedEgg {
-            egg: NewEgg::from(egg_spec),
+            egg: NewEgg::from(spec),
             variables,
         })
     }

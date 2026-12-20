@@ -1,6 +1,8 @@
 //! Catalog index parsing and search matching.
 
-use domain_eggs::{CatalogEntry, parse_catalog_index};
+use domain_eggs::{
+    CatalogEntry, GithubSource, parse_catalog_index, parse_github_repository, parse_github_source,
+};
 use leaf_kernel::error::DomainError;
 
 fn entry(identifier: &str, name: &str) -> serde_json::Value {
@@ -97,6 +99,89 @@ fn malformed_indexes_are_rejected() {
             ..
         }
     ));
+}
+
+#[test]
+fn a_pelican_index_parses_nests_into_entries() {
+    let document = serde_json::json!({
+        "panel_type": "Pelican",
+        "nests": [{
+            "nest_type": "Minecraft",
+            "Eggs": [
+                {
+                    "egg": {
+                        "name": "Paper",
+                        "meta": { "version": "PLCN_v3" },
+                        "description": "Paper Minecraft server"
+                    },
+                    "download_url": "https://raw.example/paper.yaml",
+                    "readme": ""
+                },
+                {
+                    "egg": {
+                        "name": "Paper",
+                        "meta": { "version": "PLCN_v3" },
+                        "description": "A second Paper"
+                    },
+                    "download_url": "https://raw.example/paper-2.yaml",
+                    "readme": ""
+                }
+            ]
+        }]
+    })
+    .to_string();
+
+    let entries = parse_catalog_index(&document).expect("parses");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].identifier, "paper");
+    assert_eq!(entries[0].name, "Paper");
+    assert_eq!(entries[0].description, "Paper Minecraft server");
+    assert_eq!(entries[0].version, "PLCN_v3");
+    assert_eq!(entries[0].url, "https://raw.example/paper.yaml");
+    assert_eq!(entries[0].tags, ["Minecraft"]);
+    assert_eq!(entries[1].identifier, "paper-2");
+    assert_eq!(entries[1].url, "https://raw.example/paper-2.yaml");
+}
+
+#[test]
+fn github_repository_urls_parse() {
+    let repo =
+        parse_github_repository("https://github.com/pelican-eggs/generic").expect("a repository");
+    assert_eq!(repo.owner, "pelican-eggs");
+    assert_eq!(repo.name, "generic");
+    assert_eq!(repo.branch, None);
+    assert_eq!(repo.path, None);
+
+    let tree = parse_github_repository("https://github.com/pelican-eggs/generic/tree/main/nodejs")
+        .expect("a repository subtree");
+    assert_eq!(tree.branch.as_deref(), Some("main"));
+    assert_eq!(tree.path.as_deref(), Some("nodejs"));
+
+    assert!(
+        parse_github_repository(
+            "https://raw.githubusercontent.com/pelican-eggs/generic/refs/heads/main/content/pelican.json"
+        )
+        .is_none()
+    );
+    assert!(parse_github_repository("https://example.com/index.json").is_none());
+}
+
+#[test]
+fn github_organization_urls_parse_as_owners() {
+    assert_eq!(
+        parse_github_source("https://github.com/pelican-eggs"),
+        Some(GithubSource::Owner {
+            owner: "pelican-eggs".to_owned()
+        })
+    );
+    assert!(matches!(
+        parse_github_source("https://github.com/pelican-eggs/generic"),
+        Some(GithubSource::Repository(_))
+    ));
+    assert!(
+        parse_github_source("https://github.com/pelican-eggs/generic/blob/main/egg.yaml").is_none()
+    );
+    assert!(parse_github_repository("https://github.com/pelican-eggs").is_none());
 }
 
 #[test]

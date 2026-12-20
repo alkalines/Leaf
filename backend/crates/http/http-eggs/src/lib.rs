@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use app_eggs::{
     EggChanges, EggDocument, EggDocumentFormat, EggVariableChanges, EggVariableDocument, NewEgg,
-    NewEggVariable, decode_document, encode_document,
+    NewEggVariable, decode_document, encode_document, normalize_document,
 };
 use axum::Json;
 use axum::Router;
@@ -406,94 +406,6 @@ pub struct EggListQuery {
     pub filter: Option<String>,
 }
 
-/// One variable in an imported egg document.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct EggVariableDocumentRequest {
-    /// Display name.
-    pub name: String,
-    /// Description.
-    #[serde(default)]
-    pub description: String,
-    /// Environment variable name.
-    pub env_variable: String,
-    /// Default value.
-    #[serde(default)]
-    pub default_value: String,
-    /// Validation rules.
-    #[serde(default, deserialize_with = "deserialize_rules")]
-    pub rules: Vec<String>,
-    /// Sort order.
-    #[serde(default)]
-    pub sort_order: i32,
-    /// Whether users may view the value.
-    #[serde(default = "default_true")]
-    pub user_viewable: bool,
-    /// Whether users may edit the value.
-    #[serde(default = "default_true")]
-    pub user_editable: bool,
-}
-
-/// A portable egg document as an import request body.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct EggDocumentRequest {
-    /// The document format version.
-    pub version: u32,
-    /// Semantic version of the egg definition.
-    #[serde(default = "default_egg_version")]
-    pub egg_version: String,
-    /// Operator-facing name.
-    pub name: String,
-    /// Unique slug; derived from the name when blank.
-    #[serde(default)]
-    pub identifier: String,
-    /// Author name.
-    #[serde(default)]
-    pub author: String,
-    /// Description.
-    #[serde(default)]
-    pub description: String,
-    /// Icon URL or identifier.
-    #[serde(default)]
-    pub icon: Option<String>,
-    /// Docker images the egg may run, at least one.
-    pub docker_images: Vec<String>,
-    /// Startup commands, at least one and distinct.
-    pub startup_commands: Vec<String>,
-    /// Install script, when set.
-    #[serde(default)]
-    pub install_script: Option<InstallScriptRequest>,
-    /// Configuration files, when set.
-    #[serde(default)]
-    pub config_files: Option<Vec<ConfigFileRequest>>,
-    /// Startup detection, when set.
-    #[serde(default)]
-    pub startup_detection: Option<StartupDetectionRequest>,
-    /// Stop command or `^`-prefixed signal, when set.
-    #[serde(default)]
-    pub stop_command: Option<String>,
-    /// Log configuration, when set.
-    #[serde(default)]
-    pub log_configuration: Option<LogConfigurationRequest>,
-    /// Supported feature names.
-    #[serde(default)]
-    pub features: Vec<String>,
-    /// Files hidden from the file manager.
-    #[serde(default)]
-    pub file_denylist: Vec<String>,
-    /// Whether outbound traffic uses the server's primary allocation.
-    #[serde(default)]
-    pub force_outgoing_ip: bool,
-    /// URL the panel checks for updates.
-    #[serde(default)]
-    pub update_url: Option<String>,
-    /// Free-form tags.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    /// The egg's variables.
-    #[serde(default)]
-    pub variables: Vec<EggVariableDocumentRequest>,
-}
-
 /// One variable in an exported egg document.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct EggVariableDocumentView {
@@ -609,6 +521,20 @@ pub struct ImportEggRequest {
     pub url: Option<String>,
 }
 
+/// The configured egg catalog repository as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CatalogSourceView {
+    /// The repository index URL, or null when none is configured.
+    pub url: Option<String>,
+}
+
+/// What an administrator posts to set the egg catalog repository.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetCatalogSourceRequest {
+    /// The repository index URL.
+    pub url: String,
+}
+
 /// Query parameters for exporting an egg.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExportEggQuery {
@@ -627,10 +553,6 @@ pub struct EggUpdateView {
 
 fn default_true() -> bool {
     true
-}
-
-fn default_egg_version() -> String {
-    DEFAULT_EGG_VERSION.to_owned()
 }
 
 /// `GET /eggs`: every egg, with inherited configuration resolved.
@@ -1008,7 +930,8 @@ pub async fn delete_variable(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /eggs/import`: import an egg from a portable JSON or YAML document.
+/// `POST /eggs/import`: import an egg from a Pelican or Leaf JSON or YAML
+/// document.
 ///
 /// # Errors
 ///
@@ -1018,7 +941,7 @@ pub async fn delete_variable(
     post,
     path = "/api/v1/eggs/import",
     operation_id = "importEgg",
-    request_body = EggDocumentRequest,
+    request_body = serde_json::Value,
     responses((status = 201, body = EggView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn import_egg(
@@ -1031,11 +954,11 @@ pub async fn import_egg(
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok());
-    let request: EggDocumentRequest =
-        decode_document(&body, content_type).map_err(ApiError::from)?;
+    let value: serde_json::Value = decode_document(&body, content_type).map_err(ApiError::from)?;
+    let document = normalize_document(value).map_err(ApiError::from)?;
     let created = state
         .eggs
-        .import_egg(document_from_request(request))
+        .import_egg(document)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(egg_view(&created))))
@@ -1223,6 +1146,64 @@ pub async fn import_catalog_egg(
     Ok((StatusCode::CREATED, Json(egg_view(&egg))))
 }
 
+/// `GET /egg-catalog/source`: the configured egg catalog repository.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg list`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/egg-catalog/source",
+    operation_id = "getEggCatalogSource",
+    responses((status = 200, body = CatalogSourceView), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn get_catalog_source(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<CatalogSourceView>, ApiError> {
+    actor.require(Permission::EggList)?;
+    let url = state
+        .egg_catalog
+        .source_url()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(CatalogSourceView { url }))
+}
+
+/// `PUT /egg-catalog/source`: set the egg catalog repository and refresh from
+/// it.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg update`, `422` for a non-HTTP URL or
+/// a malformed index, and `503` when the repository cannot be reached.
+#[utoipa::path(
+    put,
+    path = "/api/v1/egg-catalog/source",
+    operation_id = "setEggCatalogSource",
+    request_body = SetCatalogSourceRequest,
+    responses((status = 200, body = CatalogSourceView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"), (status = 503, description = "unreachable"))
+)]
+pub async fn set_catalog_source(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<SetCatalogSourceRequest>,
+) -> Result<Json<CatalogSourceView>, ApiError> {
+    actor.require(Permission::EggUpdate)?;
+    let entries = state
+        .egg_catalog
+        .set_source_url(&request.url)
+        .await
+        .map_err(ApiError::from)?;
+    let _ = entries;
+    let url = state
+        .egg_catalog
+        .source_url()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(CatalogSourceView { url }))
+}
+
 fn parse_egg_id(id: &str) -> Result<EggId, ApiError> {
     id.parse().map_err(ApiError::from)
 }
@@ -1356,44 +1337,6 @@ fn variable_changes(request: UpdateVariableRequest) -> EggVariableChanges {
         sort_order: request.sort_order,
         user_viewable: request.user_viewable,
         user_editable: request.user_editable,
-    }
-}
-
-fn document_from_request(request: EggDocumentRequest) -> EggDocument {
-    EggDocument {
-        version: request.version,
-        egg_version: request.egg_version,
-        name: request.name,
-        identifier: request.identifier,
-        author: request.author,
-        description: request.description,
-        icon: request.icon,
-        docker_images: request.docker_images,
-        startup_commands: request.startup_commands,
-        install_script: request.install_script.map(install_script),
-        config_files: request.config_files.map(config_files),
-        startup_detection: request.startup_detection.map(startup_detection),
-        stop_command: request.stop_command,
-        log_configuration: request.log_configuration.map(log_configuration),
-        features: request.features,
-        file_denylist: request.file_denylist,
-        force_outgoing_ip: request.force_outgoing_ip,
-        update_url: request.update_url,
-        tags: request.tags,
-        variables: request
-            .variables
-            .into_iter()
-            .map(|variable| EggVariableDocument {
-                name: variable.name,
-                description: variable.description,
-                env_variable: variable.env_variable,
-                default_value: variable.default_value,
-                rules: variable.rules,
-                sort_order: variable.sort_order,
-                user_viewable: variable.user_viewable,
-                user_editable: variable.user_editable,
-            })
-            .collect(),
     }
 }
 
@@ -1590,6 +1533,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/egg-catalog/imports",
             axum::routing::post(import_catalog_egg),
         )
+        .route(
+            "/api/v1/egg-catalog/source",
+            axum::routing::get(get_catalog_source).put(set_catalog_source),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -1613,7 +1560,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_variable,
             list_catalog,
             refresh_catalog,
-            import_catalog_egg
+            import_catalog_egg,
+            get_catalog_source,
+            set_catalog_source
         ),
         components(schemas(
             InstallScriptRequest,
@@ -1629,8 +1578,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             StartupDetectionView,
             LogConfigurationView,
             EggView,
-            EggVariableDocumentRequest,
-            EggDocumentRequest,
             EggVariableDocumentView,
             EggDocumentView,
             EggUpdateView,
@@ -1638,7 +1585,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             UpdateVariableRequest,
             VariableView,
             CatalogEntryView,
-            ImportEggRequest
+            ImportEggRequest,
+            CatalogSourceView,
+            SetCatalogSourceRequest
         ))
     )]
     struct Document;

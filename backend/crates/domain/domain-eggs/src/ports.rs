@@ -88,11 +88,26 @@ pub trait EggUsage: Send + Sync {
 /// Fetches the configured catalog index and egg documents by URL.
 #[async_trait]
 pub trait EggCatalogSource: Send + Sync {
+    /// The default index URL from configuration, when any.
+    fn default_index_url(&self) -> Option<String> {
+        None
+    }
+
     /// Fetch the raw catalog index document.
     async fn fetch_index(&self) -> Result<String, DomainError>;
 
+    /// Fetch the raw catalog index document from a specific URL.
+    async fn fetch_index_from(&self, url: &str) -> Result<String, DomainError>;
+
     /// Fetch the raw egg document at a URL.
     async fn fetch_document(&self, url: &str) -> Result<String, DomainError>;
+
+    /// Fetch every candidate document in a repository URL, each paired with
+    /// the URL it came from.
+    async fn fetch_repository_documents(
+        &self,
+        url: &str,
+    ) -> Result<Vec<crate::catalog::RepositoryDocument>, DomainError>;
 }
 
 /// Stores the last catalog fetched from the index.

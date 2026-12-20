@@ -171,7 +171,9 @@ pub struct FakeEggCatalogSource {
 #[derive(Debug, Default)]
 struct CatalogSourceState {
     index: Option<Result<String, DomainError>>,
+    indexes: HashMap<String, Result<String, DomainError>>,
     documents: HashMap<String, Result<String, DomainError>>,
+    repositories: HashMap<String, Result<Vec<crate::catalog::RepositoryDocument>, DomainError>>,
 }
 
 impl FakeEggCatalogSource {
@@ -185,6 +187,18 @@ impl FakeEggCatalogSource {
         lock(&self.state).index = Some(Err(error));
     }
 
+    /// Serve this index document for a specific repository URL.
+    pub fn set_index_at(&self, url: &str, document: impl Into<String>) {
+        lock(&self.state)
+            .indexes
+            .insert(url.to_owned(), Ok(document.into()));
+    }
+
+    /// Fail the index fetch for a specific repository URL.
+    pub fn set_index_error_at(&self, url: &str, error: DomainError) {
+        lock(&self.state).indexes.insert(url.to_owned(), Err(error));
+    }
+
     /// Serve this document for a URL.
     pub fn set_document(&self, url: &str, document: impl Into<String>) {
         lock(&self.state)
@@ -196,6 +210,24 @@ impl FakeEggCatalogSource {
     pub fn set_document_error(&self, url: &str, error: DomainError) {
         lock(&self.state)
             .documents
+            .insert(url.to_owned(), Err(error));
+    }
+
+    /// Serve these candidate documents for a repository URL.
+    pub fn set_repository_documents(
+        &self,
+        url: &str,
+        documents: Vec<crate::catalog::RepositoryDocument>,
+    ) {
+        lock(&self.state)
+            .repositories
+            .insert(url.to_owned(), Ok(documents));
+    }
+
+    /// Fail the repository crawl for a URL with this error.
+    pub fn set_repository_error(&self, url: &str, error: DomainError) {
+        lock(&self.state)
+            .repositories
             .insert(url.to_owned(), Err(error));
     }
 }
@@ -221,10 +253,31 @@ impl EggCatalogSource for FakeEggCatalogSource {
         }
     }
 
+    async fn fetch_index_from(&self, url: &str) -> Result<String, DomainError> {
+        let state = lock(&self.state);
+        if let Some(result) = state.indexes.get(url) {
+            return result.clone();
+        }
+        match &state.index {
+            Some(result) => result.clone(),
+            None => Err(DomainError::unavailable("egg catalog")),
+        }
+    }
+
     async fn fetch_document(&self, url: &str) -> Result<String, DomainError> {
         match lock(&self.state).documents.get(url) {
             Some(result) => result.clone(),
             None => Err(DomainError::unavailable(format!("egg document {url}"))),
+        }
+    }
+
+    async fn fetch_repository_documents(
+        &self,
+        url: &str,
+    ) -> Result<Vec<crate::catalog::RepositoryDocument>, DomainError> {
+        match lock(&self.state).repositories.get(url) {
+            Some(result) => result.clone(),
+            None => Err(DomainError::unavailable(format!("egg repository {url}"))),
         }
     }
 }

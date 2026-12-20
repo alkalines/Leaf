@@ -1200,6 +1200,156 @@ async fn unreachable_catalog_reports_failure_and_keeps_existing_eggs() {
 }
 
 #[tokio::test]
+async fn a_pelican_egg_document_imports_through_the_document_endpoint() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let document = serde_json::json!({
+        "meta": { "version": "PLCN_v2", "update_url": "https://example.com/eggs/paper.json" },
+        "name": "Paper",
+        "author": "support",
+        "description": "Paper server",
+        "features": null,
+        "docker_images": { "Java 21": "ghcr.io/pelican-eggs/yolks:java_21" },
+        "file_denylist": [],
+        "startup": "java -jar {{SERVER_JARFILE}}",
+        "config": {
+            "files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"difficulty\":\"easy\"}}}",
+            "startup": "{\"done\":\"Done\"}",
+            "logs": "{\"location\":\"logs/latest.log\"}",
+            "stop": "end"
+        },
+        "scripts": {
+            "installation": {
+                "script": "#!/bin/bash\necho install",
+                "container": "ghcr.io/pelican-eggs/installers:debian",
+                "entrypoint": "bash"
+            }
+        },
+        "variables": [{
+            "name": "Server Jar File",
+            "description": "The jar",
+            "env_variable": "SERVER_JARFILE",
+            "default_value": "server.jar",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        }]
+    });
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(document),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let egg = json(created).await;
+    assert_eq!(egg["identifier"], "paper");
+    assert_eq!(
+        egg["docker_images"][0],
+        "ghcr.io/pelican-eggs/yolks:java_21"
+    );
+    assert_eq!(egg["startup_commands"][0], "java -jar {{SERVER_JARFILE}}");
+    assert_eq!(egg["stop_command"], "end");
+    assert_eq!(egg["update_url"], "https://example.com/eggs/paper.json");
+}
+
+#[tokio::test]
+async fn the_catalog_repository_can_be_read_and_set() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let custom = "https://example.com/custom/index.json";
+    fixture.harness.catalog_source.set_index_at(
+        custom,
+        serde_json::json!({
+            "entries": [catalog_entry("custom", "Custom Egg", "https://example.com/custom/egg.json")]
+        })
+        .to_string(),
+    );
+
+    let initial = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/egg-catalog/source",
+        None,
+    )
+    .await;
+    assert_eq!(initial.status(), StatusCode::OK);
+    assert!(json(initial).await["url"].is_null());
+
+    let refused = call(
+        &app,
+        "PUT",
+        &fixture.owner,
+        "/api/v1/egg-catalog/source",
+        Some(serde_json::json!({ "url": custom })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let saved = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        "/api/v1/egg-catalog/source",
+        Some(serde_json::json!({ "url": custom })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json(saved).await["url"], custom);
+
+    let listed = call(&app, "GET", &fixture.admin, "/api/v1/egg-catalog", None).await;
+    let page = json(listed).await;
+    assert_eq!(page["data"][0]["identifier"], "custom");
+
+    let invalid = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        "/api/v1/egg-catalog/source",
+        Some(serde_json::json!({ "url": "file:///etc/passwd" })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn setting_a_github_repository_crawls_and_indexes_its_eggs() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let repo = "https://github.com/pelican-eggs/generic";
+    fixture.harness.catalog_source.set_repository_documents(
+        repo,
+        vec![domain_eggs::RepositoryDocument {
+            url: "https://raw.githubusercontent.com/pelican-eggs/generic/main/bun/egg-bun.yaml"
+                .to_owned(),
+            document: "meta:\n  version: PLCN_v3\nname: Bun\ndocker_images:\n  Bun: ghcr.io/pelican-eggs/yolks:bun_latest\nstartup: bun run index.js\n".to_owned(),
+        }],
+    );
+
+    let saved = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        "/api/v1/egg-catalog/source",
+        Some(serde_json::json!({ "url": repo })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/egg-catalog", None).await).await;
+    assert_eq!(listed["data"][0]["identifier"], "bun");
+    assert_eq!(
+        listed["data"][0]["url"],
+        "https://raw.githubusercontent.com/pelican-eggs/generic/main/bun/egg-bun.yaml"
+    );
+}
+
+#[tokio::test]
 async fn catalog_routes_require_egg_permissions() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

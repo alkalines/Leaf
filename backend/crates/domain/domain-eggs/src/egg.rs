@@ -496,7 +496,7 @@ impl Egg {
 }
 
 /// Derive a slug identifier from an egg name.
-fn derive_identifier(name: &str) -> String {
+pub(crate) fn derive_identifier(name: &str) -> String {
     let mut identifier = String::new();
     for character in name.trim().chars() {
         if character.is_ascii_alphanumeric() {

@@ -9,7 +9,11 @@ pub mod variable;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
-pub use catalog::{CachedCatalog, CatalogEntry, EggCatalogIndex, parse_catalog_index};
+pub use catalog::{
+    CachedCatalog, CatalogEntry, DEFAULT_EGG_CATALOG_URL, EggCatalogIndex, GithubRepository,
+    GithubSource, RepositoryDocument, parse_catalog_index, parse_github_repository,
+    parse_github_source,
+};
 pub use egg::{
     ConfigFile, ConfigReplacement, DEFAULT_EGG_VERSION, Egg, EggSpec, InstallScript,
     LogConfiguration, StartupDetection, deserialize_done_lines,

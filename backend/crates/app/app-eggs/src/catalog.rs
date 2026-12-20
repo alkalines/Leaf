@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use domain_eggs::{
     CachedCatalog, CatalogEntry, Egg, EggCatalogCache, EggCatalogSource, EggVariable,
-    parse_catalog_index,
+    parse_catalog_index, parse_github_source,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 
 use crate::EggService;
-use crate::document::{EggDocumentImporter, ImportedEgg};
+use crate::document::{
+    EggDocumentImporter, ImportedEgg, egg_spec, normalize_document, parse_document_text,
+};
 
 /// Catalog refresh, search, and install use cases.
 pub struct EggCatalogService {
@@ -41,7 +43,8 @@ impl EggCatalogService {
     }
 
     /// Fetch the configured index, validate it, and replace the cached
-    /// catalog.
+    /// catalog. When a repository URL was set, it is used instead of the
+    /// default index.
     ///
     /// # Errors
     ///
@@ -49,14 +52,122 @@ impl EggCatalogService {
     /// and [`DomainError::Validation`] when the index document is malformed.
     /// On failure the cached catalog is left unchanged.
     pub async fn refresh(&self) -> Result<Vec<CatalogEntry>, DomainError> {
+        if let Some(url) = self
+            .cache
+            .load()
+            .await?
+            .and_then(|catalog| catalog.index_url)
+        {
+            return self.refresh_from(&url).await;
+        }
         let document = self.source.fetch_index().await?;
         let entries = parse_catalog_index(&document)?;
         let catalog = CachedCatalog {
             entries,
-            index_url: None,
+            index_url: self.source.default_index_url(),
         };
         self.cache.store(&catalog).await?;
         Ok(catalog.entries)
+    }
+
+    /// Set the catalog repository URL and refresh from it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a non-HTTP URL or a malformed
+    /// index, and [`DomainError::Unavailable`] when the source cannot be
+    /// reached. On failure the cached catalog and URL are left unchanged.
+    pub async fn set_source_url(&self, url: &str) -> Result<Vec<CatalogEntry>, DomainError> {
+        let url = url.trim();
+        validate_url(url)?;
+        self.refresh_from(url).await
+    }
+
+    /// The effective repository URL: the remembered one, else the configured
+    /// default.
+    ///
+    /// # Errors
+    ///
+    /// Propagates cache failures.
+    pub async fn source_url(&self) -> Result<Option<String>, DomainError> {
+        let remembered = self
+            .cache
+            .load()
+            .await?
+            .and_then(|catalog| catalog.index_url);
+        Ok(remembered.or_else(|| self.source.default_index_url()))
+    }
+
+    async fn refresh_from(&self, url: &str) -> Result<Vec<CatalogEntry>, DomainError> {
+        let entries = if parse_github_source(url).is_some() {
+            self.discover_repository(url).await?
+        } else {
+            let document = self.source.fetch_index_from(url).await?;
+            parse_catalog_index(&document)?
+        };
+        let catalog = CachedCatalog {
+            entries,
+            index_url: Some(url.to_owned()),
+        };
+        self.cache.store(&catalog).await?;
+        Ok(catalog.entries)
+    }
+
+    async fn discover_repository(&self, url: &str) -> Result<Vec<CatalogEntry>, DomainError> {
+        let documents = self.source.fetch_repository_documents(url).await?;
+        let mut candidates = Vec::new();
+        for fetched in documents {
+            let Ok(value) = parse_document_text(&fetched.document) else {
+                continue;
+            };
+            let advertised = value
+                .get("meta")
+                .and_then(|meta| meta.get("version"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let Ok(document) = normalize_document(value) else {
+                continue;
+            };
+            let Ok(egg) = Egg::new(EggId::new(), egg_spec(&document)) else {
+                continue;
+            };
+            candidates.push((egg, advertised, fetched.url));
+        }
+
+        let mut entries: Vec<CatalogEntry> = Vec::new();
+        let mut identifiers = BTreeSet::new();
+        for (egg, advertised, url) in candidates {
+            let base = egg.identifier().to_owned();
+            let pelican = advertised.starts_with("PLCN");
+            if let Some(existing) = entries.iter_mut().find(|entry| entry.identifier == base) {
+                match (existing.version.starts_with("PLCN"), pelican) {
+                    (false, true) => {
+                        *existing = catalog_entry(&egg, &advertised, url, base);
+                    }
+                    (true, false) => {}
+                    _ => {
+                        let mut identifier = base.clone();
+                        let mut suffix = 2;
+                        while !identifiers.insert(identifier.clone()) {
+                            identifier = format!("{base}-{suffix}");
+                            suffix += 1;
+                        }
+                        entries.push(catalog_entry(&egg, &advertised, url, identifier));
+                    }
+                }
+                continue;
+            }
+            identifiers.insert(base.clone());
+            entries.push(catalog_entry(&egg, &advertised, url, base));
+        }
+        if entries.is_empty() {
+            return Err(DomainError::validation(
+                "repository",
+                "no egg documents found",
+            ));
+        }
+        Ok(entries)
     }
 
     /// Every cached catalog entry.
@@ -164,6 +275,25 @@ impl EggCatalogService {
             }
         }
         self.eggs.get_egg(egg.id()).await
+    }
+}
+
+fn catalog_entry(egg: &Egg, advertised: &str, url: String, identifier: String) -> CatalogEntry {
+    let version = if advertised.is_empty() {
+        egg.version().to_owned()
+    } else {
+        advertised.to_owned()
+    };
+    CatalogEntry {
+        identifier,
+        name: egg.name().to_owned(),
+        author: egg.author().to_owned(),
+        description: egg.description().to_owned(),
+        version,
+        url,
+        icon: None,
+        tags: egg.tags().to_vec(),
+        features: egg.features().to_vec(),
     }
 }
 

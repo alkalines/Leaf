@@ -7,6 +7,7 @@ pub use catalog::EggCatalogService;
 pub use document::{
     EGG_DOCUMENT_VERSION, EggDocument, EggDocumentFormat, EggDocumentImporter, EggVariableDocument,
     ImportedEgg, JsonEggDocumentImporter, RESERVED_ENV_PREFIX, decode_document, encode_document,
+    normalize_document, parse_document_text,
 };
 
 use std::collections::BTreeSet;
