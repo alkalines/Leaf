@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Plus, RotateCcw } from "lucide-react"
 import { useMemo, useState } from "react"
@@ -10,20 +10,21 @@ import {
   listServerBackups,
   restoreBackup,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
 import { hasAnyPermission } from "@/components/admin/permissions"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
 import {
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+  Field,
+  SelectInput,
+  SelectOption,
+  useQueryData,
+  useText,
+} from "@/features/admin/kit"
+import { clientPage, type Page, type PageRequest } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { useServer } from "./server"
 
@@ -40,26 +41,10 @@ async function fetchBackupsPage(
       throwOnError: true,
     })
     const backups = data?.data ?? []
-    const filteredRows = filterItems(backups, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const filtered =
-      term === ""
-        ? filteredRows
-        : filteredRows.filter((backup) =>
-            [backup.backup_type, backup.status, backup.created_at].some(
-              (value) => value.toLowerCase().includes(term),
-            ),
-          )
-    const start = (request.page - 1) * request.perPage
 
-    return {
-      data: filtered.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: filtered.length,
-      },
-    }
+    return clientPage(backups, request, (backup) =>
+      [backup.backup_type, backup.status, backup.created_at].join(" "),
+    )
   } catch (error) {
     throw toApiError(error)
   }
@@ -85,19 +70,14 @@ export function BackupsPage({ serverId }: { serverId: string }) {
   const [destinationId, setDestinationId] = useState("")
   const [backupType, setBackupType] = useText("manual")
 
-  const destinations = useQuery({
-    queryKey: ["resource", "backup-destinations"],
-    enabled: creating,
-    queryFn: async () => {
-      try {
-        const { data } = await listBackupDestinations({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const destinations = useQueryData(
+    ["resource", "backup-destinations"],
+    async () => {
+      const { data } = await listBackupDestinations({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: creating },
+  )
 
   const create = useMutation({
     mutationFn: async () => {
@@ -128,65 +108,42 @@ export function BackupsPage({ serverId }: { serverId: string }) {
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, BackupView>[]>(
-    () => [
-      {
-        accessorKey: "backup_type",
-        id: "type",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Type" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.backup_type}</span>
-        ),
-        minSize: 120,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "status",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Status" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.status,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "created",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Created" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.created_at,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_bytes,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BackupView>([
+        {
+          id: "type",
+          accessorKey: "backup_type",
+          title: "Type",
+          cell: (row) => <span className="font-medium">{row.backup_type}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 120,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => row.status,
+        },
+        {
+          id: "created",
+          title: "Created",
+          cell: (row) => row.created_at,
+        },
+        {
+          id: "size",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+      ]),
     [],
   )
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   return (
@@ -242,8 +199,7 @@ export function BackupsPage({ serverId }: { serverId: string }) {
         error={create.error ?? destinations.error}
         onSubmit={() => create.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="backup-destination">Destination</Label>
+        <Field id="backup-destination" label="Destination">
           <SelectInput
             id="backup-destination"
             value={destinationId}
@@ -256,7 +212,7 @@ export function BackupsPage({ serverId }: { serverId: string }) {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="backup-type"
           label="Type"

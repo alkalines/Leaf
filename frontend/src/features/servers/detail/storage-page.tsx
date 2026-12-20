@@ -13,30 +13,17 @@ import {
   type ServerDiskView,
   type VolumeView,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
 import { hasPermission } from "@/components/admin/permissions"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert, LoadingText } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field } from "@/features/admin/kit"
-import {
-  filterItems,
-  type Page,
-  type PageRequest,
-} from "@/features/admin/query"
+import { clientPage, type Page, type PageRequest } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { useServer } from "./server"
 
@@ -109,26 +96,9 @@ async function fetchStoragePage(
         mountId: mount.id,
       })),
     ]
-    const filteredRows = filterItems(rows, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const filtered =
-      term === ""
-        ? filteredRows
-        : filteredRows.filter((row) =>
-            [row.name, row.kind, row.pool, row.format].some((value) =>
-              value.toLowerCase().includes(term),
-            ),
-          )
-    const start = (request.page - 1) * request.perPage
-
-    return {
-      data: filtered.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: filtered.length,
-      },
-    }
+    return clientPage(rows, request, (row) =>
+      [row.name, row.kind, row.pool, row.format].join(" "),
+    )
   } catch (error) {
     throw toApiError(error)
   }
@@ -194,75 +164,47 @@ export function StoragePage({ serverId }: { serverId: string }) {
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, StorageRow>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 160,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "pool",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Pool" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.pool,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "size",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Size GB" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.size_gb ?? "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "format",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Format" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.format,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<StorageRow>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "pool",
+          title: "Pool",
+          cell: (row) => row.pool,
+        },
+        {
+          id: "size",
+          title: "Size GB",
+          cell: (row) => row.size_gb ?? "—",
+        },
+        {
+          id: "format",
+          title: "Format",
+          cell: (row) => row.format,
+        },
+      ]),
     [],
   )
 
   if (server.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(server.error)}
-      </p>
-    )
+    return <ErrorAlert error={server.error} />
   }
 
   if (!server.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return <LoadingText />
   }
 
   const scope: StorageScope = {
@@ -355,37 +297,23 @@ export function StoragePage({ serverId }: { serverId: string }) {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={detachingMount !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDetachingMount(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Detach mount</AlertDialogTitle>
-            <AlertDialogDescription>
-              Detach {detachingMount?.name} from this server?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={detachMount.isPending}
-              onClick={() => {
-                if (detachingMount?.mountId) {
-                  detachMount.mutate(detachingMount.mountId)
-                }
-              }}
-            >
-              Detach
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Detach mount"
+        description={<>Detach {detachingMount?.name} from this server?</>}
+        confirmLabel="Detach"
+        pending={detachMount.isPending}
+        onConfirm={() => {
+          if (detachingMount?.mountId) {
+            detachMount.mutate(detachingMount.mountId)
+          }
+        }}
+      />
     </div>
   )
 }
