@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
 import { type RoleView, type UserView, updateUser } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -21,8 +22,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Field } from "@/features/admin/kit"
 import { keys } from "@/lib/api"
-import { ErrorAlert } from "./common"
 import { assignRoleToUser, unassignRoleFromUser } from "./role-sdk"
 
 type EditDraft = {
@@ -38,6 +39,36 @@ export type EditUserDialogProps = {
   canUpdate: boolean
   canAssign: boolean
   onClose: () => void
+}
+
+/// A labelled switch row inside the account settings sheet.
+function SwitchSettingRow({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+}: {
+  id: string
+  label: string
+  description: string
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col">
+        <Label htmlFor={id}>{label}</Label>
+        <span className="text-xs text-muted-foreground">{description}</span>
+      </div>
+      <Switch
+        id={id}
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+      />
+    </div>
+  )
 }
 
 /// Edit a user's profile, roles, administrator capability, and managed state.
@@ -126,8 +157,7 @@ export function EditUserDialog({
         >
           {canUpdate ? (
             <>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-email">Email</Label>
+              <Field id="edit-user-email" label="Email">
                 <Input
                   id="edit-user-email"
                   type="email"
@@ -137,9 +167,8 @@ export function EditUserDialog({
                     setDraft({ ...draft, email: event.target.value })
                   }
                 />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-username">Username</Label>
+              </Field>
+              <Field id="edit-user-username" label="Username">
                 <Input
                   id="edit-user-username"
                   value={draft.username}
@@ -147,42 +176,26 @@ export function EditUserDialog({
                     setDraft({ ...draft, username: event.target.value })
                   }
                 />
-              </div>
+              </Field>
               <div className="flex flex-col gap-3 rounded-lg border p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex flex-col">
-                    <Label htmlFor="edit-user-admin">Administrator</Label>
-                    <span className="text-xs text-muted-foreground">
-                      Can manage this installation.
-                    </span>
-                  </div>
-                  <Switch
-                    id="edit-user-admin"
-                    aria-label="Administrator"
-                    checked={draft.isAdmin}
-                    onCheckedChange={(checked) =>
-                      setDraft({ ...draft, isAdmin: checked })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex flex-col">
-                    <Label htmlFor="edit-user-managed">
-                      Externally managed
-                    </Label>
-                    <span className="text-xs text-muted-foreground">
-                      Lock profile changes from the panel.
-                    </span>
-                  </div>
-                  <Switch
-                    id="edit-user-managed"
-                    aria-label="Externally managed"
-                    checked={draft.externallyManaged}
-                    onCheckedChange={(checked) =>
-                      setDraft({ ...draft, externallyManaged: checked })
-                    }
-                  />
-                </div>
+                <SwitchSettingRow
+                  id="edit-user-admin"
+                  label="Administrator"
+                  description="Can manage this installation."
+                  checked={draft.isAdmin}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, isAdmin: checked })
+                  }
+                />
+                <SwitchSettingRow
+                  id="edit-user-managed"
+                  label="Externally managed"
+                  description="Lock profile changes from the panel."
+                  checked={draft.externallyManaged}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, externallyManaged: checked })
+                  }
+                />
               </div>
             </>
           ) : null}
@@ -217,8 +230,7 @@ export function EditUserDialog({
                 )}
               </div>
               <div className="flex items-end gap-2">
-                <div className="flex flex-1 flex-col gap-1.5">
-                  <Label htmlFor="edit-user-role">Add role</Label>
+                <Field id="edit-user-role" label="Add role" className="flex-1">
                   <Select value={roleId} onValueChange={setRoleId}>
                     <SelectTrigger id="edit-user-role" className="w-full">
                       <SelectValue placeholder="Pick a role" />
@@ -231,7 +243,7 @@ export function EditUserDialog({
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </Field>
                 <Button
                   type="button"
                   variant="outline"
