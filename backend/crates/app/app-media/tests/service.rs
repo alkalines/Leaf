@@ -8,7 +8,9 @@ use domain_media::fakes::{
     InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
     InMemoryTemplateRepository,
 };
-use domain_media::{Architecture, MediaGroupId, MediaSource, TemplateFormat, TemplateId};
+use domain_media::{
+    Architecture, MediaGroupId, MediaSource, TemplateFormat, TemplateId, TemplateKind,
+};
 use domain_nodes::NodeRepository as _;
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_nodes::gateway::MediaEntry;
@@ -36,12 +38,36 @@ fn new_template(name: &str) -> NewTemplate {
         version: "3.22".to_owned(),
         architecture: Architecture::X86_64,
         format: TemplateFormat::Qcow2,
+        kind: TemplateKind::Vm,
         source: MediaSource::url("https://example.test/alpine.qcow2".to_owned())
             .expect("valid url"),
         description: String::new(),
         media_group: None,
         distribution_id: None,
     }
+}
+
+#[tokio::test]
+async fn listing_templates_filters_by_kind() {
+    let (service, _) = service();
+    service
+        .create_template(new_template("ubuntu.qcow2"))
+        .await
+        .expect("vm template");
+    let mut container = new_template("alpine-rootfs.tar");
+    container.kind = TemplateKind::Container;
+    service
+        .create_template(container)
+        .await
+        .expect("container template");
+
+    let containers = service
+        .list_templates(None, None, None, None, Some(TemplateKind::Container))
+        .await
+        .expect("list");
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0].name(), "alpine-rootfs.tar");
+    assert_eq!(containers[0].kind(), TemplateKind::Container);
 }
 
 #[tokio::test]

@@ -10,6 +10,49 @@ use crate::architecture::{Architecture, MediaSource, MediaStatus, TemplateFormat
 use crate::distribution::require_non_blank;
 use crate::ids::{DistributionId, MediaGroupId, TemplateId};
 
+/// The virtualization kind a template serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateKind {
+    /// Virtual machine disk images.
+    #[default]
+    Vm,
+    /// Container root filesystems.
+    Container,
+}
+
+impl TemplateKind {
+    /// The wire form of the kind.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Vm => "vm",
+            Self::Container => "container",
+        }
+    }
+}
+
+impl std::fmt::Display for TemplateKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for TemplateKind {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "vm" => Ok(Self::Vm),
+            "container" => Ok(Self::Container),
+            other => Err(DomainError::validation(
+                "kind",
+                format!("unknown template kind `{other}`"),
+            )),
+        }
+    }
+}
+
 /// An OS template used to create and rebuild servers.
 ///
 /// Availability is tracked per node: a template is usable on a node once the
@@ -25,6 +68,10 @@ pub struct Template {
     version: String,
     architecture: Architecture,
     format: TemplateFormat,
+    /// The virtualization kind; payloads stored before the field existed are
+    /// VM templates.
+    #[serde(default)]
+    kind: TemplateKind,
     source: MediaSource,
     media_group: Option<MediaGroupId>,
     status: MediaStatus,
@@ -40,6 +87,10 @@ impl Template {
     ///
     /// Returns [`DomainError::Validation`] when the name, distribution, or
     /// version is blank.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a template constructor takes its identity, metadata, format, kind, and source in one call"
+    )]
     pub fn new(
         id: TemplateId,
         name: String,
@@ -47,6 +98,7 @@ impl Template {
         version: String,
         architecture: Architecture,
         format: TemplateFormat,
+        kind: TemplateKind,
         source: MediaSource,
     ) -> Result<Self, DomainError> {
         require_non_blank("name", &name)?;
@@ -62,6 +114,7 @@ impl Template {
             version,
             architecture,
             format,
+            kind,
             source,
             media_group: None,
             status: MediaStatus::Pending,
@@ -117,6 +170,12 @@ impl Template {
     #[must_use]
     pub fn format(&self) -> TemplateFormat {
         self.format
+    }
+
+    /// The virtualization kind the template serves.
+    #[must_use]
+    pub fn kind(&self) -> TemplateKind {
+        self.kind
     }
 
     /// Where the image comes from.
@@ -270,9 +329,28 @@ mod tests {
             "26.04".to_owned(),
             Architecture::X86_64,
             TemplateFormat::Qcow2,
+            TemplateKind::Vm,
             MediaSource::url("https://example.test/ubuntu.qcow2".to_owned()).expect("valid url"),
         )
         .expect("valid template")
+    }
+
+    #[test]
+    fn template_kind_parses_and_defaults_to_vm() {
+        assert_eq!("vm".parse::<TemplateKind>().expect("vm"), TemplateKind::Vm);
+        assert_eq!(
+            "container".parse::<TemplateKind>().expect("container"),
+            TemplateKind::Container
+        );
+        assert!("gpu".parse::<TemplateKind>().is_err());
+
+        let template = template();
+        assert_eq!(template.kind(), TemplateKind::Vm);
+
+        let mut payload = serde_json::to_value(&template).expect("json");
+        payload.as_object_mut().expect("object").remove("kind");
+        let legacy: Template = serde_json::from_value(payload).expect("legacy payload");
+        assert_eq!(legacy.kind(), TemplateKind::Vm);
     }
 
     #[test]

@@ -783,7 +783,7 @@ pub async fn create(
     let actor = actor(&state, user).await?;
 
     let template = match request.template_id.as_deref() {
-        Some(text) => Some(validate_template(&state, actor.clone(), node_id, text).await?),
+        Some(text) => Some(validate_template(&state, actor.clone(), node_id, kind, text).await?),
         None => None,
     };
     if let Some(text) = request.iso_id.as_deref() {
@@ -958,10 +958,21 @@ async fn validate_template(
     state: &AppState,
     actor: Actor,
     node: NodeId,
+    kind: ServerKind,
     text: &str,
 ) -> Result<domain_media::Template, ApiError> {
     let id: domain_media::TemplateId = text.parse().map_err(ApiError::from)?;
     let template = state.media.template(id).await.map_err(ApiError::from)?;
+    let expected = match kind {
+        ServerKind::Vm => Some(domain_media::TemplateKind::Vm),
+        ServerKind::Container => Some(domain_media::TemplateKind::Container),
+        ServerKind::Game => None,
+    };
+    if expected != Some(template.kind()) {
+        return Err(
+            DomainError::validation("template_id", "does not match the server kind").into(),
+        );
+    }
     if !template.is_available_on(node) {
         return Err(DomainError::validation("template_id", "not available on the node").into());
     }

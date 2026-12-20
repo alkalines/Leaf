@@ -17,7 +17,7 @@ pub use group::MediaGroup;
 pub use ids::{DistributionId, IsoId, MediaGroupId, TemplateId};
 pub use iso::Iso;
 pub use ports::{DistributionRepository, IsoRepository, MediaGroupRepository, TemplateRepository};
-pub use template::{Template, TemplateSummary};
+pub use template::{Template, TemplateKind, TemplateSummary};
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]

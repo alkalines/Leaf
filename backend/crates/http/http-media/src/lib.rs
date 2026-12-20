@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_media::{
     Architecture, Distribution, DistributionId, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource,
-    Template, TemplateFormat, TemplateId,
+    Template, TemplateFormat, TemplateId, TemplateKind,
 };
 use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
@@ -33,6 +33,8 @@ pub struct TemplateView {
     pub architecture: String,
     /// The image format.
     pub format: String,
+    /// The virtualization kind: `vm` or `container`.
+    pub kind: String,
     /// The status.
     pub status: String,
     /// Whether the template is enabled.
@@ -56,6 +58,8 @@ pub struct CreateTemplate {
     pub architecture: String,
     /// The image format.
     pub format: String,
+    /// The virtualization kind: `vm` or `container`.
+    pub kind: String,
     /// The source URL or path.
     pub source: String,
     /// Whether the source is a URL (`url`) or a file (`file`).
@@ -199,6 +203,7 @@ pub struct CreateDistribution {
         ("distribution" = Option<String>, Query, description = "Only templates of this distribution"),
         ("architecture" = Option<String>, Query, description = "Only templates of this architecture"),
         ("node_id" = Option<String>, Query, description = "Only templates available on this node"),
+        ("kind" = Option<String>, Query, description = "Only templates of this kind (`vm` or `container`)"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
         ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
         ("search" = Option<String>, Query, description = "Case-insensitive text matched against the template name, distribution, version, or architecture")
@@ -221,6 +226,10 @@ pub async fn list_templates(
         ),
         None => None,
     };
+    let kind = match query.kind.as_deref() {
+        Some(text) => Some(text.parse::<TemplateKind>().map_err(ApiError::from)?),
+        None => None,
+    };
     let viewer = if actor.is_admin() {
         None
     } else {
@@ -228,7 +237,13 @@ pub async fn list_templates(
     };
     let templates = state
         .media
-        .list_templates(viewer, query.distribution.as_deref(), architecture, node)
+        .list_templates(
+            viewer,
+            query.distribution.as_deref(),
+            architecture,
+            node,
+            kind,
+        )
         .await
         .map_err(ApiError::from)?;
     let views = templates.iter().map(template_view).collect();
@@ -250,6 +265,8 @@ pub struct TemplateQuery {
     pub architecture: Option<String>,
     /// Filter by node availability.
     pub node_id: Option<String>,
+    /// Filter by virtualization kind.
+    pub kind: Option<String>,
     /// The page to read.
     #[serde(flatten)]
     pub page: SearchPageQuery,
@@ -286,6 +303,10 @@ pub async fn create_template(
                 .format
                 .parse::<TemplateFormat>()
                 .map_err(ApiError::from)?,
+            kind: request
+                .kind
+                .parse::<TemplateKind>()
+                .map_err(ApiError::from)?,
             source: parse_source(&request.source_kind, request.source)?,
             description: request.description,
             media_group,
@@ -321,7 +342,7 @@ pub async fn update_template(
     let id: TemplateId = id.parse().map_err(ApiError::from)?;
     let current = state
         .media
-        .list_templates(None, None, None, None)
+        .list_templates(None, None, None, None, None)
         .await
         .map_err(ApiError::from)?
         .into_iter()
@@ -760,6 +781,7 @@ fn template_view(template: &Template) -> TemplateView {
         version: template.version().to_owned(),
         architecture: template.architecture().as_str().to_owned(),
         format: template.format().as_str().to_owned(),
+        kind: template.kind().as_str().to_owned(),
         status: status_name(template.status()),
         enabled: template.is_enabled(),
         available: !template.available_on().is_empty(),

@@ -465,6 +465,7 @@ async fn parity_media_flow(panel: &Panel) {
                     "version": "3.22",
                     "architecture": "x86_64",
                     "format": "qcow2",
+                    "kind": "vm",
                     "source": "https://example.test/alpine.qcow2",
                     "source_kind": "url"
                 }),

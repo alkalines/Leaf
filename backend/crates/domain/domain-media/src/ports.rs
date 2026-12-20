@@ -300,6 +300,7 @@ fn sample_template(name: &str) -> Template {
         "26.04".to_owned(),
         crate::architecture::Architecture::X86_64,
         crate::architecture::TemplateFormat::Qcow2,
+        crate::template::TemplateKind::Vm,
         crate::architecture::MediaSource::url("https://example.test/template.qcow2".to_owned())
             .expect("valid url"),
     )

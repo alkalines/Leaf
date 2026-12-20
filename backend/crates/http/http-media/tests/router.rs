@@ -152,6 +152,7 @@ fn template_body(name: &str) -> serde_json::Value {
         "version": "26.04",
         "architecture": "x86_64",
         "format": "qcow2",
+        "kind": "vm",
         "source": "https://example.test/ubuntu.qcow2",
         "source_kind": "url"
     })
@@ -175,6 +176,7 @@ async fn templates_are_admin_managed_and_refuse_duplicates_and_bad_fields() {
     assert_eq!(template["name"], "ubuntu.qcow2");
     assert_eq!(template["status"], "pending");
     assert_eq!(template["available"], false);
+    assert_eq!(template["kind"], "vm");
     assert_null_field(&template, "media_group", "no media group by default");
     let id = template["id"].as_str().expect("an id");
 
@@ -264,6 +266,82 @@ async fn templates_are_admin_managed_and_refuse_duplicates_and_bad_fields() {
     )
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn template_kinds_are_required_stored_and_filterable() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let mut missing_kind = template_body("missing-kind.qcow2");
+    missing_kind.as_object_mut().expect("object").remove("kind");
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/templates",
+            Some(missing_kind)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let mut bad_kind = template_body("bad-kind.qcow2");
+    bad_kind["kind"] = "gpu".into();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/templates",
+            Some(bad_kind)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let vm = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(template_body("ubuntu.qcow2")),
+    )
+    .await;
+    assert_eq!(vm.status(), StatusCode::CREATED);
+
+    let mut container = template_body("alpine-rootfs.tar");
+    container["kind"] = "container".into();
+    container["format"] = "tar".into();
+    let created_container = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(container),
+    )
+    .await;
+    assert_eq!(created_container.status(), StatusCode::CREATED);
+    assert_eq!(json(created_container).await["kind"], "container");
+
+    let containers = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            "/api/v1/templates?kind=container",
+            None,
+        )
+        .await,
+    )
+    .await;
+    let containers = containers["data"].as_array().expect("a page");
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0]["name"], "alpine-rootfs.tar");
+    assert_eq!(containers[0]["kind"], "container");
 }
 
 #[tokio::test]
@@ -567,6 +645,7 @@ async fn refreshing_a_node_media_records_what_it_reports() {
             "version": "3.22",
             "architecture": "x86_64",
             "format": "qcow2",
+            "kind": "vm",
             "source_kind": "url",
             "source": "https://example.test/alpine.qcow2"
         })),

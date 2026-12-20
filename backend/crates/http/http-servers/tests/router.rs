@@ -523,6 +523,82 @@ async fn creating_a_server_without_an_image_or_template_is_rejected() {
 }
 
 #[tokio::test]
+async fn creating_a_server_with_a_template_of_another_kind_is_rejected() {
+    let fixture = fixture().await;
+    let template = available_template(&fixture.harness, domain_media::TemplateKind::Vm).await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"wrong-template","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"","template_id":"{}"}}"#,
+        fixture.node, template
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn creating_a_container_with_a_container_template_is_accepted() {
+    let fixture = fixture().await;
+    let template =
+        available_template(&fixture.harness, domain_media::TemplateKind::Container).await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"right-template","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"","template_id":"{}"}}"#,
+        fixture.node, template
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+}
+
+/// Register a template; its URL source makes the fake node confirm it.
+async fn available_template(harness: &Harness, kind: domain_media::TemplateKind) -> uuid::Uuid {
+    let template = harness
+        .state
+        .media
+        .create_template(app_media::NewTemplate {
+            name: "alpine-3.22".to_owned(),
+            distribution: "Alpine".to_owned(),
+            version: "3.22".to_owned(),
+            architecture: domain_media::Architecture::X86_64,
+            format: domain_media::TemplateFormat::Tar,
+            kind,
+            source: domain_media::MediaSource::url(
+                "https://example.test/alpine-3.22.tar".to_owned(),
+            )
+            .expect("valid url"),
+            description: String::new(),
+            media_group: None,
+            distribution_id: None,
+        })
+        .await
+        .expect("template created");
+    template.id().as_uuid()
+}
+
+#[tokio::test]
 async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

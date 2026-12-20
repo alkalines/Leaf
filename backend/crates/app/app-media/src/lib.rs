@@ -10,7 +10,7 @@ use std::sync::Arc;
 use domain_media::{
     Architecture, Distribution, DistributionId, DistributionRepository, Iso, IsoId, IsoRepository,
     MediaGroup, MediaGroupId, MediaGroupRepository, MediaSource, MediaStatus, Template,
-    TemplateFormat, TemplateId, TemplateRepository,
+    TemplateFormat, TemplateId, TemplateKind, TemplateRepository,
 };
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::NodeGatewayParity;
@@ -30,6 +30,8 @@ pub struct NewTemplate {
     pub architecture: Architecture,
     /// The image format.
     pub format: TemplateFormat,
+    /// The virtualization kind the template serves.
+    pub kind: TemplateKind,
     /// Where the image comes from.
     pub source: MediaSource,
     /// The optional description.
@@ -102,6 +104,7 @@ impl MediaService {
         distribution: Option<&str>,
         architecture: Option<Architecture>,
         node: Option<NodeId>,
+        kind: Option<TemplateKind>,
     ) -> Result<Vec<Template>, DomainError> {
         let mut templates = self.templates.list().await?;
         if let Some(distribution) = distribution {
@@ -112,6 +115,9 @@ impl MediaService {
         }
         if let Some(node) = node {
             templates.retain(|template| template.is_available_on(node));
+        }
+        if let Some(kind) = kind {
+            templates.retain(|template| template.kind() == kind);
         }
         if let Some(viewer) = viewer {
             let groups = self.groups_for(viewer).await?;
@@ -139,6 +145,7 @@ impl MediaService {
             new.version,
             new.architecture,
             new.format,
+            new.kind,
             new.source,
         )?;
         template.set_description(new.description);
