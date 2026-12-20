@@ -2,6 +2,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import {
   Download,
   FileUp,
+  Globe,
   Link,
   ListTree,
   Plus,
@@ -18,13 +19,14 @@ import {
   createEggVariable,
   deleteEgg,
   deleteEggVariable,
-  type EggDocumentRequest,
   type EggDocumentView,
   type EggView,
   exportEgg,
+  getEggCatalogSource,
   importEgg,
   importEggFromCatalogOrUrl,
   refreshEggCatalog,
+  setEggCatalogSource,
   type VariableView,
 } from "@/client"
 import { ConfirmDialog } from "@/components/interface/confirm-dialog"
@@ -36,7 +38,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
-import { Field, useAction } from "@/features/admin/kit"
+import { Field, useAction, useQueryData } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useDraftSheet } from "@/features/admin/use-draft-sheet"
@@ -106,6 +108,8 @@ export function EggsScreen() {
   const [importUrl, setImportUrl] = useState("")
   const [importDocumentOpen, setImportDocumentOpen] = useState(false)
   const [importDocument, setImportDocument] = useState("")
+  const [repositoryOpen, setRepositoryOpen] = useState(false)
+  const [repositoryUrl, setRepositoryUrl] = useState("")
   const [deletingEgg, setDeletingEgg] = useState<EggView | null>(null)
   const [deletingVariable, setDeletingVariable] = useState<VariableView | null>(
     null,
@@ -178,12 +182,27 @@ export function EggsScreen() {
     [...invalidateEggs, ["admin", "egg-catalog"]],
   )
   const importDocumentAction = useAction(async (document: string) => {
-    const parsed = JSON.parse(document) as EggDocumentRequest
+    const parsed = JSON.parse(document) as Record<string, unknown>
     await importEgg({ body: parsed, throwOnError: true })
   }, invalidateEggs)
   const refreshCatalog = useAction(
     () => refreshEggCatalog({ throwOnError: true }),
     [["admin", "egg-catalog"]],
+  )
+  const catalogSource = useQueryData(
+    ["admin", "egg-catalog-source"],
+    async () => {
+      const { data } = await getEggCatalogSource({ throwOnError: true })
+
+      return data
+    },
+  )
+  const saveRepository = useAction(
+    (url: string) => setEggCatalogSource({ body: { url }, throwOnError: true }),
+    [
+      ["admin", "egg-catalog"],
+      ["admin", "egg-catalog-source"],
+    ],
   )
   const createVariable = useAction(
     async (input: VariableDraft) => {
@@ -359,7 +378,7 @@ export function EggsScreen() {
                   },
                 },
                 {
-                  label: "Import document",
+                  label: "Import egg",
                   icon: FileUp,
                   onClick: () => {
                     setImportDocument("")
@@ -475,7 +494,11 @@ export function EggsScreen() {
 
       <ResourceTable
         title="Egg catalog"
-        description="Search the cached catalog, refresh it, or import an egg by identifier or URL."
+        description={
+          catalogSource.data?.url
+            ? `Search the cached catalog from ${catalogSource.data.url}, refresh it, or import an egg by identifier or URL.`
+            : "Search the cached catalog, refresh it, or import an egg by identifier or URL."
+        }
         columns={catalogColumns}
         getRowId={(entry) => entry.identifier}
         getRowLabel={(entry) => entry.name}
@@ -491,6 +514,14 @@ export function EggsScreen() {
         actions={[
           ...(canUpdate
             ? [
+                {
+                  label: "Set repository",
+                  icon: Globe,
+                  onClick: () => {
+                    setRepositoryUrl(catalogSource.data?.url ?? "")
+                    setRepositoryOpen(true)
+                  },
+                },
                 {
                   label: "Refresh catalog",
                   icon: RefreshCw,
@@ -656,7 +687,7 @@ export function EggsScreen() {
         open={importUrlOpen}
         onOpenChange={setImportUrlOpen}
         title="Import from URL"
-        description="Download an egg document from a URL."
+        description="Download a Pelican or Leaf egg document from a URL."
         submitLabel="Import from URL"
         pending={importFromUrl.isPending}
         error={importFromUrl.error}
@@ -681,9 +712,9 @@ export function EggsScreen() {
       <FormSheet
         open={importDocumentOpen}
         onOpenChange={setImportDocumentOpen}
-        title="Import egg document"
-        description="Paste a portable egg document as JSON."
-        submitLabel="Import document"
+        title="Import egg"
+        description="Paste a Pelican or Leaf egg document as JSON."
+        submitLabel="Import egg"
         pending={importDocumentAction.isPending}
         error={importDocumentAction.error}
         onSubmit={() =>
@@ -704,6 +735,32 @@ export function EggsScreen() {
             onChange={(event) => setImportDocument(event.target.value)}
           />
         </Field>
+      </FormSheet>
+
+      <FormSheet
+        open={repositoryOpen}
+        onOpenChange={setRepositoryOpen}
+        title="Set repository"
+        description="Point the egg catalog at a Pelican index URL, a GitHub organization, or a GitHub repository and refresh it. GitHub sources are crawled to find their egg documents."
+        submitLabel="Save repository"
+        pending={saveRepository.isPending}
+        error={saveRepository.error}
+        onSubmit={() =>
+          saveRepository.mutate(repositoryUrl, {
+            onSuccess: () => {
+              setRepositoryOpen(false)
+            },
+          })
+        }
+      >
+        <Field
+          id="egg-repository-url"
+          label="Repository URL"
+          placeholder="https://github.com/pelican-eggs"
+          value={repositoryUrl}
+          onChange={setRepositoryUrl}
+          required
+        />
       </FormSheet>
 
       <ConfirmDialog

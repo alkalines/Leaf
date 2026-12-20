@@ -1034,6 +1034,7 @@ describe("the admin operating systems screen", () => {
       version: "24.04",
       architecture: "x86_64",
       format: "qcow2",
+      kind: "vm",
       status: "ready",
       enabled: true,
       available: true,
@@ -1044,6 +1045,7 @@ describe("the admin operating systems screen", () => {
       id: "t2",
       name: "Custom",
       distribution: "Unknown",
+      kind: "container",
       media_group: group.id,
     } satisfies TemplateView
     const iso = {
@@ -1094,6 +1096,63 @@ describe("the admin operating systems screen", () => {
     ).toBeInTheDocument()
   })
 
+  it("asks the template kind when adding a template and sends it", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/distributions", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/templates", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "t3",
+          name: "alpine-rootfs.tar",
+          description: "",
+          distribution: "Alpine",
+          version: "3.22",
+          architecture: "x86_64",
+          format: "tar",
+          kind: "container",
+          status: "pending",
+          enabled: true,
+          available: false,
+          media_group: null,
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/servers/operating-systems")
+
+    await screen.findByRole("heading", { name: "Operating Systems" })
+    await userEvent.click(screen.getByRole("button", { name: "Add template" }))
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(
+      within(sheet).getByLabelText("Name"),
+      "alpine-rootfs.tar",
+    )
+    await userEvent.type(within(sheet).getByLabelText("Distribution"), "Alpine")
+    await userEvent.type(within(sheet).getByLabelText("Version"), "3.22")
+    await userEvent.clear(within(sheet).getByLabelText("Format"))
+    await userEvent.type(within(sheet).getByLabelText("Format"), "tar")
+    await userEvent.type(
+      within(sheet).getByLabelText("Source"),
+      "https://example.test/alpine.tar",
+    )
+    await userEvent.click(within(sheet).getByLabelText("Kind"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Container" }),
+    )
+    await userEvent.click(within(sheet).getByRole("button", { name: "Add" }))
+
+    await waitFor(() => {
+      expect(body.kind).toBe("container")
+    })
+  })
+
   it("redirects old media routes to Operating Systems", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/templates", () => json(page([])))
@@ -1105,6 +1164,74 @@ describe("the admin operating systems screen", () => {
 
     expect(
       await screen.findByRole("heading", { name: "Operating Systems" }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe("the admin eggs screen", () => {
+  it("imports a Pelican egg document and sets a GitHub catalog repository", async () => {
+    let currentSource = "https://example.com/default/index.json"
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/eggs", () => json(page([])))
+    panel.on("GET /api/v1/egg-catalog", () => json(page([])))
+    panel.on("GET /api/v1/egg-catalog/source", () =>
+      json({ url: currentSource }),
+    )
+    let imported: Record<string, unknown> = {}
+    panel.on("POST /api/v1/eggs/import", async (request) => {
+      imported = (await request.json()) as Record<string, unknown>
+
+      return json({ id: "egg-1", name: "Paper" }, 201)
+    })
+    let saved: Record<string, unknown> = {}
+    panel.on("PUT /api/v1/egg-catalog/source", async (request) => {
+      saved = (await request.json()) as Record<string, unknown>
+      currentSource = String(saved.url)
+
+      return json({ url: currentSource })
+    })
+
+    renderApp("/admin/eggs")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Import egg" }),
+    )
+    const importSheet = await screen.findByRole("dialog")
+    const pelican = {
+      meta: { version: "PLCN_v2" },
+      name: "Paper",
+      docker_images: { "Java 21": "ghcr.io/pelican-eggs/yolks:java_21" },
+      startup: "java -jar {{SERVER_JARFILE}}",
+      variables: [],
+    }
+    await userEvent.click(within(importSheet).getByLabelText("Egg document"))
+    await userEvent.paste(JSON.stringify(pelican))
+    await userEvent.click(
+      within(importSheet).getByRole("button", { name: "Import egg" }),
+    )
+
+    await waitFor(() => {
+      expect((imported.meta as { version?: string } | undefined)?.version).toBe(
+        "PLCN_v2",
+      )
+    })
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set repository" }),
+    )
+    const repositorySheet = await screen.findByRole("dialog")
+    const urlField = within(repositorySheet).getByLabelText("Repository URL")
+    await userEvent.clear(urlField)
+    await userEvent.type(urlField, "https://github.com/pelican-eggs/generic")
+    await userEvent.click(
+      within(repositorySheet).getByRole("button", { name: "Save repository" }),
+    )
+
+    await waitFor(() => {
+      expect(saved.url).toBe("https://github.com/pelican-eggs/generic")
+    })
+    expect(
+      await screen.findByText(/https:\/\/github\.com\/pelican-eggs\/generic/),
     ).toBeInTheDocument()
   })
 })

@@ -28,6 +28,7 @@ type TemplateDraft = {
   version: string
   architecture: string
   format: string
+  kind: string
   source: string
   mediaGroup: string
 }
@@ -38,6 +39,7 @@ const emptyTemplateDraft: TemplateDraft = {
   version: "",
   architecture: "x86_64",
   format: "qcow2",
+  kind: "vm",
   source: "",
   mediaGroup: "",
 }
@@ -92,6 +94,7 @@ export function AdminMediaTemplatesSections({
           version: templateDraft.version,
           architecture: templateDraft.architecture,
           format: templateDraft.format,
+          kind: templateDraft.kind,
           source: templateDraft.source,
           source_kind: "url",
           media_group:
@@ -187,6 +190,11 @@ export function AdminMediaTemplatesSections({
           cell: (row) => row.format,
         },
         {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
           id: "media-group",
           title: "Media group",
           cell: (row) =>
@@ -259,6 +267,7 @@ export function AdminMediaTemplatesSections({
           { key: "version", label: "Version", type: "text" },
           { key: "architecture", label: "Architecture", type: "text" },
           { key: "format", label: "Format", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
           { key: "media_group", label: "Media group", type: "text" },
           { key: "status", label: "Status", type: "text" },
         ]}
@@ -488,6 +497,16 @@ function TemplateFields({
             onChange({ ...draft, format: event.target.value })
           }
         />
+      </Field>
+      <Field id={`${idPrefix}-kind`} label="Kind">
+        <SelectInput
+          id={`${idPrefix}-kind`}
+          value={draft.kind}
+          onChange={(kind) => onChange({ ...draft, kind })}
+        >
+          <SelectOption value="vm">VM</SelectOption>
+          <SelectOption value="container">Container</SelectOption>
+        </SelectInput>
       </Field>
       <Field id={`${idPrefix}-source`} label="Source">
         <Input
