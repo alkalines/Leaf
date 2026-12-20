@@ -18,24 +18,14 @@ import {
   type ServerGroupView,
   setImportDiscovered,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
 import { Field, SelectInput, SelectOption, useText } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { ErrorAlert } from "./common"
 
 const clusteringKeys = [
   ["clustering", "node-groups"],
@@ -219,321 +209,203 @@ export function AdminClusteringSections() {
   const nodeGroupColumns = useMemo<
     ColumnDef<DataGridFeatures, NodeGroupView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.nodes.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<NodeGroupView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => row.nodes.join(", "),
+        },
+      ]),
     [],
   )
 
   const serverGroupColumns = useMemo<
     ColumnDef<DataGridFeatures, ServerGroupView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
-        minSize: 140,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "members",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Members" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.members.join(", "),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ServerGroupView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "members",
+          title: "Members",
+          cell: (row) => row.members.join(", "),
+        },
+      ]),
     [],
   )
 
   const importColumns = useMemo<
     ColumnDef<DataGridFeatures, ImportSourceView>[]
   >(
-    () => [
-      {
-        accessorKey: "platform",
-        id: "platform",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Platform" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.platform,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "address",
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.address,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "credentials",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Credentials"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => (row.original.has_credentials ? "stored" : "none"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "discovered",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Discovered" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.discovered.length,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<ImportSourceView>([
+        {
+          id: "platform",
+          accessorKey: "platform",
+          title: "Platform",
+          cell: (row) => row.platform,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "address",
+          accessorKey: "address",
+          title: "Address",
+          cell: (row) => row.address,
+        },
+        {
+          id: "credentials",
+          title: "Credentials",
+          cell: (row) => (row.has_credentials ? "stored" : "none"),
+        },
+        {
+          id: "discovered",
+          title: "Discovered",
+          cell: (row) => row.discovered.length,
+        },
+      ]),
     [],
   )
 
   const baremetalColumns = useMemo<
     ColumnDef<DataGridFeatures, BaremetalView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.name,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "controller",
-        id: "controller",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Controller" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.controller,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.management_address,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "hardware",
-        id: "hardware",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Hardware" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.hardware,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "health",
-        id: "health",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Health" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.health,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "power",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Power" column={column} visibility />
-        ),
-        cell: ({ row }) => (row.original.powered_on ? "on" : "off"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<BaremetalView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => row.name,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "controller",
+          accessorKey: "controller",
+          title: "Controller",
+          cell: (row) => row.controller,
+        },
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => row.management_address,
+        },
+        {
+          id: "hardware",
+          accessorKey: "hardware",
+          title: "Hardware",
+          cell: (row) => row.hardware,
+        },
+        {
+          id: "health",
+          accessorKey: "health",
+          title: "Health",
+          cell: (row) => row.health,
+        },
+        {
+          id: "power",
+          title: "Power",
+          cell: (row) => (row.powered_on ? "on" : "off"),
+        },
+      ]),
     [],
   )
 
   const balancerColumns = useMemo<
     ColumnDef<DataGridFeatures, LoadBalancerView>[]
   >(
-    () => [
-      {
-        accessorKey: "name",
-        id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.name,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => `${row.original.address}:${row.original.port}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "algorithm",
-        id: "algorithm",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Algorithm" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.algorithm,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        accessorKey: "mode",
-        id: "mode",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Mode" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.mode,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "members",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Members" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.members.length,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "requests",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Requests/s" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.requests_per_second,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<LoadBalancerView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => row.name,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => `${row.address}:${row.port}`,
+        },
+        {
+          id: "algorithm",
+          accessorKey: "algorithm",
+          title: "Algorithm",
+          cell: (row) => row.algorithm,
+        },
+        {
+          id: "mode",
+          accessorKey: "mode",
+          title: "Mode",
+          cell: (row) => row.mode,
+        },
+        {
+          id: "members",
+          title: "Members",
+          cell: (row) => row.members.length,
+        },
+        {
+          id: "requests",
+          title: "Requests/s",
+          cell: (row) => row.requests_per_second,
+        },
+      ]),
     [],
   )
 
   const passthroughColumns = useMemo<
     ColumnDef<DataGridFeatures, PassthroughView>[]
   >(
-    () => [
-      {
-        accessorKey: "kind",
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "device",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Device" column={column} visibility />
-        ),
-        cell: ({ row }) =>
-          `${row.original.vendor_id}:${row.original.product_id}`,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "node",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Node" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.node_id,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "assigned",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Assigned" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.assigned_to ?? "",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "vga",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="VGA" column={column} visibility />
-        ),
-        cell: ({ row }) => (row.original.vga_controller ? "yes" : "no"),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<PassthroughView>([
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "device",
+          title: "Device",
+          cell: (row) => `${row.vendor_id}:${row.product_id}`,
+        },
+        {
+          id: "node",
+          title: "Node",
+          cell: (row) => row.node_id,
+        },
+        {
+          id: "assigned",
+          title: "Assigned",
+          cell: (row) => row.assigned_to ?? "",
+        },
+        {
+          id: "vga",
+          title: "VGA",
+          cell: (row) => (row.vga_controller ? "yes" : "no"),
+        },
+      ]),
     [],
   )
 
@@ -762,8 +634,7 @@ export function AdminClusteringSections() {
         error={addNode.error}
         onSubmit={() => addNode.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="node-group-pick">Group</Label>
+        <Field id="node-group-pick" label="Group">
           <SelectInput
             id="node-group-pick"
             value={nodeGroupPick}
@@ -776,7 +647,7 @@ export function AdminClusteringSections() {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="node-group-node"
           label="Node id"
@@ -815,8 +686,7 @@ export function AdminClusteringSections() {
         error={addServer.error}
         onSubmit={() => addServer.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="server-group-pick">Group</Label>
+        <Field id="server-group-pick" label="Group">
           <SelectInput
             id="server-group-pick"
             value={serverGroupPick}
@@ -829,7 +699,7 @@ export function AdminClusteringSections() {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
         <Field
           id="server-group-server"
           label="Server id"
@@ -849,8 +719,7 @@ export function AdminClusteringSections() {
         error={setDiscovered.error}
         onSubmit={() => setDiscovered.mutate()}
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="import-source-pick">Source</Label>
+        <Field id="import-source-pick" label="Source">
           <SelectInput
             id="import-source-pick"
             value={importSourceId}
@@ -863,7 +732,7 @@ export function AdminClusteringSections() {
               </SelectOption>
             ))}
           </SelectInput>
-        </div>
+        </Field>
       </FormSheet>
 
       <FormSheet
@@ -885,63 +754,43 @@ export function AdminClusteringSections() {
         />
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingNodeGroup !== null}
         onOpenChange={(open) => !open && setDeletingNodeGroup(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete node group</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingNodeGroup?.name}? Nodes in it keep their
-              configuration.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeNodeGroup.isPending}
-              onClick={() => {
-                if (deletingNodeGroup) {
-                  removeNodeGroup.mutate(deletingNodeGroup.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete node group"
+        description={
+          <>
+            Delete {deletingNodeGroup?.name}? Nodes in it keep their
+            configuration.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeNodeGroup.isPending}
+        onConfirm={() => {
+          if (deletingNodeGroup) {
+            removeNodeGroup.mutate(deletingNodeGroup.id)
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deletingServerGroup !== null}
         onOpenChange={(open) => !open && setDeletingServerGroup(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete server group</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete {deletingServerGroup?.name}? Servers in it keep their
-              configuration.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={removeServerGroup.isPending}
-              onClick={() => {
-                if (deletingServerGroup) {
-                  removeServerGroup.mutate(deletingServerGroup.id)
-                }
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete server group"
+        description={
+          <>
+            Delete {deletingServerGroup?.name}? Servers in it keep their
+            configuration.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeServerGroup.isPending}
+        onConfirm={() => {
+          if (deletingServerGroup) {
+            removeServerGroup.mutate(deletingServerGroup.id)
+          }
+        }}
+      />
     </div>
   )
 }
