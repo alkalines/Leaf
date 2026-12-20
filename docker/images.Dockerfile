@@ -48,7 +48,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go build -o /out/wings ./wings.go
 
-FROM busybox:1.36 AS busybox
+# The default busybox tag is the glibc variant, built on Debian trixie and
+# linked against glibc 2.38+, which the bookworm-based distroless panel cannot
+# load. The musl variant is built static, so it carries no libc dependency.
+FROM busybox:1.36-musl AS busybox
 
 FROM docker:27-cli AS docker-cli
 
