@@ -161,19 +161,19 @@ The Billing category SHALL list Invoices, Expenses, Products, Payment Gateways, 
 - **WHEN** an administrator opens a Billing section
 - **THEN** a to-be-constructed empty state appears without API calls or controls
 
-### Requirement: Activity Logs navigation
-Activity Logs SHALL be a section of the Monitoring category gated by `log list`, `log view`, or `monitoring view`, and Audit Logs SHALL NOT appear as a root link outside every category.
+### Requirement: Audit Logs navigation
+Audit Logs SHALL be a section of the Monitoring category gated by `log list`, `log view`, or `monitoring view`, and Audit Logs SHALL NOT appear as a root link outside every category.
 
-#### Scenario: Activity Logs appears under Monitoring
+#### Scenario: Audit Logs appears under Monitoring
 - **WHEN** an administrator holds a log or monitoring permission
-- **THEN** Activity Logs appears under Monitoring and opens `/admin/activity-logs`
+- **THEN** Audit Logs appears under Monitoring and opens `/admin/audit-logs`
 
-#### Scenario: Activity Logs hidden without permission
+#### Scenario: Audit Logs hidden without permission
 - **WHEN** an administrator lacks `log list`, `log view`, and `monitoring view`
-- **THEN** Activity Logs is not offered and Monitoring is hidden when it has no permitted sections
+- **THEN** Audit Logs is not offered and Monitoring is hidden when it has no permitted sections
 
 ### Requirement: Monitoring category sections
-The Monitoring category SHALL contain Monitoring, Activity Logs, Health, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Webhooks SHALL render a to-be-constructed placeholder over a blurred inert table with no API calls; Activity Logs and Health SHALL remain reachable under their permissions.
+The Monitoring category SHALL contain Monitoring, Audit Logs, Health, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Webhooks SHALL render a to-be-constructed placeholder over a blurred inert table with no API calls; Audit Logs and Health SHALL remain reachable under their permissions.
 
 #### Scenario: Monitoring placeholder
 - **WHEN** an administrator opens Monitoring
@@ -183,32 +183,36 @@ The Monitoring category SHALL contain Monitoring, Activity Logs, Health, and Web
 - **WHEN** an administrator opens Webhooks
 - **THEN** a to-be-constructed empty state appears over a blurred inert table and no webhook API requests are made
 
-#### Scenario: Activity Logs remains reachable
-- **WHEN** an administrator opens Activity Logs under Monitoring
-- **THEN** the unified Activity Logs screen renders
+#### Scenario: Audit Logs remains reachable
+- **WHEN** an administrator opens Audit Logs under Monitoring
+- **THEN** the unified Audit Logs screen renders
 
 #### Scenario: Panel operations screens are reachable
 - **WHEN** an administrator holds the matching permission
 - **THEN** Health and Webhooks appear under Monitoring and open their screens
 
-### Requirement: Unified Activity Logs screen
-The Activity Logs screen at `/admin/activity-logs` SHALL unify the global activity feed, operations (tasks and alerts), audit log, and panel log files as stacked permission-gated sections without page-level tabs. `/admin/logs`, `/admin/activity`, `/admin/operations`, and `/admin/audit-logs` SHALL redirect to `/admin/activity-logs`.
+### Requirement: Unified Audit Logs screen
+The Audit Logs screen at `/admin/audit-logs` SHALL unify the audit ledger, the live Tasks queue, Alerts, and panel log files as stacked permission-gated sections without page-level tabs. `/admin/activity-logs`, `/admin/logs`, `/admin/activity`, and `/admin/operations` SHALL redirect to `/admin/audit-logs`.
 
 #### Scenario: Sections stack on one screen
-- **WHEN** an administrator holding `log list` and `monitoring view` opens Activity Logs
-- **THEN** the Activity, Tasks, Alerts, Audit Logs, and Panel logs tables appear as stacked sections without a tab bar
+- **WHEN** an administrator holding `log list` and `monitoring view` opens Audit Logs
+- **THEN** the Audit Logs, Tasks, Alerts, and Panel logs tables appear as stacked sections without a tab bar
 
 #### Scenario: Sections follow permissions
 - **WHEN** an administrator holds only `monitoring view`
-- **THEN** the Operations section renders and the Activity, Audit Logs, and Panel logs sections are not requested
+- **THEN** the Operations section renders and the Audit Logs and Panel logs sections are not requested
 
 #### Scenario: Old log paths redirect
-- **WHEN** an administrator opens `/admin/logs`, `/admin/activity`, `/admin/operations`, or `/admin/audit-logs`
-- **THEN** the interface redirects to `/admin/activity-logs`
+- **WHEN** an administrator opens `/admin/activity-logs`, `/admin/logs`, `/admin/activity`, or `/admin/operations`
+- **THEN** the interface redirects to `/admin/audit-logs`
 
 #### Scenario: Audit log has no prune controls
 - **WHEN** an administrator opens the Audit Logs section
 - **THEN** the shared data grid renders with filters and entry details and no delete, prune, or edit controls
+
+#### Scenario: Tasks shows the live queue only
+- **WHEN** an administrator opens the Tasks section
+- **THEN** the table requests active queued and running tasks and completed task history is read from Audit Logs
 
 ### Requirement: To-be-constructed navigation entries
 Declared to-be-constructed navigation entries SHALL render only an empty state explaining that the area is under construction, SHALL NOT call an API or expose controls, and SHALL be permission-gated. An entry SHALL be removed or replaced when its capability lands.

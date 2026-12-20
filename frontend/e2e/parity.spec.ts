@@ -17,7 +17,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
-  await page.getByRole("button", { name: "Sign in" }).click()
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
@@ -31,7 +31,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
       "Infrastructure",
       ["Network", "Firewalls", "Storage", "Nodes", "Databases"],
     ],
-    ["Monitoring", ["Monitoring", "Activity Logs", "Health", "Webhooks"]],
+    ["Monitoring", ["Monitoring", "Audit Logs", "Health", "Webhooks"]],
     ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems", "Backups"]],
     ["Directory", ["Users", "Organizations"]],
     [
@@ -138,7 +138,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   for (const [link, heading] of [
     ["Firewalls", "Firewalls"],
     ["Network", "Network"],
-    ["Activity Logs", "Activity Logs"],
+    ["Audit Logs", "Audit Logs"],
     ["Health", "Health"],
     ["Webhooks", "Webhooks"],
     ["Databases", "Databases"],
@@ -164,7 +164,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
-  await page.getByRole("button", { name: "Sign in" }).click()
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible({ timeout: 20_000 })
@@ -191,7 +191,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(email)
   await page.getByLabel("Password", { exact: true }).fill(password)
-  await page.getByRole("button", { name: "Sign in" }).click()
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible({ timeout: 20_000 })
@@ -207,7 +207,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Billing" })).toHaveCount(0)
   await expect(
-    page.getByRole("link", { name: "Activity Logs", exact: true }),
+    page.getByRole("link", { name: "Audit Logs", exact: true }),
   ).toHaveCount(0)
   await page.getByRole("button", { name: "Servers" }).click()
   await expect(

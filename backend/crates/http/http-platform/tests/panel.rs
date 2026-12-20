@@ -1021,7 +1021,10 @@ async fn search_finds_ip_pools_by_name_for_administrators() {
 
     let hidden = call(&app, "GET", "/api/v1/search?q=public-pool", &user, None).await;
     let hidden = json(hidden).await;
-    assert!(hidden["data"].as_array().expect("a list").is_empty());
+    assert_eq!(
+        hidden["data"].as_array().expect("a list"),
+        &Vec::<serde_json::Value>::new()
+    );
 }
 
 #[tokio::test]

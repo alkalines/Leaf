@@ -37,15 +37,6 @@ async fn connect_locked() -> DatabaseConnection {
 
 /// Empty the panel tables, in foreign-key order.
 async fn clear(connection: &DatabaseConnection) {
-    connection
-        .execute_unprepared(
-            "SET leaf.activity_prune = 'on';
-             DELETE FROM activity_subjects;
-             DELETE FROM activity_logs;
-             RESET leaf.activity_prune;",
-        )
-        .await
-        .expect("clearing the activity tables");
     for table in [
         "email_changes",
         "linked_identities",
@@ -665,26 +656,8 @@ async fn device_session_issuer_stores_a_handoff_session() {
     assert_eq!(stored.name(), "Handoff");
 }
 
-#[tokio::test]
-async fn activity_logs_reject_direct_updates() {
-    let connection = connect_locked().await;
-    clear(&connection).await;
-    connection
-        .execute_unprepared(
-            "INSERT INTO activity_logs (id, event, occurred_at, actor_type, properties, source)
-             VALUES ('0195f0a0-0000-7000-8000-000000000001', 'server:start', now(), 'system', '{}'::jsonb, 'panel')",
-        )
-        .await
-        .expect("seeding an activity record");
-
-    let update = connection
-        .execute_unprepared(
-            "UPDATE activity_logs SET event = 'server:stop' WHERE id = '0195f0a0-0000-7000-8000-000000000001'",
-        )
-        .await;
-    assert!(update.is_err(), "updating an activity record must fail");
-    clear(&connection).await;
-}
+// Activity storage is retired; the audit ledger's immutability is covered by
+// the audit persistence tests.
 
 #[tokio::test]
 async fn pg_notification_preference_repository_honours_the_contract() {

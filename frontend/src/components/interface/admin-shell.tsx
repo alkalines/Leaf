@@ -57,7 +57,7 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   backups: Archive,
   databases: Database,
   monitoring: Activity,
-  "activity-logs": ScrollText,
+  "audit-logs": ScrollText,
   health: HeartPulse,
   webhooks: Webhook,
   vms: Server,

@@ -234,7 +234,9 @@ describe("the account activity view", () => {
     )
     expect(await screen.findByText("server.created")).toBeInTheDocument()
     expect(
-      panel.calls.some((call) => call.url.endsWith("/api/v1/me/audit-logs")),
+      panel.calls.some(
+        (call) => new URL(call.url).pathname === "/api/v1/me/audit-logs",
+      ),
     ).toBe(true)
     expect(
       screen.queryByRole("button", { name: /delete|prune|edit/i }),

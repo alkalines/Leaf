@@ -772,6 +772,13 @@ async fn build_state(
         organizations.clone(),
         Arc::clone(&clock),
     ));
+    let audited_tasks = || -> Arc<dyn domain_operations::TaskRepository> {
+        Arc::new(app_operations::AuditedTaskRepository::new(
+            Arc::new(PgTaskRepository::new(connection.clone())),
+            audit_sink.clone(),
+            Arc::clone(&clock),
+        ))
+    };
     let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
         leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings.clone(), cipher.clone())
             .with_overrides(mail_overrides.clone())
@@ -901,7 +908,7 @@ async fn build_state(
             Arc::new(PgBackupRepository::new(connection.clone())),
             Arc::new(PgRestoreRepository::new(connection.clone())),
             databases.clone(),
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
         )
         .with_clock(Arc::clone(&clock))
         .with_template_mailer(notifications.clone()),
@@ -936,7 +943,7 @@ async fn build_state(
         cipher.clone(),
         Arc::clone(&clock),
         gateway.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
         queue.clone(),
         audit_sink.clone(),
     ));
@@ -995,7 +1002,7 @@ async fn build_state(
         Arc::new(PgDistributionRepository::new(connection.clone())),
         gateway.clone(),
         nodes.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
     ));
     let storage = Arc::new(StorageService::new(
         Arc::new(PgPoolRepository::new(connection.clone())),
@@ -1004,7 +1011,7 @@ async fn build_state(
         Arc::new(PgDiskRepository::new(connection.clone())),
         gateway.clone(),
         servers.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
     ));
     let firewall = Arc::new(FirewallService::new(
         Arc::new(PgFirewallPlanRepository::new(connection.clone())),
@@ -1025,7 +1032,7 @@ async fn build_state(
             Arc::new(PgRestoreRepository::new(connection.clone())),
             servers.clone(),
             queue.clone(),
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
             audit_sink.clone(),
             Arc::new(PgBackupHostRepository::new(connection.clone())),
             Arc::new(PgBackupSettingsRepository::new(connection.clone())),
@@ -1056,7 +1063,7 @@ async fn build_state(
     );
     let operations = Arc::new(
         OperationsService::new(
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
             Arc::new(PgMonitoringRepository::new(connection.clone())),
             servers.clone(),
             audit_sink.clone(),

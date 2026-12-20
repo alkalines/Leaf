@@ -17,7 +17,6 @@ use crate::query::{AuditPage, AuditQuery, AuditScope, MAX_QUERY_LIMIT};
 #[derive(Debug, Clone, Default)]
 struct AuditStore {
     entries: Vec<AuditEntry>,
-    activities: Vec<ActivityEntry>,
     next_sequence: u64,
 }
 
@@ -40,9 +39,8 @@ impl AuditStore {
     }
 
     fn append_activity(&mut self, activity: &ActivityDraft) -> ActivityEntry {
-        let entry = ActivityEntry::new(activity.clone());
-        self.activities.push(entry.clone());
-        entry
+        let audit = self.append(&activity.to_audit_draft());
+        ActivityEntry::from(&audit)
     }
 
     fn query_activity(&self, query: &ActivityQuery, scope: &ActivityScope) -> ActivityPage {
@@ -50,21 +48,15 @@ impl AuditStore {
             .limit
             .clamp(1, crate::activity::DEFAULT_ACTIVITY_LIMIT);
         let mut matching: Vec<ActivityEntry> = self
-            .activities
+            .entries
             .iter()
+            .map(ActivityEntry::from)
             .filter(|entry| scope.allows(entry) && query.matches(entry))
-            .map(|entry| scope.visible_entry(entry))
+            .map(|entry| scope.visible_entry(&entry))
             .collect();
         matching.sort_by_key(|entry| Reverse(entry.occurred_at()));
         matching.truncate(limit);
         ActivityPage::new(matching)
-    }
-
-    fn prune_activity(&mut self, older_than: jiff::Timestamp) -> u64 {
-        let before = self.activities.len();
-        self.activities
-            .retain(|entry| entry.occurred_at() >= older_than);
-        u64::try_from(before - self.activities.len()).unwrap_or(u64::MAX)
     }
 
     fn query(&self, query: &AuditQuery, scope: &AuditScope) -> Result<AuditPage, DomainError> {
@@ -79,15 +71,28 @@ impl AuditStore {
             .collect();
         matching.sort_by_key(|entry| Reverse(entry.sequence()));
 
-        let has_more = matching.len() > limit;
-        let entries: Vec<AuditEntry> = matching.into_iter().take(limit).cloned().collect();
+        let total = u64::try_from(matching.len()).unwrap_or(u64::MAX);
+        let offset = usize::try_from(query.offset.unwrap_or(0)).unwrap_or(usize::MAX);
+        let remaining = matching.len().saturating_sub(offset);
+        let has_more = remaining > limit;
+        let entries: Vec<AuditEntry> = matching
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect();
         let next_cursor = if has_more {
             entries.last().map(AuditEntry::sequence)
         } else {
             None
         };
+        let page = AuditPage::new(entries, next_cursor);
 
-        Ok(AuditPage::new(entries, next_cursor))
+        Ok(if query.offset.is_some() {
+            page.with_total(total)
+        } else {
+            page
+        })
     }
 
     fn find_by_intent(&self, intent_id: IntentId) -> Vec<AuditEntry> {
@@ -185,8 +190,8 @@ impl AuditRepository for InMemoryAuditRepository {
         Ok(self.lock().query_activity(query, scope))
     }
 
-    async fn prune_activity(&self, older_than: jiff::Timestamp) -> Result<u64, DomainError> {
-        Ok(self.lock().prune_activity(older_than))
+    async fn prune_activity(&self, _older_than: jiff::Timestamp) -> Result<u64, DomainError> {
+        Ok(0)
     }
 }
 
@@ -214,7 +219,8 @@ impl AuditTransaction for InMemoryAuditTransaction {
         if self.finished {
             return Err(DomainError::conflict("transaction is finished"));
         }
-        Ok(self.staged.append_activity(activity))
+        let entry = self.staged.append(&activity.to_audit_draft());
+        Ok(ActivityEntry::from(&entry))
     }
 
     async fn commit(&mut self) -> Result<(), DomainError> {
@@ -278,29 +284,18 @@ impl AuditSink for InMemoryAuditSink {
     async fn append_with_activity(
         &self,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
-        let mut store = self.repository.lock();
-        let mut staged = store.clone();
-        let entry = staged.append(draft);
-        if let Some(activity) = activity {
-            staged.append_activity(activity);
-        }
-        *store = staged;
-        Ok(entry)
+        self.repository.append(draft).await
     }
 
     async fn append_with_activity_in(
         &self,
         transaction: &mut dyn AuditTransaction,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
-        let entry = transaction.append(draft).await?;
-        if let Some(activity) = activity {
-            transaction.append_activity(activity).await?;
-        }
-        Ok(entry)
+        transaction.append(draft).await
     }
 
     async fn append_activity(

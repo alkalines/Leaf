@@ -843,13 +843,17 @@ export type AuditListResponse = {
 };
 
 /**
- * The cursor metadata of an audit list.
+ * The pagination metadata of an audit list.
  */
 export type AuditMeta = {
   /**
    * The cursor for the next page, when more entries exist.
    */
   next_cursor?: number | null;
+  /**
+   * The total number of matching entries when a page-numbered query is used.
+   */
+  total?: number | null;
 };
 
 /**
@@ -22849,6 +22853,10 @@ export type ListAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -22864,6 +22872,14 @@ export type ListAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/logs";
 };
@@ -22998,6 +23014,10 @@ export type ListMyAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -23013,6 +23033,14 @@ export type ListMyAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/me/audit-logs";
 };
@@ -25759,6 +25787,10 @@ export type ListOrganizationAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -25774,6 +25806,14 @@ export type ListOrganizationAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/organizations/{id}/audit-logs";
 };
@@ -28840,6 +28880,10 @@ export type ListServerAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -28855,6 +28899,14 @@ export type ListServerAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/servers/{id}/audit-logs";
 };

@@ -10,6 +10,7 @@ http-core.workspace = true
 app-audit.workspace = true
 domain-audit.workspace = true
 domain-access.workspace = true
+domain-servers.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true

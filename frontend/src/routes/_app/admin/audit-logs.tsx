@@ -1,9 +1,14 @@
-import { createFileRoute, redirect } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
+import { AuditLogsScreen } from "@/components/admin/activity-logs"
+import { requireAdminPermission } from "@/components/admin/guard"
 
-/// Audit Logs now lives in Monitoring > Activity Logs.
 export const Route = createFileRoute("/_app/admin/audit-logs")({
-  beforeLoad: () => {
-    throw redirect({ to: "/admin/activity-logs" })
+  beforeLoad: async ({ context }) => {
+    await requireAdminPermission(context.queryClient, [
+      "log list",
+      "log view",
+      "monitoring view",
+    ])
   },
-  component: () => null,
+  component: AuditLogsScreen,
 })

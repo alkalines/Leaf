@@ -1,14 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { ActivityLogsScreen } from "@/components/admin/activity-logs"
-import { requireAdminPermission } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// The unified log history now lives at Audit Logs.
 export const Route = createFileRoute("/_app/admin/activity-logs")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [
-      "log list",
-      "log view",
-      "monitoring view",
-    ])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/audit-logs" })
   },
-  component: ActivityLogsScreen,
+  component: () => null,
 })

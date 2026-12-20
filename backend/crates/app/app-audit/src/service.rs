@@ -120,6 +120,12 @@ impl AuditResponse {
         self.page.next_cursor()
     }
 
+    /// The total number of matching entries, for page-numbered queries.
+    #[must_use]
+    pub fn total(&self) -> Option<u64> {
+        self.page.total()
+    }
+
     /// The `Cache-Control` value for the response.
     #[must_use]
     pub fn cache_control(&self) -> &'static str {
@@ -271,8 +277,9 @@ impl AuditService {
     /// Query one server's audit feed.
     ///
     /// The query is forced to the path server, so a caller cannot widen the
-    /// feed by supplying another server id. Client details are visible only
-    /// to administrators and to the actor's own entries.
+    /// feed by supplying another server id. Administrators and the caller's
+    /// own entries always show client details; otherwise `visible_client_detail_actors`
+    /// controls which other actors' client details are visible.
     ///
     /// # Errors
     ///
@@ -283,12 +290,14 @@ impl AuditService {
         caller: &AuditCaller,
         server_id: ServerId,
         query: &AuditQuery,
+        visible_client_detail_actors: Option<Vec<UserId>>,
     ) -> Result<AuditResponse, DomainError> {
         let user_id = caller.context.user_id().ok_or(DomainError::Forbidden)?;
         let scope = AuditScope::Server {
             server_id,
             caller_id: user_id,
             sees_client_details: caller.permissions.is_admin(),
+            visible_client_detail_actors,
         };
         let mut scoped = query.clone();
         scoped.server_id = Some(server_id);
@@ -384,13 +393,20 @@ impl AuditService {
         scope: &AuditScope,
     ) -> Result<AuditResponse, DomainError> {
         let page = self.repository.query(query, scope).await?;
-        let entries = page
+        let total = page.total();
+        let entries: Vec<AuditEntry> = page
             .entries()
             .iter()
             .map(|entry| scope.visible_entry(entry))
             .collect();
+        let page = AuditPage::new(entries, page.next_cursor());
+        let page = if let Some(total) = total {
+            page.with_total(total)
+        } else {
+            page
+        };
         Ok(AuditResponse {
-            page: AuditPage::new(entries, page.next_cursor()),
+            page,
             cache_control: AUDIT_CACHE_CONTROL,
         })
     }

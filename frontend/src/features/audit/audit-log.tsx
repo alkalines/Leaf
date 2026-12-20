@@ -10,7 +10,6 @@ import type {
 import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { auditOutcomeTone, Badge, StatusBadge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
@@ -19,7 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { tableColumns } from "@/features/admin/columns"
-import { clientPage, type FilterGroup } from "@/features/admin/query"
+import type { FilterGroup } from "@/features/admin/query"
 import {
   ResourceTable,
   type ResourceTableFilter,
@@ -29,8 +28,8 @@ import {
   type AuditFilters,
   type AuditScope,
   EMPTY_AUDIT_FILTERS,
+  fetchAuditPage,
   normalizeAuditFilters,
-  useAuditFeed,
 } from "./hooks"
 
 const AUDIT_FILTERS: ResourceTableFilter[] = [
@@ -328,9 +327,9 @@ export function AuditEntryDialog({
   )
 }
 
-/// The shared audit list: server-side filters, the shared data grid, cursor
-/// paging, and a read-only entry detail view. No view offers delete, prune, or
-/// edit controls.
+/// The shared audit list: server-side filters, search, page-numbered paging,
+/// and a read-only entry detail view. No view offers delete, prune, or edit
+/// controls.
 export function AuditLogView({
   scope,
   title,
@@ -343,12 +342,9 @@ export function AuditLogView({
   detailLoader?: (entry: AuditEntryView) => Promise<AuditEntryView>
 }) {
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS)
-  const feed = useAuditFeed(scope, filters)
   const [selected, setSelected] = useState<AuditEntryView | null>(null)
   const [detailError, setDetailError] = useState<unknown>(null)
   const [detailPending, setDetailPending] = useState(false)
-
-  const entries = feed.data?.pages.flatMap((page) => page.data) ?? []
 
   async function inspect(entry: AuditEntryView) {
     setDetailError(null)
@@ -431,56 +427,27 @@ export function AuditLogView({
 
   return (
     <div className="flex flex-col gap-4">
-      {feed.error ? <ErrorAlert error={feed.error} /> : null}
       {detailError ? <ErrorAlert error={detailError} /> : null}
 
-      {feed.isPending ? (
-        <p className="text-sm text-muted-foreground">Loading audit entries…</p>
-      ) : feed.isError ? null : (
-        <>
-          <ResourceTable
-            title={title}
-            description={description}
-            columns={columns}
-            getRowId={(entry) => entry.id}
-            getRowLabel={(entry) => entry.event}
-            queryKey={["audit", "table", entries.length, filters]}
-            query={async (request) =>
-              // The audit feed already applied the structured filters through
-              // its own query; only the search term and page apply here.
-              clientPage(
-                entries,
-                { ...request, filter: undefined },
-                (entry) =>
-                  `${entry.event} ${entry.category} ${entry.outcome} ${entry.actor.label}`,
-              )
-            }
-            filters={AUDIT_FILTERS}
-            onFilterChange={(filter) =>
-              setFilters(auditFiltersFromGroup(filter))
-            }
-            rowActions={(entry) => [
-              {
-                label: "Details",
-                icon: Eye,
-                disabled: detailPending,
-                onSelect: () => void inspect(entry),
-              },
-            ]}
-          />
-          {feed.hasNextPage ? (
-            <div className="flex justify-end">
-              <Button
-                variant="outline"
-                disabled={feed.isFetchingNextPage}
-                onClick={() => void feed.fetchNextPage()}
-              >
-                {feed.isFetchingNextPage ? "Loading more…" : "Load more"}
-              </Button>
-            </div>
-          ) : null}
-        </>
-      )}
+      <ResourceTable
+        title={title}
+        description={description}
+        columns={columns}
+        getRowId={(entry) => entry.id}
+        getRowLabel={(entry) => entry.event}
+        queryKey={["audit", "table", scope, filters]}
+        query={(request) => fetchAuditPage(scope, filters, request)}
+        filters={AUDIT_FILTERS}
+        onFilterChange={(filter) => setFilters(auditFiltersFromGroup(filter))}
+        rowActions={(entry) => [
+          {
+            label: "Details",
+            icon: Eye,
+            disabled: detailPending,
+            onSelect: () => void inspect(entry),
+          },
+        ]}
+      />
 
       <AuditEntryDialog
         entry={selected}

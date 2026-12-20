@@ -15,7 +15,7 @@ import { useAction } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
-/// Tasks and alerts: the operational queue shown under Activity Logs.
+/// Live tasks and alerts: the operational queue shown under Audit Logs.
 export function OperationsSection() {
   const invalidate = [
     ["operations", "tasks"],
@@ -116,11 +116,17 @@ export function OperationsSection() {
 
       <ResourceTable
         title="Tasks"
+        description="Active queued and running tasks. Completed tasks are in Audit Logs."
         columns={taskColumns}
         getRowId={(task) => task.id}
         getRowLabel={(task) => task.task_type}
-        queryKey={["operations", "tasks"]}
-        query={(request) => fetchPage<TaskView>("/api/v1/tasks", request)}
+        queryKey={["operations", "tasks", "active"]}
+        query={(request) =>
+          fetchPage<TaskView>("/api/v1/tasks", {
+            ...request,
+            filters: { active: "true" },
+          })
+        }
         searchPlaceholder="Search tasks…"
         rowActions={(task) => {
           const actions: RowAction[] = [

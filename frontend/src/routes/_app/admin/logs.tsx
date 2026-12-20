@@ -1,9 +1,9 @@
 import { createFileRoute, redirect } from "@tanstack/react-router"
 
-/// Panel logs now live in Monitoring > Activity Logs.
+/// Panel logs now live in Audit Logs.
 export const Route = createFileRoute("/_app/admin/logs")({
   beforeLoad: () => {
-    throw redirect({ to: "/admin/activity-logs" })
+    throw redirect({ to: "/admin/audit-logs" })
   },
   component: () => null,
 })

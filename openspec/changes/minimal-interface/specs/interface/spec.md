@@ -73,7 +73,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: No root links outside categories
 - **WHEN** an administrator opens the administration navigation
-- **THEN** Activity Logs appears inside the Monitoring category and no root Audit Logs link appears outside the categories
+- **THEN** Audit Logs appears inside the Monitoring category and no root Audit Logs link appears outside the categories
 
 #### Scenario: Non-admin kept out
 - **WHEN** a non-administrator navigates to an administration route
@@ -382,9 +382,9 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 - **WHEN** an administrator opens Operating Systems
 - **THEN** OS Templates and ISOs are reachable without a tab bar and Media Groups open in a dialog
 
-#### Scenario: Activity Logs has no tabs
-- **WHEN** an administrator opens Activity Logs
-- **THEN** the Activity, Operations, Audit Logs, and Panel logs sections are reachable as stacked sections without a tab bar
+#### Scenario: Audit Logs has no tabs
+- **WHEN** an administrator opens Audit Logs
+- **THEN** the Audit Logs, Tasks, Alerts, and Panel logs sections are reachable as stacked sections without a tab bar
 
 #### Scenario: Server pages are sidebar links
 - **WHEN** a user opens a server

@@ -34,14 +34,12 @@ async fn connect_locked() -> DatabaseConnection {
 async fn clear_audit(connection: &DatabaseConnection) {
     connection
         .execute_unprepared(
-            "GRANT TRUNCATE ON audit_entries, audit_subjects, audit_chain_head, activity_logs, activity_subjects TO CURRENT_USER",
+            "GRANT TRUNCATE ON audit_entries, audit_subjects, audit_chain_head TO CURRENT_USER",
         )
         .await
         .expect("grant truncate");
     connection
-        .execute_unprepared(
-            "TRUNCATE audit_entries, audit_subjects, audit_chain_head, activity_logs, activity_subjects",
-        )
+        .execute_unprepared("TRUNCATE audit_entries, audit_subjects, audit_chain_head")
         .await
         .expect("truncate audit tables");
     connection
@@ -52,7 +50,7 @@ async fn clear_audit(connection: &DatabaseConnection) {
         .expect("seed chain head");
     connection
         .execute_unprepared(
-            "REVOKE TRUNCATE ON audit_entries, audit_subjects, audit_chain_head, activity_logs, activity_subjects FROM CURRENT_USER",
+            "REVOKE TRUNCATE ON audit_entries, audit_subjects, audit_chain_head FROM CURRENT_USER",
         )
         .await
         .expect("revoke truncate");
@@ -413,55 +411,41 @@ async fn audit_migration_backfills_legacy_rows_and_rejects_mutation() {
 }
 
 #[tokio::test]
-async fn audit_sink_commits_audit_and_activity_together() {
+async fn activity_events_are_stored_in_the_audit_ledger() {
     let connection = connect_locked().await;
     clear_audit(&connection).await;
     let sink = PgAuditSink::new(connection.clone());
     let actor = actor();
     let server = ServerId::new();
-    let draft = AuditDraft::new(AuditEvent::ServerCreated, actor.clone(), at(10))
-        .with_server(server)
-        .with_subject(domain_audit::AuditSubject::server(
-            server,
-            Some("web-1".to_owned()),
-        ));
     let activity = ActivityDraft::new(AuditEvent::ServerPowerStart, Some(actor.clone()), at(10))
         .with_server(server)
         .with_subject(domain_audit::AuditSubject::server(server, None))
         .with_properties(json!({ "action": "start" }));
 
     let entry = sink
-        .append_with_activity(&draft, Some(&activity))
+        .append_activity(&activity)
         .await
         .expect("append succeeds");
-    assert_eq!(entry.id(), draft.id());
+    assert_eq!(entry.event(), AuditEvent::ServerPowerStart);
 
     let row = connection
         .query_one_raw(Statement::from_string(
             sea_orm::DbBackend::Postgres,
             "SELECT
                 (SELECT count(*) FROM audit_entries)::bigint AS audits,
-                (SELECT count(*) FROM activity_logs)::bigint AS activities,
-                (SELECT count(*) FROM activity_subjects)::bigint AS activity_subjects,
-                (SELECT event FROM activity_logs LIMIT 1) AS event,
-                (SELECT actor_id FROM activity_logs LIMIT 1) AS actor_id,
-                (SELECT server_id FROM activity_logs LIMIT 1) AS server_id"
+                (SELECT event FROM audit_entries LIMIT 1) AS event,
+                (SELECT actor_id FROM audit_entries LIMIT 1) AS actor_id,
+                (SELECT server_id FROM audit_entries LIMIT 1) AS server_id"
                 .to_owned(),
         ))
         .await
         .expect("query")
         .expect("row");
     let audits: i64 = row.try_get("", "audits").expect("audits");
-    let activities: i64 = row.try_get("", "activities").expect("activities");
-    let activity_subjects: i64 = row
-        .try_get("", "activity_subjects")
-        .expect("activity subjects");
     let event: String = row.try_get("", "event").expect("event");
     let actor_id: Option<Uuid> = row.try_get("", "actor_id").expect("actor id");
     let server_id: Option<Uuid> = row.try_get("", "server_id").expect("server id");
     assert_eq!(audits, 1);
-    assert_eq!(activities, 1);
-    assert_eq!(activity_subjects, 1);
     assert_eq!(event, "server:power.start");
     assert_eq!(
         actor_id,
@@ -471,7 +455,7 @@ async fn audit_sink_commits_audit_and_activity_together() {
 }
 
 #[tokio::test]
-async fn audit_failure_rolls_back_the_activity_mirror() {
+async fn audit_failure_leaves_no_entry() {
     let connection = connect_locked().await;
     clear_audit(&connection).await;
     let sink = PgAuditSink::new(connection.clone());
@@ -480,10 +464,8 @@ async fn audit_failure_rolls_back_the_activity_mirror() {
     let bad = AuditDraft::new(AuditEvent::ServerCreated, actor(), at(10))
         .with_subject(subject.clone())
         .with_subject(subject);
-    let activity =
-        ActivityDraft::new(AuditEvent::ServerPowerStart, None, at(10)).with_server(server);
 
-    let result = sink.append_with_activity(&bad, Some(&activity)).await;
+    let result = sink.append(&bad).await;
     assert!(
         result.is_err(),
         "duplicate subjects must fail the audit insert"
@@ -492,59 +474,43 @@ async fn audit_failure_rolls_back_the_activity_mirror() {
     let row = connection
         .query_one_raw(Statement::from_string(
             sea_orm::DbBackend::Postgres,
-            "SELECT
-                (SELECT count(*) FROM audit_entries)::bigint AS audits,
-                (SELECT count(*) FROM activity_logs)::bigint AS activities,
-                (SELECT count(*) FROM activity_subjects)::bigint AS activity_subjects"
-                .to_owned(),
+            "SELECT (SELECT count(*) FROM audit_entries)::bigint AS audits".to_owned(),
         ))
         .await
         .expect("query")
         .expect("row");
     let audits: i64 = row.try_get("", "audits").expect("audits");
-    let activities: i64 = row.try_get("", "activities").expect("activities");
-    let activity_subjects: i64 = row
-        .try_get("", "activity_subjects")
-        .expect("activity subjects");
     assert_eq!(audits, 0);
-    assert_eq!(activities, 0);
-    assert_eq!(activity_subjects, 0);
 }
 
 #[tokio::test]
-async fn activity_failure_rolls_back_the_audit_entry() {
+async fn activity_failure_leaves_no_audit_entry() {
     let connection = connect_locked().await;
     clear_audit(&connection).await;
     let sink = PgAuditSink::new(connection.clone());
     let server = ServerId::new();
-    let draft = AuditDraft::new(AuditEvent::ServerCreated, actor(), at(10)).with_server(server);
     let subject = domain_audit::AuditSubject::server(server, None);
     let bad_activity = ActivityDraft::new(AuditEvent::ServerPowerStart, None, at(10))
         .with_server(server)
         .with_subject(subject.clone())
         .with_subject(subject);
 
-    let result = sink.append_with_activity(&draft, Some(&bad_activity)).await;
+    let result = sink.append_activity(&bad_activity).await;
     assert!(
         result.is_err(),
-        "duplicate activity subjects must fail the activity insert"
+        "duplicate activity subjects must fail the audit insert"
     );
 
     let row = connection
         .query_one_raw(Statement::from_string(
             sea_orm::DbBackend::Postgres,
-            "SELECT
-                (SELECT count(*) FROM audit_entries)::bigint AS audits,
-                (SELECT count(*) FROM activity_logs)::bigint AS activities"
-                .to_owned(),
+            "SELECT (SELECT count(*) FROM audit_entries)::bigint AS audits".to_owned(),
         ))
         .await
         .expect("query")
         .expect("row");
     let audits: i64 = row.try_get("", "audits").expect("audits");
-    let activities: i64 = row.try_get("", "activities").expect("activities");
     assert_eq!(audits, 0);
-    assert_eq!(activities, 0);
 }
 
 #[tokio::test]
@@ -566,18 +532,13 @@ async fn transaction_scoped_audit_and_activity_commit_or_roll_back() {
     let row = connection
         .query_one_raw(Statement::from_string(
             sea_orm::DbBackend::Postgres,
-            "SELECT
-                (SELECT count(*) FROM audit_entries)::bigint AS audits,
-                (SELECT count(*) FROM activity_logs)::bigint AS activities"
-                .to_owned(),
+            "SELECT (SELECT count(*) FROM audit_entries)::bigint AS audits".to_owned(),
         ))
         .await
         .expect("query")
         .expect("row");
     let audits: i64 = row.try_get("", "audits").expect("audits");
-    let activities: i64 = row.try_get("", "activities").expect("activities");
     assert_eq!(audits, 1);
-    assert_eq!(activities, 1);
 
     let rolled_back = AuditDraft::new(AuditEvent::ServerUpdated, actor.clone(), at(20));
     let rolled_back_activity = ActivityDraft::new(AuditEvent::ServerPowerStop, Some(actor), at(20));
@@ -595,16 +556,11 @@ async fn transaction_scoped_audit_and_activity_commit_or_roll_back() {
     let row = connection
         .query_one_raw(Statement::from_string(
             sea_orm::DbBackend::Postgres,
-            "SELECT
-                (SELECT count(*) FROM audit_entries)::bigint AS audits,
-                (SELECT count(*) FROM activity_logs)::bigint AS activities"
-                .to_owned(),
+            "SELECT (SELECT count(*) FROM audit_entries)::bigint AS audits".to_owned(),
         ))
         .await
         .expect("query")
         .expect("row");
     let audits: i64 = row.try_get("", "audits").expect("audits");
-    let activities: i64 = row.try_get("", "activities").expect("activities");
     assert_eq!(audits, 1);
-    assert_eq!(activities, 1);
 }

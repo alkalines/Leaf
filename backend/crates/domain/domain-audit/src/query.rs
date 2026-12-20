@@ -10,7 +10,7 @@ use crate::event::{AuditCategory, AuditEvent, AuditOutcome};
 pub const DEFAULT_QUERY_LIMIT: usize = 25;
 
 /// The maximum number of entries returned by an audit query.
-pub const MAX_QUERY_LIMIT: usize = 100;
+pub const MAX_QUERY_LIMIT: usize = 200;
 
 /// Filters over the audit ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,12 +35,16 @@ pub struct AuditQuery {
     pub subject_type: Option<SubjectType>,
     /// Only entries with a subject carrying this identifier.
     pub subject_id: Option<String>,
+    /// Only entries whose event, category, outcome, or actor label contains this text.
+    pub search: Option<String>,
     /// Only entries at or after this instant.
     pub from: Option<jiff::Timestamp>,
     /// Only entries at or before this instant.
     pub to: Option<jiff::Timestamp>,
     /// Return entries with a sequence strictly below this cursor.
     pub cursor: Option<u64>,
+    /// Skip this many matching entries, used by page-numbered views.
+    pub offset: Option<u64>,
     /// The maximum number of entries to return.
     pub limit: usize,
 }
@@ -58,9 +62,11 @@ impl Default for AuditQuery {
             node_ids: None,
             subject_type: None,
             subject_id: None,
+            search: None,
             from: None,
             to: None,
             cursor: None,
+            offset: None,
             limit: DEFAULT_QUERY_LIMIT,
         }
     }
@@ -122,6 +128,18 @@ impl AuditQuery {
                 .subject_id
                 .as_deref()
                 .is_none_or(|id| entry.subjects().iter().any(|subject| subject.id() == id))
+            && self.search.as_deref().is_none_or(|search| {
+                let term = search.to_lowercase();
+                let actor = entry.actor();
+                [
+                    entry.event().as_str().to_lowercase(),
+                    entry.category().as_str().to_lowercase(),
+                    entry.outcome().as_str().to_lowercase(),
+                    actor.label().to_lowercase(),
+                ]
+                .iter()
+                .any(|value| value.contains(&term))
+            })
             && self.from.is_none_or(|from| entry.occurred_at() >= from)
             && self.to.is_none_or(|to| entry.occurred_at() <= to)
     }
@@ -176,6 +194,9 @@ pub enum AuditScope {
         caller_id: UserId,
         /// Whether the caller may see every actor's client details.
         sees_client_details: bool,
+        /// Actors whose client details remain visible when administrator
+        /// client details are hidden; `None` shows every actor's details.
+        visible_client_detail_actors: Option<Vec<UserId>>,
     },
     /// An API-token scope confined to its organization or owner.
     Token {
@@ -273,8 +294,20 @@ impl AuditScope {
             Self::Server {
                 caller_id,
                 sees_client_details,
+                visible_client_detail_actors,
                 ..
-            } => *sees_client_details || entry.actor().user_id() == Some(*caller_id),
+            } => {
+                if *sees_client_details {
+                    return true;
+                }
+                match visible_client_detail_actors {
+                    None => true,
+                    Some(allowed) => match entry.actor().user_id() {
+                        None => true,
+                        Some(actor_id) => actor_id == *caller_id || allowed.contains(&actor_id),
+                    },
+                }
+            }
             _ => true,
         }
     }
@@ -298,11 +331,12 @@ fn node_allowed(allowed_nodes: Option<&[NodeId]>, entry: &AuditEntry) -> bool {
     }
 }
 
-/// A cursor-paginated page of audit entries, newest first.
+/// A cursor- or page-paginated slice of audit entries, newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditPage {
     entries: Vec<AuditEntry>,
     next_cursor: Option<u64>,
+    total: Option<u64>,
 }
 
 impl AuditPage {
@@ -312,7 +346,15 @@ impl AuditPage {
         Self {
             entries,
             next_cursor,
+            total: None,
         }
+    }
+
+    /// Attach the total number of matching entries for page-numbered views.
+    #[must_use]
+    pub fn with_total(mut self, total: u64) -> Self {
+        self.total = Some(total);
+        self
     }
 
     /// The entries in the page.
@@ -331,5 +373,11 @@ impl AuditPage {
     #[must_use]
     pub fn next_cursor(&self) -> Option<u64> {
         self.next_cursor
+    }
+
+    /// The total number of matching entries, when the query requested a page.
+    #[must_use]
+    pub fn total(&self) -> Option<u64> {
+        self.total
     }
 }

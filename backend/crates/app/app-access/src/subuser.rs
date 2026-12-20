@@ -216,6 +216,21 @@ impl SubuserService {
             .map(|subuser| subuser.permissions().clone()))
     }
 
+    /// Every subuser user id of a server, without a caller permission check.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn subuser_ids(&self, server_id: ServerId) -> Result<Vec<UserId>, DomainError> {
+        Ok(self
+            .subusers
+            .list_by_server(server_id)
+            .await?
+            .into_iter()
+            .map(|subuser| subuser.user_id())
+            .collect())
+    }
+
     /// The servers from `candidates` the actor may see.
     ///
     /// # Errors

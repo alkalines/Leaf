@@ -78,7 +78,7 @@ export type AdminSection = {
     | "backups"
     | "databases"
     | "monitoring"
-    | "activity-logs"
+    | "audit-logs"
     | "health"
     | "webhooks"
     | "vms"
@@ -110,7 +110,7 @@ export type AdminSection = {
     | "/admin/backups"
     | "/admin/databases"
     | "/admin/monitoring"
-    | "/admin/activity-logs"
+    | "/admin/audit-logs"
     | "/admin/health"
     | "/admin/webhooks"
     | "/admin/servers/vms"
@@ -196,9 +196,9 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["monitoring view"],
   },
   {
-    key: "activity-logs",
-    label: "Activity Logs",
-    to: "/admin/activity-logs",
+    key: "audit-logs",
+    label: "Audit Logs",
+    to: "/admin/audit-logs",
     permissions: ["log list", "log view", "monitoring view"],
   },
   {
@@ -378,7 +378,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     label: "Monitoring",
     sections: [
       section("monitoring"),
-      section("activity-logs"),
+      section("audit-logs"),
       section("health"),
       section("webhooks"),
     ],

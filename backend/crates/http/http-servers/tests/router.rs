@@ -4474,7 +4474,7 @@ async fn a_power_action_with_an_api_key_records_the_access_token() {
 
     let recorded = fixture
         .harness
-        .activity_access_token("server:power.stop")
+        .activity_access_token("server.power_requested")
         .await;
     assert_eq!(recorded, Some(key_id));
 }

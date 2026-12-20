@@ -7,8 +7,9 @@ use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_audit::{
     Actor, AuditCategory, AuditEntry, AuditEvent, AuditIntegrityReport, AuditOutcome, AuditQuery,
-    AuditSubject, FieldChange, SubjectType,
+    AuditSubject, DEFAULT_QUERY_LIMIT, FieldChange, SubjectType,
 };
+use domain_servers::ServerOwner;
 use http_core::{Actor as HttpActor, ApiError, AppState};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, AuditEntryId, NodeId, OrganizationId, ServerId, UserId};
@@ -106,11 +107,13 @@ pub struct AuditEntryView {
     pub hash: String,
 }
 
-/// The cursor metadata of an audit list.
+/// The pagination metadata of an audit list.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AuditMeta {
     /// The cursor for the next page, when more entries exist.
     pub next_cursor: Option<u64>,
+    /// The total number of matching entries when a page-numbered query is used.
+    pub total: Option<u64>,
 }
 
 /// A cursor-paginated audit list.
@@ -141,7 +144,7 @@ pub struct AuditIntegrityView {
     pub head_hash: Option<String>,
 }
 
-/// Filters and cursor for audit list endpoints.
+/// Filters, cursor, and page-numbered parameters for audit list endpoints.
 #[derive(Debug, Clone, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AuditQueryParams {
@@ -165,6 +168,8 @@ pub struct AuditQueryParams {
     pub subject_type: Option<String>,
     /// Filter by subject id.
     pub subject_id: Option<String>,
+    /// Search event, category, outcome, and actor label text.
+    pub search: Option<String>,
     /// Only entries at or after this RFC 3339 instant.
     pub from: Option<String>,
     /// Only entries at or before this RFC 3339 instant.
@@ -173,6 +178,10 @@ pub struct AuditQueryParams {
     pub cursor: Option<u64>,
     /// The maximum number of entries to return.
     pub limit: Option<usize>,
+    /// The 1-based page number for page-numbered views.
+    pub page: Option<u64>,
+    /// The page size for page-numbered views.
+    pub per_page: Option<u64>,
 }
 
 impl AuditQueryParams {
@@ -225,10 +234,32 @@ impl AuditQueryParams {
             .map(parse_value::<SubjectType>)
             .transpose()?;
         query.subject_id = self.subject_id;
+        query.search = self
+            .search
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
         query.from = self.from.as_deref().map(parse_time).transpose()?;
         query.to = self.to.as_deref().map(parse_time).transpose()?;
         query.cursor = self.cursor;
-        if let Some(limit) = self.limit {
+        if self.page.is_some() || self.per_page.is_some() {
+            let page = self.page.unwrap_or(1);
+            if page == 0 {
+                return Err(ApiError::from(DomainError::validation(
+                    "page",
+                    "out of range",
+                )));
+            }
+            let per_page = self
+                .per_page
+                .unwrap_or(u64::try_from(DEFAULT_QUERY_LIMIT).unwrap_or(25));
+            let per_page_limit = usize::try_from(per_page)
+                .map_err(|_| ApiError::from(DomainError::validation("per_page", "out of range")))?;
+            query = query.with_limit(per_page_limit).map_err(ApiError::from)?;
+            let offset = (page - 1)
+                .checked_mul(per_page)
+                .ok_or_else(|| ApiError::from(DomainError::validation("page", "out of range")))?;
+            query.offset = Some(offset);
+        } else if let Some(limit) = self.limit {
             query = query.with_limit(limit).map_err(ApiError::from)?;
         }
         Ok(query)
@@ -421,7 +452,7 @@ pub async fn list_server_logs(
 ) -> Result<Response, ApiError> {
     let server_id = parse_value::<ServerId>(&id)?;
     let server_actor = http_core::server_actor(&state, &actor).await?;
-    state
+    let server = state
         .servers
         .get(server_actor, server_id)
         .await
@@ -429,9 +460,22 @@ pub async fn list_server_logs(
     let caller = caller(&state, &actor).await?;
     let mut query = params.into_query()?;
     query.server_id = Some(server_id);
+    let visible_client_detail_actors = if state.hide_admin_activity() && !actor.is_admin() {
+        let mut actors = state
+            .subusers
+            .subuser_ids(server_id)
+            .await
+            .map_err(ApiError::from)?;
+        if let ServerOwner::User(owner) = server.owner() {
+            actors.push(owner);
+        }
+        Some(actors)
+    } else {
+        None
+    };
     let response = state
         .audit
-        .query_server(&caller, server_id, &query)
+        .query_server(&caller, server_id, &query, visible_client_detail_actors)
         .await
         .map_err(ApiError::from)?;
     Ok(no_store(list_response(&response)))
@@ -461,6 +505,7 @@ fn list_response(response: &app_audit::AuditResponse) -> AuditListResponse {
         data: response.entries().iter().map(entry_view).collect(),
         meta: AuditMeta {
             next_cursor: response.next_cursor(),
+            total: response.total(),
         },
     }
 }

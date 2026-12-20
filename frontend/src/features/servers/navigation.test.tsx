@@ -77,15 +77,36 @@ const page = <T,>(items: T[]) => ({
   meta: { page: 1, per_page: 20, total: items.length },
 })
 
-const activityEntry = (serverId: string) => ({
-  id: "activity-1",
-  at: "2026-12-18T10:00:00Z",
+const auditEntry = (serverId: string) => ({
+  id: "audit-1",
+  event_id: "audit-event-1",
+  sequence: 1,
+  occurred_at: "2026-12-18T10:00:00Z",
+  recorded_at: "2026-12-18T10:00:01Z",
+  category: "server",
   event: "server:power.start",
-  actor_id: admin.id,
-  description: "Started the server",
-  ip: "203.0.113.1",
-  properties: {},
+  outcome: "success",
+  actor: {
+    kind: "user",
+    id: admin.id,
+    label: admin.email,
+    role: null,
+    auth_method: "session",
+    token_id: null,
+  },
+  organization_id: null,
+  server_id: serverId,
+  node_id: null,
   subjects: [{ kind: "server", id: serverId, label: "web-1" }],
+  changes: [],
+  properties: {},
+  ip: "203.0.113.1",
+  user_agent: null,
+  correlation_id: "c1",
+  intent_id: null,
+  source: "panel",
+  prev_hash: null,
+  hash: "abc123",
 })
 
 afterEach(() => {
@@ -287,11 +308,11 @@ describe("the server sidebar", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
 
-  it("reads the server activity feed on the Activity Log page", async () => {
+  it("reads the server audit feed on the Activity Log page", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/activity`, () =>
-      json(page([activityEntry(vm.id)])),
+    panel.on(`GET /api/v1/servers/${vm.id}/audit-logs`, () =>
+      json({ data: [auditEntry(vm.id)], meta: { next_cursor: null } }),
     )
 
     renderApp(`/servers/${vm.id}/activity`)
@@ -300,13 +321,13 @@ describe("the server sidebar", () => {
     expect(
       panel.calls.some(
         (call) =>
-          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/activity`,
+          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/audit-logs`,
       ),
     ).toBe(true)
     expect(
       panel.calls.some(
         (call) =>
-          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/audit-logs`,
+          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/activity`,
       ),
     ).toBe(false)
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()

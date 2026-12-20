@@ -57,6 +57,8 @@ pub struct TaskQuery {
     pub subject: Option<String>,
     /// Filter by status.
     pub status: Option<String>,
+    /// When true, return only queued and running tasks.
+    pub active: Option<bool>,
     /// The page to read.
     #[serde(flatten)]
     pub page: SearchPageQuery,
@@ -303,11 +305,14 @@ pub async fn list_tasks(
             Some(actor.user_id)
         },
     };
-    let tasks = state
+    let mut tasks = state
         .operations
         .list_tasks(&filter)
         .await
         .map_err(ApiError::from)?;
+    if query.active == Some(true) {
+        tasks.retain(|task| task.status().is_active());
+    }
     Ok(Json(query.page.filter_and_paginate(
         tasks.iter().map(task_view).collect(),
         |view| format!("{} {} {}", view.task_type, view.subject, view.status),

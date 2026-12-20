@@ -316,7 +316,13 @@ async fn a_valid_handoff_token_logs_in_and_a_forged_one_is_401() {
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
     let sessions = json(listed).await;
-    assert_eq!(sessions["data"][0]["remember_me"], true, "{sessions}");
+    let current_session = sessions["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|session| session["current"] == true)
+        .expect("the current session");
+    assert_eq!(current_session["remember_me"], true, "{sessions}");
 
     let forged = send(
         &app,

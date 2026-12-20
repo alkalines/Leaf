@@ -1,6 +1,7 @@
 //! `OperationsService`: tasks, cancellation, bulk operations, and monitoring
 //! with CPU-threshold auto-suspension.
 
+pub mod tasks;
 pub mod webhooks;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use domain_servers::{Server, ServerOwner, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde_json::json;
+pub use tasks::AuditedTaskRepository;
 pub use webhooks::{
     DisabledDispatcher, HttpWebhookDispatcher, SendOutcome, WebhookAuditSink, WebhookDispatcher,
     WebhookService, WebhookType,

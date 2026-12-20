@@ -22,15 +22,19 @@ Long operations (template creation, ISO download, backup, restore, rebuild, clon
 - **THEN** the task is reported as not updated
 
 ### Requirement: Task visibility and cancellation
-A user SHALL list their own tasks and an administrator SHALL list all tasks, filter by type, subject, and status, and inspect task detail with progress and logs. A queued or running task SHALL be cancellable when the underlying operation supports it; cancellation SHALL mark the task cancelled and stop the work. A failed backup task SHALL support retry where the operation allows it.
+The Tasks surface SHALL show only the live queue of active tasks (`queued` and `running`). Completed, failed, and cancelled history SHALL be read from Audit Logs. A queued or running task SHALL be cancellable when its operation supports stopping; cancellation SHALL mark the task cancelled, audit it, and stop the work.
 
 #### Scenario: Owner sees their tasks
 - **WHEN** a user lists their tasks
-- **THEN** only tasks they initiated appear
+- **THEN** only active tasks they initiated appear
+
+#### Scenario: Completed task leaves live queue
+- **WHEN** a task reaches succeeded, failed, or cancelled
+- **THEN** it no longer appears in the live Tasks queue and its history appears in Audit Logs
 
 #### Scenario: Cancel queued task
 - **WHEN** an administrator cancels a queued task
-- **THEN** the task is cancelled and the work never starts
+- **THEN** the task is cancelled, the cancellation is audited, and the work never starts
 
 #### Scenario: Uncancellable task refused
 - **WHEN** an administrator cancels a task whose operation cannot be stopped
@@ -38,7 +42,7 @@ A user SHALL list their own tasks and an administrator SHALL list all tasks, fil
 
 #### Scenario: Failed task retried
 - **WHEN** an administrator retries a failed backup task
-- **THEN** a new task is queued for the same server and backup
+- **THEN** a new task is queued for the same server and backup and the new queued transition is audited
 
 ### Requirement: Bulk operations
 An administrator SHALL select multiple servers and apply a supported operation in bulk (start, stop, restart, poweroff, suspend, unsuspend, delete, firewall apply). A bulk operation SHALL create one task per server and SHALL report per-server outcomes. Locked servers SHALL be skipped or refused per the operation and reported in the outcome.

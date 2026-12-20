@@ -2,7 +2,6 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
-  ActivityView,
   AuditEntryView,
   DatabaseHostView,
   EggView,
@@ -121,17 +120,6 @@ const databaseNode = {
   public: true,
   tags: [],
 } satisfies NodeView
-const activity = {
-  id: "activity-1",
-  event: "server:power.start",
-  at: "2026-12-18T10:00:00Z",
-  actor_id: admin.id,
-  ip: "127.0.0.1",
-  description: "started the server",
-  properties: {},
-  access_token: null,
-  subjects: [{ kind: "server", id: "server-1" }],
-} satisfies ActivityView
 
 const auditEntry = {
   id: "6a1c1f1e-0000-4000-8000-0000000000b1",
@@ -193,9 +181,8 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/users/me", () => json(admin))
 })
-/// The reads the unified Activity Logs screen makes for a root administrator.
+/// The reads the unified Audit Logs screen makes for a root administrator.
 function mockActivityLogsReads() {
-  panel.on("GET /api/v1/admin/activity", () => json(page([])))
   panel.on("GET /api/v1/tasks", () => json(page([])))
   panel.on("GET /api/v1/alerts", () => json(page([])))
   panel.on("GET /api/v1/panel/logs", () => json(page([])))
@@ -411,7 +398,7 @@ describe("the admin activity logs panel logs section", () => {
     renderApp("/admin/logs")
 
     expect(
-      await screen.findByRole("heading", { name: "Activity Logs" }),
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
     ).toBeInTheDocument()
     expect(await screen.findByText("app.log")).toBeInTheDocument()
     await userEvent.click(
@@ -423,18 +410,22 @@ describe("the admin activity logs panel logs section", () => {
   })
 })
 
-describe("the admin activity logs activity section", () => {
-  it("redirects /admin/activity and lists the global activity feed", async () => {
+describe("the admin audit logs activity section", () => {
+  it("redirects /admin/activity and shows Audit Logs without the legacy feed", async () => {
     mockActivityLogsReads()
-    panel.on("GET /api/v1/admin/activity", () => json(page([activity])))
+    panel.on("GET /api/v1/logs", () =>
+      json({ data: [auditEntry], meta: { next_cursor: null } }),
+    )
 
     renderApp("/admin/activity")
 
     expect(
-      await screen.findByRole("heading", { name: "Activity Logs" }),
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
     ).toBeInTheDocument()
-    expect(await screen.findByText("server:power.start")).toBeInTheDocument()
-    expect(screen.getByText("started the server")).toBeInTheDocument()
+    expect(await screen.findByText("server.created")).toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/admin/activity")),
+    ).toBe(false)
   })
 })
 

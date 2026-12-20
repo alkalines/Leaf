@@ -44,7 +44,6 @@ type LimitsDraft = {
   maxLoginAttempts: string
   banSeconds: string
   transferBatchTimeoutMinutes: string
-  activityRetentionDays: string
   activityHideAdmin: boolean
 }
 
@@ -88,7 +87,6 @@ function limitsDraft(
     transferBatchTimeoutMinutes: String(
       settings.general.transfer_batch_timeout_minutes,
     ),
-    activityRetentionDays: String(settings.operations.activity_retention_days),
     activityHideAdmin: settings.operations.activity_hide_admin,
   }
 }
@@ -109,7 +107,6 @@ function limitsBody(input: LimitsDraft): UpdatePanelSettings {
     backup_throttle_limit: Number(input.backupThrottleLimit),
     backup_throttle_period_minutes: Number(input.backupThrottlePeriod),
     transfer_batch_timeout_minutes: Number(input.transferBatchTimeoutMinutes),
-    activity_retention_days: Number(input.activityRetentionDays),
     activity_hide_admin: input.activityHideAdmin,
   }
 }
@@ -427,27 +424,11 @@ export function AdminLimitsSecurityScreen() {
 
             <SettingsGroup
               title="Activity"
-              description="Activity retention and administrator activity visibility."
+              description="Administrator client details visibility in server feeds."
             >
               <SettingsRow
-                title="Activity retention"
-                description="Days activity records are kept."
-                htmlFor="limits-activity-retention"
-              >
-                <Input
-                  id="limits-activity-retention"
-                  type="number"
-                  className="w-32"
-                  value={draft.activityRetentionDays}
-                  disabled={isLocked("activity_retention_days")}
-                  onChange={(event) =>
-                    update({ activityRetentionDays: event.target.value })
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
                 title="Hide administrator activity"
-                description="Hide administrator actions from server feeds."
+                description="Hide administrator client addresses and user agents from server feeds while keeping the actions visible."
                 htmlFor="limits-hide-admin"
               >
                 <Switch

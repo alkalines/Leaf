@@ -1076,21 +1076,23 @@ impl Harness {
     /// Panics when no such event was recorded.
     pub async fn activity_access_token(&self, event: &str) -> Option<leaf_kernel::id::ApiKeyId> {
         let event: domain_audit::AuditEvent = event.parse().expect("known event");
-        let page = domain_audit::AuditRepository::query_activity(
+        let page = domain_audit::AuditRepository::query(
             self.audit.repository.as_ref(),
-            &domain_audit::ActivityQuery {
+            &domain_audit::AuditQuery {
                 event: Some(event),
-                ..domain_audit::ActivityQuery::default()
+                ..domain_audit::AuditQuery::default()
             },
-            &domain_audit::ActivityScope::Global,
+            &domain_audit::AuditScope::Global {
+                allowed_nodes: None,
+            },
         )
         .await
-        .expect("lists activity");
+        .expect("lists audit entries");
         page.entries()
             .first()
-            .expect("activity recorded")
+            .expect("audit entry recorded")
             .actor()
-            .and_then(domain_audit::Actor::token_id)
+            .token_id()
     }
 }
 

@@ -20,7 +20,7 @@ async function loadEntry(entry: AuditEntryView): Promise<AuditEntryView> {
   }
 }
 
-/// The global audit ledger as a section of the Activity Logs screen.
+/// The global audit ledger as a section of the Audit Logs screen.
 export function AuditLogsSection() {
   const session = useSession()
   const account = session.data
@@ -30,7 +30,7 @@ export function AuditLogsSection() {
     <AuditLogView
       scope={GLOBAL_SCOPE}
       title="Audit Logs"
-      description="Immutable record of administrative, organization, system, and security actions. Newest first; filters and cursor paging are applied by the API."
+      description="Immutable record of administrative, organization, system, security, operational, and task actions. Newest first; filters, search, and page paging are applied by the API."
       detailLoader={canViewDetail ? loadEntry : undefined}
     />
   )

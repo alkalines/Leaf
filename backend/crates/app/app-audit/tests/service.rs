@@ -569,7 +569,7 @@ async fn integrity_requires_log_list_and_refuses_organization_tokens() {
 }
 
 #[tokio::test]
-async fn server_feed_is_scoped_and_hides_other_actors_client_details() {
+async fn server_feed_is_scoped_and_redacts_restricted_actors() {
     let harness = harness();
     let owner = UserId::new();
     let other = UserId::new();
@@ -607,7 +607,7 @@ async fn server_feed_is_scoped_and_hides_other_actors_client_details() {
     query.server_id = Some(other_server);
     let response = harness
         .service
-        .query_server(&caller, server, &query)
+        .query_server(&caller, server, &query, Some(vec![owner]))
         .await
         .expect("server feed");
     let entries = response.entries();
@@ -618,10 +618,17 @@ async fn server_feed_is_scoped_and_hides_other_actors_client_details() {
     assert_eq!(entries[1].ip(), Some("203.0.113.1"));
     assert_eq!(entries[0].ip(), None);
 
+    let response = harness
+        .service
+        .query_server(&caller, server, &query, None)
+        .await
+        .expect("server feed without admin redaction");
+    assert_eq!(response.entries()[0].ip(), Some("203.0.113.2"));
+
     let admin = AuditCaller::user(UserId::new(), permissions(&[Permission::LogList]));
     let response = harness
         .service
-        .query_server(&admin, server, &AuditQuery::new())
+        .query_server(&admin, server, &AuditQuery::new(), Some(Vec::new()))
         .await
         .expect("admin feed");
     assert_eq!(response.entries()[0].ip(), Some("203.0.113.2"));

@@ -803,22 +803,13 @@ impl BackupService {
             ServerOwner::Organization(_) => None,
         });
         self.backups.create(&backup).await?;
-        let context = created_by.map_or_else(
-            || AuditContext::system("backup-scheduler", Some("scheduled_backup")),
-            AuditContext::user,
-        );
-        let activity = context
-            .activity(AuditEvent::ServerBackupCreate, now)
-            .with_server(server)
-            .with_subject(AuditSubject::server(
-                server,
-                Some(server_record.name().to_owned()),
-            ))
-            .with_properties(json!({
-                "backup": backup.id().to_string(),
-                "destination": destination.to_string(),
-                "plan": plan.map(|id| id.to_string()),
-            }));
+        let context = match (created_by, access_token) {
+            (Some(user), Some(token)) => AuditContext::from_actor(
+                domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+            ),
+            (Some(user), None) => AuditContext::user(user),
+            (None, _) => AuditContext::system("backup-scheduler", Some("scheduled_backup")),
+        };
         let draft = scoped_to_server(
             context
                 .draft(AuditEvent::ServerBackupRequested, now)
@@ -833,9 +824,7 @@ impl BackupService {
                 })),
             Some(&server_record),
         );
-        self.audit
-            .append_with_activity(&draft, Some(&activity))
-            .await?;
+        self.audit.append(&draft).await?;
         self.start_backup_job(&mut backup, created_by, access_token)
             .await?;
         Ok(backup)
@@ -922,7 +911,7 @@ impl BackupService {
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
         let previous_status = backup_status_name(backup.status());
-        let reason_text = reason.clone();
+
         backup.mark_failed(reason.clone());
         self.backups.update(&backup).await?;
         let server_record = self.servers.find_by_id(backup.server_id()).await?;
@@ -933,14 +922,6 @@ impl BackupService {
         )
         .into_iter()
         .collect();
-        let activity = context
-            .activity(AuditEvent::ServerBackupFail, jiff::Timestamp::now())
-            .with_server(backup.server_id())
-            .with_subject(AuditSubject::server(backup.server_id(), None))
-            .with_properties(json!({
-                "backup": backup.id().to_string(),
-                "reason": reason_text,
-            }));
         let draft = scoped_to_server(
             context
                 .draft(AuditEvent::ServerBackupFailed, jiff::Timestamp::now())
@@ -954,9 +935,7 @@ impl BackupService {
                 })),
             server_record.as_ref(),
         );
-        self.audit
-            .append_with_activity(&draft, Some(&activity))
-            .await?;
+        self.audit.append(&draft).await?;
         Ok(backup)
     }
 

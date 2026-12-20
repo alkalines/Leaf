@@ -428,7 +428,11 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::clone(&ports.restores),
             Arc::clone(&ports.servers),
             Arc::clone(&ports.queue),
-            Arc::new(PgTaskRepository::new(ports.connection.clone())),
+            Arc::new(app_operations::AuditedTaskRepository::new(
+                Arc::new(PgTaskRepository::new(ports.connection.clone())),
+                Arc::clone(&ports.activity),
+                Arc::new(SystemClock),
+            )),
             Arc::clone(&ports.activity),
             Arc::new(PgBackupHostRepository::new(ports.connection.clone())),
             Arc::new(PgBackupSettingsRepository::new(ports.connection.clone())),
@@ -457,7 +461,11 @@ fn build_provisioning_service(
         Arc::clone(&ports.nodes),
         Arc::clone(&ports.gateway),
         Arc::clone(&ports.backups),
-        Arc::new(PgTaskRepository::new(ports.connection.clone())),
+        Arc::new(app_operations::AuditedTaskRepository::new(
+            Arc::new(PgTaskRepository::new(ports.connection.clone())),
+            Arc::clone(&ports.activity),
+            Arc::new(SystemClock),
+        )),
         Arc::new(persistence::PgInstalledApplicationRepository::new(
             ports.connection.clone(),
         )),
@@ -886,7 +894,7 @@ mod tests {
     use leaf_kernel::id::ServerId;
 
     #[tokio::test]
-    async fn retention_pruner_uses_configured_retention_for_activity_and_deliveries() {
+    async fn retention_pruner_keeps_audit_entries_and_prunes_deliveries() {
         let now = "2026-12-17T12:00:00Z".parse().expect("instant");
         let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(now));
         let settings = Arc::new(InMemorySettingsRepository::default());
@@ -974,8 +982,13 @@ mod tests {
             .query_activity(&ActivityQuery::default(), &ActivityScope::Global)
             .await
             .expect("listed");
-        assert_eq!(records.entries().len(), 1);
-        assert_eq!(records.entries()[0].event(), AuditEvent::ServerPowerStop);
+        assert_eq!(records.entries().len(), 2);
+        assert!(
+            records
+                .entries()
+                .iter()
+                .any(|entry| entry.event() == AuditEvent::ServerPowerStop)
+        );
         let deliveries = webhook_repo
             .list_deliveries(webhook_id)
             .await

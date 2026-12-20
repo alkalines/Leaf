@@ -192,13 +192,13 @@ pub async fn list_server_activity(
         std::collections::BTreeMap::new();
     let mut visible = Vec::with_capacity(page.entries().len());
     for entry in page.entries() {
-        let keep = if hide_admin {
-            match entry.actor().and_then(AuditActor::user_id) {
-                None => true,
-                Some(actor_id) if Some(actor_id) == owner_id => true,
+        let restricted_admin = hide_admin
+            && match entry.actor().and_then(AuditActor::user_id) {
+                None => false,
+                Some(actor_id) if Some(actor_id) == owner_id => false,
                 Some(actor_id) => {
                     if let Some(known) = subuser_cache.get(&actor_id) {
-                        *known
+                        !*known
                     } else {
                         let is_subuser = state
                             .subusers
@@ -207,14 +207,13 @@ pub async fn list_server_activity(
                             .map_err(ApiError::from)?
                             .is_some();
                         subuser_cache.insert(actor_id, is_subuser);
-                        is_subuser
+                        !is_subuser
                     }
                 }
-            }
+            };
+        if restricted_admin {
+            visible.push(entry.redacted_ip());
         } else {
-            true
-        };
-        if keep {
             visible.push(entry.clone());
         }
     }
@@ -324,6 +323,7 @@ pub async fn ingest_node_activity(
         }
         let draft = ActivityDraft::new(event, actor, occurred_at)
             .with_server(server_id)
+            .with_node(node)
             .with_source(AuditSource::Agent)
             .with_ip(item.ip)
             .with_description(item.description)
@@ -401,9 +401,13 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-fn views(actor: &Actor, records: Vec<ActivityEntry>, scope: &ActivityScope) -> Vec<ActivityView> {
-    let sees_ip = actor.allows(Permission::LogView);
-    let mut records = records;
+fn views(
+    actor: &Actor,
+    mut records: Vec<ActivityEntry>,
+    scope: &ActivityScope,
+) -> Vec<ActivityView> {
+    let sees_ip =
+        actor.allows(Permission::LogView) || matches!(scope, ActivityScope::Server { .. });
     records.sort_by_key(ActivityEntry::occurred_at);
     records
         .into_iter()

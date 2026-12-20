@@ -9025,6 +9025,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -9060,6 +9069,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -9251,6 +9282,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -9286,6 +9326,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -13107,6 +13169,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -13142,6 +13213,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -17327,6 +17420,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -17362,6 +17464,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -30677,7 +30801,7 @@
       },
       "AuditMeta": {
         "type": "object",
-        "description": "The cursor metadata of an audit list.",
+        "description": "The pagination metadata of an audit list.",
         "properties": {
           "next_cursor": {
             "type": [
@@ -30686,6 +30810,15 @@
             ],
             "format": "int64",
             "description": "The cursor for the next page, when more entries exist.",
+            "minimum": 0
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The total number of matching entries when a page-numbered query is used.",
             "minimum": 0
           }
         }

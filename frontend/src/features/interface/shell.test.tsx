@@ -456,7 +456,7 @@ describe("the administration shell", () => {
     expect(monitoring).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
       ["Monitoring", "/admin/monitoring"],
-      ["Activity Logs", "/admin/activity-logs"],
+      ["Audit Logs", "/admin/audit-logs"],
       ["Health", "/admin/health"],
       ["Webhooks", "/admin/webhooks"],
     ]) {
@@ -514,10 +514,6 @@ describe("the administration shell", () => {
     ).toHaveAttribute("href", "/admin/organizations")
     expect(
       within(adminNav).queryByRole("link", { name: "Access Control" }),
-    ).not.toBeInTheDocument()
-
-    expect(
-      within(adminNav).queryByRole("link", { name: "Audit Logs" }),
     ).not.toBeInTheDocument()
 
     expect(

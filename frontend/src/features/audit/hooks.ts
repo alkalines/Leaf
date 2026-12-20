@@ -1,12 +1,12 @@
-//! Audit ledger queries: server-side filters and cursor pages.
+//! Audit ledger queries: server-side filters, search, and page-numbered pages.
 //!
-//! The four audit views share these hooks: the global administrator feed,
+//! The four audit views share this helper: the global administrator feed,
 //! one organization's membership-scoped log, the caller's own activity, and
 //! one server's audit feed.
 
-import { useInfiniteQuery } from "@tanstack/react-query"
-import type { AuditListResponse } from "@/client"
+import type { AuditEntryView, AuditListResponse } from "@/client"
 import { client } from "@/client/client.gen"
+import type { Page, PageRequest } from "@/features/admin/query"
 import { toApiError } from "@/lib/api"
 
 /// The server-side filters shared by the audit list views.
@@ -71,11 +71,8 @@ function auditUrl(scope: AuditScope): string {
   }
 }
 
-function filterParams(
-  filters: AuditFilters,
-  cursor: number | undefined,
-): Record<string, string | number> {
-  const params: Record<string, string | number> = {}
+function filterParams(filters: AuditFilters): Record<string, string> {
+  const params: Record<string, string> = {}
 
   for (const key of Object.keys(filters) as (keyof AuditFilters)[]) {
     const value = filters[key].trim()
@@ -84,17 +81,67 @@ function filterParams(
     }
   }
 
-  if (cursor !== undefined) {
-    params.cursor = cursor
-  }
-
   return params
 }
 
-async function fetchAuditPage(
+/// One page of the audit ledger, newest first.
+export async function fetchAuditPage(
   scope: AuditScope,
   filters: AuditFilters,
-  cursor: number | undefined,
+  request: PageRequest,
+): Promise<Page<AuditEntryView>> {
+  const search = request.search?.trim()
+  const searchParam: Record<string, string> = search ? { search } : {}
+  const cursorLimit = Math.min(request.perPage, 100)
+  const first = await requestAuditPage(scope, filters, {
+    page: request.page,
+    per_page: request.perPage,
+    limit: cursorLimit,
+    ...searchParam,
+  })
+
+  if (first.meta.total != null) {
+    return {
+      data: first.data,
+      meta: {
+        page: request.page,
+        per_page: request.perPage,
+        total: first.meta.total,
+      },
+    }
+  }
+
+  // Cursor-only audit endpoints do not return a total; walk from the first
+  // cursor until the requested page is filled so page controls still work.
+  const entries = [...first.data]
+  let nextCursor = first.meta.next_cursor ?? undefined
+  const target = request.page * request.perPage
+  while (entries.length < target && nextCursor !== undefined) {
+    const current = await requestAuditPage(scope, filters, {
+      limit: cursorLimit,
+      cursor: nextCursor,
+      ...searchParam,
+    })
+    entries.push(...current.data)
+    nextCursor = current.meta.next_cursor ?? undefined
+  }
+
+  const start = (request.page - 1) * request.perPage
+  const end = start + request.perPage
+  return {
+    data: entries.slice(start, end),
+    meta: {
+      page: request.page,
+      per_page: request.perPage,
+      total: entries.length + (nextCursor !== undefined ? 1 : 0),
+    },
+  }
+}
+
+async function requestAuditPage(
+  scope: AuditScope,
+  filters: AuditFilters,
+  extra: Record<string, string | number>,
 ): Promise<AuditListResponse> {
   try {
     // The generated OpenAPI document marks the audit filters as path
@@ -107,7 +154,7 @@ async function fetchAuditPage(
       true
     >({
       url: auditUrl(scope),
-      query: filterParams(filters, cursor),
+      query: { ...filterParams(filters), ...extra },
       throwOnError: true,
     })
 
@@ -115,14 +162,4 @@ async function fetchAuditPage(
   } catch (error) {
     throw toApiError(error)
   }
-}
-
-/// One cursor-paginated audit list, newest first.
-export function useAuditFeed(scope: AuditScope, filters: AuditFilters) {
-  return useInfiniteQuery({
-    queryKey: ["audit", scope, filters],
-    initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam }) => fetchAuditPage(scope, filters, pageParam),
-    getNextPageParam: (last) => last.meta.next_cursor ?? undefined,
-  })
 }

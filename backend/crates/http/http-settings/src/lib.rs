@@ -638,13 +638,6 @@ pub async fn update_panel_settings(
         after.webhook_timeout_seconds(),
     )));
     state.webhooks.prune().await.map_err(ApiError::from)?;
-    let cutoff = state.clock.now()
-        - jiff::SignedDuration::from_hours(24 * i64::from(after.activity_retention_days()).max(1));
-    state
-        .audit
-        .prune_activity(cutoff)
-        .await
-        .map_err(ApiError::from)?;
     let before_json = serde_json::to_value(&before).unwrap_or_default();
     let after_json = serde_json::to_value(&after).unwrap_or_default();
     let _ = http_core::record_admin_audit(

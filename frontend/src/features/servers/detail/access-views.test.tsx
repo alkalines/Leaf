@@ -2,8 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
-  ActivityView,
   AllocationView,
+  AuditEntryView,
   ServerView,
   UserView,
 } from "@/client"
@@ -106,16 +106,36 @@ const allocation = {
 } satisfies AllocationView
 
 const activity = {
-  id: "activity-1",
+  id: "audit-1",
+  event_id: "audit-event-1",
+  sequence: 1,
+  occurred_at: "2026-12-18T10:00:00Z",
+  recorded_at: "2026-12-18T10:00:01Z",
+  category: "server",
   event: "server:power.start",
-  at: "2026-12-18T10:00:00Z",
-  actor_id: admin.id,
-  ip: "127.0.0.1",
-  description: "started the server",
+  outcome: "success",
+  actor: {
+    kind: "user",
+    id: admin.id,
+    label: admin.email,
+    role: null,
+    auth_method: "session",
+    token_id: null,
+  },
+  organization_id: null,
+  server_id: server.id,
+  node_id: null,
+  subjects: [{ kind: "server", id: server.id, label: "web-1" }],
+  changes: [],
   properties: {},
-  access_token: null,
-  subjects: [{ kind: "server", id: server.id }],
-} satisfies ActivityView
+  ip: "127.0.0.1",
+  user_agent: null,
+  correlation_id: "c1",
+  intent_id: null,
+  source: "panel",
+  prev_hash: null,
+  hash: "abc123",
+} satisfies AuditEntryView
 
 function openServer(
   viewer: UserView,
@@ -426,13 +446,13 @@ describe("the server detail pages for each kind of caller", () => {
   )
 
   it(
-    "reads the operational activity feed on the Activity Log page",
+    "reads the server audit feed on the Activity Log page",
     {
       timeout: 60_000,
     },
     async () => {
-      panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
-        json(page([activity])),
+      panel.on(`GET /api/v1/servers/${server.id}/audit-logs`, () =>
+        json({ data: [activity], meta: { next_cursor: null } }),
       )
       openServer(
         owner,
@@ -452,14 +472,14 @@ describe("the server detail pages for each kind of caller", () => {
         panel.calls.some(
           (call) =>
             new URL(call.url).pathname ===
-            `/api/v1/servers/${server.id}/activity`,
+            `/api/v1/servers/${server.id}/audit-logs`,
         ),
       ).toBe(true)
       expect(
         panel.calls.some(
           (call) =>
             new URL(call.url).pathname ===
-            `/api/v1/servers/${server.id}/audit-logs`,
+            `/api/v1/servers/${server.id}/activity`,
         ),
       ).toBe(false)
       expect(screen.queryByRole("tablist")).not.toBeInTheDocument()

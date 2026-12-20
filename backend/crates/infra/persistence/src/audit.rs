@@ -3,9 +3,6 @@
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
-use db_entities::activity::{
-    activity_entry as activity_row, activity_subject as activity_subject_row,
-};
 use db_entities::audit::{audit_chain_head, audit_entry, audit_subject};
 use domain_audit::{
     ActivityDraft, ActivityEntry, Actor, AuditDraft, AuditEntry, AuditEvent, AuditOutcome,
@@ -15,12 +12,13 @@ use domain_audit::{
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{
-    ActivityEntryId, ApiKeyId, AuditEntryId, AuditEventId, CorrelationId, IntentId, NodeId,
-    OrganizationId, ServerId, UserId,
+    ApiKeyId, AuditEntryId, AuditEventId, CorrelationId, IntentId, NodeId, OrganizationId,
+    ServerId, UserId,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -106,7 +104,7 @@ impl AuditRepository for PgAuditRepository {
         }
         if let Some(ids) = &query.node_ids {
             if ids.is_empty() {
-                return Ok(AuditPage::new(Vec::new(), None));
+                return Ok(empty_page(query.offset.is_some()));
             }
             condition = condition.add(
                 audit_entry::Column::NodeId.is_in(ids.iter().map(leaf_kernel::id::NodeId::as_uuid)),
@@ -129,7 +127,7 @@ impl AuditRepository for PgAuditRepository {
                 .map_err(from_db_err)?;
             let entry_ids: Vec<Uuid> = subject_rows.into_iter().map(|row| row.entry_id).collect();
             if entry_ids.is_empty() {
-                return Ok(AuditPage::new(Vec::new(), None));
+                return Ok(empty_page(query.offset.is_some()));
             }
             condition = condition.add(audit_entry::Column::Id.is_in(entry_ids));
         }
@@ -138,6 +136,20 @@ impl AuditRepository for PgAuditRepository {
         }
         if let Some(to) = query.to {
             condition = condition.add(audit_entry::Column::OccurredAt.lte(to_db(to)));
+        }
+        if let Some(search) = query
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+        {
+            condition = condition.add(
+                Condition::any()
+                    .add(audit_entry::Column::Event.contains(search))
+                    .add(audit_entry::Column::Category.contains(search))
+                    .add(audit_entry::Column::Outcome.contains(search))
+                    .add(audit_entry::Column::ActorLabel.contains(search)),
+            );
         }
         if let Some(cursor) = query.cursor {
             condition = condition
@@ -148,7 +160,7 @@ impl AuditRepository for PgAuditRepository {
             AuditScope::Global { allowed_nodes } => {
                 if let Some(nodes) = allowed_nodes {
                     if nodes.is_empty() {
-                        return Ok(AuditPage::new(Vec::new(), None));
+                        return Ok(empty_page(query.offset.is_some()));
                     }
                     condition = condition.add(
                         audit_entry::Column::NodeId
@@ -180,7 +192,7 @@ impl AuditRepository for PgAuditRepository {
             } => {
                 if let Some(nodes) = allowed_nodes {
                     if nodes.is_empty() {
-                        return Ok(AuditPage::new(Vec::new(), None));
+                        return Ok(empty_page(query.offset.is_some()));
                     }
                     condition = condition.add(
                         audit_entry::Column::NodeId
@@ -200,11 +212,27 @@ impl AuditRepository for PgAuditRepository {
             }
         }
 
+        let offset = query.offset;
+        let total = if offset.is_some() {
+            Some(
+                audit_entry::Entity::find()
+                    .filter(condition.clone())
+                    .count(&self.connection)
+                    .await
+                    .map_err(from_db_err)?,
+            )
+        } else {
+            None
+        };
         let limit = query.limit.clamp(1, MAX_QUERY_LIMIT);
         let fetch = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
-        let rows = audit_entry::Entity::find()
+        let mut select = audit_entry::Entity::find()
             .filter(condition)
-            .order_by_desc(audit_entry::Column::Sequence)
+            .order_by_desc(audit_entry::Column::Sequence);
+        if let Some(offset) = offset {
+            select = select.offset(offset);
+        }
+        let rows = select
             .limit(fetch)
             .all(&self.connection)
             .await
@@ -226,7 +254,12 @@ impl AuditRepository for PgAuditRepository {
         } else {
             None
         };
-        Ok(AuditPage::new(entries, next_cursor))
+        let page = AuditPage::new(entries, next_cursor);
+        Ok(if let Some(total) = total {
+            page.with_total(total)
+        } else {
+            page
+        })
     }
 
     async fn verify_integrity(&self) -> Result<domain_audit::AuditIntegrityReport, DomainError> {
@@ -317,64 +350,59 @@ impl AuditRepository for PgAuditRepository {
     ) -> Result<domain_audit::ActivityPage, DomainError> {
         let mut condition = Condition::all();
         if let Some(event) = query.event {
-            condition = condition.add(activity_row::Column::Event.eq(event.as_str()));
+            condition = condition.add(audit_entry::Column::Event.eq(event.as_str()));
         }
         if let Some(actor_id) = query.actor_id {
-            condition = condition.add(activity_row::Column::ActorId.eq(actor_id.as_uuid()));
+            condition = condition.add(audit_entry::Column::ActorId.eq(actor_id.as_uuid()));
         }
         if let Some(server_id) = query.server_id {
-            condition = condition.add(activity_row::Column::ServerId.eq(server_id.as_uuid()));
+            condition = condition.add(audit_entry::Column::ServerId.eq(server_id.as_uuid()));
         }
         if let Some(organization_id) = query.organization_id {
             condition =
-                condition.add(activity_row::Column::OrganizationId.eq(organization_id.as_uuid()));
+                condition.add(audit_entry::Column::OrganizationId.eq(organization_id.as_uuid()));
         }
         if let Some(from) = query.from {
-            condition = condition.add(activity_row::Column::OccurredAt.gte(to_db(from)));
+            condition = condition.add(audit_entry::Column::OccurredAt.gte(to_db(from)));
         }
         if let Some(to) = query.to {
-            condition = condition.add(activity_row::Column::OccurredAt.lte(to_db(to)));
+            condition = condition.add(audit_entry::Column::OccurredAt.lte(to_db(to)));
         }
+        condition = condition.add(audit_entry::Column::Event.like("server:%"));
         match scope {
             domain_audit::ActivityScope::Global => {}
             domain_audit::ActivityScope::Server { server_id, .. } => {
-                condition = condition.add(activity_row::Column::ServerId.eq(server_id.as_uuid()));
-                condition = condition.add(activity_row::Column::Event.like("server:%"));
+                condition = condition.add(audit_entry::Column::ServerId.eq(server_id.as_uuid()));
             }
             domain_audit::ActivityScope::Account { user_id, .. } => {
-                condition = condition.add(activity_row::Column::ActorId.eq(user_id.as_uuid()));
-                condition = condition.add(activity_row::Column::Event.like("server:%"));
+                condition = condition.add(audit_entry::Column::ActorId.eq(user_id.as_uuid()));
             }
         }
 
         let limit = query.limit.clamp(1, domain_audit::DEFAULT_ACTIVITY_LIMIT);
-        let rows = activity_row::Entity::find()
+        let rows = audit_entry::Entity::find()
             .filter(condition)
-            .order_by_desc(activity_row::Column::OccurredAt)
-            .order_by_desc(activity_row::Column::Id)
+            .order_by_desc(audit_entry::Column::OccurredAt)
+            .order_by_desc(audit_entry::Column::Id)
             .limit(u64::try_from(limit).unwrap_or(u64::MAX))
             .all(&self.connection)
             .await
             .map_err(from_db_err)?;
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let subjects = load_activity_subjects(&self.connection, &ids).await?;
+        let subjects = load_subjects(&self.connection, &ids).await?;
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
             let row_id = row.id;
             let row_subjects = subjects.get(&row_id).cloned().unwrap_or_default();
-            let entry = activity_to_domain(row, row_subjects)?;
-            entries.push(scope.visible_entry(&entry));
+            let entry = to_domain_with(row, row_subjects)?;
+            let activity = ActivityEntry::from(&entry);
+            entries.push(scope.visible_entry(&activity));
         }
         Ok(domain_audit::ActivityPage::new(entries))
     }
 
-    async fn prune_activity(&self, older_than: jiff::Timestamp) -> Result<u64, DomainError> {
-        let deleted = activity_row::Entity::delete_many()
-            .filter(activity_row::Column::OccurredAt.lt(to_db(older_than)))
-            .exec(&self.connection)
-            .await
-            .map_err(from_db_err)?;
-        Ok(deleted.rows_affected)
+    async fn prune_activity(&self, _older_than: jiff::Timestamp) -> Result<u64, DomainError> {
+        Ok(0)
     }
 }
 
@@ -485,43 +513,18 @@ impl AuditSink for PgAuditSink {
     async fn append_with_activity(
         &self,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
-        if activity.is_none() {
-            return self.append(draft).await;
-        }
-        let transaction = self.connection.begin().await.map_err(from_db_err)?;
-        let result: Result<AuditEntry, DomainError> = async {
-            let entry = append_in(&transaction, draft).await?;
-            if let Some(activity) = activity {
-                append_activity_in(&transaction, activity).await?;
-            }
-            Ok(entry)
-        }
-        .await;
-        match result {
-            Ok(entry) => {
-                transaction.commit().await.map_err(from_db_err)?;
-                Ok(entry)
-            }
-            Err(error) => {
-                let _ = transaction.rollback().await;
-                Err(error)
-            }
-        }
+        self.append(draft).await
     }
 
     async fn append_with_activity_in(
         &self,
         transaction: &mut dyn AuditTransaction,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
-        let entry = transaction.append(draft).await?;
-        if let Some(activity) = activity {
-            transaction.append_activity(activity).await?;
-        }
-        Ok(entry)
+        transaction.append(draft).await
     }
 
     async fn append_activity(
@@ -619,44 +622,8 @@ async fn append_activity_in(
     connection: &impl ConnectionTrait,
     activity: &ActivityDraft,
 ) -> Result<ActivityEntry, DomainError> {
-    let entry = ActivityEntry::new(activity.clone());
-    let actor = entry.actor();
-    activity_row::ActiveModel {
-        id: Set(entry.id().as_uuid()),
-        occurred_at: Set(to_db(entry.occurred_at())),
-        event: Set(entry.event().as_str().to_owned()),
-        actor_type: Set(actor.map_or("none", |actor| actor.kind()).to_owned()),
-        actor_id: Set(actor.and_then(Actor::actor_id)),
-        actor_label: Set(actor.map(|actor| actor.label().to_owned())),
-        actor_role: Set(actor.and_then(|actor| actor.role().map(str::to_owned))),
-        auth_method: Set(actor
-            .and_then(Actor::auth_method)
-            .map(|method| method.as_str().to_owned())),
-        token_id: Set(actor.and_then(Actor::token_id).map(|token| token.as_uuid())),
-        ip: Set(entry.ip().map(str::to_owned)),
-        description: Set(entry.description().map(str::to_owned)),
-        properties: Set(entry.properties().clone()),
-        server_id: Set(entry.server_id().map(|id| id.as_uuid())),
-        organization_id: Set(entry.organization_id().map(|id| id.as_uuid())),
-        source: Set(entry.source().as_str().to_owned()),
-    }
-    .insert(connection)
-    .await
-    .map_err(from_db_err)?;
-
-    for subject in entry.subjects() {
-        activity_subject_row::ActiveModel {
-            entry_id: Set(entry.id().as_uuid()),
-            subject_type: Set(subject.kind().as_str().to_owned()),
-            subject_id: Set(subject.id().to_owned()),
-            subject_label: Set(subject.label().map(str::to_owned)),
-        }
-        .insert(connection)
-        .await
-        .map_err(from_db_err)?;
-    }
-
-    Ok(entry)
+    let entry = append_in(connection, &activity.to_audit_draft()).await?;
+    Ok(ActivityEntry::from(&entry))
 }
 
 fn entry_active_model(entry: &AuditEntry) -> Result<audit_entry::ActiveModel, DomainError> {
@@ -699,6 +666,15 @@ fn entry_active_model(entry: &AuditEntry) -> Result<audit_entry::ActiveModel, Do
         prev_hash: Set(entry.prev_hash().map(<[u8]>::to_vec)),
         hash: Set(entry.hash().to_vec()),
     })
+}
+
+fn empty_page(include_total: bool) -> AuditPage {
+    let page = AuditPage::new(Vec::new(), None);
+    if include_total {
+        page.with_total(0)
+    } else {
+        page
+    }
 }
 
 async fn load_subjects(
@@ -849,118 +825,6 @@ fn actor_from_row(row: &audit_entry::Model) -> Result<Actor, DomainError> {
             })
         }
         "anonymous" => Ok(Actor::Anonymous { identifier: label }),
-        other => Err(DomainError::validation(
-            "actor_type",
-            format!("unknown `{other}`"),
-        )),
-    }
-}
-
-async fn load_activity_subjects(
-    connection: &impl ConnectionTrait,
-    entry_ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<activity_subject_row::Model>>, DomainError> {
-    if entry_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = activity_subject_row::Entity::find()
-        .filter(activity_subject_row::Column::EntryId.is_in(entry_ids.iter().copied()))
-        .all(connection)
-        .await
-        .map_err(from_db_err)?;
-    let mut grouped: HashMap<Uuid, Vec<activity_subject_row::Model>> = HashMap::new();
-    for row in rows {
-        grouped.entry(row.entry_id).or_default().push(row);
-    }
-    Ok(grouped)
-}
-
-fn activity_to_domain(
-    row: activity_row::Model,
-    subject_rows: Vec<activity_subject_row::Model>,
-) -> Result<ActivityEntry, DomainError> {
-    let event = row.event.parse::<AuditEvent>()?;
-    let source = row.source.parse::<AuditSource>()?;
-    let actor = activity_actor_from_row(&row)?;
-    let mut subjects = Vec::with_capacity(subject_rows.len());
-    for subject in subject_rows {
-        let kind = subject.subject_type.parse::<SubjectType>()?;
-        subjects.push(AuditSubject::new(
-            kind,
-            subject.subject_id,
-            subject.subject_label,
-        )?);
-    }
-
-    let mut draft = ActivityDraft::new(event, actor, from_db(row.occurred_at))
-        .with_id(ActivityEntryId::from_uuid(row.id))
-        .with_ip(row.ip)
-        .with_description(row.description)
-        .with_subjects(subjects)
-        .with_properties(row.properties)
-        .with_source(source);
-    if let Some(server_id) = row.server_id {
-        draft = draft.with_server(ServerId::from_uuid(server_id));
-    }
-    if let Some(organization_id) = row.organization_id {
-        draft = draft.with_organization(OrganizationId::from_uuid(organization_id));
-    }
-    Ok(ActivityEntry::new(draft))
-}
-
-fn activity_actor_from_row(row: &activity_row::Model) -> Result<Option<Actor>, DomainError> {
-    let label = row.actor_label.clone().unwrap_or_default();
-    match row.actor_type.as_str() {
-        "none" => Ok(None),
-        "user" => {
-            let id = row
-                .actor_id
-                .ok_or_else(|| DomainError::validation("actor_id", "missing"))?;
-            let auth_method = match row.auth_method.as_deref() {
-                Some(text) => text.parse::<AuthMethod>()?,
-                None => AuthMethod::Session,
-            };
-            Ok(Some(Actor::User {
-                id: UserId::from_uuid(id),
-                label: if label.is_empty() {
-                    id.to_string()
-                } else {
-                    label
-                },
-                role: row.actor_role.clone(),
-                auth_method,
-                token_id: row.token_id.map(ApiKeyId::from_uuid),
-            }))
-        }
-        "api_token" => {
-            let id = row
-                .token_id
-                .ok_or_else(|| DomainError::validation("token_id", "missing"))?;
-            let owner_id = row
-                .actor_id
-                .ok_or_else(|| DomainError::validation("actor_id", "missing"))?;
-            Ok(Some(Actor::ApiToken {
-                id: ApiKeyId::from_uuid(id),
-                owner_id: UserId::from_uuid(owner_id),
-                creator_id: None,
-                label,
-                role: row.actor_role.clone(),
-            }))
-        }
-        "system" => Ok(Some(Actor::System {
-            component: label,
-            rule: row.actor_role.clone(),
-        })),
-        "agent" => {
-            let node_id = row
-                .actor_id
-                .ok_or_else(|| DomainError::validation("actor_id", "missing"))?;
-            Ok(Some(Actor::Agent {
-                node_id: NodeId::from_uuid(node_id),
-                label,
-            }))
-        }
-        "anonymous" => Ok(Some(Actor::Anonymous { identifier: label })),
         other => Err(DomainError::validation(
             "actor_type",
             format!("unknown `{other}`"),

@@ -1,6 +1,7 @@
 use domain_audit::{
-    Actor, AuditCategory, AuditDraft, AuditEntry, AuditEvent, AuditOutcome, AuditSource,
-    AuditSubject, FieldChange, SubjectType, compute_hash, redact_properties, verify_entries,
+    ActivityDraft, Actor, AuditCategory, AuditDraft, AuditEntry, AuditEvent, AuditOutcome,
+    AuditSource, AuditSubject, FieldChange, SubjectType, compute_hash, redact_properties,
+    verify_entries,
 };
 use jiff::Timestamp;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
@@ -301,4 +302,38 @@ fn webhook_catalog_covers_every_event_and_rejects_unknown_events() {
         .is_err()
     );
     assert!(domain_audit::parse_webhook_events(domain_audit::EventScope::Global, &[]).is_err());
+}
+
+#[test]
+fn activity_drafts_convert_to_audit_drafts() {
+    let server = ServerId::new();
+    let node = NodeId::new();
+    let draft = ActivityDraft::new(AuditEvent::ServerFileWrite, None, at(10))
+        .with_server(server)
+        .with_node(node)
+        .with_description(Some("wrote a file".to_owned()))
+        .with_properties(json!({ "path": "/tmp/a", "password": "secret" }))
+        .with_outcome(AuditOutcome::Failure);
+    let audit = draft.to_audit_draft();
+
+    assert_eq!(audit.event(), AuditEvent::ServerFileWrite);
+    assert_eq!(audit.outcome(), AuditOutcome::Failure);
+    assert_eq!(audit.server_id(), Some(server));
+    assert_eq!(audit.node_id(), Some(node));
+    assert_eq!(audit.actor().label(), "panel");
+    assert_eq!(audit.properties()["description"], json!("wrote a file"));
+    assert_eq!(audit.properties()["password"], json!("[redacted]"));
+}
+
+#[test]
+fn task_events_use_the_task_category() {
+    for event in [
+        AuditEvent::TaskQueued,
+        AuditEvent::TaskStarted,
+        AuditEvent::TaskSucceeded,
+        AuditEvent::TaskFailed,
+        AuditEvent::TaskCancelled,
+    ] {
+        assert_eq!(event.category(), AuditCategory::Task);
+    }
 }

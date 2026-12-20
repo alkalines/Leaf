@@ -343,7 +343,7 @@ describe("the admin navigation", () => {
       within(nav).getByRole("button", { name: "Monitoring" }),
     )
     for (const [label, href] of [
-      ["Activity Logs", "/admin/activity-logs"],
+      ["Audit Logs", "/admin/audit-logs"],
       ["Health", "/admin/health"],
       ["Webhooks", "/admin/webhooks"],
     ]) {
@@ -365,9 +365,6 @@ describe("the admin navigation", () => {
     ).not.toBeInTheDocument()
     expect(
       within(nav).queryByRole("button", { name: "Media" }),
-    ).not.toBeInTheDocument()
-    expect(
-      within(nav).queryByRole("link", { name: "Audit Logs" }),
     ).not.toBeInTheDocument()
   })
 
@@ -1452,9 +1449,6 @@ describe("the admin limits and security screen", () => {
     const ban = screen.getByLabelText("Login ban seconds")
     await userEvent.clear(ban)
     await userEvent.type(ban, "1200")
-    const retention = screen.getByLabelText("Activity retention")
-    await userEvent.clear(retention)
-    await userEvent.type(retention, "45")
     await userEvent.click(screen.getByLabelText("Maintenance mode"))
     await userEvent.click(screen.getByRole("button", { name: "Save limits" }))
 
@@ -1469,7 +1463,6 @@ describe("the admin limits and security screen", () => {
       captcha_enabled: false,
       captcha_provider: "none",
       transfer_batch_timeout_minutes: 60,
-      activity_retention_days: 45,
       activity_hide_admin: false,
       rate_limits: { "file-pull": { limit: 3, period_seconds: 60 } },
     })
@@ -2016,9 +2009,8 @@ const securityEntry = {
   changes: [],
 } satisfies AuditEntryView
 
-/// The reads the unified Activity Logs screen makes for a root administrator.
+/// The reads the unified Audit Logs screen makes for a root administrator.
 function mockActivityLogsReads() {
-  panel.on("GET /api/v1/admin/activity", () => json(page([])))
   panel.on("GET /api/v1/tasks", () => json(page([])))
   panel.on("GET /api/v1/alerts", () => json(page([])))
   panel.on("GET /api/v1/panel/logs", () => json(page([])))
@@ -2043,16 +2035,17 @@ describe("the admin audit logs screen", () => {
     renderApp("/admin/audit-logs")
 
     expect(
-      await screen.findByRole("heading", { name: "Activity Logs" }),
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
     ).toBeInTheDocument()
     const nav = await screen.findByRole("navigation", {
       name: "Administration",
     })
     expect(
-      within(nav).getByRole("link", { name: "Activity Logs" }),
-    ).toHaveAttribute("href", "/admin/activity-logs")
+      within(nav).getByRole("link", { name: "Audit Logs" }),
+    ).toHaveAttribute("href", "/admin/audit-logs")
     const auditHeading = await screen.findByRole("heading", {
       name: "Audit Logs",
+      level: 2,
     })
     const auditCard = auditHeading.closest('[data-slot="card"]')
     expect(auditCard).not.toBeNull()
@@ -2083,34 +2076,36 @@ describe("the admin audit logs screen", () => {
     ).toBe(true)
   })
 
-  it("loads the next page with the cursor", async () => {
+  it("pages the audit feed with the table pagination controls", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     mockActivityLogsReads()
     panel.on("GET /api/v1/logs", (request) => {
-      const cursor = new URL(request.url).searchParams.get("cursor")
+      const page = new URL(request.url).searchParams.get("page")
 
-      if (cursor === null) {
+      if (page === "2") {
         return json({
-          data: [auditEntry],
-          meta: { next_cursor: 42 },
+          data: [securityEntry],
+          meta: { next_cursor: null, total: 100 },
         })
       }
 
       return json({
-        data: [securityEntry],
-        meta: { next_cursor: null },
+        data: [auditEntry],
+        meta: { next_cursor: null, total: 100 },
       })
     })
 
     renderApp("/admin/activity-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Load more" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to next page" }),
+    )
 
     expect(await screen.findByText("security.login.failed")).toBeInTheDocument()
     expect(
       panel.calls.some(
-        (call) => new URL(call.url).searchParams.get("cursor") === "42",
+        (call) => new URL(call.url).searchParams.get("page") === "2",
       ),
     ).toBe(true)
   })
@@ -2123,7 +2118,7 @@ describe("the admin audit logs screen", () => {
     )
     panel.on(`GET /api/v1/logs/${auditEntry.id}`, () => json(auditEntry))
 
-    renderApp("/admin/activity-logs")
+    renderApp("/admin/audit-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
     await userEvent.click(
@@ -2171,7 +2166,7 @@ describe("the admin audit logs screen", () => {
       json({ data: [auditEntry], meta: { next_cursor: null } }),
     )
 
-    renderApp("/admin/activity-logs")
+    renderApp("/admin/audit-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
     expect(
@@ -2201,7 +2196,7 @@ describe("the admin audit logs screen", () => {
       within(nav).queryByRole("button", { name: "Monitoring" }),
     ).not.toBeInTheDocument()
     expect(
-      within(nav).queryByRole("link", { name: "Activity Logs" }),
+      within(nav).queryByRole("link", { name: "Audit Logs" }),
     ).not.toBeInTheDocument()
   })
 
@@ -2215,7 +2210,7 @@ describe("the admin audit logs screen", () => {
     panel.on("GET /api/v1/nodes", () => json(page([])))
     panel.on("GET /api/v1/notices", () => json(page([])))
 
-    renderApp("/admin/activity-logs")
+    renderApp("/admin/audit-logs")
 
     expect(
       await screen.findByRole("heading", { name: "Administration" }),
@@ -2261,9 +2256,16 @@ describe("the admin activity logs operations section", () => {
     renderApp("/admin/operations")
 
     expect(
-      await screen.findByRole("heading", { name: "Activity Logs" }),
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
     ).toBeInTheDocument()
     expect(await screen.findByText("provision")).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname === "/api/v1/tasks" &&
+          new URL(call.url).searchParams.get("active") === "true",
+      ),
+    ).toBe(true)
     expect(await screen.findByText("High load")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: /prune/i }),
