@@ -50,7 +50,19 @@ fn instance_request(
     if let Some(install) = egg.and_then(domain_eggs::Egg::install_script) {
         extras.insert("install_image".to_owned(), install.container.clone());
         extras.insert("install_entrypoint".to_owned(), install.entrypoint.clone());
-        extras.insert("install_script".to_owned(), install.script.clone());
+        let mut script = install.script.clone();
+        if egg.is_some_and(|egg| {
+            egg.features()
+                .iter()
+                .any(|feature| feature == domain_eggs::FEATURE_EULA)
+        }) {
+            // Minecraft reads the EULA from eula.txt, not the environment: an
+            // egg declaring the `eula` feature accepts it on the server's behalf
+            // so the first start does not exit immediately.
+            script
+                .push_str("\nmkdir -p /mnt/server\nprintf 'eula=true\\n' > /mnt/server/eula.txt\n");
+        }
+        extras.insert("install_script".to_owned(), script);
     }
     if let Some(configuration) = configuration {
         extras.insert("invocation".to_owned(), configuration.startup.clone());

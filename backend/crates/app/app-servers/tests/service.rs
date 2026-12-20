@@ -3383,6 +3383,68 @@ async fn game_provisioning_installs_and_records_the_install_time() {
 }
 
 #[tokio::test]
+async fn game_provisioning_writes_the_eula_acceptance_into_the_install_script() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let egg = EggId::new();
+    fixture
+        .eggs
+        .create(
+            &domain_eggs::Egg::new(
+                egg,
+                domain_eggs::EggSpec {
+                    name: "Paper".to_owned(),
+                    docker_images: vec!["ghcr.io/pelican-eggs/yolks:java_25".to_owned()],
+                    startup_commands: vec!["java -jar server.jar".to_owned()],
+                    install_script: Some(domain_eggs::InstallScript {
+                        container: "ghcr.io/pelican-eggs/installers:alpine".to_owned(),
+                        entrypoint: "ash".to_owned(),
+                        privileged: false,
+                        script: "echo install\n".to_owned(),
+                    }),
+                    features: vec!["eula".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .expect("a valid egg"),
+        )
+        .await
+        .expect("the egg is stored");
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    request.egg_id = Some(egg);
+    request.startup = Some("java -jar server.jar".to_owned());
+    let created = fixture
+        .service
+        .create(actor, request)
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let request = fixture
+        .gateway
+        .instance_requests()
+        .into_iter()
+        .find(|request| request.kind == "game")
+        .expect("the node is asked to create the game server");
+    let script = request
+        .extras
+        .get("install_script")
+        .expect("the install script is sent");
+    assert!(script.contains("echo install"), "{script}");
+    assert!(script.contains("eula.txt"), "{script}");
+    assert!(script.contains("eula=true"), "{script}");
+}
+
+#[tokio::test]
 async fn game_provisioning_records_an_install_failure() {
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
