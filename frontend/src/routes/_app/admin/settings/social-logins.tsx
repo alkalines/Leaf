@@ -1,15 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { AdminSocialLoginsScreen } from "@/components/admin/settings-social"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Social logins now live under Authentication with LDAP directory sign-in.
 export const Route = createFileRoute("/_app/admin/settings/social-logins")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [
-      "sso list",
-      "sso view",
-      "sso create",
-      "sso update",
-    ])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/settings/authentication" })
   },
-  component: AdminSocialLoginsScreen,
+  component: () => null,
 })

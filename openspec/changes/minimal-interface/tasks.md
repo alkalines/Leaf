@@ -260,3 +260,27 @@
 - [x] 38.3 Set the session cookie `Max-Age` to the configured remembered-session lifetime and make two-factor verification and SSO logins remembered; add the backend regression tests.
 - [ ] 38.4 Run the focused backend tests and `just verify`; blocked because the Docker socket is not accessible in this environment.
 - [x] 38.5 Update the sso and sessions delta specs, design, and frontend agent doc; run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 39. Settings split and administration search
+
+- [x] 39.1 Add red frontend tests for the sidebar search field placement, universal search request, result labels, navigation to the matching screen, the updated Settings navigation, the split Panel Settings content, the Limits & Security page, the API Credentials route, and the real Container Settings page; add a red backend test for IP pool name search hits.
+- [x] 39.2 Add IP pool name hits to the panel search service and build the administration sidebar search field that queries `/api/v1/search`, labels hits by kind, and routes to the matching screen; remove the Search card from Panel Settings.
+- [x] 39.3 Split Panel Settings: keep branding, appearance, display and navigation, language, LDAP, operations, notices, and panel operations; build the Container Settings page for allocation, client, and server behavior settings; build the Limits & Security page; add the API Credentials route and Settings navigation entries.
+- [x] 39.4 Update the interface, admin-console, and panel-operations delta specs, design, tasks, and agent docs, then run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 40. Settings cleanup follow-up and API placeholders
+
+- [x] 40.1 Add red frontend tests for the inert API Credentials and API keys placeholders, grouped Limits & Security cards with the Notifications placeholder, the MB file edit limit without random database host, the Databases region/node combobox, and the removal of VPS plans, User plans, and VirtAI; create the future `add-api-access` OpenSpec change.
+- [x] 40.2 Replace every API keys/credentials UI surface with inert to-be-constructed placeholders and remove the API endpoints table; keep navigation entries and backend endpoints, update focused tests, and validate `add-api-access` strictly.
+- [x] 40.3 Split Limits & Security into Container limits and Login security cards and make Notifications an inert placeholder owned by `add-server-notifications`; remove webhook timeout and retention controls from Limits & Security and Panel Settings.
+- [x] 40.4 Show the Container Settings file edit limit in MB, remove random database host, and update the Databases sheet to add a database with a Regions and nodes multi-select combobox.
+- [x] 40.5 Remove VPS plans, User plans, and VirtAI from Virtualization Settings and delete the obsolete plans and VirtAI components; keep backend routes because the backend container toolchain is unavailable to regenerate OpenAPI and the client.
+- [x] 40.6 Update the minimal-interface delta specs, design, proposal, tasks, and agent docs, then run focused frontend tests, the full frontend test suite, lint, format check, build, openspec validation, and backend format check.
+
+## 41. Final settings consolidation
+
+- [x] 41.1 Update the frontend tests for one Panel Settings save, the Authentication page with LDAP, the Limits & Security Activity and Maintenance cards, and the removal of update controls and update requests.
+- [x] 41.2 Combine branding, appearance, and display settings under one Save button in Panel Settings; remove LDAP, operations, maintenance, update controls, and dashboard update entry from Panel Settings.
+- [x] 41.3 Move LDAP directory authentication into the rebranded Authentication page alongside social providers, rename the route to `/admin/settings/authentication`, and redirect `/admin/settings/social-logins`.
+- [x] 41.4 Move activity retention and hide administrator activity into Limits & Security, add the Maintenance toggle there, and remove all update controls and update status requests.
+- [x] 41.5 Update the interface, admin-console, and sso delta specs, design, proposal, and agent docs, then run focused frontend tests, the full frontend test suite, lint, format check, build, and OpenSpec validation.

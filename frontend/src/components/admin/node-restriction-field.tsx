@@ -27,8 +27,8 @@ function groupByRegion(nodes: NodeView[]): Region[] {
     .sort((left, right) => left.location.localeCompare(right.location))
 }
 
-/// Multi-select for a role's node restriction. A region is a node location:
-/// picking one adds every node in that location.
+/// Multi-select for regions and nodes. A region is a node location: picking
+/// one adds every node in that location.
 export function NodeRestrictionField({
   id,
   label,
@@ -36,6 +36,8 @@ export function NodeRestrictionField({
   selected,
   onChange,
   loading = false,
+  allowCustom = false,
+  required = false,
 }: {
   id: string
   label: string
@@ -43,6 +45,8 @@ export function NodeRestrictionField({
   selected: string[]
   onChange: (next: string[]) => void
   loading?: boolean
+  allowCustom?: boolean
+  required?: boolean
 }) {
   const regions = groupByRegion(nodes)
   const options: MultiValueOption[] = [
@@ -64,10 +68,11 @@ export function NodeRestrictionField({
       value={selected}
       onChange={onChange}
       options={options}
-      allowCustom={false}
+      allowCustom={allowCustom}
       disabled={loading}
-      placeholder={loading ? "Loading nodes…" : "Add node…"}
-      emptyText="No nodes found."
+      required={required}
+      placeholder={loading ? "Loading nodes…" : "Add region or node…"}
+      emptyText="No regions or nodes found."
     />
   )
 }

@@ -57,7 +57,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Categories group related sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls appear together under that category
+- **THEN** Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear together under that category
 
 #### Scenario: Only the active settings section is selected
 - **WHEN** an administrator opens a Settings subpage such as Container Settings
@@ -78,6 +78,25 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 #### Scenario: Non-admin kept out
 - **WHEN** a non-administrator navigates to an administration route
 - **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
+
+### Requirement: Administration search bar
+The administration shell SHALL place a single search field with a search icon in the sidebar directly below the Back to dashboard link and above the navigation categories. Typing SHALL query the universal search endpoint and show matching servers, users, nodes, templates, ISOs, IP pools, and IP addresses; selecting a result SHALL open the matching administration screen. An empty field SHALL make no request.
+
+#### Scenario: Search sits between the back link and the categories
+- **WHEN** an administrator opens an administration screen
+- **THEN** one search field with a search icon appears below Back to dashboard and above the category navigation
+
+#### Scenario: Search queries the universal endpoint
+- **WHEN** an administrator types a term into the administration search field
+- **THEN** the interface requests the universal search endpoint with that term and lists the matching results with their kind labels
+
+#### Scenario: Selecting a result opens its screen
+- **WHEN** an administrator selects a server, node, user, template, ISO, IP pool, or IP address result
+- **THEN** the interface opens the matching server, node detail, users, operating systems, or network screen
+
+#### Scenario: Empty search makes no request
+- **WHEN** the administration search field is empty
+- **THEN** no search request is sent and no results panel is shown
 
 ### Requirement: Server-scoped navigation
 Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, a dynamic power button group, four live usage tiles, the server's page links, and the account and organization menu. Server pages SHALL be routes filtered by the caller's server access, not tabs.
@@ -281,6 +300,17 @@ Option-backed multi-value fields SHALL offer filtered suggestions in a dropdown 
 - **WHEN** an administrator chooses a region option in the role node restriction field
 - **THEN** every node in that region becomes a chip and the saved value remains the node id list
 
+### Requirement: API keys placeholders
+Account Security settings and organization settings SHALL render an inert API keys card with a To be constructed empty state until the API access system lands in `add-api-access`. The cards SHALL expose no create or revoke controls and SHALL make no API key requests.
+
+#### Scenario: Account Security API keys placeholder
+- **WHEN** a user opens account Security settings
+- **THEN** the API keys card shows To be constructed with no create or revoke controls and no `/api/v1/api-keys` request
+
+#### Scenario: Organization API keys placeholder
+- **WHEN** an organization owner opens organization settings
+- **THEN** the organization API keys card shows To be constructed with no create or revoke controls and no `/api/v1/organizations/{id}/api-keys` request
+
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated application shell
@@ -334,11 +364,15 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 
 #### Scenario: General Settings has no tabs
 - **WHEN** an administrator opens Panel Settings
-- **THEN** branding, appearance, LDAP, login throttling, notices, credentials, and panel operations are all reachable without a tab bar
+- **THEN** branding, appearance, display and navigation, and notices are all reachable without a tab bar and one Save button saves the branding and display settings
+
+#### Scenario: Split settings pages have no tabs
+- **WHEN** an administrator opens Limits & Security, Container Settings, Authentication, or API Credentials
+- **THEN** the page renders its grouped settings cards, tables, or to-be-constructed placeholders without a tab bar
 
 #### Scenario: Platform has no tabs
 - **WHEN** an administrator opens Virtualization Settings
-- **THEN** plans, VirtAI, recipes, clustering groups, imports, baremetal, load balancers, and passthrough appear as stacked sections without a tab bar
+- **THEN** recipes, clustering groups, imports, baremetal, load balancers, and passthrough appear as stacked sections without a tab bar and VPS plans, user plans, and VirtAI do not appear
 
 #### Scenario: Settings navigation uses links
 - **WHEN** a user opens account settings
@@ -355,6 +389,7 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 #### Scenario: Server pages are sidebar links
 - **WHEN** a user opens a server
 - **THEN** Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings appear as sidebar links instead of a tab bar
+
 
 ### Requirement: Consistent data grids and user identity
 Administration data lists SHALL use the shared ReUI data grid instead of ad hoc table styles, and rows representing accounts or organization members SHALL show the user's avatar beside their identity. Rows representing operating systems SHALL show operating-system artwork instead of an avatar, chosen automatically from the distribution with a generic fallback and overridden by a media group when one is set.

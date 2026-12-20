@@ -9,7 +9,6 @@ import {
   updateDatabaseHost,
 } from "@/client"
 import { ConfirmDialog } from "@/components/interface/confirm-dialog"
-import { MultiValueInput } from "@/components/interface/multi-value-input"
 import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Badge } from "@/components/ui/badge"
@@ -19,6 +18,7 @@ import { Field, useAction, useList } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
+import { NodeRestrictionField } from "./node-restriction-field"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
@@ -72,10 +72,6 @@ export function DatabaseHostsScreen() {
     () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
     editor !== null && canReadNodes,
   )
-  const nodeOptions = (nodes.data ?? []).map((node) => ({
-    value: node.id,
-    label: node.name,
-  }))
 
   const invalidate = [["admin", "database-hosts"]]
   const create = useAction(async (input: HostDraft) => {
@@ -169,13 +165,13 @@ export function DatabaseHostsScreen() {
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="Databases"
-        description="Database hosts, their limits, credentials, and node associations."
+        description="Database hosts, their limits, credentials, and region or node associations."
       />
 
       <ErrorAlert error={failure} />
 
       <ResourceTable
-        title="Database hosts"
+        title="Databases"
         columns={columns}
         getRowId={(host) => host.id}
         getRowLabel={(host) => host.name}
@@ -183,7 +179,7 @@ export function DatabaseHostsScreen() {
         query={(request) =>
           fetchPage<DatabaseHostView>("/api/v1/database-hosts", request)
         }
-        searchPlaceholder="Search database hosts…"
+        searchPlaceholder="Search databases…"
         filters={[
           { key: "name", label: "Name", type: "text" },
           { key: "hostname", label: "Hostname", type: "text" },
@@ -192,7 +188,7 @@ export function DatabaseHostsScreen() {
           canCreate
             ? [
                 {
-                  label: "Create host",
+                  label: "Add database",
                   icon: Plus,
                   onClick: () => {
                     setDraft(emptyHostDraft)
@@ -229,9 +225,9 @@ export function DatabaseHostsScreen() {
       <FormSheet
         open={editor !== null}
         onOpenChange={(open) => !open && setEditor(null)}
-        title={editing ? `Edit ${editing.name}` : "Create database host"}
-        description="Register a database host where servers' databases are provisioned."
-        submitLabel={editing ? "Save host" : "Create host"}
+        title={editing ? `Edit ${editing.name}` : "Add database"}
+        description="Register a database host and associate it with regions, nodes, or both."
+        submitLabel={editing ? "Save database" : "Add database"}
         pending={saving.isPending}
         error={saving.error}
         onSubmit={() => {
@@ -289,14 +285,14 @@ export function DatabaseHostsScreen() {
           value={draft.maxDatabases}
           onChange={(maxDatabases) => setDraft({ ...draft, maxDatabases })}
         />
-        <MultiValueInput
+        <NodeRestrictionField
           id="db-host-nodes"
-          label="Nodes"
-          value={draft.nodes}
+          label="Regions and nodes"
+          nodes={nodes.data ?? []}
+          selected={draft.nodes}
           onChange={(nodes) => setDraft({ ...draft, nodes })}
-          options={nodeOptions}
+          loading={nodes.isPending}
           allowCustom={!canReadNodes}
-          placeholder="Add node…"
         />
       </FormSheet>
 

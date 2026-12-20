@@ -469,10 +469,12 @@ describe("the administration shell", () => {
     expect(settings).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
       ["Panel Settings", "/admin/settings"],
-      ["Social Logins", "/admin/settings/social-logins"],
+      ["Authentication", "/admin/settings/authentication"],
       ["Mail", "/admin/settings/mail"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
+      ["Limits & Security", "/admin/settings/limits"],
+      ["API Credentials", "/admin/settings/api-credentials"],
       ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(
@@ -522,6 +524,63 @@ describe("the administration shell", () => {
           }) === null,
       ),
     ).toBe(true)
+  })
+
+  it("searches administration resources from the sidebar", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/search", () =>
+      json(
+        page([
+          { kind: "user", id: admin.id, label: "user@example.com" },
+          { kind: "ip-pool", id: "pool-1", label: "public-pool" },
+          { kind: "server", id: "server-1", label: "web-1" },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/users", () => json(page([admin, member])))
+    panel.on("GET /api/v1/roles", () => json(page([])))
+
+    renderApp("/admin/nodes")
+
+    const sidebar = await screen.findByRole("complementary", undefined, {
+      timeout: 30_000,
+    })
+    const backLink = within(sidebar).getByRole("link", {
+      name: "Back to dashboard",
+    })
+    const search = within(sidebar).getByRole("searchbox", {
+      name: "Search administration",
+    })
+    const adminNav = within(sidebar).getByRole("navigation", {
+      name: "Administration",
+    })
+    expect(isBefore(backLink, search)).toBe(true)
+    expect(isBefore(search, adminNav)).toBe(true)
+
+    await userEvent.type(search, "user")
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some((call) => {
+          const url = new URL(call.url)
+          return (
+            url.pathname === "/api/v1/search" &&
+            url.searchParams.get("q") === "user"
+          )
+        }),
+      ).toBe(true)
+    })
+    expect(await screen.findByText("public-pool")).toBeInTheDocument()
+    expect(screen.getByText("web-1")).toBeInTheDocument()
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /user@example\.com/ }),
+    )
+
+    expect(
+      await screen.findByRole("heading", { name: "Users" }),
+    ).toBeInTheDocument()
   })
 
   it("keeps the active category collapsed after it is toggled closed", async () => {

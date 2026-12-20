@@ -8,6 +8,7 @@ import type {
   EggView,
   HealthReportView,
   MountView,
+  NodeView,
   PanelLogView,
   PublicBrandingView,
   UserView,
@@ -91,6 +92,35 @@ const databaseHost = {
   nodes: [],
 } satisfies DatabaseHostView
 
+const databaseNode = {
+  id: "6a1c1f1e-0000-4000-8000-00000000000a",
+  name: "agent",
+  hostname: "127.0.0.1",
+  port: 7171,
+  location: "e2e",
+  status: "online",
+  last_seen: "2026-12-15T10:00:00Z",
+  kinds: [],
+  memory_total_mb: 0,
+  disk_total_gb: 0,
+  cpu_cores: 0,
+  allocated_cpu_cores: 0,
+  allocated_memory_mb: 0,
+  allocated_disk_gb: 0,
+  software_versions: {},
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
+} satisfies NodeView
 const activity = {
   id: "activity-1",
   event: "server:power.start",
@@ -272,13 +302,13 @@ describe("the admin database hosts screen", () => {
       created = await request.json()
       return json(databaseHost, 201)
     })
-    panel.on("GET /api/v1/nodes", () => json(page([])))
+    panel.on("GET /api/v1/nodes", () => json(page([databaseNode])))
 
     renderApp("/admin/databases")
 
     expect(await screen.findByText("db-primary")).toBeInTheDocument()
     expect(screen.getByText("db.example.com:3306")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Create host" }))
+    await userEvent.click(screen.getByRole("button", { name: "Add database" }))
     const sheet = await screen.findByRole("dialog")
     await userEvent.type(within(sheet).getByLabelText("Name"), "db-replica")
     await userEvent.type(
@@ -290,8 +320,19 @@ describe("the admin database hosts screen", () => {
       within(sheet).getByLabelText("Admin password"),
       "secret",
     )
+    const combobox = within(sheet).getByLabelText("Regions and nodes")
+    await waitFor(() => {
+      expect(combobox).toBeEnabled()
+    })
+    await userEvent.click(combobox)
     await userEvent.click(
-      within(sheet).getByRole("button", { name: "Create host" }),
+      await screen.findByRole("option", { name: "e2e (1 node)" }),
+    )
+    expect(
+      within(sheet).getByRole("button", { name: "Remove agent" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Add database" }),
     )
 
     await waitFor(() => {
@@ -301,6 +342,7 @@ describe("the admin database hosts screen", () => {
         port: 3306,
         username: "root",
         password: "secret",
+        nodes: [databaseNode.id],
       })
     })
   })

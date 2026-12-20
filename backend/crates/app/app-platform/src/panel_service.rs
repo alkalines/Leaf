@@ -1205,6 +1205,13 @@ impl PanelService {
                 }
             }
             for pool in self.ip_pools.list().await? {
+                if pool.name().to_lowercase().contains(&needle) {
+                    hits.push(SearchHit {
+                        kind: "ip-pool".to_owned(),
+                        id: pool.id().to_string(),
+                        label: pool.name().to_owned(),
+                    });
+                }
                 for ip in pool.addresses() {
                     if ip.address().to_string().contains(&needle) {
                         hits.push(SearchHit {

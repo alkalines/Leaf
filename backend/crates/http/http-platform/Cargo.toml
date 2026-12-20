@@ -38,6 +38,7 @@ http-core = { workspace = true, features = ["testing"] }
 http-sessions.workspace = true
 http-settings.workspace = true
 app-settings.workspace = true
+app-networking.workspace = true
 domain-settings.workspace = true
 domain-access = { workspace = true, features = ["fakes"] }
 domain-operations = { workspace = true, features = ["fakes"] }

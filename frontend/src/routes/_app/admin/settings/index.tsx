@@ -7,9 +7,6 @@ export const Route = createFileRoute("/_app/admin/settings/")({
     await requireAdminPermission(context.queryClient, [
       "settings view",
       "settings list",
-      "panel view",
-      "panel update",
-      "api-credential list",
       "notice list",
     ])
   },

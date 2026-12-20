@@ -7,21 +7,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   acceptInvitation,
-  type CreateApiKey,
   clearActiveOrganization,
-  createApiKey,
   createOrganization,
-  createOrganizationApiKey,
   createSsoProvider,
   deleteOrganization,
   deleteSsoProvider,
   getActiveOrganization,
   inviteOrganizationMember,
   linkIdentity,
-  listApiKeys,
   listLinkedIdentities,
   listMyInvitations,
-  listOrganizationApiKeys,
   listOrganizationInvitations,
   listOrganizationMembers,
   listOrganizations,
@@ -34,7 +29,6 @@ import {
   rejectInvitation,
   removeOrganizationMember,
   removePasskey,
-  revokeApiKey,
   setActiveOrganization,
   unlinkIdentity,
   updateOrganization,
@@ -47,10 +41,6 @@ const keys = {
   members: (id: string) => ["organizations", id, "members"] as const,
   invitations: (id: string) => ["organizations", id, "invitations"] as const,
   myInvitations: ["invitations"] as const,
-  apiKeys: (organizationId?: string) =>
-    organizationId
-      ? (["organizations", organizationId, "api-keys"] as const)
-      : (["api-keys"] as const),
   passkeys: ["passkeys"] as const,
   linkedIdentities: ["sso", "identities"] as const,
   ssoProviders: ["sso", "providers"] as const,
@@ -307,66 +297,6 @@ export function useRejectInvitation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.myInvitations })
-    },
-  })
-}
-
-/// Personal API keys, or an organization's keys when `organizationId` is set.
-export function useApiKeys(organizationId?: string) {
-  return useQuery({
-    queryKey: keys.apiKeys(organizationId),
-    queryFn: async () => {
-      const { data } = organizationId
-        ? await listOrganizationApiKeys({
-            path: { id: organizationId },
-            throwOnError: true,
-          })
-        : await listApiKeys({ throwOnError: true })
-
-      return data.data
-    },
-  })
-}
-
-/// Create a personal or organization-owned API key.
-export function useCreateApiKey(organizationId?: string) {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: async (input: CreateApiKey) => {
-      const { data } = organizationId
-        ? await createOrganizationApiKey({
-            path: { id: organizationId },
-            body: input,
-            throwOnError: true,
-          })
-        : await createApiKey({
-            body: input,
-            throwOnError: true,
-          })
-
-      return data
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: keys.apiKeys(organizationId),
-      })
-    },
-  })
-}
-
-/// Revoke an API key.
-export function useRevokeApiKey(organizationId?: string) {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: async (id: string) => {
-      await revokeApiKey({ path: { id }, throwOnError: true })
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: keys.apiKeys(organizationId),
-      })
     },
   })
 }

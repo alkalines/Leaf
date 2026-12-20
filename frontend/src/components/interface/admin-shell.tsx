@@ -16,6 +16,7 @@ import {
   KeyRound,
   LayoutGrid,
   Mail,
+  Gauge,
   Monitor,
   Network,
   Package,
@@ -36,6 +37,7 @@ import {
   visibleCategories,
 } from "@/components/admin/permissions"
 import { AccountMenu } from "@/components/auth/user/account-menu"
+import { AdminSearch } from "@/components/interface/admin-search"
 import {
   Sidebar,
   SidebarBrand,
@@ -67,8 +69,10 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   "panel-settings": Settings,
   "virtualization-settings": LayoutGrid,
   "container-settings": Container,
+  "limits-security": Gauge,
+  "api-credentials": KeyRound,
   "access-controls": KeyRound,
-  "social-logins": KeyRound,
+  authentication: KeyRound,
   mail: Mail,
   "billing-invoices": Receipt,
   "billing-expenses": Wallet,
@@ -136,6 +140,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <SidebarLink to="/" icon={ArrowLeft}>
           Back to dashboard
         </SidebarLink>
+
+        <AdminSearch />
 
         <SidebarNav label="Administration" variant="fill">
           {categories.map((category) => {

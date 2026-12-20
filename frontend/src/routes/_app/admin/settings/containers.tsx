@@ -1,20 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { AdminPlaceholder } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
-import { ROOT_ADMIN_PERMISSION } from "@/components/admin/permissions"
+import { AdminContainerSettingsScreen } from "@/components/admin/settings-containers"
 
 export const Route = createFileRoute("/_app/admin/settings/containers")({
   beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [ROOT_ADMIN_PERMISSION])
+    await requireAdminPermission(context.queryClient, [
+      "settings view",
+      "settings list",
+    ])
   },
-  component: ContainerSettingsScreen,
+  component: AdminContainerSettingsScreen,
 })
-
-function ContainerSettingsScreen() {
-  return (
-    <AdminPlaceholder
-      title="Container Settings"
-      description="Container runtime settings are being built with the Pelican parity work."
-    />
-  )
-}

@@ -13,7 +13,6 @@ import type {
   NodeGroupView,
   NodeView,
   OrganizationView,
-  PageOfApiKeyView,
   PageOfDeviceSessionView,
   PanelSettingsResponse,
   PermissionCatalogView,
@@ -184,7 +183,6 @@ function mockPanelSettingsReads() {
   panel.on("GET /api/v1/panel/certificate", () => json(null))
   panel.on("GET /api/v1/panel/license", () => json(null))
   panel.on("GET /api/v1/panel/cloud-setup", () => json(null))
-  panel.on("GET /api/v1/api-credentials", () => json(page([])))
   panel.on("GET /api/v1/notices", () => json(page([])))
   panel.on("GET /api/v1/email/templates", () => json(page([])))
   panel.on("GET /api/v1/email/settings", () => json(null))
@@ -193,9 +191,6 @@ function mockPanelSettingsReads() {
 
 /// The reads the Virtualization Settings screen makes on mount.
 function mockVirtualizationReads() {
-  panel.on("GET /api/v1/plans/vps", () => json(page([])))
-  panel.on("GET /api/v1/plans/user", () => json(page([])))
-  panel.on("GET /api/v1/virtai/settings", () => json(null))
   panel.on("GET /api/v1/recipes", () => json(page([])))
   panel.on("GET /api/v1/node-groups", () => json(page([])))
   panel.on("GET /api/v1/server-groups", () => json(page([])))
@@ -208,9 +203,6 @@ function mockVirtualizationReads() {
 /// The reads the security settings cards make on mount.
 function mockSecurityReads() {
   panel.on("GET /api/v1/passkeys", () => json(page([])))
-  panel.on("GET /api/v1/api-keys", () =>
-    json(page([]) satisfies PageOfApiKeyView),
-  )
   panel.on("GET /api/v1/sso/identities", () => json(page([])))
   panel.on("GET /api/v1/sessions", () =>
     json(page([]) satisfies PageOfDeviceSessionView),
@@ -331,10 +323,12 @@ describe("the admin navigation", () => {
     await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     for (const [label, href] of [
       ["Panel Settings", "/admin/settings"],
-      ["Social Logins", "/admin/settings/social-logins"],
+      ["Authentication", "/admin/settings/authentication"],
       ["Mail", "/admin/settings/mail"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
+      ["Limits & Security", "/admin/settings/limits"],
+      ["API Credentials", "/admin/settings/api-credentials"],
       ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
@@ -1215,7 +1209,7 @@ describe("the admin general settings screen", () => {
     avatar_provider: "initials",
   } satisfies BrandingView
 
-  it("renders branding and security settings without the removed sections", async () => {
+  it("renders branding and display settings under one save without LDAP or operations", async () => {
     mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
@@ -1227,12 +1221,58 @@ describe("the admin general settings screen", () => {
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    for (const heading of [
+      "Branding",
+      "Appearance",
+      "Display and navigation",
+    ]) {
+      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
+    }
     expect(
-      screen.getByRole("heading", { name: "LDAP authentication" }),
+      screen.getByRole("button", { name: "Save panel settings" }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole("heading", { name: "Login throttling" }),
-    ).toBeInTheDocument()
+    for (const label of [
+      "Display units",
+      "Display width",
+      "Navigation layout",
+      "Default language",
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+    for (const moved of [
+      "LDAP authentication",
+      "LDAP directory",
+      "Operations",
+      "Maintenance",
+      "Activity retention",
+      "Dashboard update entry",
+      "Login throttling",
+      "API credentials",
+      "Search",
+      "Backup throttling",
+      "Rate limits",
+      "Captcha",
+    ]) {
+      expect(
+        screen.queryByRole("heading", { name: moved }),
+        moved,
+      ).not.toBeInTheDocument()
+    }
+    for (const movedText of [
+      "LDAP authentication",
+      "LDAP directory",
+      "Operations",
+      "Maintenance",
+      "Activity retention",
+      "Dashboard update entry",
+      "Login throttling",
+      "API credentials",
+      "Backup throttling",
+      "Rate limits",
+      "Captcha",
+    ]) {
+      expect(screen.queryByText(movedText), movedText).not.toBeInTheDocument()
+    }
     for (const removed of [
       "Authentication providers",
       "Support access",
@@ -1243,6 +1283,7 @@ describe("the admin general settings screen", () => {
       "License",
       "Cloud setup",
       "Hooks",
+      "Webhook retention",
     ]) {
       expect(
         screen.queryByRole("heading", { name: removed }),
@@ -1250,10 +1291,29 @@ describe("the admin general settings screen", () => {
       ).not.toBeInTheDocument()
       expect(screen.queryByText(removed), removed).not.toBeInTheDocument()
     }
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) => new URL(call.url).pathname === "/api/v1/settings",
+        ),
+      ).toBe(true)
+    })
+    expect(
+      panel.calls.some((call) =>
+        [
+          "/api/v1/api-credentials",
+          "/api/v1/security/throttle",
+          "/api/v1/security/ldap",
+          "/api/v1/panel/operations",
+          "/api/v1/panel/update/status",
+        ].includes(new URL(call.url).pathname),
+      ),
+    ).toBe(false)
   })
 
-  it("edits branding colors with the color picker and saves them", async () => {
+  it("saves branding colors and display settings together with one save", async () => {
     let updateBody: Record<string, unknown> | undefined
+    let settingsBody: Record<string, unknown> | undefined
 
     mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
@@ -1262,6 +1322,11 @@ describe("the admin general settings screen", () => {
       updateBody = (await request.json()) as Record<string, unknown>
 
       return json({ ...settings, ...updateBody })
+    })
+    panel.on("PUT /api/v1/settings", async (request) => {
+      settingsBody = (await request.json()) as Record<string, unknown>
+
+      return json({ ...runtimeSettings, ...settingsBody })
     })
 
     renderApp("/admin/settings")
@@ -1283,20 +1348,233 @@ describe("the admin general settings screen", () => {
     await userEvent.clear(primary)
     await userEvent.type(primary, "#ff0000{Enter}")
     await userEvent.click(
-      screen.getByRole("button", { name: "Save general settings" }),
+      screen.getByRole("button", { name: "Save panel settings" }),
     )
 
     await waitFor(() => {
       expect(updateBody).toBeDefined()
+      expect(settingsBody).toBeDefined()
     })
     expect(updateBody).toMatchObject({
       primary_color: "#ff0000",
     })
+    expect(settingsBody).toMatchObject({
+      display_units: "binary",
+      display_width: "normal",
+      navigation_layout: "side",
+      default_language: "en-US",
+    })
   })
 })
 
-describe("the admin social logins screen", () => {
-  it("manages panel-wide social providers and excludes organization SSO providers", async () => {
+describe("the admin limits and security screen", () => {
+  it("groups container limits, login security, activity, and maintenance", async () => {
+    let settingsBody: Record<string, unknown> | undefined
+    let throttleBody: Record<string, unknown> | undefined
+    let maintenanceBody: Record<string, unknown> | undefined
+    const limitsSettings = {
+      ...runtimeSettings,
+      backup: { backup_throttle_limit: 5, backup_throttle_period_minutes: 30 },
+      miscellaneous: {
+        ...runtimeSettings.miscellaneous,
+        captcha_enabled: false,
+        captcha_provider: "none",
+      },
+      operations: {
+        ...runtimeSettings.operations,
+        activity_retention_days: 30,
+        activity_hide_admin: false,
+        webhook_timeout_seconds: 10,
+        rate_limits: { "file-pull": { limit: 10, period_seconds: 60 } },
+      },
+    } satisfies PanelSettingsResponse
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/settings", () => json(limitsSettings))
+    panel.on("GET /api/v1/security/throttle", () =>
+      json({ max_attempts: 5, ban_seconds: 900 }),
+    )
+    panel.on("GET /api/v1/panel/operations", () =>
+      json({
+        maintenance: false,
+        update_running: false,
+        update_entry_enabled: true,
+      }),
+    )
+    panel.on("PUT /api/v1/settings", async (request) => {
+      settingsBody = (await request.json()) as Record<string, unknown>
+
+      return json(limitsSettings)
+    })
+    panel.on("PUT /api/v1/security/throttle", async (request) => {
+      throttleBody = (await request.json()) as Record<string, unknown>
+
+      return json({ max_attempts: 7, ban_seconds: 1200 })
+    })
+    panel.on("PUT /api/v1/panel/maintenance", async (request) => {
+      maintenanceBody = (await request.json()) as Record<string, unknown>
+
+      return json({
+        maintenance: true,
+        update_running: false,
+        update_entry_enabled: true,
+      })
+    })
+
+    renderApp("/admin/settings/limits")
+
+    expect(
+      await screen.findByRole("heading", { name: "Limits & Security" }),
+    ).toBeInTheDocument()
+    const limit = await screen.findByLabelText("File pull limit")
+    for (const heading of [
+      "Container limits",
+      "Login security",
+      "Activity",
+      "Maintenance",
+      "Notifications",
+    ]) {
+      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
+    }
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    expect(
+      document.querySelectorAll('[data-slot="settings-group"]'),
+    ).toHaveLength(5)
+    expect(screen.queryByLabelText("Webhook timeout")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /update/i }),
+    ).not.toBeInTheDocument()
+    await userEvent.clear(limit)
+    await userEvent.type(limit, "3")
+    const attempts = screen.getByLabelText("Max login attempts")
+    await userEvent.clear(attempts)
+    await userEvent.type(attempts, "7")
+    const ban = screen.getByLabelText("Login ban seconds")
+    await userEvent.clear(ban)
+    await userEvent.type(ban, "1200")
+    const retention = screen.getByLabelText("Activity retention")
+    await userEvent.clear(retention)
+    await userEvent.type(retention, "45")
+    await userEvent.click(screen.getByLabelText("Maintenance mode"))
+    await userEvent.click(screen.getByRole("button", { name: "Save limits" }))
+
+    await waitFor(() => {
+      expect(settingsBody).toBeDefined()
+      expect(throttleBody).toBeDefined()
+      expect(maintenanceBody).toBeDefined()
+    })
+    expect(settingsBody).toMatchObject({
+      backup_throttle_limit: 5,
+      backup_throttle_period_minutes: 30,
+      captcha_enabled: false,
+      captcha_provider: "none",
+      transfer_batch_timeout_minutes: 60,
+      activity_retention_days: 45,
+      activity_hide_admin: false,
+      rate_limits: { "file-pull": { limit: 3, period_seconds: 60 } },
+    })
+    expect(settingsBody).not.toHaveProperty("webhook_timeout_seconds")
+    expect(settingsBody).not.toHaveProperty("dashboard_update_entry")
+    expect(throttleBody).toEqual({ max_attempts: 7, ban_seconds: 1200 })
+    expect(maintenanceBody).toEqual({ enabled: true })
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/webhooks")),
+    ).toBe(false)
+    expect(
+      panel.calls.some((call) =>
+        new URL(call.url).pathname.startsWith("/api/v1/panel/update"),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe("the admin API credentials screen", () => {
+  it("shows an inert placeholder without API requests or an endpoints table", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+
+    renderApp("/admin/settings/api-credentials")
+
+    expect(
+      await screen.findByRole("heading", { name: "API Credentials" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("To be constructed")).toBeInTheDocument()
+    expect(
+      document.querySelector('[data-slot="table-placeholder"]'),
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole("heading", { name: "API endpoints" }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("API endpoints")).not.toBeInTheDocument()
+    expect(screen.queryByText("leaf_abc")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", {
+        name: /add credential|edit memo|revoke/i,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) =>
+        ["/api/v1/api-credentials", "/api/v1/openapi.json"].includes(
+          new URL(call.url).pathname,
+        ),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe("the admin container settings screen", () => {
+  it("saves allocation, database, and server behavior settings", async () => {
+    let body: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/settings", () => json(runtimeSettings))
+    panel.on("PUT /api/v1/settings", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json(runtimeSettings)
+    })
+
+    renderApp("/admin/settings/containers")
+
+    expect(
+      await screen.findByRole("heading", { name: "Container Settings" }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText("To be constructed")).not.toBeInTheDocument()
+
+    await userEvent.click(
+      await screen.findByLabelText("Allocation creation enabled"),
+    )
+    expect(screen.queryByText("Random database host")).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText("Random database host enabled"),
+    ).not.toBeInTheDocument()
+    const start = screen.getByLabelText("First port")
+    await userEvent.clear(start)
+    await userEvent.type(start, "21000")
+    const fileEditLimit = screen.getByLabelText("File edit limit (MB)")
+    expect(fileEditLimit).toHaveValue(1)
+    await userEvent.clear(fileEditLimit)
+    await userEvent.type(fileEditLimit, "2")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save container settings" }),
+    )
+
+    await waitFor(() => {
+      expect(body).toBeDefined()
+    })
+    expect(body).toMatchObject({
+      client_allocations_enabled: true,
+      client_databases_enabled: true,
+      allocation_creation_enabled: true,
+      allocation_port_range: { start: 21000, end: 30000 },
+      editable_server_descriptions: true,
+      file_edit_limit_bytes: 2097152,
+    })
+    expect(body).not.toHaveProperty("client_databases_allow_random")
+  })
+})
+
+describe("the admin authentication screen", () => {
+  it("manages panel-wide social providers, LDAP, and excludes organization SSO providers", async () => {
     const github = {
       id: "6a1c1f1e-0000-4000-8000-0000000000f1",
       provider_id: "github",
@@ -1320,17 +1598,31 @@ describe("the admin social logins screen", () => {
     panel.on("GET /api/v1/sso/providers", () =>
       json(page([github, organizationProvider])),
     )
+    panel.on("GET /api/v1/security/ldap", () => json(null))
 
-    renderApp("/admin/settings/social-logins")
+    renderApp("/admin/settings/authentication")
 
     expect(
-      await screen.findByRole("heading", { name: "Social Logins" }),
+      await screen.findByRole("heading", { name: "Authentication" }),
     ).toBeInTheDocument()
     expect(await screen.findByText("github")).toBeInTheDocument()
     expect(screen.queryByText("acme-sso")).not.toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Add provider" }),
     ).toBeInTheDocument()
+    expect(
+      await screen.findByRole("heading", { name: "LDAP directory" }),
+    ).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) => new URL(call.url).pathname === "/api/v1/security/ldap",
+      ),
+    ).toBe(true)
+    expect(
+      screen.getByRole("button", { name: "Save LDAP" }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText("Bind DN")).toBeInTheDocument()
+    expect(screen.getByLabelText("Use TLS")).toBeInTheDocument()
   })
 })
 
@@ -1410,7 +1702,7 @@ describe("the admin mail screen", () => {
 })
 
 describe("the admin virtualization settings screen", () => {
-  it("stacks the virtualization sections without tabs", async () => {
+  it("stacks recipes and clustering without tabs, plans, or VirtAI", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     mockVirtualizationReads()
 
@@ -1421,8 +1713,6 @@ describe("the admin virtualization settings screen", () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
     for (const heading of [
-      "VPS plans",
-      "VirtAI",
       "Recipes",
       "Node groups",
       "Server groups",
@@ -1433,6 +1723,17 @@ describe("the admin virtualization settings screen", () => {
     ]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
     }
+    for (const removed of ["VPS plans", "User plans", "VirtAI"]) {
+      expect(
+        screen.queryByRole("heading", { name: removed }),
+      ).not.toBeInTheDocument()
+    }
+    expect(
+      panel.calls.some((call) => {
+        const path = new URL(call.url).pathname
+        return path.startsWith("/api/v1/plans") || path.includes("/virtai")
+      }),
+    ).toBe(false)
   })
 })
 
@@ -1972,7 +2273,7 @@ describe("the admin activity logs operations section", () => {
 })
 
 describe("the admin placeholders", () => {
-  it("renders inert placeholders for Monitoring, Container Settings, and Billing", async () => {
+  it("renders inert placeholders for Monitoring and Billing", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
 
     const monitoring = renderApp("/admin/monitoring")
@@ -1981,13 +2282,6 @@ describe("the admin placeholders", () => {
     ).toBeInTheDocument()
     expect(screen.getByText("To be constructed")).toBeInTheDocument()
     monitoring.unmount()
-
-    const containers = renderApp("/admin/settings/containers")
-    expect(
-      await screen.findByRole("heading", { name: "Container Settings" }),
-    ).toBeInTheDocument()
-    expect(screen.getByText("To be constructed")).toBeInTheDocument()
-    containers.unmount()
 
     renderApp("/admin/billing/invoices")
     expect(

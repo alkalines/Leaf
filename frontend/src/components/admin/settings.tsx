@@ -1,9 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { type BrandingView, getBranding, updateBranding } from "@/client"
+import {
+  type BrandingView,
+  getBranding,
+  getPanelSettings,
+  type PanelSettingsResponse,
+  updateBranding,
+  updatePanelSettings,
+} from "@/client"
 import {
   ErrorAlert,
+  LoadingText,
   SettingsGroup,
   SettingsRow,
 } from "@/components/interface/primitives"
@@ -35,12 +43,17 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { useQueryData } from "@/features/admin/kit"
+import { panelSettingsKey } from "@/features/admin/panel-settings"
 import { useSession } from "@/features/sessions/hooks"
 
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
-import { PanelRuntimeSettings } from "./runtime-settings"
-import { LdapSettingsTab, LoginThrottleSettingsTab } from "./settings-security"
+import {
+  PanelPreferencesFields,
+  type PreferencesDraft,
+  preferencesBody,
+  preferencesDraft,
+} from "./settings-display"
 
 type BrandingDraft = {
   siteName: string
@@ -55,6 +68,8 @@ type BrandingDraft = {
   attributionVisible: boolean
   avatarProvider: string
 }
+
+type PanelDraft = BrandingDraft & PreferencesDraft
 
 const THEMES = ["system", "light", "dark"] as const
 const AVATAR_PROVIDERS = ["initials", "gravatar", "uploads"] as const
@@ -72,6 +87,16 @@ function draftFromBranding(branding: BrandingView): BrandingDraft {
     forcedTheme: branding.forced_theme ?? "none",
     attributionVisible: branding.attribution_visible,
     avatarProvider: branding.avatar_provider,
+  }
+}
+
+function panelDraft(
+  branding: BrandingView,
+  settings: PanelSettingsResponse,
+): PanelDraft {
+  return {
+    ...draftFromBranding(branding),
+    ...preferencesDraft(settings),
   }
 }
 
@@ -126,64 +151,94 @@ function BrandingColorField({
   )
 }
 
+/// Panel Settings: branding, appearance, display, and navigation saved
+/// together through one form.
 export function AdminGeneralSettingsSections() {
   const queryClient = useQueryClient()
   const session = useSession()
   const account = session.data
   const canUpdate = account ? hasPermission(account, "settings update") : false
-  const [draft, setDraft] = useState<BrandingDraft | null>(null)
+  const [draft, setDraft] = useState<PanelDraft | null>(null)
 
   const branding = useQueryData(adminKeys.branding, async () => {
     const { data } = await getBranding({ throwOnError: true })
     return data
   })
+  const settings = useQueryData(panelSettingsKey, async () => {
+    const { data } = await getPanelSettings({ throwOnError: true })
+    return data
+  })
 
   useEffect(() => {
-    if (branding.data && draft === null) {
-      setDraft(draftFromBranding(branding.data))
+    if (branding.data && settings.data && draft === null) {
+      setDraft(panelDraft(branding.data, settings.data))
     }
-  }, [branding.data, draft])
+  }, [branding.data, settings.data, draft])
 
-  const saveBranding = useMutation({
-    mutationFn: async (input: BrandingDraft) => {
-      const { data } = await updateBranding({
-        body: {
-          site_name: input.siteName,
-          logo: input.logo.trim() === "" ? null : input.logo,
-          favicon: input.favicon.trim() === "" ? null : input.favicon,
-          primary_color: input.primaryColor,
-          accent_color: input.accentColor,
-          default_theme: input.defaultTheme,
-          light_enabled: input.lightEnabled,
-          dark_enabled: input.darkEnabled,
-          forced_theme: input.forcedTheme === "none" ? null : input.forcedTheme,
-          attribution_visible: input.attributionVisible,
-          avatar_provider: input.avatarProvider,
-        },
-        throwOnError: true,
-      })
+  const savePanel = useMutation({
+    mutationFn: async (input: PanelDraft) => {
+      const [savedBranding, savedSettings] = await Promise.all([
+        updateBranding({
+          body: {
+            site_name: input.siteName,
+            logo: input.logo.trim() === "" ? null : input.logo,
+            favicon: input.favicon.trim() === "" ? null : input.favicon,
+            primary_color: input.primaryColor,
+            accent_color: input.accentColor,
+            default_theme: input.defaultTheme,
+            light_enabled: input.lightEnabled,
+            dark_enabled: input.darkEnabled,
+            forced_theme:
+              input.forcedTheme === "none" ? null : input.forcedTheme,
+            attribution_visible: input.attributionVisible,
+            avatar_provider: input.avatarProvider,
+          },
+          throwOnError: true,
+        }),
+        updatePanelSettings({
+          body: preferencesBody(input),
+          throwOnError: true,
+        }),
+      ])
 
-      return data
+      return { branding: savedBranding.data, settings: savedSettings.data }
     },
-    onSuccess: (data) => {
-      setDraft(draftFromBranding(data))
-      toast.success("General settings saved.")
+    onSuccess: ({ branding: savedBranding, settings: savedSettings }) => {
+      setDraft(panelDraft(savedBranding, savedSettings))
+      queryClient.setQueryData(adminKeys.branding, savedBranding)
+      queryClient.setQueryData(panelSettingsKey, savedSettings)
+      toast.success("Panel settings saved.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.branding })
     },
   })
 
-  const failure = branding.error ?? saveBranding.error
+  const locks = settings.data?.locks
+  const environmentLocked =
+    !canUpdate || Boolean(locks?.read_only) || Boolean(locks?.demo_mode)
+  const isLocked = (key: string) =>
+    environmentLocked || Boolean(locks?.locked_fields.includes(key))
+  const failure = branding.error ?? settings.error ?? savePanel.error
+
+  function update(patch: Partial<PanelDraft>) {
+    setDraft((previous) => (previous ? { ...previous, ...patch } : previous))
+  }
 
   return (
     <div className="flex flex-col gap-8">
       <ErrorAlert error={failure} />
+
+      {environmentLocked ? (
+        <p className="text-sm text-muted-foreground">
+          Settings are read-only in this environment.
+        </p>
+      ) : null}
 
       {draft ? (
         <form
           className="flex flex-col gap-8"
           onSubmit={(event) => {
             event.preventDefault()
-            saveBranding.mutate(draft)
+            savePanel.mutate(draft)
           }}
         >
           <SettingsGroup
@@ -393,19 +448,26 @@ export function AdminGeneralSettingsSections() {
             </SettingsRow>
           </SettingsGroup>
 
+          <PanelPreferencesFields
+            draft={draft}
+            onChange={update}
+            isLocked={isLocked}
+          />
+
           {canUpdate ? (
             <div>
-              <Button type="submit" disabled={saveBranding.isPending}>
-                {saveBranding.isPending ? "Saving" : "Save general settings"}
+              <Button
+                type="submit"
+                disabled={environmentLocked || savePanel.isPending}
+              >
+                {savePanel.isPending ? "Saving..." : "Save panel settings"}
               </Button>
             </div>
           ) : null}
         </form>
-      ) : null}
-
-      <PanelRuntimeSettings />
-      <LdapSettingsTab />
-      <LoginThrottleSettingsTab />
+      ) : (
+        <LoadingText>Loading settings</LoadingText>
+      )}
     </div>
   )
 }

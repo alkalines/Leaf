@@ -93,7 +93,10 @@ import { Route as AppAdminServersOperatingSystemsRouteImport } from './routes/_a
 import { Route as AppAdminServersVmsRouteImport } from './routes/_app/admin/servers/vms'
 import { Route as AppAdminSettingsIndexRouteImport } from './routes/_app/admin/settings/index'
 import { Route as AppAdminSettingsAccessControlsRouteImport } from './routes/_app/admin/settings/access-controls'
+import { Route as AppAdminSettingsApiCredentialsRouteImport } from './routes/_app/admin/settings/api-credentials'
+import { Route as AppAdminSettingsAuthenticationRouteImport } from './routes/_app/admin/settings/authentication'
 import { Route as AppAdminSettingsContainersRouteImport } from './routes/_app/admin/settings/containers'
+import { Route as AppAdminSettingsLimitsRouteImport } from './routes/_app/admin/settings/limits'
 import { Route as AppAdminSettingsMailRouteImport } from './routes/_app/admin/settings/mail'
 import { Route as AppAdminSettingsSocialLoginsRouteImport } from './routes/_app/admin/settings/social-logins'
 import { Route as AppAdminSettingsVirtualizationRouteImport } from './routes/_app/admin/settings/virtualization'
@@ -537,12 +540,29 @@ const AppAdminSettingsAccessControlsRoute =
     path: '/access-controls',
     getParentRoute: () => AppAdminSettingsRoute,
   } as any)
+const AppAdminSettingsApiCredentialsRoute =
+  AppAdminSettingsApiCredentialsRouteImport.update({
+    id: '/api-credentials',
+    path: '/api-credentials',
+    getParentRoute: () => AppAdminSettingsRoute,
+  } as any)
+const AppAdminSettingsAuthenticationRoute =
+  AppAdminSettingsAuthenticationRouteImport.update({
+    id: '/authentication',
+    path: '/authentication',
+    getParentRoute: () => AppAdminSettingsRoute,
+  } as any)
 const AppAdminSettingsContainersRoute =
   AppAdminSettingsContainersRouteImport.update({
     id: '/containers',
     path: '/containers',
     getParentRoute: () => AppAdminSettingsRoute,
   } as any)
+const AppAdminSettingsLimitsRoute = AppAdminSettingsLimitsRouteImport.update({
+  id: '/limits',
+  path: '/limits',
+  getParentRoute: () => AppAdminSettingsRoute,
+} as any)
 const AppAdminSettingsMailRoute = AppAdminSettingsMailRouteImport.update({
   id: '/mail',
   path: '/mail',
@@ -721,7 +741,10 @@ export interface FileRoutesByFullPath {
   '/admin/servers/operating-systems': typeof AppAdminServersOperatingSystemsRoute
   '/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
+  '/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
+  '/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/admin/settings/mail': typeof AppAdminSettingsMailRoute
   '/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
@@ -816,7 +839,10 @@ export interface FileRoutesByTo {
   '/admin/servers/operating-systems': typeof AppAdminServersOperatingSystemsRoute
   '/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
+  '/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
+  '/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
   '/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/admin/settings/mail': typeof AppAdminSettingsMailRoute
   '/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
@@ -921,7 +947,10 @@ export interface FileRoutesById {
   '/_app/admin/servers/operating-systems': typeof AppAdminServersOperatingSystemsRoute
   '/_app/admin/servers/vms': typeof AppAdminServersVmsRoute
   '/_app/admin/settings/access-controls': typeof AppAdminSettingsAccessControlsRoute
+  '/_app/admin/settings/api-credentials': typeof AppAdminSettingsApiCredentialsRoute
+  '/_app/admin/settings/authentication': typeof AppAdminSettingsAuthenticationRoute
   '/_app/admin/settings/containers': typeof AppAdminSettingsContainersRoute
+  '/_app/admin/settings/limits': typeof AppAdminSettingsLimitsRoute
   '/_app/admin/settings/mail': typeof AppAdminSettingsMailRoute
   '/_app/admin/settings/social-logins': typeof AppAdminSettingsSocialLoginsRoute
   '/_app/admin/settings/virtualization': typeof AppAdminSettingsVirtualizationRoute
@@ -1026,7 +1055,10 @@ export interface FileRouteTypes {
     | '/admin/servers/operating-systems'
     | '/admin/servers/vms'
     | '/admin/settings/access-controls'
+    | '/admin/settings/api-credentials'
+    | '/admin/settings/authentication'
     | '/admin/settings/containers'
+    | '/admin/settings/limits'
     | '/admin/settings/mail'
     | '/admin/settings/social-logins'
     | '/admin/settings/virtualization'
@@ -1121,7 +1153,10 @@ export interface FileRouteTypes {
     | '/admin/servers/operating-systems'
     | '/admin/servers/vms'
     | '/admin/settings/access-controls'
+    | '/admin/settings/api-credentials'
+    | '/admin/settings/authentication'
     | '/admin/settings/containers'
+    | '/admin/settings/limits'
     | '/admin/settings/mail'
     | '/admin/settings/social-logins'
     | '/admin/settings/virtualization'
@@ -1225,7 +1260,10 @@ export interface FileRouteTypes {
     | '/_app/admin/servers/operating-systems'
     | '/_app/admin/servers/vms'
     | '/_app/admin/settings/access-controls'
+    | '/_app/admin/settings/api-credentials'
+    | '/_app/admin/settings/authentication'
     | '/_app/admin/settings/containers'
+    | '/_app/admin/settings/limits'
     | '/_app/admin/settings/mail'
     | '/_app/admin/settings/social-logins'
     | '/_app/admin/settings/virtualization'
@@ -1848,11 +1886,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminSettingsAccessControlsRouteImport
       parentRoute: typeof AppAdminSettingsRoute
     }
+    '/_app/admin/settings/api-credentials': {
+      id: '/_app/admin/settings/api-credentials'
+      path: '/api-credentials'
+      fullPath: '/admin/settings/api-credentials'
+      preLoaderRoute: typeof AppAdminSettingsApiCredentialsRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
+    '/_app/admin/settings/authentication': {
+      id: '/_app/admin/settings/authentication'
+      path: '/authentication'
+      fullPath: '/admin/settings/authentication'
+      preLoaderRoute: typeof AppAdminSettingsAuthenticationRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
     '/_app/admin/settings/containers': {
       id: '/_app/admin/settings/containers'
       path: '/containers'
       fullPath: '/admin/settings/containers'
       preLoaderRoute: typeof AppAdminSettingsContainersRouteImport
+      parentRoute: typeof AppAdminSettingsRoute
+    }
+    '/_app/admin/settings/limits': {
+      id: '/_app/admin/settings/limits'
+      path: '/limits'
+      fullPath: '/admin/settings/limits'
+      preLoaderRoute: typeof AppAdminSettingsLimitsRouteImport
       parentRoute: typeof AppAdminSettingsRoute
     }
     '/_app/admin/settings/mail': {
@@ -2021,7 +2080,10 @@ const AppAdminServersRouteWithChildren = AppAdminServersRoute._addFileChildren(
 
 interface AppAdminSettingsRouteChildren {
   AppAdminSettingsAccessControlsRoute: typeof AppAdminSettingsAccessControlsRoute
+  AppAdminSettingsApiCredentialsRoute: typeof AppAdminSettingsApiCredentialsRoute
+  AppAdminSettingsAuthenticationRoute: typeof AppAdminSettingsAuthenticationRoute
   AppAdminSettingsContainersRoute: typeof AppAdminSettingsContainersRoute
+  AppAdminSettingsLimitsRoute: typeof AppAdminSettingsLimitsRoute
   AppAdminSettingsMailRoute: typeof AppAdminSettingsMailRoute
   AppAdminSettingsSocialLoginsRoute: typeof AppAdminSettingsSocialLoginsRoute
   AppAdminSettingsVirtualizationRoute: typeof AppAdminSettingsVirtualizationRoute
@@ -2030,7 +2092,10 @@ interface AppAdminSettingsRouteChildren {
 
 const AppAdminSettingsRouteChildren: AppAdminSettingsRouteChildren = {
   AppAdminSettingsAccessControlsRoute: AppAdminSettingsAccessControlsRoute,
+  AppAdminSettingsApiCredentialsRoute: AppAdminSettingsApiCredentialsRoute,
+  AppAdminSettingsAuthenticationRoute: AppAdminSettingsAuthenticationRoute,
   AppAdminSettingsContainersRoute: AppAdminSettingsContainersRoute,
+  AppAdminSettingsLimitsRoute: AppAdminSettingsLimitsRoute,
   AppAdminSettingsMailRoute: AppAdminSettingsMailRoute,
   AppAdminSettingsSocialLoginsRoute: AppAdminSettingsSocialLoginsRoute,
   AppAdminSettingsVirtualizationRoute: AppAdminSettingsVirtualizationRoute,

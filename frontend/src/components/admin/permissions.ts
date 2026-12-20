@@ -88,10 +88,12 @@ export type AdminSection = {
     | "users"
     | "organizations"
     | "panel-settings"
-    | "social-logins"
+    | "authentication"
     | "mail"
     | "virtualization-settings"
     | "container-settings"
+    | "limits-security"
+    | "api-credentials"
     | "access-controls"
     | "billing-invoices"
     | "billing-expenses"
@@ -117,11 +119,13 @@ export type AdminSection = {
     | "/admin/users"
     | "/admin/organizations"
     | "/admin/settings"
-    | "/admin/settings/social-logins"
+    | "/admin/settings/authentication"
     | "/admin/settings/mail"
     | "/admin/settings/virtualization"
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
+    | "/admin/settings/limits"
+    | "/admin/settings/api-credentials"
     | "/admin/billing/invoices"
     | "/admin/billing/expenses"
     | "/admin/billing/products"
@@ -247,19 +251,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     key: "panel-settings",
     label: "Panel Settings",
     to: "/admin/settings",
-    permissions: [
-      "settings view",
-      "settings list",
-      "panel view",
-      "panel update",
-      "api-credential list",
-      "notice list",
-    ],
+    permissions: ["settings view", "settings list", "notice list"],
   },
   {
-    key: "social-logins",
-    label: "Social Logins",
-    to: "/admin/settings/social-logins",
+    key: "authentication",
+    label: "Authentication",
+    to: "/admin/settings/authentication",
     permissions: ["sso list", "sso view", "sso create", "sso update"],
   },
   {
@@ -288,7 +285,24 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     key: "container-settings",
     label: "Container Settings",
     to: "/admin/settings/containers",
-    permissions: [ROOT_ADMIN_PERMISSION],
+    permissions: ["settings view", "settings list"],
+  },
+  {
+    key: "limits-security",
+    label: "Limits & Security",
+    to: "/admin/settings/limits",
+    permissions: [
+      "settings view",
+      "settings list",
+      "panel view",
+      "panel update",
+    ],
+  },
+  {
+    key: "api-credentials",
+    label: "API Credentials",
+    to: "/admin/settings/api-credentials",
+    permissions: ["api-credential list"],
   },
   {
     key: "access-controls",
@@ -382,10 +396,12 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     label: "Settings",
     sections: [
       section("panel-settings"),
-      section("social-logins"),
+      section("authentication"),
       section("mail"),
       section("virtualization-settings"),
       section("container-settings"),
+      section("limits-security"),
+      section("api-credentials"),
       section("access-controls"),
     ],
   },

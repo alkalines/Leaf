@@ -2,6 +2,9 @@
 //! updates, certificates, support access, database tools, search,
 //! multi-virtualization, license, cloud setup, mail, and email templates.
 
+use std::net::Ipv4Addr;
+
+use app_networking::NewIpPool;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -985,6 +988,40 @@ async fn search_shows_the_owners_servers_and_hides_other_accounts() {
     assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
     assert_eq!(filtered["data"][0]["kind"], "server");
     assert_eq!(filtered["meta"]["total"], 2);
+}
+
+#[tokio::test]
+async fn search_finds_ip_pools_by_name_for_administrators() {
+    let (harness, app, root, user) = fixture().await;
+    harness
+        .state
+        .networking
+        .create_pool(NewIpPool {
+            name: "public-pool".to_owned(),
+            cidr: "203.0.113.0/28".to_owned(),
+            gateway: Ipv4Addr::new(203, 0, 113, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            node_groups: Vec::new(),
+            addresses: Vec::new(),
+        })
+        .await
+        .expect("pool created");
+
+    let hits = call(&app, "GET", "/api/v1/search?q=public-pool", &root, None).await;
+    assert_eq!(hits.status(), StatusCode::OK);
+    let hits = json(hits).await;
+    let entries = hits["data"].as_array().expect("a list");
+    assert!(
+        entries
+            .iter()
+            .any(|hit| hit["kind"] == "ip-pool" && hit["label"] == "public-pool"),
+        "{entries:?}"
+    );
+
+    let hidden = call(&app, "GET", "/api/v1/search?q=public-pool", &user, None).await;
+    let hidden = json(hidden).await;
+    assert!(hidden["data"].as_array().expect("a list").is_empty());
 }
 
 #[tokio::test]

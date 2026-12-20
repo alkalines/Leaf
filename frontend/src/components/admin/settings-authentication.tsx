@@ -33,6 +33,7 @@ import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
+import { LdapSettings } from "./settings-ldap"
 
 type ProviderDraft = {
   kind: string
@@ -60,9 +61,10 @@ function providerDraft(provider: ProviderView | null): ProviderDraft {
   }
 }
 
-/// Panel-wide social OAuth and OIDC sign-in providers. Organization-scoped
-/// SSO providers live in organization settings.
-export function AdminSocialLoginsScreen() {
+/// Panel-wide sign-in methods: social OAuth and OIDC providers plus LDAP
+/// directory authentication. Organization-scoped SSO lives in organization
+/// settings.
+export function AdminAuthenticationScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
   const account = session.data
@@ -174,13 +176,13 @@ export function AdminSocialLoginsScreen() {
   return (
     <div className="flex flex-col gap-8">
       <AdminPageHeader
-        title="Social Logins"
-        description="GitHub, Google, and other panel-wide sign-in providers. Organization SSO is configured in organization settings."
+        title="Authentication"
+        description="Panel-wide social OAuth, OIDC, and LDAP directory sign-in. Organization SSO is configured in organization settings."
       />
       <ErrorAlert error={failure} />
       {canSsoList ? (
         <ResourceTable
-          title="Providers"
+          title="Social providers"
           description="Panel-wide social OAuth and OIDC providers offered on the sign-in view."
           columns={columns}
           getRowId={(provider) => provider.id}
@@ -255,6 +257,8 @@ export function AdminSocialLoginsScreen() {
           }
         />
       ) : null}
+
+      {account && hasPermission(account, "sso view") ? <LdapSettings /> : null}
 
       <FormSheet
         open={editor !== null}

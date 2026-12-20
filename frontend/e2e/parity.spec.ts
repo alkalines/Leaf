@@ -42,6 +42,8 @@ test("an administrator manages media, storage, backups, and sees the parity sect
         "Mail",
         "Virtualization Settings",
         "Container Settings",
+        "Limits & Security",
+        "API Credentials",
         "Access Controls",
       ],
     ],

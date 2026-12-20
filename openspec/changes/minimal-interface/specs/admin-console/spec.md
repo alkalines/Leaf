@@ -102,11 +102,11 @@ The Directory category SHALL contain only Users and Organizations. It SHALL NOT 
 - **THEN** Access Control is not listed
 
 ### Requirement: Settings category sections
-The Settings category SHALL contain Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-extensions` change. No System category SHALL be offered.
+The Settings category SHALL contain Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-extensions` change. No System category SHALL be offered.
 
 #### Scenario: Settings lists configuration sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Social Logins, Mail, Virtualization Settings, Container Settings, and Access Controls appear as its sections and Extensions does not
+- **THEN** Panel Settings, Authentication, Mail, Virtualization Settings, Container Settings, Limits & Security, API Credentials, and Access Controls appear as its sections and Extensions does not
 
 #### Scenario: System category is gone
 - **WHEN** an administrator opens the administration navigation
@@ -199,36 +199,85 @@ The Operating Systems screen SHALL combine OS Templates and ISOs as stacked sect
 - **THEN** the row shows the generic operating-system image
 
 ### Requirement: Panel Settings screen
-Panel Settings SHALL expose branding, colors, theme defaults, mode enablement, naming, favicon, attribution, avatar provider, LDAP, login throttling, panel runtime settings, notices, API credentials, panel operations, and resource search as stacked settings groups. It SHALL NOT expose authentication providers, support access, panel hostname, panel information, TLS certificate, database tools, license, cloud setup, email, or hooks, and SHALL NOT use page-level tabs.
+Panel Settings SHALL expose panel-level branding, appearance, display, navigation, and language settings as stacked groups under one Save button. It SHALL NOT use page-level tabs and SHALL NOT expose LDAP, operations, maintenance, update controls, or dashboard update entry.
 
-#### Scenario: Save general settings
-- **WHEN** an administrator saves branding or appearance settings
-- **THEN** the settings persist and apply across the panel
+#### Scenario: Save panel settings
+- **WHEN** an administrator changes branding or display fields and saves
+- **THEN** one save persists both the branding and panel settings requests and applies them across the panel
 
 #### Scenario: Settings groups stay visible
 - **WHEN** an administrator opens Panel Settings
-- **THEN** branding, appearance, LDAP, login throttling, notices, credentials, and panel operations are reachable without switching tabs
+- **THEN** branding, appearance, display and navigation, and notices are reachable without switching tabs
+
+#### Scenario: Moved sections are gone
+- **WHEN** an administrator opens Panel Settings
+- **THEN** the resource search card, API credentials, login throttling, backup throttling, captcha, rate limits, allocation settings, client settings, webhook retention, LDAP authentication, operations, maintenance, updates, and dashboard update entry are absent
 
 #### Scenario: Removed panel sections are gone
 - **WHEN** an administrator opens Panel Settings
 - **THEN** Hostname, Panel information, TLS certificate, Database tools, License, Cloud setup, Support access, Hooks, and Authentication providers are absent
 
-#### Scenario: Panel operations are available
-- **WHEN** an administrator opens Panel Settings with panel permission
-- **THEN** maintenance and update controls are available and no removed panel operation renders
+### Requirement: Limits & Security screen
+The Limits & Security screen at `/admin/settings/limits` SHALL group Container limits, Login security, Activity, Maintenance, and Notifications as separate cards. Saving SHALL persist the container limits, login security, and activity panel settings fields and the login throttling policy together; the maintenance toggle SHALL call the panel maintenance endpoint immediately. It SHALL NOT render update controls, update status, or update requests.
 
-### Requirement: Social Logins screen
-The Social Logins screen at `/admin/settings/social-logins` SHALL manage panel-wide social OAuth and OIDC sign-in providers through a `ResourceTable` and a side sheet form with provider id, kind, issuer, client id, client secret, callback URL, scopes, and enabled state. It SHALL NOT list organization-scoped SSO providers.
+#### Scenario: Limits are grouped by category
+- **WHEN** an administrator opens Limits & Security
+- **THEN** rate limits, backup throttling, and transfer batch timeout appear in a Container limits card, captcha and login throttling appear in a Login security card, activity retention and administrator activity visibility appear in an Activity card, a Maintenance card shows the maintenance toggle, and no page-level tabs are shown
 
-#### Scenario: Social Logins lists panel-wide providers
-- **WHEN** an administrator opens Social Logins
-- **THEN** panel-wide social and OIDC providers appear and the add button opens the provider sheet
+#### Scenario: Notifications is a placeholder
+- **WHEN** an administrator opens Limits & Security
+- **THEN** a Notifications card shows a To be constructed empty state with no webhook timeout or retention controls and no notification API requests, owned by `add-server-notifications`
+
+#### Scenario: Saving limits updates both endpoints
+- **WHEN** an administrator changes a rate limit, the login ban duration, and activity retention and saves
+- **THEN** the panel settings request carries the container limit, login security, and activity fields and the login throttle request carries the attempt and ban values, with no webhook timeout or dashboard update entry field
+
+#### Scenario: Maintenance toggles without update controls
+- **WHEN** an administrator toggles Maintenance mode
+- **THEN** the panel maintenance request carries the new state and no update buttons, update status, or update requests are rendered
+
+### Requirement: Container Settings screen
+The Container Settings screen at `/admin/settings/containers` SHALL configure client allocation access, allocation creation and port range, client databases, editable server descriptions, and the file edit limit in megabytes through the panel settings API. It SHALL NOT expose random database host selection.
+
+#### Scenario: Container settings expose client and allocation options
+- **WHEN** an administrator opens Container Settings
+- **THEN** client allocations, allocation creation, allocation port range, client databases, editable server descriptions, and the file edit limit in MB appear, random database host is absent, and the page is not a to-be-constructed placeholder
+
+#### Scenario: Container settings save
+- **WHEN** an administrator changes allocation creation, the port range, and the file edit limit in MB and saves
+- **THEN** the panel settings request carries the allocation, client, and server behavior fields with the file edit limit converted to bytes and no random database host field
+
+### Requirement: API Credentials screen
+The API Credentials screen at `/admin/settings/api-credentials` SHALL show an inert to-be-constructed placeholder over a blurred credentials table until the API access system lands in `add-api-access`. It SHALL NOT request `/api/v1/api-credentials` or `/api/v1/openapi.json`, SHALL NOT render an API endpoints table, and SHALL expose no credential create, edit, or revoke controls. The screen SHALL be gated by `api-credential list`.
+
+#### Scenario: API credentials is a placeholder
+- **WHEN** an administrator with `api-credential list` opens API Credentials
+- **THEN** a to-be-constructed empty state appears over a blurred inert credentials table
+
+#### Scenario: No endpoints table or API requests
+- **WHEN** API Credentials renders
+- **THEN** no API endpoints table, no credential controls, and no `/api/v1/api-credentials` or `/api/v1/openapi.json` request are made
+
+#### Scenario: Credentials screen follows permission
+- **WHEN** an administrator lacks `api-credential list`
+- **THEN** API Credentials is not offered in navigation and the route redirects away
+
+### Requirement: Authentication screen
+The Authentication screen at `/admin/settings/authentication` SHALL manage panel-wide social OAuth and OIDC sign-in providers through a `ResourceTable` and a side sheet form with provider id, kind, issuer, client id, client secret, callback URL, scopes, and enabled state, and SHALL show an LDAP directory card for directory authentication. It SHALL NOT list organization-scoped SSO providers. The old `/admin/settings/social-logins` path SHALL redirect to Authentication.
+
+#### Scenario: Authentication lists panel-wide providers
+- **WHEN** an administrator opens Authentication
+- **THEN** panel-wide social and OIDC providers appear, the add button opens the provider sheet, and the LDAP directory card renders
+
+#### Scenario: LDAP directory saves
+- **WHEN** an administrator saves the LDAP directory configuration on Authentication
+- **THEN** the LDAP settings request persists the directory configuration
 
 #### Scenario: Organization SSO is excluded
 - **WHEN** an organization-scoped SSO provider exists
-- **THEN** it does not appear on the Social Logins screen
+- **THEN** it does not appear on the Authentication screen
 
-#### Scenario: Social login actions follow permissions
+#### Scenario: Authentication actions follow permissions
 - **WHEN** an administrator lacks create, update, or delete SSO permission
 - **THEN** the matching add, edit, enable, disable, and remove controls are not offered
 
@@ -281,11 +330,11 @@ The interface SHALL NOT load extension points, render extension admin screens, o
 - **THEN** the interface shows Not found
 
 ### Requirement: Virtualization Settings screen
-Virtualization Settings SHALL expose plans, VirtAI, recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough devices as stacked sections without page-level tabs.
+Virtualization Settings SHALL expose recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough devices as stacked sections without page-level tabs. VPS plans, user plans, and VirtAI SHALL NOT appear.
 
 #### Scenario: Virtualization sections stay visible
 - **WHEN** an administrator opens Virtualization Settings
-- **THEN** plans, VirtAI, recipes, clustering groups, imports, baremetal, load balancers, and passthrough are reachable without switching tabs
+- **THEN** recipes, clustering groups, imports, baremetal, load balancers, and passthrough are reachable without switching tabs, and VPS plans, user plans, and VirtAI are absent
 
 ### Requirement: Access Controls roles table
 Access Controls under Settings SHALL manage admin roles in one roles table that includes the permanent Root Admin role and shows each role's permission count and user count. Role assignment SHALL stay on the Users screen, and organization roles SHALL stay in organization settings.
@@ -316,13 +365,6 @@ Creating or editing a role SHALL open a side sheet with the role name, a grouped
 #### Scenario: Selecting a region restricts to its nodes
 - **WHEN** an administrator selects a region in the node restriction selector
 - **THEN** every node in that location is added to the restriction and can be removed individually
-
-### Requirement: Container Settings placeholder
-Container Settings SHALL render a to-be-constructed empty state owned by the Pelican parity capability.
-
-#### Scenario: Container Settings placeholder
-- **WHEN** an administrator opens Container Settings
-- **THEN** a to-be-constructed empty state appears without API calls or controls
 
 ### Requirement: Network management screen
 The admin Network screen SHALL manage IP groups and IPv6 subnets as stacked `ResourceTable` sections without page-level tabs. Both SHALL carry name, network CIDR, gateway, netmask derived from the CIDR, at most two DNS nameservers, associated nodes, and associated node groups. Nodes and node groups SHALL use multi-value chip inputs instead of typed ids, and IP groups SHALL NOT carry server group associations.
@@ -409,9 +451,9 @@ Administration list screens SHALL manage their resources through the shared serv
 ### Requirement: Parity administration screens
 The administration area SHALL expose the parity screens through the shared `ResourceTable` and `FormSheet` patterns: Activity Logs, Databases, Eggs, Health, and node detail, with mounts inside Storage. Webhooks SHALL remain a to-be-constructed placeholder owned by `add-server-notifications`. Each list SHALL page and search through its own endpoint, hide controls the caller lacks permission for, and render an inert error or empty state instead of fake data.
 
-#### Scenario: Database hosts manage through a sheet
-- **WHEN** an administrator adds a database host
-- **THEN** a side sheet opens with the host form and saving refreshes the list
+#### Scenario: Databases add through a sheet with region and node associations
+- **WHEN** an administrator adds a database
+- **THEN** a side sheet opens with the host form and a Regions and nodes combobox that selects regions or individual nodes with multiple selections, and saving refreshes the list
 
 #### Scenario: Mounts manage inside Storage
 - **WHEN** an administrator opens Storage with mount permissions
