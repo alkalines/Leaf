@@ -1,7 +1,6 @@
 import { ShieldAlert } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -15,7 +14,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { errorMessage, useDisableTwoFactor } from "@/features/sessions/hooks"
+import { useDisableTwoFactor } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type DisableTwoFactorDialogProps = {
   open: boolean
@@ -48,6 +48,7 @@ export function DisableTwoFactorDialog({
   }
 
   return (
+    // shared-components: allowed — the two-factor confirmation needs a code field and icon
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <form onSubmit={submit} className="flex flex-col gap-4">

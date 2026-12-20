@@ -1,7 +1,6 @@
 import { Check, Copy } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,10 +14,10 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
-  errorMessage,
   useBeginTwoFactor,
   useConfirmTwoFactor,
 } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 import { BackupCodes } from "./backup-codes"
 
 type Step = "start" | "verify" | "backupCodes"

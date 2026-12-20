@@ -1,7 +1,6 @@
 import { Trash2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -14,12 +13,12 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useOrganizationMembers,
   useRemoveOrganizationMember,
   useUpdateOrganizationMember,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 import { UserAvatar } from "../user/user-avatar"
 
 const ROLES = ["owner", "admin", "member"] as const

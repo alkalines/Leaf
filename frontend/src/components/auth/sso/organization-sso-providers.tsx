@@ -1,8 +1,7 @@
 import { Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -16,12 +15,13 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import {
   useCreateSsoProvider,
   useDeleteSsoProvider,
   useSsoProviders,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type OrganizationSsoProvidersProps = {
   className?: string
@@ -117,11 +117,11 @@ export function OrganizationSsoProviders({
                   <ItemContent>
                     <ItemTitle>
                       {provider.provider_id}
-                      <Badge
-                        variant={provider.enabled ? "default" : "secondary"}
+                      <StatusBadge
+                        tone={provider.enabled ? "default" : "secondary"}
                       >
                         {provider.enabled ? "Enabled" : "Disabled"}
-                      </Badge>
+                      </StatusBadge>
                     </ItemTitle>
                     <ItemDescription>
                       {provider.issuer || provider.client_id}

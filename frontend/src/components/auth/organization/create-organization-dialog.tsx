@@ -1,7 +1,6 @@
 import { Briefcase } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,8 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { errorMessage } from "@/features/sessions/hooks"
 import { useCreateOrganization } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 import { sanitizeSlug } from "./sanitize-slug"
 
 export type CreateOrganizationDialogProps = {

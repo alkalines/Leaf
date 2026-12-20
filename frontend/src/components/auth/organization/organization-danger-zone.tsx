@@ -1,21 +1,12 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
 import { toast } from "sonner"
-
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { errorMessage } from "@/features/sessions/hooks"
 import { useDeleteOrganization } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type OrganizationDangerZoneProps = {
   className?: string
@@ -69,32 +60,17 @@ export function OrganizationDangerZone({
         <Separator />
       </Card>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete organization</AlertDialogTitle>
-            <AlertDialogDescription>
-              This cannot be undone. Servers still owned by the organization
-              must be moved first.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </AlertDialogCancel>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => void confirmDelete()}
-            >
-              Delete
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Delete organization"
+        description={
+          "This cannot be undone. Servers still owned by the organization must be moved first."
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => void confirmDelete()}
+      />
     </div>
   )
 }

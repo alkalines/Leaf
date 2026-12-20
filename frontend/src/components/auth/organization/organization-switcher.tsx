@@ -12,12 +12,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useActiveOrganization,
   useOrganizations,
   useSetActiveOrganization,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationLogo } from "./organization-logo"
 import { OrganizationMenuItems } from "./organization-menu"

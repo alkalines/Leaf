@@ -1,7 +1,6 @@
 import { KeyRound } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -15,10 +14,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  errorMessage,
-  useRegenerateRecoveryCodes,
-} from "@/features/sessions/hooks"
+import { useRegenerateRecoveryCodes } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 import { BackupCodes } from "./backup-codes"
 
 export type RegenerateBackupCodesDialogProps = {
@@ -56,6 +53,7 @@ export function RegenerateBackupCodesDialog({
   }
 
   return (
+    // shared-components: allowed — the recovery-code dialog needs a code field and one-time codes
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         {codes.length > 0 ? (

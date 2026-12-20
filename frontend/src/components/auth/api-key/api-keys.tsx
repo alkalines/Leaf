@@ -25,12 +25,12 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useApiKeys,
   useCreateApiKey,
   useRevokeApiKey,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type ApiKeysProps = {
   className?: string

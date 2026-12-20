@@ -10,13 +10,13 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useActiveOrganization,
   useClearActiveOrganization,
   useOrganizations,
   useSetActiveOrganization,
 } from "@/features/settings/hooks"
+import { errorMessage } from "@/lib/api"
 import { OrganizationView } from "./organization-view"
 
 const PERSONAL = "personal"
