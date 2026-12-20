@@ -52,6 +52,7 @@ export function Console({
   const output = useRef("")
   const [vncError, setVncError] = useState<string | null>(null)
   const [socketError, setSocketError] = useState<string | null>(null)
+  const [hasOutput, setHasOutput] = useState(false)
   const [command, setCommand] = useState("")
   const [commandError, setCommandError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -64,13 +65,13 @@ export function Console({
   const [mode, setMode] = useState<"vnc" | "serial">("vnc")
   const usesVnc = kind === "vm" && mode === "vnc"
   const usesTerminal = kind !== "vm" || mode === "serial"
+  const wasRunning = useRef(running)
 
   useEffect(() => {
-    if (!usesTerminal || !running || !host.current || session.isPending) {
+    if (!usesTerminal || !host.current || session.isPending) {
       return
     }
 
-    let disposed = false
     const container = host.current
     const term = new Terminal({
       convertEol: true,
@@ -86,8 +87,37 @@ export function Console({
       term.resize(term.cols, rows)
     }
     terminal.current = term
-    setSocketError(null)
 
+    const resize = () => {
+      fit.fit()
+      if (rows !== undefined) {
+        term.resize(term.cols, rows)
+      }
+    }
+    window.addEventListener("resize", resize)
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize)
+    observer?.observe(container)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener("resize", resize)
+      term.dispose()
+      terminal.current = null
+    }
+  }, [serverId, usesTerminal, session.isPending, rows, fontSize])
+
+  useEffect(() => {
+    if (!usesTerminal || !running || session.isPending) {
+      return
+    }
+    const term = terminal.current
+    if (!term) {
+      return
+    }
+
+    let disposed = false
+    setSocketError(null)
     const socket = connect({
       url: socketUrl(`/api/v1/servers/${serverId}/console`),
       onMessage: (data) => {
@@ -95,11 +125,13 @@ export function Console({
           const bytes = new Uint8Array(data)
           term.write(bytes)
           output.current += new TextDecoder().decode(bytes)
+          setHasOutput(true)
           return
         }
 
         term.write(data)
         output.current += data
+        setHasOutput(true)
       },
       onOpen: () => {
         if (!disposed) {
@@ -119,43 +151,39 @@ export function Console({
       socket.send(input)
     })
 
-    const resize = () => {
-      fit.fit()
-      if (rows !== undefined) {
-        term.resize(term.cols, rows)
-      }
-    }
-    window.addEventListener("resize", resize)
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize)
-    observer?.observe(container)
-
     return () => {
       disposed = true
-      observer?.disconnect()
-      window.removeEventListener("resize", resize)
       typed.dispose()
       socket.close()
-      term.dispose()
-      terminal.current = null
     }
   }, [serverId, usesTerminal, running, session.isPending, rows, fontSize])
 
   // A different server or a restart starts with an empty command line and
   // history, so a command from one server never leaks into another.
   useEffect(() => {
-    if (kind === "vm" || !running) {
-      return
-    }
-
+    output.current = ""
+    setHasOutput(false)
+    setSocketError(null)
+    setCommand("")
+    setCommandError(null)
     historyServer.current = serverId
     history.current = []
     historyIndex.current = null
     historyLoad.current = null
-    output.current = ""
-    setCommand("")
-    setCommandError(null)
-  }, [serverId, kind, running])
+  }, [serverId, kind])
+
+  // Starting a stopped server reconnects the console with fresh output, while
+  // stopping keeps the last output visible in the terminal.
+  useEffect(() => {
+    if (running && !wasRunning.current) {
+      output.current = ""
+      setHasOutput(false)
+      terminal.current?.clear()
+      setCommand("")
+      setCommandError(null)
+    }
+    wasRunning.current = running
+  }, [running])
 
   // A VM's console is the noVNC client over the panel's VNC websocket proxy.
   // The session call returns the password the node expects; the proxy itself
@@ -358,12 +386,12 @@ export function Console({
           </Button>
           {mode === "serial" ? headerActions : null}
         </ConsoleHeader>
-        {!running ? (
-          <ConsolePlaceholder>
-            Start the server to attach a console.
-          </ConsolePlaceholder>
-        ) : mode === "vnc" ? (
-          vncError ? (
+        {mode === "vnc" ? (
+          !running ? (
+            <ConsolePlaceholder>
+              Start the server to attach a console.
+            </ConsolePlaceholder>
+          ) : vncError ? (
             <ConsolePlaceholder destructive>{vncError}</ConsolePlaceholder>
           ) : (
             <div
@@ -373,23 +401,19 @@ export function Console({
             />
           )
         ) : (
-          <div
-            ref={host}
-            data-testid="console"
-            className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
-          />
+          <div className="relative flex min-h-64 flex-1 flex-col overflow-hidden">
+            <div
+              ref={host}
+              data-testid="console"
+              className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
+            />
+            {!running && !hasOutput ? (
+              <div className="absolute inset-0 flex items-center justify-center bg-background text-sm text-muted-foreground">
+                Start the server to attach a console.
+              </div>
+            ) : null}
+          </div>
         )}
-      </div>
-    )
-  }
-
-  if (!running) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
-        <ConsoleHeader name={name} status={status} />
-        <ConsolePlaceholder>
-          Start the server to attach a console.
-        </ConsolePlaceholder>
       </div>
     )
   }
@@ -399,7 +423,7 @@ export function Console({
       <ConsoleHeader name={name} status={status}>
         {headerActions}
       </ConsoleHeader>
-      {socketError ? (
+      {running && socketError ? (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/40 bg-card px-3 py-2 text-sm text-destructive"
@@ -410,38 +434,47 @@ export function Console({
           </a>
         </div>
       ) : null}
-      <div
-        ref={host}
-        data-testid="console"
-        className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
-      />
-      <form
-        onSubmit={submitCommand}
-        className="flex items-center gap-2 border-t bg-background px-3 py-1.5"
-      >
-        <span aria-hidden className="font-mono text-sm text-muted-foreground">
-          &gt;
-        </span>
-        <Input
-          aria-label="Command"
-          placeholder="Send a command to the console"
-          value={command}
-          disabled={sending}
-          className="h-7 border-0 bg-transparent px-0 focus-visible:ring-0"
-          onChange={(event) => {
-            setCommand(event.target.value)
-            historyIndex.current = null
-          }}
-          onKeyDown={handleHistoryKey}
+      <div className="relative flex min-h-64 flex-1 flex-col overflow-hidden">
+        <div
+          ref={host}
+          data-testid="console"
+          className="min-h-64 flex-1 contain-size overflow-hidden bg-black p-1"
         />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={sending || command.trim().length === 0}
+        {!running && !hasOutput ? (
+          <div className="absolute inset-0 flex items-center justify-center bg-background text-sm text-muted-foreground">
+            Start the server to attach a console.
+          </div>
+        ) : null}
+      </div>
+      {running ? (
+        <form
+          onSubmit={submitCommand}
+          className="flex items-center gap-2 border-t bg-background px-3 py-1.5"
         >
-          Send
-        </Button>
-      </form>
+          <span aria-hidden className="font-mono text-sm text-muted-foreground">
+            &gt;
+          </span>
+          <Input
+            aria-label="Command"
+            placeholder="Send a command to the console"
+            value={command}
+            disabled={sending}
+            className="h-7 border-0 bg-transparent px-0 focus-visible:ring-0"
+            onChange={(event) => {
+              setCommand(event.target.value)
+              historyIndex.current = null
+            }}
+            onKeyDown={handleHistoryKey}
+          />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={sending || command.trim().length === 0}
+          >
+            Send
+          </Button>
+        </form>
+      ) : null}
       {commandError ? (
         <ErrorText className="border-t px-3 py-1.5">{commandError}</ErrorText>
       ) : null}
