@@ -16,7 +16,7 @@ import {
   updateIpv6Subnet,
 } from "@/client"
 import { MultiValueInput } from "@/components/interface/multi-value-input"
-import { Badge } from "@/components/ui/badge"
+import { Badge, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Table,
@@ -373,13 +373,11 @@ export function IpGroupSheet({
                   <TableRow key={address.id}>
                     <TableCell>{address.address}</TableCell>
                     <TableCell>
-                      <Badge
-                        variant={
-                          address.state === "free" ? "outline" : "default"
-                        }
+                      <StatusBadge
+                        tone={address.state === "free" ? "outline" : "default"}
                       >
                         {address.state}
-                      </Badge>
+                      </StatusBadge>
                     </TableCell>
                     <TableCell>{address.server_id ?? "—"}</TableCell>
                     <TableCell>

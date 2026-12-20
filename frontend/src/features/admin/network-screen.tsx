@@ -1,7 +1,6 @@
 //! The administration Network screen: IP groups and IPv6 subnets.
 
 import { useQuery } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { Pencil, Plus } from "lucide-react"
 import { useMemo, useState } from "react"
 import type {
@@ -12,8 +11,7 @@ import type {
 } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
 import { hasPermission } from "@/components/admin/permissions"
-import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import { tableColumns } from "@/features/admin/columns"
 import {
   IpGroupSheet,
   Ipv6SubnetSheet,
@@ -73,7 +71,7 @@ export function NetworkScreen() {
     subnet: Ipv6SubnetView | null
   }>({ open: false, subnet: null })
 
-  const poolColumns = useMemo<ColumnDef<DataGridFeatures, IpPoolView>[]>(() => {
+  const poolColumns = useMemo(() => {
     const nodeNames = new Map(
       nodeOptions.map((option) => [option.value, option.label]),
     )
@@ -81,109 +79,59 @@ export function NetworkScreen() {
       groupOptions.map((option) => [option.value, option.label]),
     )
 
-    return [
+    return tableColumns<IpPoolView>([
       {
         accessorKey: "name",
         id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
+        title: "Name",
+        cell: (row) => <span className="font-medium">{row.name}</span>,
+        primary: true,
+        sorting: true,
         minSize: 120,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
       },
       {
         accessorKey: "cidr",
         id: "cidr",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="CIDR" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.cidr,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "CIDR",
+        cell: (row) => row.cidr,
       },
       {
         accessorKey: "gateway",
         id: "gateway",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Gateway" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.gateway,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Gateway",
+        cell: (row) => row.gateway,
       },
       {
         accessorKey: "netmask",
         id: "netmask",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Netmask" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.netmask,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Netmask",
+        cell: (row) => row.netmask,
       },
       {
         id: "dns_servers",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Nameservers"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.dns_servers.join(", ") || "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Nameservers",
+        cell: (row) => row.dns_servers.join(", ") || "—",
       },
       {
         id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => joinLabels(row.original.nodes, nodeNames),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Nodes",
+        cell: (row) => joinLabels(row.nodes, nodeNames),
       },
       {
         id: "node_groups",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Node groups"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => joinLabels(row.original.node_groups, groupNames),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Node groups",
+        cell: (row) => joinLabels(row.node_groups, groupNames),
       },
       {
         accessorKey: "address_count",
         id: "address_count",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Addresses" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.address_count,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Addresses",
+        cell: (row) => row.address_count,
       },
-    ]
+    ])
   }, [nodeOptions, groupOptions])
 
-  const subnetColumns = useMemo<
-    ColumnDef<DataGridFeatures, Ipv6SubnetView>[]
-  >(() => {
+  const subnetColumns = useMemo(() => {
     const nodeNames = new Map(
       nodeOptions.map((option) => [option.value, option.label]),
     )
@@ -191,104 +139,56 @@ export function NetworkScreen() {
       groupOptions.map((option) => [option.value, option.label]),
     )
 
-    return [
+    return tableColumns<Ipv6SubnetView>([
       {
         accessorKey: "name",
         id: "name",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Name" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.name}</span>
-        ),
+        title: "Name",
+        cell: (row) => <span className="font-medium">{row.name}</span>,
+        primary: true,
+        sorting: true,
         minSize: 120,
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
       },
       {
         accessorKey: "cidr",
         id: "cidr",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="CIDR" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.cidr,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "CIDR",
+        cell: (row) => row.cidr,
       },
       {
         accessorKey: "gateway",
         id: "gateway",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Gateway" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.gateway,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Gateway",
+        cell: (row) => row.gateway,
       },
       {
         accessorKey: "netmask",
         id: "netmask",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Netmask" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.netmask,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Netmask",
+        cell: (row) => row.netmask,
       },
       {
         id: "dns_servers",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Nameservers"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.dns_servers.join(", ") || "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Nameservers",
+        cell: (row) => row.dns_servers.join(", ") || "—",
       },
       {
         id: "nodes",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Nodes" column={column} visibility />
-        ),
-        cell: ({ row }) => joinLabels(row.original.nodes, nodeNames),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Nodes",
+        cell: (row) => joinLabels(row.nodes, nodeNames),
       },
       {
         id: "node_groups",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Node groups"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => joinLabels(row.original.node_groups, groupNames),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Node groups",
+        cell: (row) => joinLabels(row.node_groups, groupNames),
       },
       {
         accessorKey: "allocated",
         id: "allocated",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Allocated" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.allocated,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
+        title: "Allocated",
+        cell: (row) => row.allocated,
       },
-    ]
+    ])
   }, [nodeOptions, groupOptions])
 
   return (

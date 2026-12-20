@@ -7,9 +7,9 @@ import type {
   AuditEntryView,
   AuditSubjectView,
 } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge, type BadgeVariant } from "@/components/ui/badge"
+import { auditOutcomeTone, Badge, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,12 +18,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import type { FilterGroup } from "@/features/admin/query"
+import { tableColumns } from "@/features/admin/columns"
+import { clientPage, type FilterGroup } from "@/features/admin/query"
 import {
   ResourceTable,
   type ResourceTableFilter,
 } from "@/features/admin/resource-table"
-import { errorMessage } from "@/features/sessions/hooks"
+
 import {
   type AuditFilters,
   type AuditScope,
@@ -112,21 +113,6 @@ function auditFiltersFromGroup(filter: FilterGroup | undefined): AuditFilters {
     }
   }
   return normalizeAuditFilters(next)
-}
-
-function auditOutcomeTone(outcome: string): BadgeVariant {
-  switch (outcome) {
-    case "success":
-      return "default"
-    case "failure":
-    case "denied":
-      return "destructive"
-    case "interrupted":
-    case "pending":
-      return "secondary"
-    default:
-      return "outline"
-  }
 }
 
 function formatTimestamp(timestamp: string): string {
@@ -236,9 +222,9 @@ export function AuditEntryDialog({
             <DetailItem label="Event">{entry.event}</DetailItem>
             <DetailItem label="Category">{entry.category}</DetailItem>
             <DetailItem label="Outcome">
-              <Badge variant={auditOutcomeTone(entry.outcome)}>
+              <StatusBadge tone={auditOutcomeTone(entry.outcome)}>
                 {entry.outcome}
-              </Badge>
+              </StatusBadge>
             </DetailItem>
             <DetailItem label="Source">{entry.source}</DetailItem>
             <DetailItem label="Occurred at">
@@ -382,117 +368,71 @@ export function AuditLogView({
     }
   }
   const columns = useMemo<ColumnDef<DataGridFeatures, AuditEntryView>[]>(
-    () => [
-      {
-        accessorKey: "occurred_at",
-        id: "occurred_at",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Time" column={column} visibility />
-        ),
-        cell: ({ row }) => formatTimestamp(row.original.occurred_at),
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "event",
-        id: "event",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Event" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{row.original.event}</span>
-        ),
-        enableSorting: true,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "category",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Category" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant="secondary">{row.original.category}</Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "actor",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Actor" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <div className="flex min-w-0 flex-col">
-            <span className="truncate">
-              {row.original.actor.label || row.original.actor.kind}
-            </span>
-            <span className="truncate text-xs text-muted-foreground">
-              {row.original.actor.kind}
-              {row.original.actor.role ? ` · ${row.original.actor.role}` : ""}
-            </span>
-          </div>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "outcome",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Outcome" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <Badge variant={auditOutcomeTone(row.original.outcome)}>
-            {row.original.outcome}
-          </Badge>
-        ),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "organization",
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Organization"
-            column={column}
-            visibility
-          />
-        ),
-        cell: ({ row }) => row.original.organization_id ?? "—",
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "subjects",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Subjects" column={column} visibility />
-        ),
-        cell: ({ row }) => subjectSummary(row.original.subjects),
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<AuditEntryView>([
+        {
+          id: "occurred_at",
+          accessorKey: "occurred_at",
+          title: "Time",
+          cell: (row) => formatTimestamp(row.occurred_at),
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "event",
+          accessorKey: "event",
+          title: "Event",
+          cell: (row) => <span className="font-medium">{row.event}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "category",
+          title: "Category",
+          cell: (row) => <Badge variant="secondary">{row.category}</Badge>,
+        },
+        {
+          id: "actor",
+          title: "Actor",
+          cell: (row) => (
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate">
+                {row.actor.label || row.actor.kind}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {row.actor.kind}
+                {row.actor.role ? ` · ${row.actor.role}` : ""}
+              </span>
+            </div>
+          ),
+        },
+        {
+          id: "outcome",
+          title: "Outcome",
+          cell: (row) => (
+            <StatusBadge tone={auditOutcomeTone(row.outcome)}>
+              {row.outcome}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "organization",
+          title: "Organization",
+          cell: (row) => row.organization_id ?? "—",
+        },
+        {
+          id: "subjects",
+          title: "Subjects",
+          cell: (row) => subjectSummary(row.subjects),
+        },
+      ]),
     [],
   )
 
   return (
     <div className="flex flex-col gap-4">
-      {feed.error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(feed.error)}
-        </p>
-      ) : null}
-      {detailError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(detailError)}
-        </p>
-      ) : null}
+      {feed.error ? <ErrorAlert error={feed.error} /> : null}
+      {detailError ? <ErrorAlert error={detailError} /> : null}
 
       {feed.isPending ? (
         <p className="text-sm text-muted-foreground">Loading audit entries…</p>
@@ -505,27 +445,16 @@ export function AuditLogView({
             getRowId={(entry) => entry.id}
             getRowLabel={(entry) => entry.event}
             queryKey={["audit", "table", entries.length, filters]}
-            query={async (request) => {
-              const term = request.search?.trim().toLowerCase() ?? ""
-              const matching =
-                term === ""
-                  ? entries
-                  : entries.filter((entry) =>
-                      `${entry.event} ${entry.category} ${entry.outcome} ${entry.actor.label}`
-                        .toLowerCase()
-                        .includes(term),
-                    )
-              const start = (request.page - 1) * request.perPage
-
-              return {
-                data: matching.slice(start, start + request.perPage),
-                meta: {
-                  page: request.page,
-                  per_page: request.perPage,
-                  total: matching.length,
-                },
-              }
-            }}
+            query={async (request) =>
+              // The audit feed already applied the structured filters through
+              // its own query; only the search term and page apply here.
+              clientPage(
+                entries,
+                { ...request, filter: undefined },
+                (entry) =>
+                  `${entry.event} ${entry.category} ${entry.outcome} ${entry.actor.label}`,
+              )
+            }
             filters={AUDIT_FILTERS}
             onFilterChange={(filter) =>
               setFilters(auditFiltersFromGroup(filter))
