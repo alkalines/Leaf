@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Check, Plus, Trash2 } from "lucide-react"
+import { Check, Pencil, Plus, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import {
   type AllocationView,
@@ -13,19 +13,13 @@ import { ErrorAlert } from "@/components/interface/primitives"
 
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
+import { allocationAddressLabel } from "@/lib/allocation"
 import { useServer } from "./server"
-
-function addressLabel(allocation: AllocationView): string {
-  const address =
-    allocation.show_port === false
-      ? allocation.ip
-      : `${allocation.ip}:${allocation.port}`
-
-  return allocation.alias ? `${allocation.alias} (${address})` : address
-}
 
 /// The network allocations bound to one server.
 export function AllocationsSection({ serverId }: { serverId: string }) {
@@ -33,6 +27,8 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
   const queryClient = useQueryClient()
   const server = useServer(serverId)
   const [releasing, setReleasing] = useState<AllocationView | null>(null)
+  const [editing, setEditing] = useState<AllocationView | null>(null)
+  const [alias, setAlias] = useState("")
 
   const invalidate = () => {
     void queryClient.invalidateQueries({
@@ -48,6 +44,20 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
       })
     },
     onSuccess: invalidate,
+  })
+
+  const updateAlias = useMutation({
+    mutationFn: async (allocation: string) => {
+      await updateServerAllocation({
+        path: { id: serverId, allocation },
+        body: { alias: alias.trim() },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setEditing(null)
+      invalidate()
+    },
   })
 
   const makePrimary = useMutation({
@@ -81,7 +91,7 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
           id: "address",
           title: "Address",
           cell: (row) => (
-            <span className="font-medium">{addressLabel(row)}</span>
+            <span className="font-medium">{allocationAddressLabel(row)}</span>
           ),
           primary: true,
           minSize: 160,
@@ -109,13 +119,17 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <ErrorAlert error={add.error ?? makePrimary.error ?? release.error} />
+      <ErrorAlert
+        error={
+          add.error ?? updateAlias.error ?? makePrimary.error ?? release.error
+        }
+      />
       <ResourceTable
         title="Allocations"
         description={description}
         columns={columns}
         getRowId={(allocation) => allocation.id}
-        getRowLabel={addressLabel}
+        getRowLabel={allocationAddressLabel}
         queryKey={["server", serverId, "allocations"]}
         query={(request) =>
           fetchPage<AllocationView>(
@@ -147,6 +161,15 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
           const actions: RowAction[] = []
           if (access.can("allocation.update")) {
             actions.push({
+              label: "Edit alias",
+              icon: Pencil,
+              disabled: updateAlias.isPending,
+              onSelect: () => {
+                setAlias(allocation.alias ?? "")
+                setEditing(allocation)
+              },
+            })
+            actions.push({
               label: "Make primary",
               icon: Check,
               disabled: makePrimary.isPending,
@@ -166,6 +189,32 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
         }}
       />
 
+      <FormSheet
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditing(null)
+          }
+        }}
+        title="Edit allocation alias"
+        description="Show a hostname instead of the bound address on the server pages."
+        submitLabel="Save alias"
+        pending={updateAlias.isPending}
+        error={updateAlias.error}
+        onSubmit={() => {
+          if (editing) {
+            updateAlias.mutate(editing.id)
+          }
+        }}
+      >
+        <Field
+          id="allocation-alias"
+          label="Alias"
+          value={alias}
+          onChange={setAlias}
+        />
+      </FormSheet>
+
       <ConfirmDialog
         open={releasing !== null}
         onOpenChange={(open) => {
@@ -176,7 +225,8 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
         title="Release allocation"
         description={
           <>
-            Release {releasing ? addressLabel(releasing) : "this allocation"}{" "}
+            Release{" "}
+            {releasing ? allocationAddressLabel(releasing) : "this allocation"}{" "}
             from this server?
           </>
         }

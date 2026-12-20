@@ -49,6 +49,7 @@ import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { tableColumns } from "@/features/admin/columns"
+import { allocationAddressLabel } from "@/lib/allocation"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -575,12 +576,7 @@ function NodeAllocations({
         {
           id: "address",
           title: "Address",
-          cell: (row) => {
-            const address =
-              row.show_port === false ? row.ip : `${row.ip}:${row.port}`
-
-            return row.alias ? `${row.alias} (${address})` : address
-          },
+          cell: (row) => allocationAddressLabel(row),
           hideable: false,
         },
         {

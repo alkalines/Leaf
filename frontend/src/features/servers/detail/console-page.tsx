@@ -13,6 +13,7 @@ import {
 } from "@/features/servers/monitoring"
 import { ServerPowerActions } from "@/features/servers/power-actions"
 import { useQueryData } from "@/features/admin/kit"
+import { allocationAddressLabel } from "@/lib/allocation"
 import { keys } from "@/lib/api"
 
 import { useServer } from "./server"
@@ -50,7 +51,7 @@ function usePrimaryAddress(serverId: string): string | null {
 
   const primary = list.find(isPrimaryAllocation) ?? list[0]
 
-  return primary.address
+  return allocationAddressLabel(primary)
 }
 
 /// The server index: the console with its details, usage, and power controls.

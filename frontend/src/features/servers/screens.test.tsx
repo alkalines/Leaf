@@ -527,6 +527,41 @@ describe("the server detail", () => {
     })
   })
 
+  it("shows the primary allocation alias on the Console page", async () => {
+    const running = server("running")
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${running.id}`, () => json(running))
+    panel.on(`GET /api/v1/servers/${running.id}/allocations`, () =>
+      json(
+        page([
+          {
+            id: "allocation-1",
+            node_id: node.id,
+            server_id: running.id,
+            ip: "203.0.113.11",
+            address: "203.0.113.11:25566",
+            port: 25566,
+            alias: "play.example.com",
+            locked: false,
+            notes: "",
+            show_port: true,
+            primary: true,
+          },
+        ]),
+      ),
+    )
+
+    renderApp(`/servers/${running.id}`)
+
+    const main = await screen.findByRole("main")
+    const detail = (label: string) =>
+      within(main).getByText(label).parentElement
+    expect(
+      await within(main).findByText("play.example.com:25566"),
+    ).toBeInTheDocument()
+    expect(detail("Address")).toHaveTextContent("play.example.com:25566")
+  })
+
   it("shows Stop and Restart for a running server and switches to Kill while stopping", async () => {
     const running = server("running")
     let history: unknown[] = []
