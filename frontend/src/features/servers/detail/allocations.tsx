@@ -8,19 +8,11 @@ import {
   releaseServerAllocation,
   updateServerAllocation,
 } from "@/client"
-import { ErrorAlert } from "@/components/admin/common"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { tableColumns } from "@/features/admin/columns"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
@@ -83,41 +75,28 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
   })
 
   const columns = useMemo<ColumnDef<DataGridFeatures, AllocationView>[]>(
-    () => [
-      {
-        id: "address",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Address" column={column} visibility />
-        ),
-        cell: ({ row }) => (
-          <span className="font-medium">{addressLabel(row.original)}</span>
-        ),
-        minSize: 160,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        id: "ip",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="IP" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.ip,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-      {
-        id: "port",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Port" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.port,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<AllocationView>([
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => (
+            <span className="font-medium">{addressLabel(row)}</span>
+          ),
+          primary: true,
+          minSize: 160,
+        },
+        {
+          id: "ip",
+          title: "IP",
+          cell: (row) => row.ip,
+        },
+        {
+          id: "port",
+          title: "Port",
+          cell: (row) => row.port,
+        },
+      ]),
     [],
   )
 
@@ -188,38 +167,28 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
         }}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={releasing !== null}
         onOpenChange={(open) => {
           if (!open) {
             setReleasing(null)
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Release allocation</AlertDialogTitle>
-            <AlertDialogDescription>
-              Release {releasing ? addressLabel(releasing) : "this allocation"}{" "}
-              from this server?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={release.isPending}
-              onClick={() => {
-                if (releasing) {
-                  release.mutate(releasing.id)
-                }
-              }}
-            >
-              Release
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Release allocation"
+        description={
+          <>
+            Release {releasing ? addressLabel(releasing) : "this allocation"}{" "}
+            from this server?
+          </>
+        }
+        confirmLabel="Release"
+        pending={release.isPending}
+        onConfirm={() => {
+          if (releasing) {
+            release.mutate(releasing.id)
+          }
+        }}
+      />
     </div>
   )
 }

@@ -11,38 +11,25 @@ import {
   type SubuserView,
   updateSubuser,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import {
   formatPermissionLabel,
   formatServerPermission,
   type PermissionGroup,
   PermissionList,
 } from "@/components/interface/permission-list"
-import { PageHeader } from "@/components/interface/primitives"
+import { ErrorAlert, PageHeader } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormSheet } from "@/features/admin/form-sheet"
-import {
-  fetchAllPages,
-  filterItems,
-  type PageRequest,
-} from "@/features/admin/query"
+import { Field, useQueryData } from "@/features/admin/kit"
+import { clientPage, fetchAllPages } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import { useOrganizations } from "@/features/settings/hooks"
-import { toApiError } from "@/lib/api"
 
 const DEFAULT_PERMISSIONS = [
   "websocket.connect",
@@ -82,17 +69,9 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
     organizations.data?.find((organization) => organization.id === ownerId)
       ?.name ?? ownerId
 
-  const catalog = useQuery({
-    queryKey: ["server-permissions"],
-    queryFn: async () => {
-      try {
-        const { data } = await listServerPermissions({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const catalog = useQueryData(["server-permissions"], async () => {
+    const { data } = await listServerPermissions({ throwOnError: true })
+    return data
   })
 
   const subusers = useQuery({
@@ -246,29 +225,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
     [],
   )
 
-  const localPage = <T extends object>(
-    items: T[],
-    request: PageRequest,
-    label: (item: T) => string,
-  ) => {
-    const filtered = filterItems(items, request.filter)
-    const term = request.search?.trim().toLowerCase() ?? ""
-    const matching =
-      term === ""
-        ? filtered
-        : filtered.filter((item) => label(item).toLowerCase().includes(term))
-    const start = (request.page - 1) * request.perPage
-
-    return {
-      data: matching.slice(start, start + request.perPage),
-      meta: {
-        page: request.page,
-        per_page: request.perPage,
-        total: matching.length,
-      },
-    }
-  }
-
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -276,9 +232,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         description="Accounts and organizations with access to this server."
       />
       {subusers.error || catalog.error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(subusers.error ?? catalog.error)}
-        </p>
+        <ErrorAlert error={subusers.error ?? catalog.error} />
       ) : null}
       <ResourceTable
         title="Accounts"
@@ -293,7 +247,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           "table",
           rows.map((row) => row.id).join(","),
         ]}
-        query={async (request) => localPage(rows, request, (row) => row.label)}
+        query={async (request) => clientPage(rows, request, (row) => row.label)}
         filters={[
           { key: "label", label: "Account", type: "text" },
           {
@@ -360,8 +314,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           add.mutate({ email: newEmail, permissions: newPermissions })
         }
       >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="subuser-email">Email</Label>
+        <Field id="subuser-email" label="Email">
           <Input
             id="subuser-email"
             type="email"
@@ -369,7 +322,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
             value={newEmail}
             onChange={(event) => setNewEmail(event.target.value)}
           />
-        </div>
+        </Field>
         <div className="flex flex-col gap-1.5">
           <Label>Permissions</Label>
           {catalog.isPending ? (
@@ -423,31 +376,19 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         </div>
       </FormSheet>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove subuser</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove {deleting?.email}? They lose access to this server.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                if (deleting) remove.mutate(deleting.user_id)
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Remove subuser"
+        description={
+          <>Remove {deleting?.email}? They lose access to this server.</>
+        }
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.user_id)
+        }}
+      />
     </div>
   )
 }
