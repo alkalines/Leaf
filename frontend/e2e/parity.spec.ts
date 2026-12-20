@@ -134,7 +134,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // The remaining parity screens open without an API error.
   for (const [link, heading] of [
-    ["Firewalls", "Firewall"],
+    ["Firewalls", "Firewalls"],
     ["Network", "Network"],
     ["Activity Logs", "Activity Logs"],
     ["Health", "Health"],

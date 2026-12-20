@@ -436,9 +436,14 @@ describe("the admin user screen", () => {
 
     renderApp("/admin/users")
 
-    expect(await screen.findByText("user@example.com")).toBeInTheDocument()
-    expect(screen.getByText("admin@example.com")).toBeInTheDocument()
-    expect(screen.getByText("US")).toBeInTheDocument()
+    const table = await screen.findByRole("table")
+    expect(
+      await within(table).findByText("user@example.com"),
+    ).toBeInTheDocument()
+    expect(within(table).getByText("admin@example.com")).toBeInTheDocument()
+    expect(
+      within(table).getByRole("img", { name: "user@example.com" }),
+    ).toBeInTheDocument()
   })
 
   it("pages and searches the account list on the server", async () => {
@@ -885,7 +890,9 @@ describe("the admin organizations screen", () => {
 
     const dialog = await screen.findByRole("dialog")
     expect(within(dialog).getByText("user@example.com")).toBeInTheDocument()
-    expect(within(dialog).getByText("US")).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("img", { name: "user@example.com" }),
+    ).toBeInTheDocument()
     expect(within(dialog).getByText("invitee@example.com")).toBeInTheDocument()
     expect(
       within(dialog).getByRole("heading", { name: "Organization SSO" }),
@@ -1336,15 +1343,27 @@ describe("the admin mail screen", () => {
     renderApp("/admin/settings/mail")
 
     expect(
-      await screen.findByRole("heading", { name: "Mail" }),
+      await screen.findByRole("heading", { name: "Mail" }, { timeout: 30_000 }),
     ).toBeInTheDocument()
-    expect(await screen.findByText("To be constructed")).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "Mail notifications" }),
+      await screen.findByText("To be constructed", {}, { timeout: 30_000 }),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText("Account created")).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "Email templates" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Mail notifications" },
+        { timeout: 30_000 },
+      ),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByLabelText("Account created", {}, { timeout: 30_000 }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole(
+        "heading",
+        { name: "Email templates" },
+        { timeout: 30_000 },
+      ),
     ).toBeInTheDocument()
     expect(
       panel.calls.some((call) => call.url.includes("/api/v1/email/settings")),

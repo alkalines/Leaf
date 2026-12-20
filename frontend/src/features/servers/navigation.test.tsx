@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
@@ -86,6 +86,10 @@ const activityEntry = (serverId: string) => ({
   ip: "203.0.113.1",
   properties: {},
   subjects: [{ kind: "server", id: serverId, label: "web-1" }],
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 beforeEach(() => {
@@ -251,6 +255,8 @@ describe("the server sidebar", () => {
   })
 
   it("shares the live usage values with the Monitoring page", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-12-19T12:00:00Z"))
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
 
