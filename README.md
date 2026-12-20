@@ -15,7 +15,7 @@ outcome on its own.
 | [Bun](https://bun.sh) | the frontend, its tests and its build |
 | [`just`](https://github.com/casey/just) | every command in this repository |
 
-Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`; the panel and node runtime images, with their binaries compiled during the build, are built from `docker/images.Dockerfile`; Incus, the nested Docker daemon and the Wings runtime live in the node runtime image. A Windows workstation can still use a WSL2 guest with host-native Incus as a fallback (see [`docs/agents/environment.md`](docs/agents/environment.md)).
+Nothing else goes on the host except Incus and Docker for the node. Rust, nightly with Cranelift, mold, protoc, `cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`; the panel and node runtime images, with their binaries compiled during the build, are built from `docker/images.Dockerfile`. The node container runs the agent, Wings and the nftables node firewall and connects to the host's Incus and Docker sockets; Incus is installed and tuned per Linux distribution by `scripts/setup-host.sh`. A Windows workstation can still use a WSL2 guest with host-native Incus as a fallback (see [`docs/agents/environment.md`](docs/agents/environment.md)).
 
 ## First setup
 
@@ -24,9 +24,9 @@ $ git clone --recurse-submodules <this repository>
 $ just dev               # build every image, start the real-node stack, and start Vite
 ```
 
-`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the real-node dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs from the panel runtime image: Postgres, migrations, development certificates when missing, the panel API, the job worker, and the node container with its Incus and real-provider agent; the node is seeded as `node-1` at `node-1:7171` with free allocations so a VM creates a real Incus instance. `just dev-up` starts the mock stack instead, with the mock node `agent` seeded so a server can be created without the node container; `just dev-logs` follows the dev stack and `just dev-down` stops it. The node's Incus is separate from any host Incus daemon; `just node-webui` adds it as the host's `leaf-node` remote and prints how to open its WebUI. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
+`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the real-node dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs three containers: Postgres, the panel container running both the API and the job worker, and the node container running the real-provider agent, Wings and the node firewall. The node is seeded as `node-1` at `node-1:7171` with free allocations so a VM creates a real Incus instance. `just dev-up` starts the mock stack with Postgres, the panel, and the mock agent; `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
-The node container can also be managed directly: `just node-up` starts the Docker node container (Incus, the nested Docker daemon, the Wings runtime), the same command on Linux and WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what it installs and how to verify it.
+The node container can also be managed directly: `just node-up` checks the host sockets and starts the node container (agent, Wings, nftables firewall), the same command on Linux and WSL2.
 
 ## Checks
 
@@ -51,8 +51,9 @@ the same API port.
 ## How the pieces fit
 
 ```text
-browser ──HTTP/WS──> bins/api ──gRPC+mTLS──> bins/agent ──> provider-incus ──> Incus
-   │                     │                        └──────> provider-wings ──> Wings fork
+browser ──HTTP/WS──> bins/api ──gRPC+mTLS──> bins/agent ──> provider-incus ──unix socket──> host Incus
+   │                     │                        ├──────> provider-wings ──> Wings fork ──> host Docker
+   │                     │                        └──────> nft firewall ──> host nftables
    │                     │                                                    ▲
    │                     └──> Postgres, bins/worker (jobs)                     │
    └────────────────────────────── no path to a node ─────────────────────────┘
@@ -87,21 +88,18 @@ to them. The shared contract suite is what proves it behaves like the others.
 
 ## Incus and Docker on one host
 
-Docker sets the firewall's `FORWARD` policy to `DROP`, which cuts the network of every Incus instance on the same host: the instances boot and cannot reach anything. The containerized node runs a nested Docker daemon beside the host's, so both can impose the policy; the fix applies host-side.
-
-The fix is one rule:
+Incus runs on the host and each instance gets its own bridge with NAT disabled; the node firewall owns public-address NAT. Docker also creates bridges on the host, so keep the host's forwarding policy from cutting instance traffic. The fix is one rule, applied on the host:
 
 ```console
 $ sudo iptables -I FORWARD 1 -i incusbr0 -j ACCEPT
 $ sudo iptables -I FORWARD 1 -o incusbr0 -j ACCEPT
 ```
 
-To check it, start a container inside the node and give it a network:
+To check it, start a container in the host Incus and give it a network:
 
 ```console
-$ just node-shell
-# incus launch images:alpine/3.22 net-probe
-# incus exec net-probe -- ping -c 1 1.1.1.1
+$ incus launch images:alpine/3.22 net-probe
+$ incus exec net-probe -- ping -c 1 1.1.1.1
 ```
 
 The ping answers when the rules are in place. Persist them the way your distribution does (`iptables-persistent`, a systemd unit, or Docker's own `DOCKER-USER` chain) so a reboot does not undo the fix.

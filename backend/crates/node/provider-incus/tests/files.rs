@@ -114,6 +114,10 @@ impl IncusTransport for FakeIncus {
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, IncusError> {
         match (method, path) {
+            ("POST", "/networks") => Ok(serde_json::json!({ "metadata": {} })),
+            ("DELETE", path) if path.starts_with("/networks/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
             ("POST", path) if path.ends_with("/exec") => {
                 let command: Vec<String> = body
                     .as_ref()

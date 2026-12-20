@@ -623,6 +623,7 @@ impl NodeGatewayParity for AgentPool {
         &self,
         node: NodeId,
         provider_id: &str,
+        target: &domain_nodes::gateway::FirewallTargetSpec,
         rules: &[FirewallRuleSpec],
     ) -> Result<(), DomainError> {
         let rules = rules
@@ -635,9 +636,22 @@ impl NodeGatewayParity for AgentPool {
                 ports: rule.ports.clone(),
             })
             .collect();
+        let kind = match target.kind.as_str() {
+            "vm" => v1::InstanceKind::Vm,
+            "container" => v1::InstanceKind::Container,
+            "game" => v1::InstanceKind::Game,
+            other => {
+                return Err(DomainError::validation(
+                    "kind",
+                    format!("unknown instance kind `{other}`"),
+                ));
+            }
+        };
         let request = v1::ApplyFirewallRequest {
             provider_id: provider_id.to_owned(),
             rules,
+            kind: kind as i32,
+            public_ip: target.public_ip.clone().unwrap_or_default(),
         };
         parity_call!(self, node, request, apply_firewall).map(|_response| ())
     }

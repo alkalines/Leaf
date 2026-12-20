@@ -1,0 +1,20 @@
+[package]
+name = "upnp-igd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-core.workspace = true
+axum.workspace = true
+leaf-kernel.workspace = true
+tokio.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+agent-core = { workspace = true, features = ["mock"] }
+leaf-kernel = { workspace = true, features = ["fakes"] }
+
+[lints]
+workspace = true

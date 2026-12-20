@@ -1941,3 +1941,186 @@ async fn backup_download_returns_the_stored_archive() {
         response.content
     );
 }
+
+#[tokio::test]
+async fn firewall_rules_state_and_mappings_round_trip() {
+    let service = service().with_firewall(Arc::new(agent_core::MockInstanceFirewall::default()));
+    let rules = vec![v1::FirewallRuleSpec {
+        action: "allow".to_owned(),
+        protocol: "tcp".to_owned(),
+        source: "0.0.0.0/0".to_owned(),
+        destination: "0.0.0.0/0".to_owned(),
+        ports: "3389".to_owned(),
+    }];
+    service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules,
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "203.0.113.10".to_owned(),
+        }))
+        .await
+        .expect("rules apply");
+    let state = service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("state")
+        .into_inner();
+    assert!(state.enabled);
+    assert_eq!(state.public_ip, "203.0.113.10");
+    assert!(state.private_cidr.starts_with("10.100."));
+    assert!(state.private_ip.starts_with("10.100."));
+    assert_eq!(state.rules.len(), 1);
+
+    let mapping = service
+        .add_dynamic_mapping(tonic::Request::new(v1::AddDynamicMappingRequest {
+            provider_id: "vm-1".to_owned(),
+            protocol: "udp".to_owned(),
+            public_port: 51820,
+            private_port: 51820,
+            ttl_seconds: 60,
+            description: "wireguard".to_owned(),
+        }))
+        .await
+        .expect("mapping")
+        .into_inner()
+        .mapping
+        .expect("a mapping");
+    assert_eq!(mapping.public_port, 51820);
+    service
+        .remove_dynamic_mapping(tonic::Request::new(v1::RemoveDynamicMappingRequest {
+            provider_id: "vm-1".to_owned(),
+            protocol: "udp".to_owned(),
+            public_port: 51820,
+        }))
+        .await
+        .expect("removed");
+    service
+        .remove_firewall(tonic::Request::new(v1::RemoveFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("bypass");
+    let state = service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("state")
+        .into_inner();
+    assert!(!state.enabled);
+    assert_eq!(state.rules, Vec::new());
+}
+
+#[tokio::test]
+async fn firewall_requests_validate_kind_and_addresses() {
+    let service = service().with_firewall(Arc::new(agent_core::MockInstanceFirewall::default()));
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Unspecified as i32,
+            public_ip: String::new(),
+        }))
+        .await
+        .expect_err("kind is required");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "not-an-ip".to_owned(),
+        }))
+        .await
+        .expect_err("address is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn unavailable_node_firewall_maps_to_unavailable() {
+    struct UnavailableFirewall;
+
+    #[async_trait::async_trait]
+    impl agent_core::InstanceFirewallProvider for UnavailableFirewall {
+        async fn apply_rules(
+            &self,
+            _target: &agent_core::InstanceFirewallTarget,
+            _rules: &[agent_core::network::FirewallRuleSpec],
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn bypass(&self, _provider_id: &str) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn state(
+            &self,
+            _provider_id: &str,
+        ) -> Result<agent_core::InstanceFirewallState, leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn add_mapping(
+            &self,
+            _provider_id: &str,
+            _request: &agent_core::DynamicMappingRequest,
+        ) -> Result<agent_core::DynamicMapping, leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn remove_mapping(
+            &self,
+            _provider_id: &str,
+            _protocol: &str,
+            _public_port: u16,
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn remove_instance(
+            &self,
+            _provider_id: &str,
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+        async fn find_instance(
+            &self,
+            _private_ip: std::net::Ipv4Addr,
+        ) -> Result<Option<agent_core::InstanceFirewallState>, leaf_kernel::error::DomainError>
+        {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+    }
+
+    let service = service().with_firewall(Arc::new(UnavailableFirewall));
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "203.0.113.10".to_owned(),
+        }))
+        .await
+        .expect_err("nft unavailable");
+    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert!(error.message().contains("nft missing"), "{error}");
+}

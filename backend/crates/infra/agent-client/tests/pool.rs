@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use agent_client::{AgentPool, NodeAddress, PkiMaterial};
-use domain_nodes::gateway::{NodeGateway, run_contract};
+use domain_nodes::gateway::{NodeGateway, NodeGatewayParity, run_contract};
 use leaf_kernel::id::NodeId;
 use pki::CertificateAuthority;
 use tempfile::TempDir;
@@ -196,6 +196,44 @@ async fn a_call_after_the_agent_restarts_succeeds() {
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
 
     restarted.abort();
+}
+
+#[tokio::test]
+async fn firewall_target_reaches_the_agent() {
+    let agent = start_agent().await;
+    wait_for(agent.port).await;
+    let node = NodeId::new();
+    let address = agent.address();
+    let gateway = AgentPool::new(
+        material(&agent),
+        Arc::new(move |id| {
+            let address = address.clone();
+
+            Box::pin(async move { Ok((id == node).then_some(address)) })
+        }),
+    );
+    let target = domain_nodes::gateway::FirewallTargetSpec {
+        kind: "vm".to_owned(),
+        public_ip: Some("203.0.113.10".to_owned()),
+    };
+    let rules = [domain_nodes::gateway::FirewallRuleSpec {
+        action: "allow".to_owned(),
+        protocol: "tcp".to_owned(),
+        source: "0.0.0.0/0".to_owned(),
+        destination: "0.0.0.0/0".to_owned(),
+        ports: "3389".to_owned(),
+    }];
+
+    gateway
+        .apply_firewall(node, "vm-1", &target, &rules)
+        .await
+        .expect("the firewall target crosses the wire");
+    gateway
+        .remove_firewall(node, "vm-1")
+        .await
+        .expect("bypass crosses the wire");
+
+    agent.handle.abort();
 }
 
 #[tokio::test]

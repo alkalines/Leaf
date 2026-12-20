@@ -1,6 +1,6 @@
 # Environment: Docker toolchain and Docker node
 
-Two things run in Docker on any Linux host or WSL2 guest: the **toolchain** that compiles, lints and tests the backend, and the **node** that hosts Incus, the Wings runtime and the real-provider agent. Only the toolchain is needed to build. On Windows, a WSL2 guest with host-native Incus remains available as a fallback; on Linux the Docker node is the only path.
+Three things live outside the panel: the **toolchain** that compiles, lints and tests the backend, the **host services** (Incus and Docker) that supply virtualization and containers, and the **node container** that runs the agent and Wings. Only the toolchain is needed to build. On Windows, a WSL2 guest with host-native Incus remains available as a fallback; on Linux the Docker node is the path.
 
 ## Toolchain (Docker)
 
@@ -17,104 +17,74 @@ The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `qu
 
 Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate` and `just pki-init`. The runtime images are built separately by `just build-images`.
 
-The backend dev stack runs from the panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`): `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` are compiled during the Docker build, and the image carries no Rust toolchain. Three compose services run one binary each: `panel` (the API), `agent` (the mock provider) and `worker` (the job worker); `panel` and `worker` share `./data` at `/data` (PKI, logs, backups, extensions, installer state) and `agent` mounts `./data/pki` at `/data/pki`. `just dev-up` starts the mock stack: it builds the panel image, starts Postgres, issues the development certificates when missing, applies the migrations, reconciles the mock node `agent` at `agent:7171` on the compose network and seeds free port allocations on it, starts the three services, waits for `GET /api/v1/health`, and waits for the worker heartbeat to bring the node online; `just dev-logs` follows them and `just dev-down` stops them.
+## Dev stack
 
-The real-node dev stack is `just dev-real` (and what `just dev` runs): it builds the panel and node images, starts the node container through `just node-up`, issues the `node-1` certificate, applies migrations, seeds the node `node-1` at `node-1:7171` with free allocations, stops the mock agent, starts `panel` and `worker`, starts the real-provider agent inside the node container when needed, and waits for the worker heartbeat to bring `node-1` online. The panel reaches the node over the compose network alias `node-1`; the node's Incus is the one inside the node container, separate from any host Incus daemon. `just node-webui` adds that Incus as the host's `leaf-node` remote and prints how to open its WebUI with `incus webui leaf-node:` (using `--path /usr/share/incus-ui` when the host has the Incus UI package and the node server does not); `sudo incus webui` opens the host daemon, not the node. The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, because the Vite dev server talks to your browser.
+The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
 
-Cranelift is a compile-speed choice. `backend/.cargo/config.toml` puts the dev profile on Cranelift with line-table debug info and leaves dependency crates on LLVM at `opt-level = 1`; the release profile stays on LLVM. The target volume caches the resulting dependency objects, so later cargo commands reuse them.
+- `just dev-up` starts the mock stack with three containers: Postgres, the panel (API and worker), and the mock `agent` at `agent:7171`.
+- `just dev-real` starts the real-node stack with three containers: Postgres, the panel (API and worker), and the `node` container running the real-provider agent and Wings. The panel maps `node-1` to the host gateway so it reaches the node's agent port over mTLS.
+- `just dev` runs `dev-real` and then starts the Vite dev server with `just web`.
 
-If `docker compose` fails with `permission denied while trying to connect to the docker API`, your user is not in the `docker` group. Two ways out:
+`just dev-up` issues the development certificates when missing, applies migrations, reconciles the mock node `agent` at `agent:7171` and seeds free allocations before starting the services. `just dev-real` does the same for `node-1` at `node-1:7171`, stops the mock agent, and waits for the worker heartbeat to bring the real node online. `just dev-logs` follows the stack and `just dev-down` stops it.
 
-- **Group membership** (the default path): `sudo usermod -aG docker "$USER"`, then log out and back in. The agent does not run that for you and does not retry with `sudo`.
-- **Run Docker through sudo without joining the group**: every recipe and script in this repository reads `LEAF_DOCKER`, the docker client command they use (plain `docker` by default). Set it once per shell and run everything as your normal user:
+## Host services (Incus and Docker)
 
-```console
-$ export LEAF_DOCKER='sudo docker'
-$ just verify
-```
-
-The variable accepts any prefix docker understands; the scripts under `scripts/` read it too, so `just e2e` keeps working. Frontend commands (`bun`, `bunx`) still run as your user — never through sudo, which is also why `sudo just verify` is not the answer: root has no Bun.
-
-Caches are disposable. To reclaim disk or recover from a stale build:
+Incus runs on the host, not inside the node container, so the virtualization stack follows the distribution's kernel, KVM and packages. `scripts/setup-host.sh` installs Incus for Debian/Ubuntu, Arch and Fedora, enables `incus.socket` and `incus`, creates the `leaf` dir pool, the `incusbr0` network and the default profile, and publishes the Incus HTTPS API on `:8443`.
 
 ```console
-$ docker compose down --volumes
+$ sudo bash scripts/setup-host.sh   # or: just node-init
 ```
+
+`just node-up` checks for `/var/lib/incus/unix.socket` and `/var/run/docker.sock` before starting the container and prints the host setup command when a socket is missing. Docker must be running on the host for Wings.
 
 ## Node (Docker)
 
-The node runs the agent plus the providers: Incus for VMs and containers, the forked Wings for game servers. It is a compose service (`docker-compose.yml`, profile `node`) built from `docker/images.Dockerfile` target `node`: a systemd-enabled Ubuntu 26.04 carrying Incus with `qemu`, `ovmf`, `qemu-system-modules-spice` and `dnsmasq` (disabled as a system unit), a nested Docker daemon for Wings, and the host tools `incusd` needs. The `rust-build` and `wings-build` stages compile `leaf-agent` and Wings during the image build and copy them into `/usr/local/bin`. The image boots systemd as PID 1; a baked `node-init.service` unit does the bring-up on every boot.
+The node is a compose service (`docker-compose.yml`, profile `node`) built from `docker/images.Dockerfile` target `node`: a minimal Debian runtime carrying `leaf-agent`, the forked Wings binary, `nft` and `iproute2`, and the static Docker CLI. It carries no Incus daemon, QEMU, systemd or nested Docker daemon.
+
+The container runs with host networking and `NET_ADMIN`/`NET_RAW` so the node firewall can manage the host's nftables table. It mounts `/var/lib/incus:/var/lib/incus`, `/var/run/docker.sock:/var/run/docker.sock`, `./data:/data` and `./data/pelican:/var/lib/pelican`. `docker/node-entrypoint.sh` starts Wings and the agent as foreground children; both inherit stdout/stderr so `docker compose logs node` shows them, and a stop signal stops both.
 
 ```console
-$ just node-up          # build the image, start the container, wait for bring-up
+$ just node-up          # check host sockets, build the image, start the container
 $ just node-shell       # a root shell in the container
-$ just node-init        # re-run the bring-up in a live container
-$ just node-down        # stop the container; Incus state survives
-$ just node-clean       # stop the container and drop its state volume
+$ just node-init        # run scripts/setup-host.sh on the host (needs sudo)
+$ just node-down        # stop the container; host Incus state survives
+$ just node-clean       # remove the container; host Incus state survives
+$ just node-webui       # configure the host Incus WebUI
+$ just agent-real       # report whether the node agent is running
+$ just node-wings       # follow the node container's logs
 ```
 
-`just node-up` is idempotent: a second run leaves the existing `leaf` pool, `incusbr0` network and instances untouched. `just node-clean` drops the `incus-state` volume, so the next `just node-up` starts from an empty Incus.
+Wings listens on `127.0.0.1:8082` inside the host network namespace, its shim on `127.0.0.1:8081`, its SFTP server on `127.0.0.1:2022`, and the agent on `0.0.0.0:7171`. The node writes `/etc/pelican/config.yml` on first boot with those ports and the shared `leaf-wings0` install network.
 
-The container is privileged with the host's cgroup tree (`/sys/fs/cgroup`) and `/lib/modules`, because Incus manages cgroups itself and nested Docker needs the host's kernel modules. That is host coupling, not a security boundary. The node's agent port is published on host loopback as `127.0.0.1:17171`.
-
-VMs need the host's `/dev/kvm`. The container is privileged, so `node-init.sh` creates the `/dev/kvm` device node itself when the host kernel has it and reports the result at bring-up:
-
-```console
-=== node-init: virtual machines available (the container reaches the host's /dev/kvm)
-```
-
-Without it, bring-up prints `virtual machines UNAVAILABLE` with the reason and continues: containers and game servers work normally. If the nested Docker daemon cannot start — usually a host kernel without the modules nesting needs (`bridge`, `overlay`, `veth`, `iptables`) — bring-up fails naming Docker and that requirement instead of an opaque Incus or systemd error.
+The node image has no `/dev/kvm` dependency: VMs run in the host Incus daemon and use the host's KVM. When the host exposes no usable KVM, creating a VM fails on Incus while containers and game servers keep working.
 
 | Piece | Where | Notes |
 |---|---|---|
-| Panel, agent binary, worker | Docker (`panel` image) | compiled in `docker/images.Dockerfile`; `just dev-up` runs them |
-| Incus daemon | Docker (`node` service) | containers and VMs, `/dev/kvm` when present |
-| Wings fork | Docker (`node` service) | runs as root, needs the nested Docker daemon |
+| Panel API, worker, agent binary | Docker (`panel` image) | compiled in `docker/images.Dockerfile`; `just dev-up` runs them |
+| Incus daemon | Host | containers and VMs, host KVM, per-instance bridges |
+| Docker daemon | Host | Wings containers, per-container bridges |
+| Wings fork | Docker (`node` service) | runs as root, talks to the host Docker socket |
 | `wings-shim` | Docker (`node` service) | answers Wings' remote API; served by the agent |
-| Incus state | `incus-state` volume | `/var/lib/incus` inside the container |
+| `nft` node firewall | Docker (`node` service) | manages the host's nftables table over host networking |
+| Incus state | Host `/var/lib/incus` | not a container volume |
 
-Two packages are easy to miss and both break Incus:
+## Per-instance networking and firewall
 
-- `dnsmasq` — without it, creating the bridge fails with `Failed to check dnsmasq version`. The systemd unit must stay **disabled**; Incus spawns its own instance per network.
-- `ovmf` — without it, the daemon logs `Unable to run feature checks during QEMU initialization: Unable to locate a UEFI firmware` and refuses to create VMs. Containers still work, so the failure only shows up on the first VM.
+Every instance gets a dedicated private `/24`: VMs use `10.100.0.0/16`, Incus containers `10.101.0.0/16`, and game containers `10.102.0.0/16`, derived from the instance kind and provider id. The gateway is `.1` and the instance address is `.2`. Incus instances attach to a per-instance bridge with `ipv4.nat=false`; Pelican containers attach to a per-container Docker bridge with a fixed subnet and gateway. Public addresses never appear on instance interfaces.
 
-`qemu-system-modules-spice` is a third one: the VM starts but QEMU dies with `-spice unix=on... Perhaps you want to install qemu-system-modules-spice`.
+The node firewall renders one `table inet leaf` and applies it atomically with `nft -f -`. It DNATs allowed ports from the instance public address to its private address, SNATs egress to the public address, accepts established and outbound traffic, drops unlisted inbound traffic for enabled instances, and passes everything for bypassed instances. Firewall state persists at `/data/firewall-state.json`. When `nft` is missing or unusable the agent reports the instance firewall unavailable and keeps other operations working.
+
+The UPnP IGD responder is enabled by default in the node container (`AGENT_UPNP_ENABLED=true`). It listens on SSDP `0.0.0.0:1900` and HTTP `0.0.0.0:8089`, accepts mappings only from instance private addresses, scopes them to that instance's public address, clamps leases to `AGENT_UPNP_MAX_TTL_SECONDS`, and removes expired mappings. Set `LEAF_UPNP_LOCATION_HOST` to the node address instances can reach, and `LEAF_FIREWALL_UPLINK` to the egress interface when it is not `eth0`.
 
 ## Incus resources
 
 ```
 pool   leaf     dir driver, /var/lib/incus/disks/leaf
-net    incusbr0 10.210.0.1/24, NAT on, IPv6 off
+net    incusbr0 10.210.0.1/24, NAT on, IPv6 off (host default profile)
 profile default root → leaf, eth0 → incusbr0
 ```
 
-The `dir` driver is deliberate: `zfs` and `btrfs` need a block device or a kernel module the host kernel may not ship.
-
-Verified working, then deleted:
-
-| Instance | Type | Result |
-|---|---|---|
-| `images:alpine/3.22` | container | `10.210.0.142`, gateway reachable, HTTPS egress works |
-| `images:ubuntu/26.04` | VM | `10.210.0.112` on `enp5s0` |
-
-## Incus and Docker on one host
-
-Docker sets the firewall's `FORWARD` policy to `DROP`, which cuts the network of every Incus instance on the same host. The containerized node has two Docker daemons (the host's and the nested one), so the fix applies host-side and both daemons can impose it. The fix is one rule, applied on the host:
-
-```console
-$ sudo iptables -I FORWARD 1 -i incusbr0 -j ACCEPT
-$ sudo iptables -I FORWARD 1 -o incusbr0 -j ACCEPT
-```
-
-To check it inside the node container, start a container and give it a network:
-
-```console
-$ just node-shell
-# incus launch images:alpine/3.22 net-probe
-# incus exec net-probe -- ping -c 1 1.1.1.1
-```
-
-The ping answers when the rules are in place. Persist them the way your distribution does (`iptables-persistent`, a systemd unit, or Docker's own `DOCKER-USER` chain) so a reboot does not undo the fix.
+Per-instance bridges (`leaf-<hash>`) are created with `ipv4.nat=false` and a single-address DHCP range so the instance keeps `.2`; the node firewall owns NAT for them.
 
 ## Wings
 
@@ -123,15 +93,6 @@ The fork is a git submodule at `node/wings`. `docker/images.Dockerfile` compiles
 ```console
 $ git submodule update --init node/wings
 $ just node-up
-```
-
-Rebuilding the node image with `just node-up` picks up changes to the fork; `node-init.sh` checks the baked binary at bring-up.
-
-`node-init.sh` writes `/etc/pelican/config.yml` with the dev node identity and `remote: http://127.0.0.1:8081`, which is where `wings-shim` listens inside the container (served by the agent). Run Wings inside the node container as root, because Wings writes to `/etc/pelican` and manages Docker:
-
-```console
-$ just agent-real      # the real-provider agent and its shim
-$ just node-wings      # the fork, in the node container
 ```
 
 The remote contract the shim must satisfy, captured from the fork's own debug output:
@@ -143,7 +104,7 @@ User-Agent: Pelican Wings/v<version> (id:<token_id>)
 Accept: application/json
 ```
 
-The full endpoint list belongs in `crates/node/wings-shim/ENDPOINTS.md`, which the `build-real-providers` change writes. Until the shim exists, Wings boots and then retries this call with backoff, which is the expected state.
+The full endpoint list belongs in `crates/node/wings-shim/ENDPOINTS.md`. Wings logs to the node container's Docker log stream through `docker/node-entrypoint.sh`.
 
 ## Node (WSL2, Windows only)
 

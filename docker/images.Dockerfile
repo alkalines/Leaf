@@ -3,7 +3,7 @@
 #   rust-build   compiles leaf-api, leaf-agent, leaf-worker and db-migration
 #   wings-build  compiles the forked Wings
 #   panel        minimal runtime carrying the panel binaries
-#   node         node runtime carrying the agent and Wings binaries
+#   node         node runtime carrying the agent, Wings, nftables and Docker CLI
 #
 # The panel and node targets share rust-build, so building one after the other
 # reuses the cached compilation layers.
@@ -48,61 +48,41 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go build -o /out/wings ./wings.go
 
+FROM busybox:1.36 AS busybox
+
+FROM docker:27-cli AS docker-cli
+
 FROM gcr.io/distroless/cc-debian12 AS panel
 ARG DEV_UID=1000
 ARG DEV_GID=1000
 ENV HOME=/tmp
 WORKDIR /var/lib/leaf
+COPY --chmod=0755 --from=busybox /bin/busybox /usr/local/bin/busybox
+COPY --chmod=0755 docker/panel-entrypoint.sh /usr/local/bin/panel-entrypoint.sh
 COPY --from=rust-build /workspace/backend/target/release/leaf-api /usr/local/bin/leaf-api
 COPY --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
 COPY --from=rust-build /workspace/backend/target/release/leaf-worker /usr/local/bin/leaf-worker
 COPY --from=rust-build /workspace/backend/target/release/db-migration /usr/local/bin/db-migration
 COPY --chown=${DEV_UID}:${DEV_GID} --from=rust-build /out/data /var/lib/leaf/data
 USER ${DEV_UID}:${DEV_GID}
-CMD ["/usr/local/bin/leaf-api"]
+ENTRYPOINT ["/usr/local/bin/busybox", "sh", "/usr/local/bin/panel-entrypoint.sh"]
+CMD []
 
-# Node runtime image: systemd as PID 1, carrying Incus (containers, and VMs
-# through the host's /dev/kvm, which a privileged container sees), a nested
-# Docker daemon for Wings, and the host tools incusd needs. Bring-up runs as a
-# systemd unit baked in here; docker/node-init.sh is both the unit's program
-# and the manual re-run entry. Runbook: docs/agents/environment.md
-#
-# The package set is the one scripts/setup-wsl.sh installs on the WSL2 guest,
-# from the same 26.04 archive, so the container and the guest run the same
-# Incus. qemu + ovmf + qemu-system-modules-spice are the three packages whose
-# absence breaks VMs in ways that only surface at the first VM.
-FROM ubuntu:26.04 AS node
-
-# `container=docker` makes systemd skip units that make no sense inside a
-# container (mount units for the host's own filesystems); RTMIN+3 is systemd's
-# clean shutdown signal, so `docker stop` halts the node's daemons properly.
-ENV container=docker
-STOPSIGNAL SIGRTMIN+3
+# Node runtime image: the agent and Wings run as foreground processes logging to
+# Docker. Incus and Docker live on the host; the container mounts their unix
+# sockets. The Docker CLI provisions per-container bridge networks and nftables
+# provides the node firewall. Runbook: docs/agents/environment.md
+FROM debian:bookworm-slim AS node
 
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        systemd systemd-sysv \
-        incus incus-client \
-        qemu-system-x86 qemu-utils qemu-system-modules-spice ovmf \
-        dnsmasq-base dnsmasq \
-        docker.io containerd \
-        iproute2 rsync attr tar squashfs-tools xz-utils \
-        ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    # A container needs no gettys and no logind session plumbing.
-    && rm -f /lib/systemd/system/multi-user.target.wants/getty.target \
-              /lib/systemd/system/multi-user.target.wants/systemd-logind.service \
-    # Incus runs its own dnsmasq per network; the system unit only fights it.
-    && systemctl disable dnsmasq
+        bash ca-certificates curl iproute2 nftables \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
-COPY --from=wings-build /out/wings /usr/local/bin/wings
-COPY docker/node-init.sh docker/node-agent.sh docker/node-wings.sh /usr/local/bin/
-COPY docker/node-init.service /etc/systemd/system/node-init.service
-RUN chmod +x /usr/local/bin/leaf-agent /usr/local/bin/wings \
-             /usr/local/bin/node-init.sh /usr/local/bin/node-agent.sh /usr/local/bin/node-wings.sh \
-    # Enabled, not started: it runs on every boot, after the base system.
-    && systemctl enable node-init.service
+COPY --chmod=0755 --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
+COPY --chmod=0755 --from=wings-build /out/wings /usr/local/bin/wings
+COPY --chmod=0755 --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --chmod=0755 docker/node-entrypoint.sh /usr/local/bin/node-entrypoint.sh
 
-ENTRYPOINT ["/sbin/init"]
+ENTRYPOINT ["/usr/local/bin/node-entrypoint.sh"]

@@ -1013,12 +1013,15 @@ async fn build_state(
         servers.clone(),
         audited_tasks(),
     ));
-    let firewall = Arc::new(FirewallService::new(
-        Arc::new(PgFirewallPlanRepository::new(connection.clone())),
-        Arc::new(PgServerFirewallRepository::new(connection.clone())),
-        servers.clone(),
-        gateway.clone(),
-    ));
+    let firewall = Arc::new(
+        FirewallService::new(
+            Arc::new(PgFirewallPlanRepository::new(connection.clone())),
+            Arc::new(PgServerFirewallRepository::new(connection.clone())),
+            servers.clone(),
+            gateway.clone(),
+        )
+        .with_addresses(networking.clone()),
+    );
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
         config.signed_url_secret.clone().into_bytes(),
         Arc::clone(&clock),

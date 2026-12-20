@@ -5,6 +5,7 @@
 //! contract suite runs over a fake and only the real client touches the socket.
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -125,6 +126,8 @@ pub struct IncusCreate {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The per-instance network the instance's `eth0` attaches to.
+    pub network: Option<String>,
 }
 
 /// The two instance kinds Incus serves.
@@ -296,6 +299,8 @@ pub struct IncusCreateRequest {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The per-instance network the instance's `eth0` attaches to.
+    pub network: Option<String>,
 }
 
 /// The agent's view of the Incus daemon.
@@ -326,11 +331,50 @@ impl IncusApi {
                 cores: request.cores,
                 memory_mb: request.memory_mb,
                 disk_gb: request.disk_gb,
+                network: request.network,
             })
             .await?;
         self.transport.wait(&operation.id).await?;
 
         Ok(operation)
+    }
+
+    /// Ensure the per-instance bridge exists with a fixed subnet and DHCP range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn ensure_network(
+        &self,
+        name: &str,
+        gateway: Ipv4Addr,
+        address: Ipv4Addr,
+    ) -> Result<(), IncusError> {
+        let body = json!({
+            "name": name,
+            "type": "bridge",
+            "config": {
+                "ipv4.address": format!("{gateway}/24"),
+                "ipv4.nat": "false",
+                "ipv4.dhcp.ranges": format!("{address}-{address}"),
+                "ipv6.address": "none",
+            },
+        });
+        match self.request("POST", "/networks", Some(body)).await {
+            Ok(_) | Err(IncusError::Refused { status: 409, .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Remove a per-instance bridge.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn delete_network(&self, name: &str) -> Result<(), IncusError> {
+        self.request("DELETE", &format!("/networks/{name}"), None)
+            .await
+            .map(|_| ())
     }
 
     /// Read one instance.
@@ -904,6 +948,7 @@ mod tests {
             cores: 2,
             memory_mb: 1024,
             disk_gb: 10,
+            network: None,
         })
         .await
         .expect("created");
@@ -931,6 +976,7 @@ mod tests {
             cores: 1,
             memory_mb: 512,
             disk_gb: 5,
+            network: None,
         })
         .await
         .expect("created");

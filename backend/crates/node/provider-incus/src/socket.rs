@@ -154,19 +154,29 @@ fn create_body(request: &IncusCreateRequest) -> Value {
         object.insert("security.secureboot".to_owned(), json!("false"));
     }
 
+    let mut devices = json!({
+        "root": {
+            "type": "disk",
+            "path": "/",
+            "pool": "leaf",
+            "size": format!("{}GiB", request.disk_gb),
+        },
+    });
+    if let Some(network) = &request.network
+        && let Some(object) = devices.as_object_mut()
+    {
+        object.insert(
+            "eth0".to_owned(),
+            json!({ "type": "nic", "name": "eth0", "network": network }),
+        );
+    }
+
     json!({
         "name": request.name,
         "type": request.kind,
         "source": image_source(&request.image),
         "config": config,
-        "devices": {
-            "root": {
-                "type": "disk",
-                "path": "/",
-                "pool": "leaf",
-                "size": format!("{}GiB", request.disk_gb),
-            },
-        },
+        "devices": devices,
     })
 }
 
@@ -418,6 +428,7 @@ mod tests {
             cores: 1,
             memory_mb: 512,
             disk_gb: 10,
+            network: None,
         });
 
         assert_eq!(body["config"]["security.secureboot"], "false");
@@ -432,8 +443,25 @@ mod tests {
             cores: 1,
             memory_mb: 512,
             disk_gb: 10,
+            network: None,
         });
 
         assert!(body["config"].get("security.secureboot").is_none());
+    }
+
+    #[test]
+    fn a_network_attaches_eth0_to_the_instance() {
+        let body = create_body(&IncusCreateRequest {
+            name: "leaf-container".to_owned(),
+            kind: "container".to_owned(),
+            image: "images:alpine/3.22".to_owned(),
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 10,
+            network: Some("leaf-abc".to_owned()),
+        });
+
+        assert_eq!(body["devices"]["eth0"]["network"], "leaf-abc");
+        assert_eq!(body["devices"]["eth0"]["type"], "nic");
     }
 }

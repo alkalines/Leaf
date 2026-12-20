@@ -273,6 +273,10 @@ impl IncusTransport for FakeIncus {
             return Ok(serde_json::json!({ "metadata": {} }));
         }
         match (method, path) {
+            ("POST", "/networks") => Ok(serde_json::json!({ "metadata": {} })),
+            ("DELETE", path) if path.starts_with("/networks/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
                 "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
             })),

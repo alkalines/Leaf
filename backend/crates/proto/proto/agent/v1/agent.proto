@@ -95,6 +95,10 @@ service NodeAgent {
   // --- Network -------------------------------------------------------------
   rpc ApplyFirewall(ApplyFirewallRequest) returns (ApplyFirewallResponse);
   rpc RemoveFirewall(RemoveFirewallRequest) returns (RemoveFirewallResponse);
+  rpc GetInstanceFirewall(GetInstanceFirewallRequest) returns (InstanceFirewallState);
+  rpc AddDynamicMapping(AddDynamicMappingRequest) returns (AddDynamicMappingResponse);
+  rpc RemoveDynamicMapping(RemoveDynamicMappingRequest)
+      returns (RemoveDynamicMappingResponse);
   rpc ConfigureVpcSubnet(ConfigureVpcSubnetRequest) returns (ConfigureVpcSubnetResponse);
   rpc ConfigureVpcTunnel(ConfigureVpcTunnelRequest) returns (ConfigureVpcTunnelResponse);
   rpc RebuildDhcp(RebuildDhcpRequest) returns (RebuildDhcpResponse);
@@ -712,6 +716,8 @@ message FirewallRuleSpec {
 message ApplyFirewallRequest {
   string provider_id = 1;
   repeated FirewallRuleSpec rules = 2;
+  InstanceKind kind = 3;
+  string public_ip = 4;
 }
 
 message ApplyFirewallResponse {}
@@ -721,6 +727,50 @@ message RemoveFirewallRequest {
 }
 
 message RemoveFirewallResponse {}
+
+message GetInstanceFirewallRequest {
+  string provider_id = 1;
+}
+
+message DynamicPortMapping {
+  string protocol = 1;
+  uint32 public_port = 2;
+  uint32 private_port = 3;
+  string description = 4;
+  int64 expires_at_unix_ms = 5;
+}
+
+message InstanceFirewallState {
+  string provider_id = 1;
+  InstanceKind kind = 2;
+  string public_ip = 3;
+  string private_cidr = 4;
+  string private_ip = 5;
+  bool enabled = 6;
+  repeated FirewallRuleSpec rules = 7;
+  repeated DynamicPortMapping mappings = 8;
+}
+
+message AddDynamicMappingRequest {
+  string provider_id = 1;
+  string protocol = 2;
+  uint32 public_port = 3;
+  uint32 private_port = 4;
+  uint32 ttl_seconds = 5;
+  string description = 6;
+}
+
+message AddDynamicMappingResponse {
+  DynamicPortMapping mapping = 1;
+}
+
+message RemoveDynamicMappingRequest {
+  string provider_id = 1;
+  string protocol = 2;
+  uint32 public_port = 3;
+}
+
+message RemoveDynamicMappingResponse {}
 
 message ConfigureVpcSubnetRequest {
   string subnet_id = 1;

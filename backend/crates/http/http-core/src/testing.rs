@@ -650,12 +650,15 @@ impl Harness {
             )
             .with_template_mailer(notifications.clone()),
         );
-        let firewall = Arc::new(FirewallService::new(
-            Arc::new(InMemoryFirewallPlanRepository::default()),
-            Arc::new(InMemoryServerFirewallRepository::default()),
-            servers.clone(),
-            gateway.clone(),
-        ));
+        let firewall = Arc::new(
+            FirewallService::new(
+                Arc::new(InMemoryFirewallPlanRepository::default()),
+                Arc::new(InMemoryServerFirewallRepository::default()),
+                servers.clone(),
+                gateway.clone(),
+            )
+            .with_addresses(networking.clone()),
+        );
         let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
         let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
         let settings_repository =

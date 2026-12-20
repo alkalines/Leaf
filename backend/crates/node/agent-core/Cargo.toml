@@ -25,6 +25,9 @@ sha2.workspace = true
 url.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
+[dev-dependencies]
+leaf-kernel = { workspace = true, features = ["fakes"] }
+
 
 [lints]
 workspace = true

@@ -14,12 +14,14 @@ use provider_incus::{
     IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
     IncusStatus, IncusTransport, IncusWebSocket,
 };
+type NetworkRequest = (String, String, Option<serde_json::Value>);
 
 /// A daemon that keeps instances in a map, like Incus does.
 #[derive(Clone, Default)]
 struct FakeIncus {
     instances: Arc<Mutex<Vec<IncusInstance>>>,
     created: Arc<Mutex<Vec<IncusCreateRequest>>>,
+    networks: Arc<Mutex<Vec<NetworkRequest>>>,
 }
 
 impl FakeIncus {
@@ -149,6 +151,22 @@ impl IncusTransport for FakeIncus {
                 }
             }));
         }
+        if method == "POST" && path == "/networks" {
+            self.networks.lock().expect("not poisoned").push((
+                method.to_owned(),
+                path.to_owned(),
+                body,
+            ));
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
+        if method == "DELETE" && path.starts_with("/networks/") {
+            self.networks.lock().expect("not poisoned").push((
+                method.to_owned(),
+                path.to_owned(),
+                body,
+            ));
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
         if method == "POST" && path.ends_with("/console") {
             return Ok(serde_json::json!({
                 "operation": "/1.0/operations/op-console",
@@ -238,6 +256,53 @@ async fn a_container_is_created_under_the_panels_prefix() {
         provider.status(&id).await.expect("created"),
         InstanceState::Running
     );
+}
+
+#[tokio::test]
+async fn an_instance_gets_its_own_network_and_removes_it() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake.clone()) as Arc<dyn IncusTransport>
+    )));
+
+    let id = provider
+        .create(
+            agent_core::provider::spec(InstanceKind::Vm),
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect("created");
+
+    let created = fake.created.lock().expect("not poisoned").clone();
+    let network = created[0]
+        .network
+        .clone()
+        .expect("the instance attaches to a network");
+    assert!(network.starts_with("leaf-"));
+    let networks = fake.networks.lock().expect("not poisoned").clone();
+    let (_, _, body) = networks
+        .iter()
+        .find(|(method, _, _)| method == "POST")
+        .expect("the network was created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["type"], "bridge");
+    assert_eq!(body["config"]["ipv4.nat"], "false");
+    assert!(
+        body["config"]["ipv4.address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("10.100."))
+    );
+    assert!(
+        body["config"]["ipv4.dhcp.ranges"]
+            .as_str()
+            .is_some_and(|range| range.ends_with("-10.100.") || range.contains(".2-10.100."))
+    );
+
+    provider.delete(&id).await.expect("deleted");
+    let networks = fake.networks.lock().expect("not poisoned").clone();
+    assert!(networks.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == &format!("/networks/{network}")
+    }));
 }
 
 #[tokio::test]

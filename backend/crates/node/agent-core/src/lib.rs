@@ -10,6 +10,7 @@ pub mod backups;
 pub mod console;
 pub mod exec;
 pub mod files;
+pub mod firewall;
 pub mod kind;
 pub mod lifecycle;
 pub mod media;
@@ -48,6 +49,14 @@ pub use exec::{ExecOutput, ExecProvider};
 pub use files::{
     DEFAULT_READ_LIMIT_BYTES, DEFAULT_UPLOAD_LIMIT_BYTES, FileContent, FileEntry, FileError,
     FileKind, FileProvider, RootPath, TransferVerifier, check_upload_size,
+};
+#[cfg(any(test, feature = "mock"))]
+pub use firewall::MockInstanceFirewall;
+pub use firewall::{
+    DynamicMapping, DynamicMappingRequest, FirewallAction, FirewallPorts, FirewallProtocol,
+    InstanceFirewallProvider, InstanceFirewallState, InstanceFirewallTarget,
+    MAX_DYNAMIC_TTL_SECONDS, PrivateNetwork, ValidatedRule, instance_network_name,
+    validate_mapping,
 };
 pub use kind::InstanceKind;
 pub use lifecycle::{

@@ -406,6 +406,15 @@ pub struct RaidArrayInfo {
     pub state: String,
 }
 
+/// The instance a firewall change applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirewallTargetSpec {
+    /// The instance kind: `vm`, `container`, or `game`.
+    pub kind: String,
+    /// The assigned public address, when the instance has one.
+    pub public_ip: Option<String>,
+}
+
 /// A firewall rule as the panel sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirewallRuleSpec {
@@ -843,6 +852,7 @@ pub trait NodeGatewayParity: Send + Sync {
         &self,
         _node: NodeId,
         _provider_id: &str,
+        _target: &FirewallTargetSpec,
         _rules: &[FirewallRuleSpec],
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("firewall apply"))

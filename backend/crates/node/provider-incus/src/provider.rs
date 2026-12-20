@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::api::{IncusApi, IncusCreate, IncusError, IncusKind, IncusStatus};
 use crate::files::{HttpFetcher, UrlFetcher};
+use agent_core::firewall::{PrivateNetwork, instance_network_name};
 
 /// The prefix every instance this panel creates carries, so a node's own
 /// instances are never mistaken for the panel's.
@@ -198,6 +199,30 @@ impl InstanceProvider for IncusProvider {
 
         progress.step("creating the instance", Some(10)).await;
 
+        let private = match PrivateNetwork::for_instance(spec.kind(), id.as_str()) {
+            Ok(private) => private,
+            Err(error) => {
+                progress.failed(&error).await;
+                return Err(error);
+            }
+        };
+        let network = match instance_network_name(id.as_str()) {
+            Ok(network) => network,
+            Err(error) => {
+                progress.failed(&error).await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = self
+            .api
+            .ensure_network(&network, private.gateway(), private.address())
+            .await
+        {
+            let error = domain_error(&error);
+            progress.failed(&error).await;
+            return Err(error);
+        }
+
         if let Err(error) = self
             .api
             .create(IncusCreate {
@@ -207,9 +232,11 @@ impl InstanceProvider for IncusProvider {
                 cores: spec.cores(),
                 memory_mb: spec.memory_mb(),
                 disk_gb: spec.disk_gb(),
+                network: Some(network.clone()),
             })
             .await
         {
+            let _ = self.api.delete_network(&network).await;
             let error = domain_error(&error);
             progress.failed(&error).await;
 
@@ -251,7 +278,12 @@ impl InstanceProvider for IncusProvider {
         self.api
             .delete(&name)
             .await
-            .map_err(|error| domain_error(&error))
+            .map_err(|error| domain_error(&error))?;
+        let network = instance_network_name(id.as_str())?;
+        match self.api.delete_network(&network).await {
+            Ok(()) | Err(IncusError::Refused { status: 404, .. }) => Ok(()),
+            Err(error) => Err(domain_error(&error)),
+        }
     }
 
     async fn power(&self, id: &ExternalId, action: PowerAction) -> Result<(), DomainError> {

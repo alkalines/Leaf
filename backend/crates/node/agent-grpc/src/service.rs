@@ -12,9 +12,9 @@ use std::sync::{Arc, RwLock};
 
 use agent_core::provider::ProgressSink;
 use agent_core::{
-    ConsoleInput, ConsoleSession, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId, InstanceKind,
-    InstanceProvider, InstanceStats, NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry,
-    TransferVerifier,
+    ConsoleInput, ConsoleSession, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId, InstanceFirewallProvider,
+    InstanceKind, InstanceProvider, InstanceStats, NodeDiagnostics, NodeStats, NodeSystemInfo,
+    ProviderRegistry, TransferVerifier,
 };
 use futures::{Stream, StreamExt};
 use leaf_kernel::error::DomainError;
@@ -85,6 +85,7 @@ pub struct NodeAgentService {
     node_stats: Arc<dyn NodeStatsSource>,
     system: Arc<dyn NodeSystemSource>,
     transfers: Option<Arc<TransferVerifier>>,
+    firewall: Option<Arc<dyn InstanceFirewallProvider>>,
     node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
     upload_limit_bytes: Arc<AtomicU64>,
 }
@@ -105,9 +106,23 @@ impl NodeAgentService {
             node_stats,
             system,
             transfers: None,
+            firewall: None,
             node_config: Arc::new(RwLock::new(None)),
             upload_limit_bytes: Arc::new(AtomicU64::new(DEFAULT_UPLOAD_LIMIT_BYTES)),
         }
+    }
+
+    /// Attach the node-level instance firewall provider.
+    #[must_use]
+    pub fn with_firewall(mut self, firewall: Arc<dyn InstanceFirewallProvider>) -> Self {
+        self.firewall = Some(firewall);
+        self
+    }
+
+    /// The attached instance firewall provider, when any.
+    #[must_use]
+    pub(crate) fn firewall_ref(&self) -> Option<&Arc<dyn InstanceFirewallProvider>> {
+        self.firewall.as_ref()
     }
     /// Cap regular file uploads at `bytes`; zero keeps the node default.
     #[must_use]
@@ -877,6 +892,29 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::RemoveFirewallRequest>,
     ) -> Result<tonic::Response<v1::RemoveFirewallResponse>, tonic::Status> {
         self.parity_remove_firewall(request.into_inner()).await
+    }
+
+    async fn get_instance_firewall(
+        &self,
+        request: tonic::Request<v1::GetInstanceFirewallRequest>,
+    ) -> Result<tonic::Response<v1::InstanceFirewallState>, tonic::Status> {
+        self.parity_get_instance_firewall(request.into_inner())
+            .await
+    }
+
+    async fn add_dynamic_mapping(
+        &self,
+        request: tonic::Request<v1::AddDynamicMappingRequest>,
+    ) -> Result<tonic::Response<v1::AddDynamicMappingResponse>, tonic::Status> {
+        self.parity_add_dynamic_mapping(request.into_inner()).await
+    }
+
+    async fn remove_dynamic_mapping(
+        &self,
+        request: tonic::Request<v1::RemoveDynamicMappingRequest>,
+    ) -> Result<tonic::Response<v1::RemoveDynamicMappingResponse>, tonic::Status> {
+        self.parity_remove_dynamic_mapping(request.into_inner())
+            .await
     }
 
     async fn configure_vpc_subnet(

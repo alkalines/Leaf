@@ -9,7 +9,10 @@ use std::str::FromStr;
 use leaf_kernel::error::DomainError;
 
 /// The instance kinds an agent can host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum InstanceKind {
     /// An Incus virtual machine.
     Vm,

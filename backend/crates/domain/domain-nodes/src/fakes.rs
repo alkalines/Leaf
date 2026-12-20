@@ -10,9 +10,9 @@ use leaf_kernel::id::NodeId;
 use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
-    InstanceConfiguration, InstanceRequest, InstanceState, InstanceStats, MediaEntry, MigrateSpec,
-    NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo,
-    PowerAction, StoragePoolReading,
+    FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceRequest, InstanceState,
+    InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway, NodeGatewayParity,
+    NodeInfo, NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -102,7 +102,11 @@ pub struct FakeNodeGateway {
     install_failure: Arc<Mutex<Option<String>>>,
     instance_configs: Arc<Mutex<Vec<(String, InstanceConfiguration)>>>,
     instance_requests: Arc<Mutex<Vec<InstanceRequest>>>,
+    firewall_calls: Arc<Mutex<Vec<FirewallCall>>>,
+    firewall_removals: Arc<Mutex<Vec<String>>>,
 }
+
+type FirewallCall = (String, FirewallTargetSpec, Vec<FirewallRuleSpec>);
 
 impl FakeNodeGateway {
     /// A gateway that answers for `known` and reports `absent` for any other id.
@@ -170,6 +174,8 @@ impl FakeNodeGateway {
             install_failure: Arc::new(Mutex::new(None)),
             instance_configs: Arc::new(Mutex::new(Vec::new())),
             instance_requests: Arc::new(Mutex::new(Vec::new())),
+            firewall_calls: Arc::new(Mutex::new(Vec::new())),
+            firewall_removals: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -219,6 +225,32 @@ impl FakeNodeGateway {
     #[must_use]
     pub fn instance_configs(&self) -> Vec<(String, InstanceConfiguration)> {
         self.instance_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    /// The firewall rule pushes the panel sent, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn firewall_calls(&self) -> Vec<FirewallCall> {
+        self.firewall_calls
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    /// The provider ids whose firewalls were removed, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn firewall_removals(&self) -> Vec<String> {
+        self.firewall_removals
             .lock()
             .expect("no test panics while holding it")
             .clone()
@@ -704,6 +736,36 @@ impl NodeGateway for FakeNodeGateway {
 
 #[async_trait]
 impl NodeGatewayParity for FakeNodeGateway {
+    async fn apply_firewall(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        target: &FirewallTargetSpec,
+        rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.firewall_calls.lock().expect("not poisoned").push((
+            provider_id.to_owned(),
+            target.clone(),
+            rules.to_vec(),
+        ));
+        Ok(())
+    }
+
+    async fn remove_firewall(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.firewall_removals
+            .lock()
+            .expect("not poisoned")
+            .push(provider_id.to_owned());
+        Ok(())
+    }
     async fn instance_state(
         &self,
         node: NodeId,
