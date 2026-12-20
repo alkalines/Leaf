@@ -7,7 +7,7 @@ Light, dark, and system appearance modes with a persisted per-user preference, a
 ## Requirements
 
 ### Requirement: Appearance mode switching
-The interface SHALL support light, dark, and system appearance modes, applied by toggling the root theme class. A user SHALL switch modes from the topbar account menu and the account appearance settings.
+The interface SHALL support light, dark, and system appearance modes, applied by toggling the root theme class. A user SHALL switch modes from the account menu and the account appearance settings.
 
 #### Scenario: Switch to dark
 - **WHEN** the user selects dark mode

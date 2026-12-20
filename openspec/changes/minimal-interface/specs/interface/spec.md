@@ -37,11 +37,11 @@ Interface text SHALL be concise and direct: titles and labels name the thing or 
 - **THEN** the empty state states the reason and the next action without promotional wording
 
 ### Requirement: Administration shell navigation
-Administration routes SHALL render a dedicated shell replacing the normal sidebar and organization switcher. Its sidebar SHALL show the brand home link, the dashboard link directly below it, and permission-filtered collapsible category buttons with nested section links, with no root links outside categories. It SHALL NOT show an Overview entry or put the back link in the topbar. A non-administrator SHALL be kept out.
+Administration routes SHALL render a dedicated shell replacing the normal sidebar and organization switcher. Its sidebar SHALL show the brand home link, the dashboard link directly below it, permission-filtered collapsible category buttons with nested section links, with no root links outside categories, and the account menu at the bottom. It SHALL NOT show an Overview entry or put the back link in the topbar. A non-administrator SHALL be kept out.
 
 #### Scenario: Administration replaces the normal shell
 - **WHEN** an administrator opens an administration screen
-- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, and Back to dashboard sits directly below the brand link before the navigation
+- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, Back to dashboard sits directly below the brand link before the navigation, and the account menu is at the bottom of the sidebar
 
 #### Scenario: Brand link opens the administration overview
 - **WHEN** an administrator clicks the brand name or logo in the administration sidebar
@@ -80,7 +80,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 - **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
 
 ### Requirement: Server-scoped navigation
-Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, a dynamic power button group, four live usage tiles, the server's page links, and the organization switcher. Server pages SHALL be routes filtered by the caller's server access, not tabs.
+Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, a dynamic power button group, four live usage tiles, the server's page links, and the account and organization menu. Server pages SHALL be routes filtered by the caller's server access, not tabs.
 
 #### Scenario: Virtual machine sidebar
 - **WHEN** a user opens a virtual machine
@@ -100,7 +100,7 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 
 #### Scenario: Global links removed from the server sidebar
 - **WHEN** a user opens any server
-- **THEN** Servers and Settings are not shown in the server sidebar, and the organization switcher remains at the bottom
+- **THEN** Servers and Settings are not shown in the server sidebar, and the account and organization menu remains at the bottom
 
 #### Scenario: Power controls sit above usage tiles
 - **WHEN** a user opens any server
@@ -284,11 +284,11 @@ Option-backed multi-value fields SHALL offer filtered suggestions in a dropdown 
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated application shell
-Outside administration the interface SHALL render a sidebar with the brand home link, primary navigation, and the organization switcher, plus a topbar with an icon-only account menu trigger. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The brand link opens the Dashboard, not a sidebar entry; the organization switcher SHALL NOT live in the account menu; a regular member SHALL NOT see any administration entry.
+Outside administration the interface SHALL render a sidebar with the brand home link, primary navigation, and one account and organization menu at the bottom. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The brand link opens the Dashboard, not a sidebar entry; the account and organization menu SHALL be the only account menu outside administration, holding both the account actions and the organization list; a regular member SHALL NOT see any administration entry.
 
-#### Scenario: Sidebar and topbar layout
+#### Scenario: Sidebar layout
 - **WHEN** a signed-in user opens the dashboard
-- **THEN** the sidebar lists the Servers category with Virtual machines and Containers, Settings, and the organization switcher at the bottom, and the topbar shows the account icon
+- **THEN** the sidebar lists the Servers category with Virtual machines and Containers, Settings, and the single account and organization menu at the bottom, and no separate account menu appears in a topbar
 
 #### Scenario: Servers category splits by kind
 - **WHEN** the user opens the Servers category
@@ -298,20 +298,20 @@ Outside administration the interface SHALL render a sidebar with the brand home 
 - **WHEN** a user clicks the brand name or logo in the sidebar
 - **THEN** the Dashboard page opens
 
-#### Scenario: Account menu holds account actions
-- **WHEN** the user opens the account menu
-- **THEN** the menu lists Account, Security, Appearance, and Organizations, then Admin Dashboard for an administrator, then Theme, API Keys, and Language, then Logout, with separators between those groups, while the trigger shows only the account icon
+#### Scenario: Account menu holds account and organization actions
+- **WHEN** the user opens the account and organization menu
+- **THEN** the menu shows the account identity, Personal before the account's organizations with create and manage actions, Account, Security, Appearance, Organizations, Admin Dashboard for an administrator, Theme, API Keys, Language, and Logout, with separators between those groups
 
 #### Scenario: Admin entry only for administrators
-- **WHEN** an administrator opens the account menu outside administration
+- **WHEN** an administrator opens the account and organization menu outside administration
 - **THEN** Admin Dashboard appears between Organizations and Theme, and a regular member does not see it
 
 #### Scenario: Admin entry leaves administration
-- **WHEN** an administrator opens the account menu inside administration
+- **WHEN** an administrator opens the account menu at the bottom of the administration sidebar
 - **THEN** Leave Admin Dashboard appears between Organizations and Theme and returns to the normal dashboard
 
-#### Scenario: Organization switcher lives in the sidebar
-- **WHEN** a user opens the organization switcher at the bottom of the sidebar
+#### Scenario: Organization list lives in the account menu
+- **WHEN** a user opens the account and organization menu at the bottom of the sidebar
 - **THEN** Personal appears before the account's organizations, and creating or managing an organization is available
 
 ### Requirement: Shared interface primitives
