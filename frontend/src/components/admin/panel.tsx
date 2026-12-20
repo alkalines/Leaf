@@ -10,12 +10,13 @@ import {
   setMaintenance,
   setUpdateRunning,
 } from "@/client"
+import { SettingsGroup } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
-import { Badge } from "@/components/ui/badge"
+import { busyStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Section, useAction, useList } from "@/features/admin/kit"
-import { filterItems } from "@/features/admin/query"
+import { tableColumns } from "@/features/admin/columns"
+import { useAction, useList } from "@/features/admin/kit"
+import { clientPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { isRootAdmin } from "./permissions"
@@ -76,37 +77,30 @@ export function AdminPanelSections() {
   }, invalidate)
 
   const searchColumns = useMemo<ColumnDef<DataGridFeatures, SearchHitView>[]>(
-    () => [
-      {
-        accessorKey: "kind",
-        id: "kind",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Kind" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.kind,
-        enableSorting: false,
-        enableHiding: false,
-        enableResizing: true,
-      },
-      {
-        accessorKey: "label",
-        id: "label",
-        header: ({ column }) => (
-          <DataGridColumnHeader title="Label" column={column} visibility />
-        ),
-        cell: ({ row }) => row.original.label,
-        enableSorting: false,
-        enableHiding: true,
-        enableResizing: false,
-      },
-    ],
+    () =>
+      tableColumns<SearchHitView>([
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+          primary: true,
+        },
+        {
+          id: "label",
+          accessorKey: "label",
+          title: "Label",
+          cell: (row) => row.label,
+        },
+      ]),
     [],
   )
 
   return (
     <div className="flex flex-col gap-4">
-      <Section
+      <SettingsGroup
         title="Operations"
+        surfaceClassName="flex flex-col gap-4 p-4"
         error={
           toggleMaintenance.error ??
           toggleUpdate.error ??
@@ -118,18 +112,16 @@ export function AdminPanelSections() {
         {current ? (
           <p className="text-sm text-muted-foreground">
             Maintenance:{" "}
-            <Badge variant={current.maintenance ? "secondary" : "outline"}>
+            <StatusBadge tone={busyStatusTone(current.maintenance)}>
               {current.maintenance ? "on" : "off"}
-            </Badge>
+            </StatusBadge>
             {updateEntryEnabled ? (
               <>
                 {" "}
                 Update running:{" "}
-                <Badge
-                  variant={current.update_running ? "secondary" : "outline"}
-                >
+                <StatusBadge tone={busyStatusTone(current.update_running)}>
                   {current.update_running ? "yes" : "no"}
-                </Badge>
+                </StatusBadge>
               </>
             ) : null}
           </p>
@@ -190,8 +182,8 @@ export function AdminPanelSections() {
               <ul className="flex flex-col gap-1">
                 {updateStatusRecord.steps.map((step) => (
                   <li key={step.step} className="flex items-center gap-2">
-                    <Badge
-                      variant={
+                    <StatusBadge
+                      tone={
                         step.state === "failed"
                           ? "destructive"
                           : step.state === "running"
@@ -200,7 +192,7 @@ export function AdminPanelSections() {
                       }
                     >
                       {step.state}
-                    </Badge>
+                    </StatusBadge>
                     <span>{step.step}</span>
                     {step.reason ? (
                       <span className="text-muted-foreground">
@@ -221,7 +213,7 @@ export function AdminPanelSections() {
             ) : null}
           </div>
         ) : null}
-      </Section>
+      </SettingsGroup>
 
       <ResourceTable
         title="Search"
@@ -241,16 +233,14 @@ export function AdminPanelSections() {
             query: { q: term },
             throwOnError: true,
           })
-          const hits = filterItems(data?.data ?? [], request.filter)
-          const start = (request.page - 1) * request.perPage
-          return {
-            data: hits.slice(start, start + request.perPage),
-            meta: {
-              page: request.page,
-              per_page: request.perPage,
-              total: hits.length,
-            },
-          }
+
+          // The API already matched the search term; page and filter the hits
+          // locally without searching the label again.
+          return clientPage(
+            data?.data ?? [],
+            { ...request, search: undefined },
+            (hit) => `${hit.kind} ${hit.label}`,
+          )
         }}
         searchPlaceholder="Search panel resources…"
         showRowActions={false}

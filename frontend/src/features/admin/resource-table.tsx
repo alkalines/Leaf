@@ -72,7 +72,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
+
 import type {
   FilterGroup,
   FilterOperator,

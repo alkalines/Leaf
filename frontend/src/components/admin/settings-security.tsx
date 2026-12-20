@@ -5,11 +5,11 @@ import {
   saveLdapSettings,
   saveLoginThrottle,
 } from "@/client"
+import { SettingsGroup } from "@/components/interface/primitives"
 import { Switch } from "@/components/ui/switch"
 import {
   Field,
   FormRow,
-  Section,
   useAction,
   useList,
   useText,
@@ -61,7 +61,11 @@ export function LdapSettingsTab() {
   }, invalidate)
 
   return (
-    <Section title="LDAP authentication" error={ldap.error ?? saveLdap.error}>
+    <SettingsGroup
+      title="LDAP authentication"
+      surfaceClassName="flex flex-col gap-4 p-4"
+      error={ldap.error ?? saveLdap.error}
+    >
       {settings ? (
         <p className="text-sm text-muted-foreground">
           {settings.enabled ? "Enabled" : "Disabled"} for {settings.server}:
@@ -122,7 +126,7 @@ export function LdapSettingsTab() {
           Use TLS
         </label>
       </FormRow>
-    </Section>
+    </SettingsGroup>
   )
 }
 
@@ -158,8 +162,9 @@ export function LoginThrottleSettingsTab() {
   }, invalidate)
 
   return (
-    <Section
+    <SettingsGroup
       title="Login throttling"
+      surfaceClassName="flex flex-col gap-4 p-4"
       error={throttle.error ?? saveThrottle.error}
     >
       {current ? (
@@ -189,6 +194,6 @@ export function LoginThrottleSettingsTab() {
           required
         />
       </FormRow>
-    </Section>
+    </SettingsGroup>
   )
 }

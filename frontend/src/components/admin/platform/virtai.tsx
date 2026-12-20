@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { getVirtAiSettings, saveVirtAiSettings } from "@/client"
+import { SettingsGroup } from "@/components/interface/primitives"
 import {
   Field,
   FormRow,
-  Section,
   SelectInput,
   SelectOption,
   useAction,
@@ -43,7 +43,11 @@ export function VirtAiSettings() {
   const ai = virtai.data?.[0]
 
   return (
-    <Section title="VirtAI" error={virtai.error ?? saveAi.error}>
+    <SettingsGroup
+      title="VirtAI"
+      surfaceClassName="flex flex-col gap-4 p-4"
+      error={virtai.error ?? saveAi.error}
+    >
       {ai ? (
         <p className="text-sm text-muted-foreground">
           Current: {ai.provider} {ai.model}{" "}
@@ -55,17 +59,15 @@ export function VirtAiSettings() {
         pending={saveAi.isPending}
         onSubmit={() => saveAi.mutate(undefined)}
       >
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="ai-enabled"
-            value={aiEnabled}
-            onChange={setAiEnabled}
-            ariaLabel="VirtAI enabled"
-          >
-            <SelectOption value="false">Disabled</SelectOption>
-            <SelectOption value="true">Enabled</SelectOption>
-          </SelectInput>
-        </div>
+        <SelectInput
+          id="ai-enabled"
+          value={aiEnabled}
+          onChange={setAiEnabled}
+          ariaLabel="VirtAI enabled"
+        >
+          <SelectOption value="false">Disabled</SelectOption>
+          <SelectOption value="true">Enabled</SelectOption>
+        </SelectInput>
         <Field
           id="ai-provider"
           label="Provider"
@@ -98,18 +100,16 @@ export function VirtAiSettings() {
           value={aiBotName}
           onChange={setAiBotName}
         />
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="ai-byok"
-            value={aiByok}
-            onChange={setAiByok}
-            ariaLabel="BYOK"
-          >
-            <SelectOption value="false">BYOK disabled</SelectOption>
-            <SelectOption value="true">BYOK enabled</SelectOption>
-          </SelectInput>
-        </div>
+        <SelectInput
+          id="ai-byok"
+          value={aiByok}
+          onChange={setAiByok}
+          ariaLabel="BYOK"
+        >
+          <SelectOption value="false">BYOK disabled</SelectOption>
+          <SelectOption value="true">BYOK enabled</SelectOption>
+        </SelectInput>
       </FormRow>
-    </Section>
+    </SettingsGroup>
   )
 }

@@ -1,13 +1,8 @@
 import type { ServerView } from "@/client"
 import { disableRescue, enableRescue } from "@/client"
+import { SettingsGroup } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
-import {
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useText,
-} from "@/features/admin/kit"
+import { Field, FormRow, useAction, useText } from "@/features/admin/kit"
 import { keys } from "@/lib/api"
 
 /// Rescue mode for a virtual machine.
@@ -27,7 +22,11 @@ export function RescuePanel({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Rescue mode" error={rescue.error ?? unrescue.error}>
+      <SettingsGroup
+        title="Rescue mode"
+        surfaceClassName="flex flex-col gap-4 p-4"
+        error={rescue.error ?? unrescue.error}
+      >
         {server.rescue_enabled ? (
           <Button
             variant="outline"
@@ -52,7 +51,7 @@ export function RescuePanel({ server }: { server: ServerView }) {
             />
           </FormRow>
         )}
-      </Section>
+      </SettingsGroup>
     </div>
   )
 }

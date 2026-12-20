@@ -1,7 +1,8 @@
 //! A side sheet holding one create or edit form.
 
 import type { ReactNode } from "react"
-import { ErrorAlert } from "@/components/admin/common"
+import { ErrorAlert } from "@/components/interface/primitives"
+
 import { Button } from "@/components/ui/button"
 import {
   Sheet,

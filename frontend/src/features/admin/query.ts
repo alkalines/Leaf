@@ -152,6 +152,33 @@ export async function fetchPage<T>(
   }
 }
 
+/// Slice an already-authorized list into one client-paged page, applying the
+/// structured filter and the search label before the offset.
+export function clientPage<T>(
+  items: T[],
+  request: PageRequest,
+  searchLabel: (item: T) => string,
+): Page<T> {
+  const filtered = filterItems(items, request.filter)
+  const term = request.search?.trim().toLowerCase() ?? ""
+  const matching =
+    term === ""
+      ? filtered
+      : filtered.filter((item) =>
+          searchLabel(item).toLowerCase().includes(term),
+        )
+  const start = (request.page - 1) * request.perPage
+
+  return {
+    data: matching.slice(start, start + request.perPage),
+    meta: {
+      page: request.page,
+      per_page: request.perPage,
+      total: matching.length,
+    },
+  }
+}
+
 /// Read every page of a dedicated list endpoint.
 export async function fetchAllPages<T>(
   path: string,
@@ -190,19 +217,5 @@ export async function fetchArrayPage<T>(
     throw toApiError(error)
   }
 
-  const filtered = filterItems(items, params.filter)
-  const term = params.search?.trim().toLowerCase()
-  const matching = term
-    ? filtered.filter((item) => label(item).toLowerCase().includes(term))
-    : filtered
-  const start = (params.page - 1) * params.perPage
-
-  return {
-    data: matching.slice(start, start + params.perPage),
-    meta: {
-      page: params.page,
-      per_page: params.perPage,
-      total: matching.length,
-    },
-  }
+  return clientPage(items, params, label)
 }

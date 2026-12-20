@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import type * as React from "react"
 import { useState } from "react"
-import { Surface } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -13,52 +12,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 
-/// A titled surface holding one group of controls with an optional action row
-/// and an error line.
-export function Section({
-  title,
-  description,
-  actions,
-  error,
-  children,
-}: {
-  title: string
-  description?: string
-  actions?: React.ReactNode
-  error?: unknown
-  children: React.ReactNode
-}) {
-  return (
-    <section data-slot="settings-group" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-sm font-medium">{title}</h2>
-          {description ? (
-            <p className="max-w-2xl text-sm text-muted-foreground">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        {actions ? (
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
-        ) : null}
-      </div>
-      <Surface className="flex flex-col gap-4 p-4">
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {errorMessage(error)}
-          </p>
-        ) : null}
-        {children}
-      </Surface>
-    </section>
-  )
-}
-
-/// A labelled text input.
+/// A labelled field: a text input by default, or a custom control such as a
+/// select or textarea passed as its child (the child carries the same id).
 export function Field({
   id,
   label,
@@ -69,44 +26,62 @@ export function Field({
   placeholder,
   readOnly = false,
   disabled = false,
+  className,
+  children,
 }: {
   id: string
   label: string
-  value: string
-  onChange: (value: string) => void
+  value?: string
+  onChange?: (value: string) => void
   type?: string
   required?: boolean
   placeholder?: string
   readOnly?: boolean
   disabled?: boolean
+  className?: string
+  children?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={cn("flex flex-col gap-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={type}
-        required={required}
-        placeholder={placeholder}
-        readOnly={readOnly}
-        disabled={disabled}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      {children ?? (
+        <Input
+          id={id}
+          type={type}
+          required={required}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          disabled={disabled}
+          value={value ?? ""}
+          onChange={(event) => onChange?.(event.target.value)}
+        />
+      )}
     </div>
   )
 }
 
-/// A query returning an array or a page's data, with an empty fallback. Pass
-/// `enabled: false` to skip the request, for data the caller may not read.
-export function useList<T>(
+/// The options a query hook forwards to TanStack Query.
+export type QueryDataOptions<T> = {
+  enabled?: boolean
+  retry?: boolean | number
+  refetchInterval?:
+    | number
+    | false
+    | ((query: { state: { data: T | undefined } }) => number | false)
+}
+
+/// A query whose fetcher failures become [`ApiError`], so every screen reads
+/// the same error shape without a local try/catch.
+export function useQueryData<T>(
   queryKey: readonly unknown[],
-  fetcher: () => Promise<T[]>,
-  enabled = true,
+  fetcher: () => Promise<T>,
+  options: QueryDataOptions<T> = {},
 ) {
   return useQuery({
     queryKey,
-    enabled,
+    enabled: options.enabled,
+    retry: options.retry,
+    refetchInterval: options.refetchInterval,
     queryFn: async () => {
       try {
         return await fetcher()
@@ -115,6 +90,16 @@ export function useList<T>(
       }
     },
   })
+}
+
+/// A query returning an array, with an empty fallback. Pass `enabled: false`
+/// to skip the request, for data the caller may not read.
+export function useList<T>(
+  queryKey: readonly unknown[],
+  fetcher: () => Promise<T[]>,
+  enabled = true,
+) {
+  return useQueryData(queryKey, fetcher, { enabled })
 }
 
 /// A mutation that invalidates the named query keys on success.
