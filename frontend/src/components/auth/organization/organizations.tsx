@@ -6,7 +6,6 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Item, ItemGroup, ItemSeparator } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useOrganizations } from "@/features/settings/hooks"
-import { useTranslation } from "@/lib/i18n"
 import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationRow } from "./organization-row"
 
@@ -16,7 +15,6 @@ export type OrganizationsProps = {
 
 /// Lists the caller's organizations with a create dialog and Manage actions.
 export function Organizations({ className }: OrganizationsProps) {
-  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const [createOpen, setCreateOpen] = useState(false)
@@ -34,15 +32,13 @@ export function Organizations({ className }: OrganizationsProps) {
       <div className={className}>
         <div className="flex flex-col gap-3">
           <div className="flex items-end justify-between gap-3">
-            <h2 className="truncate text-sm font-semibold">
-              {t("auth.organization.organizations")}
-            </h2>
+            <h2 className="truncate text-sm font-semibold">Organizations</h2>
             <Button
               className="shrink-0"
               size="sm"
               onClick={() => setCreateOpen(true)}
             >
-              {t("auth.organization.create")}
+              Create organization
             </Button>
           </div>
 
@@ -56,9 +52,9 @@ export function Organizations({ className }: OrganizationsProps) {
                 </ItemGroup>
               ) : list.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
-                  <p>{t("auth.organization.none")}</p>
+                  <p>You do not belong to any organization yet.</p>
                   <Button size="sm" onClick={() => setCreateOpen(true)}>
-                    {t("auth.organization.create")}
+                    Create organization
                   </Button>
                 </div>
               ) : (

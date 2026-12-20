@@ -1,7 +1,6 @@
 import { Briefcase } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,9 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { errorMessage } from "@/features/sessions/hooks"
 import { useCreateOrganization } from "@/features/settings/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { errorMessage } from "@/lib/api"
 import { sanitizeSlug } from "./sanitize-slug"
 
 export type CreateOrganizationDialogProps = {
@@ -33,7 +31,6 @@ export function CreateOrganizationDialog({
   hideSlug = false,
   onCreated,
 }: CreateOrganizationDialogProps) {
-  const { t } = useTranslation()
   const create = useCreateOrganization()
   const [name, setName] = useState("")
   const [slug, setSlug] = useState("")
@@ -56,7 +53,7 @@ export function CreateOrganizationDialog({
         name: trimmed,
         slug: resolvedSlug,
       })
-      toast.success(t("auth.organization.created"))
+      toast.success("Organization created.")
       onOpenChange(false)
       onCreated?.(organization)
     } catch (error) {
@@ -71,17 +68,15 @@ export function CreateOrganizationDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Briefcase />
-              {t("auth.organization.create")}
+              Create organization
             </DialogTitle>
             <DialogDescription>
-              {t("auth.organization.createDesc")}
+              Group members and own servers under one organization.
             </DialogDescription>
           </DialogHeader>
 
           <Field>
-            <FieldLabel htmlFor="create-organization-name">
-              {t("common.name")}
-            </FieldLabel>
+            <FieldLabel htmlFor="create-organization-name">Name</FieldLabel>
             <Input
               id="create-organization-name"
               value={name}
@@ -97,9 +92,7 @@ export function CreateOrganizationDialog({
 
           {!hideSlug && (
             <Field>
-              <FieldLabel htmlFor="create-organization-slug">
-                {t("common.slug")}
-              </FieldLabel>
+              <FieldLabel htmlFor="create-organization-slug">Slug</FieldLabel>
               <Input
                 id="create-organization-slug"
                 value={slug}
@@ -116,11 +109,11 @@ export function CreateOrganizationDialog({
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">
-                {t("common.cancel")}
+                Cancel
               </Button>
             </DialogClose>
             <Button type="submit" disabled={create.isPending}>
-              {t("auth.organization.create")}
+              Create organization
             </Button>
           </DialogFooter>
         </form>

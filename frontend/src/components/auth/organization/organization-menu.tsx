@@ -10,14 +10,13 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useActiveOrganization,
   useClearActiveOrganization,
   useOrganizations,
   useSetActiveOrganization,
 } from "@/features/settings/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { errorMessage } from "@/lib/api"
 import { OrganizationView } from "./organization-view"
 
 const PERSONAL = "personal"
@@ -36,7 +35,6 @@ export function OrganizationMenuItems({
   onOpenCreate,
   onNavigate,
 }: OrganizationMenuItemsProps) {
-  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const activeId = useActiveOrganization()
@@ -73,9 +71,7 @@ export function OrganizationMenuItems({
   if (pending) {
     return (
       <DropdownMenuGroup>
-        <DropdownMenuLabel>
-          {t("auth.organization.organizations")}
-        </DropdownMenuLabel>
+        <DropdownMenuLabel>Organizations</DropdownMenuLabel>
         <div className="flex items-center gap-2 px-2 py-1.5">
           <Skeleton className="h-4 w-24" />
         </div>
@@ -85,9 +81,7 @@ export function OrganizationMenuItems({
 
   return (
     <DropdownMenuGroup>
-      <DropdownMenuLabel>
-        {t("auth.organization.organizations")}
-      </DropdownMenuLabel>
+      <DropdownMenuLabel>Organizations</DropdownMenuLabel>
       <DropdownMenuRadioGroup
         value={active?.id ?? PERSONAL}
         onValueChange={(value) => void select(value)}
@@ -96,7 +90,7 @@ export function OrganizationMenuItems({
           <OrganizationView
             hideRole
             hideSlug
-            organization={{ name: t("auth.organization.personal") }}
+            organization={{ name: "Personal" }}
           />
         </DropdownMenuRadioItem>
         {list.map((organization) => (
@@ -117,7 +111,7 @@ export function OrganizationMenuItems({
           }}
         >
           <SettingsIcon className="text-muted-foreground" />
-          {t("auth.organization.manageOrganization")}
+          Manage organization
         </DropdownMenuItem>
       ) : null}
 
@@ -131,7 +125,7 @@ export function OrganizationMenuItems({
             }}
           >
             <PlusCircle className="text-muted-foreground" />
-            {t("auth.organization.create")}
+            Create organization
           </DropdownMenuItem>
         </>
       ) : null}

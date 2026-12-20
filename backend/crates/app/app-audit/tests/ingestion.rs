@@ -116,7 +116,9 @@ async fn daemon_event_is_stored_with_agent_source_and_server_subject() {
         )
         .await
         .expect("query audit");
-    assert_eq!(audit.entries(), []);
+    assert_eq!(audit.entries().len(), 1);
+    assert_eq!(audit.entries()[0].event(), AuditEvent::ServerFileWrite);
+    assert_eq!(audit.entries()[0].source().as_str(), "agent");
 }
 
 #[tokio::test]
@@ -177,7 +179,7 @@ async fn unparseable_timestamp_uses_clock_and_preserves_reported_value() {
 }
 
 #[tokio::test]
-async fn security_event_mirrors_audit_and_admin_entries_stay_out_of_feeds() {
+async fn security_event_is_stored_in_audit_and_admin_entries_stay_out_of_feeds() {
     let harness = harness();
     let node = NodeId::new();
     let user = UserId::new();
@@ -202,7 +204,11 @@ async fn security_event_mirrors_audit_and_admin_entries_stay_out_of_feeds() {
         .expect("query audit");
     assert_eq!(audit.entries().len(), 1);
     assert_eq!(audit.entries()[0].event(), AuditEvent::ServerCrashed);
-    assert_eq!(audit.entries()[0].actor().kind(), "agent");
+    assert_eq!(audit.entries()[0].actor().kind(), "user");
+    assert_eq!(
+        audit.entries()[0].source(),
+        domain_audit::AuditSource::Agent
+    );
     assert_eq!(audit.entries()[0].subjects()[0].kind(), SubjectType::Server);
 
     let admin = AuditDraft::new(
@@ -273,13 +279,13 @@ async fn activity_retention_leaves_audit_entries() {
         .prune_activity(at(2_000_000_000))
         .await
         .expect("prune");
-    assert_eq!(pruned, 1);
+    assert_eq!(pruned, 0);
     let page = harness
         .repository
         .query_activity(&ActivityQuery::new(), &ActivityScope::Global)
         .await
         .expect("activity after prune");
-    assert_eq!(page.entries(), []);
+    assert_eq!(page.entries().len(), 1);
 
     let audit = harness
         .repository

@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSession } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
 import { DisableTwoFactorDialog } from "./disable-two-factor-dialog"
 import { EnableTwoFactorDialog } from "./enable-two-factor-dialog"
 import { RegenerateBackupCodesDialog } from "./regenerate-backup-codes-dialog"
@@ -24,7 +23,6 @@ export type TwoFactorSettingsProps = {
 
 /// Security-settings card for enrolling in and managing two-factor auth.
 export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
-  const { t } = useTranslation()
   const session = useSession()
   const isEnabled = session.data?.two_factor_active ?? false
   const [enableOpen, setEnableOpen] = useState(false)
@@ -35,13 +33,11 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
     <div className={cn("flex flex-col gap-3", className)}>
       <div className="flex items-end justify-between gap-3">
         <h2 className="truncate text-sm font-semibold">
-          {t("auth.twoFactor.title")}
+          Two-factor authentication
         </h2>
         {!session.isPending && (
           <span className="text-xs text-muted-foreground">
-            {isEnabled
-              ? t("auth.twoFactor.enabled")
-              : t("auth.twoFactor.disabled")}
+            {isEnabled ? "Enabled" : "Disabled"}
           </span>
         )}
       </div>
@@ -53,7 +49,7 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
           ) : isEnabled ? (
             <div className="flex flex-col gap-3">
               <p className="text-sm text-muted-foreground">
-                {t("auth.twoFactor.activeDesc")}
+                Two-factor authentication is active on this account.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -62,7 +58,7 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
                   size="sm"
                   onClick={() => setRegenerateOpen(true)}
                 >
-                  {t("auth.twoFactor.regenerate")}
+                  Regenerate backup codes
                 </Button>
                 <Button
                   type="button"
@@ -70,7 +66,7 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
                   size="sm"
                   onClick={() => setDisableOpen(true)}
                 >
-                  {t("auth.twoFactor.disable")}
+                  Disable two-factor
                 </Button>
               </div>
             </div>
@@ -80,9 +76,9 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
                 <EmptyMedia variant="icon">
                   <ShieldCheck />
                 </EmptyMedia>
-                <EmptyTitle>{t("auth.twoFactor.protect")}</EmptyTitle>
+                <EmptyTitle>Protect your account</EmptyTitle>
                 <EmptyDescription>
-                  {t("auth.twoFactor.protectDesc")}
+                  Add a second step with an authenticator app or emailed code.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -91,7 +87,7 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
                   size="sm"
                   onClick={() => setEnableOpen(true)}
                 >
-                  {t("auth.twoFactor.enable")}
+                  Enable two-factor
                 </Button>
               </EmptyContent>
             </Empty>

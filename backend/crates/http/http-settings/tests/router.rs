@@ -539,7 +539,7 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
         std::time::Duration::from_secs(9)
     );
 
-    // Old activity and webhook deliveries were pruned; fresh activity stays.
+    // Old audit entries remain; webhook deliveries are pruned.
     let activity = domain_audit::AuditRepository::query_activity(
         harness.audit.repository.as_ref(),
         &domain_audit::ActivityQuery::default(),
@@ -551,8 +551,8 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
         activity
             .entries()
             .iter()
-            .all(|record| record.event() != domain_audit::AuditEvent::ServerPowerStart),
-        "old activity was pruned"
+            .any(|record| record.event() == domain_audit::AuditEvent::ServerPowerStart),
+        "old audit entries are retained"
     );
     assert!(
         activity

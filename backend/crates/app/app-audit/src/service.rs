@@ -12,7 +12,7 @@ use domain_audit::{
 use domain_organizations::{MemberRole, OrganizationRepository};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AuditEntryId, AuditEventId, NodeId, OrganizationId, UserId};
+use leaf_kernel::id::{AuditEntryId, AuditEventId, NodeId, OrganizationId, ServerId, UserId};
 
 /// The cache-control value every audit query response carries.
 pub const AUDIT_CACHE_CONTROL: &str = "no-store";
@@ -118,6 +118,12 @@ impl AuditResponse {
     #[must_use]
     pub fn next_cursor(&self) -> Option<u64> {
         self.page.next_cursor()
+    }
+
+    /// The total number of matching entries, for page-numbered queries.
+    #[must_use]
+    pub fn total(&self) -> Option<u64> {
+        self.page.total()
     }
 
     /// The `Cache-Control` value for the response.
@@ -268,6 +274,36 @@ impl AuditService {
         self.query_in_scope(query, &scope).await
     }
 
+    /// Query one server's audit feed.
+    ///
+    /// The query is forced to the path server, so a caller cannot widen the
+    /// feed by supplying another server id. Administrators and the caller's
+    /// own entries always show client details; otherwise `visible_client_detail_actors`
+    /// controls which other actors' client details are visible.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for an actor without a user id and
+    /// propagates storage failures.
+    pub async fn query_server(
+        &self,
+        caller: &AuditCaller,
+        server_id: ServerId,
+        query: &AuditQuery,
+        visible_client_detail_actors: Option<Vec<UserId>>,
+    ) -> Result<AuditResponse, DomainError> {
+        let user_id = caller.context.user_id().ok_or(DomainError::Forbidden)?;
+        let scope = AuditScope::Server {
+            server_id,
+            caller_id: user_id,
+            sees_client_details: caller.permissions.is_admin(),
+            visible_client_detail_actors,
+        };
+        let mut scoped = query.clone();
+        scoped.server_id = Some(server_id);
+        self.query_in_scope(&scoped, &scope).await
+    }
+
     /// Find one entry visible to the caller, requiring `log view`.
     ///
     /// # Errors
@@ -357,13 +393,20 @@ impl AuditService {
         scope: &AuditScope,
     ) -> Result<AuditResponse, DomainError> {
         let page = self.repository.query(query, scope).await?;
-        let entries = page
+        let total = page.total();
+        let entries: Vec<AuditEntry> = page
             .entries()
             .iter()
             .map(|entry| scope.visible_entry(entry))
             .collect();
+        let page = AuditPage::new(entries, page.next_cursor());
+        let page = if let Some(total) = total {
+            page.with_total(total)
+        } else {
+            page
+        };
         Ok(AuditResponse {
-            page: AuditPage::new(entries, page.next_cursor()),
+            page,
             cache_control: AUDIT_CACHE_CONTROL,
         })
     }

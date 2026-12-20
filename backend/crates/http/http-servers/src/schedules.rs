@@ -7,8 +7,8 @@ use axum::{Json, Router};
 use domain_access::ServerPermission;
 use domain_servers::{NewSchedule, Schedule, ScheduleChanges, ScheduleTask, ScheduleTaskChanges};
 use http_core::{
-    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
-    text_filter, text_matches,
+    ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
@@ -236,8 +236,12 @@ pub struct ScheduleListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the schedule name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /servers/{id}/schedules`: every schedule of a server.
@@ -295,12 +299,14 @@ pub async fn list(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -811,8 +817,12 @@ pub struct TaskTypeQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the action or extension.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /task-types`: every registered schedule task action, built-in and
@@ -864,13 +874,19 @@ pub async fn task_types(
         "extension" => view.extension.clone().unwrap_or_default(),
         _ => view.action.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!(
+            "{} {}",
+            view.action,
+            view.extension.clone().unwrap_or_default()
+        )
+    })))
 }
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {

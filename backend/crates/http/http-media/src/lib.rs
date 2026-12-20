@@ -10,7 +10,7 @@ use domain_media::{
     Architecture, Distribution, DistributionId, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource,
     Template, TemplateFormat, TemplateId,
 };
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ pub struct TemplateView {
     pub enabled: bool,
     /// Whether the template is available on any node.
     pub available: bool,
+    /// The media group restricting visibility, when set.
+    pub media_group: Option<String>,
 }
 
 /// What an administrator posts to register a template.
@@ -61,6 +63,9 @@ pub struct CreateTemplate {
     /// The optional description.
     #[serde(default)]
     pub description: String,
+    /// The optional media group id.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// What an administrator changes about a template.
@@ -76,6 +81,9 @@ pub struct UpdateTemplate {
     pub version: Option<String>,
     /// A new architecture.
     pub architecture: Option<String>,
+    /// A new media group id; an empty string clears it.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// One ISO as the API renders it.
@@ -95,6 +103,8 @@ pub struct IsoView {
     pub personal: bool,
     /// The size in bytes once known.
     pub size_bytes: u64,
+    /// The media group restricting visibility, when set.
+    pub media_group: Option<String>,
 }
 
 /// What a caller posts to register an ISO.
@@ -110,6 +120,9 @@ pub struct CreateIso {
     pub source: String,
     /// Whether the source is a URL (`url`) or a file (`file`).
     pub source_kind: String,
+    /// The optional media group id.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// One media group as the API renders it.
@@ -119,6 +132,8 @@ pub struct MediaGroupView {
     pub id: String,
     /// The group name.
     pub name: String,
+    /// The artwork override URL or asset id, when set.
+    pub artwork: Option<String>,
     /// The number of members.
     pub member_count: usize,
 }
@@ -128,6 +143,19 @@ pub struct MediaGroupView {
 pub struct CreateMediaGroup {
     /// The group name.
     pub name: String,
+    /// The artwork override URL or asset id.
+    #[serde(default)]
+    pub artwork: Option<String>,
+}
+
+/// What an administrator changes about a media group.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateMediaGroup {
+    /// The group name.
+    pub name: String,
+    /// The artwork override URL or asset id, or `null` to clear it.
+    #[serde(default)]
+    pub artwork: Option<String>,
 }
 
 /// One distribution as the API renders it.
@@ -167,6 +195,14 @@ pub struct CreateDistribution {
     get,
     path = "/api/v1/templates",
     operation_id = "listTemplates",
+    params(
+        ("distribution" = Option<String>, Query, description = "Only templates of this distribution"),
+        ("architecture" = Option<String>, Query, description = "Only templates of this architecture"),
+        ("node_id" = Option<String>, Query, description = "Only templates available on this node"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the template name, distribution, version, or architecture")
+    ),
     responses((status = 200, body = http_core::PageOf<TemplateView>), (status = 401, description = "no session"))
 )]
 pub async fn list_templates(
@@ -197,7 +233,12 @@ pub async fn list_templates(
         .map_err(ApiError::from)?;
     let views = templates.iter().map(template_view).collect();
 
-    Ok(Json(query.page.paginate(views)))
+    Ok(Json(query.page.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name, view.distribution, view.version, view.architecture
+        )
+    })))
 }
 
 /// The list filters of `GET /templates`.
@@ -211,7 +252,7 @@ pub struct TemplateQuery {
     pub node_id: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// `POST /templates`: register a template.
@@ -233,6 +274,7 @@ pub async fn create_template(
     Json(request): Json<CreateTemplate>,
 ) -> Result<(StatusCode, Json<TemplateView>), ApiError> {
     actor.require(Permission::MediaCreate)?;
+    let media_group = parse_media_group(request.media_group)?;
     let template = state
         .media
         .create_template(NewTemplate {
@@ -246,7 +288,7 @@ pub async fn create_template(
                 .map_err(ApiError::from)?,
             source: parse_source(&request.source_kind, request.source)?,
             description: request.description,
-            media_group: None,
+            media_group,
             distribution_id: None,
         })
         .await
@@ -289,7 +331,7 @@ pub async fn update_template(
         Some(text) => text.parse().map_err(ApiError::from)?,
         None => current.architecture(),
     };
-    let template = state
+    let mut template = state
         .media
         .edit_template(
             id,
@@ -307,6 +349,14 @@ pub async fn update_template(
         )
         .await
         .map_err(ApiError::from)?;
+    if let Some(media_group) = changes.media_group {
+        let media_group = parse_media_group(Some(media_group))?;
+        template = state
+            .media
+            .set_template_media_group(id, media_group)
+            .await
+            .map_err(ApiError::from)?;
+    }
 
     Ok(Json(template_view(&template)))
 }
@@ -368,21 +418,24 @@ pub struct DeleteTemplateQuery {
     get,
     path = "/api/v1/isos",
     operation_id = "listIsos",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IsoView>), (status = 401, description = "no session"))
 )]
 pub async fn list_isos(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IsoView>>, ApiError> {
     let isos = state
         .media
         .list_isos(Some(actor.user_id), actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    let views = isos.iter().map(iso_view).collect();
+    let views: Vec<IsoView> = isos.iter().map(iso_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.distribution, view.architecture)
+    })))
 }
 
 /// `POST /isos`: register an ISO.
@@ -407,6 +460,7 @@ pub async fn create_iso(
     } else {
         Some(actor.user_id)
     };
+    let media_group = parse_media_group(request.media_group)?;
     let iso = state
         .media
         .create_iso(NewIso {
@@ -415,6 +469,7 @@ pub async fn create_iso(
             distribution: request.distribution,
             architecture: request.architecture.parse().map_err(ApiError::from)?,
             owner,
+            media_group,
         })
         .await
         .map_err(ApiError::from)?;
@@ -481,18 +536,21 @@ pub async fn delete_iso(
     get,
     path = "/api/v1/media-groups",
     operation_id = "listMediaGroups",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<MediaGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_media_groups(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<MediaGroupView>>, ApiError> {
     actor.require(Permission::MediaList)?;
     let groups = state.media.list_groups().await.map_err(ApiError::from)?;
-    let views = groups.iter().map(group_view).collect();
+    let views: Vec<MediaGroupView> = groups.iter().map(group_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(
+        query.0.filter_and_paginate(views, |view| view.name.clone()),
+    ))
 }
 
 /// `POST /media-groups`: create a media group.
@@ -515,11 +573,42 @@ pub async fn create_media_group(
     actor.require(Permission::MediaCreate)?;
     let group = state
         .media
-        .create_group(request.name)
+        .create_group(request.name, request.artwork)
         .await
         .map_err(ApiError::from)?;
 
     Ok((StatusCode::CREATED, Json(group_view(&group))))
+}
+
+/// `PUT /media-groups/{id}`: edit a media group.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown group, and
+/// `422` for a blank name.
+#[utoipa::path(
+    put,
+    path = "/api/v1/media-groups/{id}",
+    operation_id = "updateMediaGroup",
+    request_body = UpdateMediaGroup,
+    params(("id" = String, description = "The media group id")),
+    responses((status = 200, body = MediaGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_media_group(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateMediaGroup>,
+) -> Result<Json<MediaGroupView>, ApiError> {
+    actor.require(Permission::MediaUpdate)?;
+    let id: MediaGroupId = id.parse().map_err(ApiError::from)?;
+    let group = state
+        .media
+        .update_group(id, request.name, request.artwork)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(group_view(&group)))
 }
 
 /// `DELETE /media-groups/{id}`: delete a media group.
@@ -555,12 +644,13 @@ pub async fn delete_media_group(
     get,
     path = "/api/v1/distributions",
     operation_id = "listDistributions",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DistributionView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_distributions(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DistributionView>>, ApiError> {
     actor.require(Permission::MediaList)?;
     let distributions = state
@@ -568,9 +658,11 @@ pub async fn list_distributions(
         .list_distributions()
         .await
         .map_err(ApiError::from)?;
-    let views = distributions.iter().map(distribution_view).collect();
+    let views: Vec<DistributionView> = distributions.iter().map(distribution_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.family, view.version)
+    })))
 }
 
 /// `POST /distributions`: create an OS distribution.
@@ -645,6 +737,20 @@ fn parse_source(kind: &str, source: String) -> Result<MediaSource, ApiError> {
     }
 }
 
+fn parse_media_group(value: Option<String>) -> Result<Option<MediaGroupId>, ApiError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse::<MediaGroupId>()
+        .map(Some)
+        .map_err(ApiError::from)
+}
+
 fn template_view(template: &Template) -> TemplateView {
     TemplateView {
         id: template.id().to_string(),
@@ -657,6 +763,7 @@ fn template_view(template: &Template) -> TemplateView {
         status: status_name(template.status()),
         enabled: template.is_enabled(),
         available: !template.available_on().is_empty(),
+        media_group: template.media_group().map(|id| id.to_string()),
     }
 }
 
@@ -669,6 +776,7 @@ fn iso_view(iso: &Iso) -> IsoView {
         status: status_name(iso.status()),
         personal: iso.is_personal(),
         size_bytes: iso.size_bytes(),
+        media_group: iso.media_group().map(|id| id.to_string()),
     }
 }
 
@@ -676,6 +784,7 @@ fn group_view(group: &MediaGroup) -> MediaGroupView {
     MediaGroupView {
         id: group.id().to_string(),
         name: group.name().to_owned(),
+        artwork: group.artwork().map(str::to_owned),
         member_count: group.members().len(),
     }
 }
@@ -719,7 +828,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/media-groups/{id}",
-            axum::routing::delete(delete_media_group),
+            axum::routing::put(update_media_group).delete(delete_media_group),
         )
         .route(
             "/api/v1/distributions",
@@ -787,6 +896,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_iso,
             list_media_groups,
             create_media_group,
+            update_media_group,
             delete_media_group,
             list_distributions,
             create_distribution,
@@ -801,7 +911,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateIso,
             MediaGroupView,
             CreateMediaGroup,
-            DistributionView,
+            UpdateMediaGroup,
             CreateDistribution
         ))
     )]

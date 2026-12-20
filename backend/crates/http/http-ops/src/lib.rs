@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_ops::{HealthCheck, HealthReport, HealthStatus, PanelLogFile};
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use serde::{Deserialize, Serialize};
@@ -183,8 +183,12 @@ pub struct PanelLogListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the log file name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The tail of one panel log file as the API renders it.
@@ -279,12 +283,14 @@ pub async fn list_logs(
         "size_bytes" => format!("{:020}", view.size_bytes),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 

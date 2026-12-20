@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { installPanel, json, problem } from "@/test/panel"
@@ -81,6 +81,12 @@ beforeEach(() => {
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
   )
+  panel.on(`GET /api/v1/servers/${server("stopped").id}/power-actions`, () =>
+    json(page([])),
+  )
+  panel.on(`GET /api/v1/servers/${server("stopped").id}/access`, () =>
+    json({ full_access: true, permissions: [] }),
+  )
 })
 
 describe("the server list", () => {
@@ -114,6 +120,10 @@ describe("the server list", () => {
       ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
+    expect(screen.queryByLabelText("VPC")).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => new URL(call.url).pathname === "/api/v1/vpcs"),
+    ).toBe(false)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
     // The interface never guesses the state: both values it shows came from the
@@ -150,28 +160,158 @@ describe("the server list", () => {
 })
 
 describe("the server detail", () => {
-  it("shows the specification and offers every power action", async () => {
+  it("shows the server header with Start for a stopped server on the Console page", async () => {
+    const stopped = server("stopped")
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on(`GET /api/v1/servers/${server("running").id}`, () =>
-      json(server("running")),
-    )
-    panel.on(`GET /api/v1/servers/${server("running").id}/power-actions`, () =>
-      json(page([])),
-    )
-    panel.on(`GET /api/v1/servers/${server("running").id}/access`, () =>
-      json({ full_access: true, permissions: [] }),
-    )
+    panel.on(`GET /api/v1/servers/${stopped.id}`, () => json(stopped))
 
-    renderApp(`/servers/${server("running").id}`)
+    renderApp(`/servers/${stopped.id}`)
 
     expect(
-      await screen.findByText("e2e-server", {}, { timeout: 5_000 }),
+      await screen.findByRole("heading", { name: "e2e-server" }),
     ).toBeInTheDocument()
-    expect(screen.getByText("running")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Console" })).toBeInTheDocument()
+    expect(screen.queryByText("Live usage")).not.toBeInTheDocument()
+    expect(screen.queryByText("Specification")).not.toBeInTheDocument()
 
-    for (const action of ["start", "stop", "restart", "kill"]) {
-      expect(screen.getByRole("button", { name: action })).toBeInTheDocument()
+    const main = screen.getByRole("main")
+    const start = within(main).getByRole("button", { name: "Start" })
+    expect(start.querySelector("svg")).toHaveClass("lucide-play")
+    expect(start).toHaveAttribute("data-variant", "outline")
+    for (const action of ["Stop", "Restart", "Kill"]) {
+      expect(
+        within(main).queryByRole("button", { name: action }),
+      ).not.toBeInTheDocument()
     }
+
+    const sidebar = screen.getByRole("complementary")
+    expect(
+      within(sidebar).getByRole("button", { name: "Start" }),
+    ).toBeInTheDocument()
+  })
+
+  it("shows Stop and Restart for a running server and switches to Kill while stopping", async () => {
+    const running = server("running")
+    let history: unknown[] = []
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${running.id}`, () => json(running))
+    panel.on(`GET /api/v1/servers/${running.id}/power-actions`, () =>
+      json(page(history)),
+    )
+    panel.on(`POST /api/v1/servers/${running.id}/power-actions`, () => {
+      const record = {
+        action: "stop",
+        status: "requested",
+        requested_by: admin.id,
+        error: null,
+      }
+      history = [record]
+
+      return json(record, 202)
+    })
+
+    renderApp(`/servers/${running.id}`)
+
+    const main = await screen.findByRole("main")
+    const stop = await within(main).findByRole("button", { name: "Stop" })
+    expect(stop.querySelector("svg")).toHaveClass("lucide-pause")
+    expect(stop).toHaveAttribute("data-variant", "outline")
+    const restart = within(main).getByRole("button", { name: "Restart" })
+    expect(restart.querySelector("svg")).toHaveClass("lucide-rotate-cw")
+    expect(restart).toHaveAttribute("data-variant", "outline")
+    const group = stop.parentElement
+    expect(group).not.toBeNull()
+    if (group) {
+      expect(group).toHaveStyle({
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+      })
+    }
+    expect(
+      within(main).queryByRole("button", { name: "Start" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(main).queryByRole("button", { name: "Kill" }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(stop)
+
+    const kill = await within(main).findByRole("button", { name: "Kill" })
+    expect(kill).toHaveAttribute("data-variant", "destructive")
+    expect(kill.querySelector("svg")).toHaveClass("lucide-octagon-x")
+    expect(
+      within(main).queryByRole("button", { name: "Stop" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(main).queryByRole("button", { name: "Restart" }),
+    ).not.toBeInTheDocument()
+
+    const call = panel.calls.find(
+      (request) =>
+        request.method === "POST" &&
+        new URL(request.url).pathname ===
+          `/api/v1/servers/${running.id}/power-actions`,
+    )
+    expect(await call?.json()).toEqual({ action: "stop" })
+  })
+
+  it("shows a destructive Kill button while a stop request is pending", async () => {
+    const running = server("running")
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${running.id}`, () => json(running))
+    panel.on(`GET /api/v1/servers/${running.id}/power-actions`, () =>
+      json(
+        page([
+          {
+            action: "stop",
+            status: "requested",
+            requested_by: admin.id,
+            error: null,
+          },
+        ]),
+      ),
+    )
+    panel.on(`POST /api/v1/servers/${running.id}/power-actions`, () =>
+      json(
+        {
+          action: "kill",
+          status: "requested",
+          requested_by: admin.id,
+          error: null,
+        },
+        202,
+      ),
+    )
+
+    renderApp(`/servers/${running.id}`)
+
+    const main = await screen.findByRole("main")
+    const kill = await within(main).findByRole("button", { name: "Kill" })
+    expect(kill).toHaveAttribute("data-variant", "destructive")
+    expect(
+      within(main).queryByRole("button", { name: "Stop" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(main).queryByRole("button", { name: "Restart" }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(kill)
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (request) =>
+            request.method === "POST" &&
+            new URL(request.url).pathname ===
+              `/api/v1/servers/${running.id}/power-actions`,
+        ),
+      ).toBe(true)
+    })
+    const call = panel.calls.find(
+      (request) =>
+        request.method === "POST" &&
+        new URL(request.url).pathname ===
+          `/api/v1/servers/${running.id}/power-actions`,
+    )
+    expect(await call?.json()).toEqual({ action: "kill" })
   })
 
   it("attaches the noVNC console for a virtual machine", async () => {
@@ -193,8 +333,6 @@ describe("the server detail", () => {
 
     renderApp(`/servers/${vm.id}`)
 
-    await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
-
     expect(await screen.findByTestId("vnc-console")).toBeInTheDocument()
   })
 
@@ -211,8 +349,6 @@ describe("the server detail", () => {
     )
 
     renderApp(`/servers/${server("stopped").id}`)
-
-    await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
 
     expect(
       await screen.findByText(/Start the server to attach a console/),

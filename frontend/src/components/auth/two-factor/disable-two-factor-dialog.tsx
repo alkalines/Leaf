@@ -1,7 +1,6 @@
 import { ShieldAlert } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -15,8 +14,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { errorMessage, useDisableTwoFactor } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { useDisableTwoFactor } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type DisableTwoFactorDialogProps = {
   open: boolean
@@ -28,7 +27,6 @@ export function DisableTwoFactorDialog({
   open,
   onOpenChange,
 }: DisableTwoFactorDialogProps) {
-  const { t } = useTranslation()
   const disable = useDisableTwoFactor()
   const [code, setCode] = useState("")
 
@@ -42,7 +40,7 @@ export function DisableTwoFactorDialog({
     try {
       await disable.mutateAsync(code.trim())
       setCode("")
-      toast.success(t("auth.twoFactor.disabledToast"))
+      toast.success("Two-factor authentication disabled.")
       handleOpenChange(false)
     } catch (error) {
       toast.error(errorMessage(error))
@@ -50,6 +48,7 @@ export function DisableTwoFactorDialog({
   }
 
   return (
+    // shared-components: allowed — the two-factor confirmation needs a code field and icon
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <form onSubmit={submit} className="flex flex-col gap-4">
@@ -58,15 +57,15 @@ export function DisableTwoFactorDialog({
               <ShieldAlert />
             </AlertDialogMedia>
             <AlertDialogTitle>
-              {t("auth.twoFactor.disableTitle")}
+              Disable two-factor authentication
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t("auth.twoFactor.disableDesc")}
+              Enter a code from your authenticator app to turn two-factor off.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Field>
             <FieldLabel htmlFor="disable-two-factor-code">
-              {t("auth.twoFactor.authCode")}
+              Authentication code
             </FieldLabel>
             <Input
               id="disable-two-factor-code"
@@ -81,7 +80,7 @@ export function DisableTwoFactorDialog({
           <AlertDialogFooter>
             <AlertDialogCancel asChild>
               <Button type="button" variant="outline">
-                {t("common.cancel")}
+                Cancel
               </Button>
             </AlertDialogCancel>
             <Button
@@ -89,7 +88,7 @@ export function DisableTwoFactorDialog({
               variant="destructive"
               disabled={disable.isPending}
             >
-              {t("auth.twoFactor.disableSubmit")}
+              Disable
             </Button>
           </AlertDialogFooter>
         </form>

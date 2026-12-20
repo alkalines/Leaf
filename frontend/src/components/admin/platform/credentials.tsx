@@ -1,159 +1,69 @@
-import { useState } from "react"
-import {
-  createApiCredential,
-  listApiCredentials,
-  revokeApiCredential,
-  updateApiCredential,
-} from "@/client"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  SelectInput,
-  SelectOption,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
-import { useTranslation } from "@/lib/i18n"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Construction } from "lucide-react"
+import { useMemo } from "react"
+import type { CredentialView } from "@/client"
+import { EmptyState } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { tableColumns } from "@/features/admin/columns"
+import type { Page } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
 
-/// Administrator API credentials: create, update the memo, and revoke.
+const emptyCredentialPage = async (): Promise<Page<CredentialView>> => ({
+  data: [],
+  meta: { page: 1, per_page: 25, total: 0 },
+})
+
+/// Administrator API credentials stay inert until the API access system lands
+/// in the `add-api-access` change. The card header and a blurred inert table
+/// remain visible behind the empty state, and no API request is made.
 export function ApiCredentialsSettings() {
-  const { t } = useTranslation()
-  const credentials = useList(["platform", "credentials"], async () => {
-    const { data } = await listApiCredentials({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const invalidate = [["platform", "credentials"]]
-  const revokeCredential = useAction(
-    (id: string) => revokeApiCredential({ path: { id }, throwOnError: true }),
-    invalidate,
+  const columns = useMemo<ColumnDef<DataGridFeatures, CredentialView>[]>(
+    () =>
+      tableColumns<CredentialView>([
+        {
+          id: "key_id",
+          accessorKey: "key_id",
+          title: "Key id",
+          cell: (row) => <span className="font-medium">{row.key_id}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 220,
+        },
+        {
+          id: "scope",
+          title: "Scope",
+          cell: (row) => row.scope,
+        },
+        {
+          id: "memo",
+          title: "Memo",
+          cell: (row) => row.memo,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) => (row.revoked ? "revoked" : "active"),
+        },
+      ]),
+    [],
   )
-  const [credentialTarget, setCredentialTarget] = useState("")
-  const [credentialTargetMemo, setCredentialTargetMemo] = useText()
-  const updateCredentialMeta = useAction(async () => {
-    await updateApiCredential({
-      path: { id: credentialTarget },
-      body: { memo: credentialTargetMemo },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const [credentialScope, setCredentialScope] = useText("end_user")
-  const [credentialMemo, setCredentialMemo] = useText()
-  const createCredentialAction = useAction(async () => {
-    await createApiCredential({
-      body: {
-        scope: credentialScope,
-        memo: credentialMemo,
-        logging: false,
-        allowed_ips: [],
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
 
   return (
-    <Section
-      title={t("admin.platform.credentials")}
-      error={
-        credentials.error ??
-        createCredentialAction.error ??
-        revokeCredential.error ??
-        updateCredentialMeta.error
+    <ResourceTable
+      title="API credentials"
+      description="Credential pairs used to call the panel API."
+      placeholder={
+        <EmptyState
+          icon={Construction}
+          title="To be constructed"
+          description="API credential management is being built."
+        />
       }
-    >
-      <FormRow
-        submit={t("admin.platform.createCredential")}
-        pending={createCredentialAction.isPending}
-        onSubmit={() => createCredentialAction.mutate(undefined)}
-      >
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="credential-scope"
-            value={credentialScope}
-            onChange={setCredentialScope}
-            ariaLabel={t("admin.platform.scope")}
-          >
-            <SelectOption value="end_user">
-              {t("admin.platform.endUser")}
-            </SelectOption>
-            <SelectOption value="admin">
-              {t("admin.platform.administrator")}
-            </SelectOption>
-          </SelectInput>
-        </div>
-        <Field
-          id="credential-memo"
-          label={t("admin.platform.memo")}
-          value={credentialMemo}
-          onChange={setCredentialMemo}
-        />
-      </FormRow>
-      <FormRow
-        submit={t("admin.platform.updateMemo")}
-        pending={updateCredentialMeta.isPending}
-        onSubmit={() => updateCredentialMeta.mutate(undefined)}
-      >
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="credential-target"
-            value={credentialTarget}
-            onChange={setCredentialTarget}
-            ariaLabel={t("admin.platform.credential")}
-          >
-            <SelectOption value="">
-              {t("admin.platform.pickCredential")}
-            </SelectOption>
-            {(credentials.data ?? []).map((credential) => (
-              <SelectOption key={credential.id} value={credential.id}>
-                {credential.key_id}
-              </SelectOption>
-            ))}
-          </SelectInput>
-        </div>
-        <Field
-          id="credential-target-memo"
-          label={t("admin.platform.memo")}
-          value={credentialTargetMemo}
-          onChange={setCredentialTargetMemo}
-        />
-      </FormRow>
-      <DataTable
-        rows={credentials.data ?? []}
-        rowKey={(row) => row.id}
-        columns={[
-          { header: t("common.keyId"), render: (row) => row.key_id },
-          { header: t("admin.platform.scope"), render: (row) => row.scope },
-          { header: t("admin.platform.memo"), render: (row) => row.memo },
-          {
-            header: t("common.status"),
-            render: (row) => (
-              <Badge variant={row.revoked ? "outline" : "default"}>
-                {row.revoked
-                  ? t("admin.platform.revoked")
-                  : t("admin.platform.active")}
-              </Badge>
-            ),
-          },
-          {
-            header: "",
-            render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={revokeCredential.isPending}
-                onClick={() => revokeCredential.mutate(row.id)}
-              >
-                {t("common.revoke")}
-              </Button>
-            ),
-          },
-        ]}
-      />
-    </Section>
+      columns={columns}
+      getRowId={(credential) => credential.id}
+      getRowLabel={(credential) => credential.key_id}
+      queryKey={["platform", "credentials"]}
+      query={emptyCredentialPage}
+    />
   )
 }

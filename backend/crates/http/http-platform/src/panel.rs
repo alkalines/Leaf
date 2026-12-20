@@ -17,7 +17,7 @@ use domain_platform::{
     is_newer,
 };
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -235,8 +235,12 @@ pub struct SearchParams {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the hit label.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// A node's virtualization configuration.
@@ -782,13 +786,15 @@ pub async fn search(
         "id" => view.id.clone(),
         _ => view.label.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: params.page,
-            per_page: params.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        params.page,
+        params.per_page,
+        params.search.as_deref(),
+        params.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.label, view.kind)
+    })))
 }
 
 /// `GET /nodes/{id}/virtualization`.

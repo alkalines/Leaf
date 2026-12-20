@@ -336,6 +336,21 @@ async fn tasks_are_queued_filtered_and_follow_the_status_machine() {
     assert_eq!(cancelled.status(), StatusCode::OK);
     assert_eq!(json(cancelled).await["status"], "cancelled");
 
+    let active = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/tasks?active=true",
+            None,
+        )
+        .await,
+    )
+    .await;
+    let active_tasks = active["data"].as_array().expect("a page");
+    assert_eq!(active_tasks.len(), 1);
+    assert_eq!(active_tasks[0]["status"], "queued");
+
     let unknown = call(
         &app,
         "GET",
@@ -804,8 +819,18 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
         .await,
     )
     .await;
-    assert_eq!(hidden["data"].as_array().expect("an array").len(), 1);
-    assert_eq!(hidden["data"][0]["event"], "server:rename");
+    let hidden_records = hidden["data"].as_array().expect("an array");
+    assert_eq!(hidden_records.len(), 2);
+    let admin_record = hidden_records
+        .iter()
+        .find(|record| record["event"] == "server:power.start")
+        .expect("the administrator action stays visible");
+    assert!(admin_record["ip"].is_null());
+    let owner_record = hidden_records
+        .iter()
+        .find(|record| record["event"] == "server:rename")
+        .expect("the owner record stays visible");
+    assert_eq!(owner_record["ip"], "10.0.0.7");
     fixture
         .harness
         .state
@@ -893,7 +918,8 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
                     fixture.harness.state.clock.now(),
                 )
                 .with_server(server.id())
-                .with_subject(domain_audit::AuditSubject::server(server.id(), None)),
+                .with_subject(domain_audit::AuditSubject::server(server.id(), None))
+                .with_ip(Some("10.0.0.1".to_owned())),
             )
             .await
             .expect("records activity");
@@ -937,15 +963,24 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
         .await,
     )
     .await;
-    let events: Vec<&str> = hidden["data"]
-        .as_array()
-        .expect("an array")
+    let records = hidden["data"].as_array().expect("an array");
+    let events: Vec<&str> = records
         .iter()
         .map(|record| record["event"].as_str().expect("event"))
         .collect();
-    assert!(!events.contains(&"server:power.start"));
+    assert!(events.contains(&"server:power.start"));
     assert!(events.contains(&"server:file.write"));
     assert!(events.contains(&"server:rename"));
+    let admin_record = records
+        .iter()
+        .find(|record| record["event"] == "server:power.start")
+        .expect("the administrator action stays visible");
+    assert!(admin_record["ip"].is_null());
+    let member_record = records
+        .iter()
+        .find(|record| record["event"] == "server:file.write")
+        .expect("the subuser action stays visible");
+    assert_eq!(member_record["ip"], "10.0.0.1");
     fixture
         .harness
         .state

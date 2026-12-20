@@ -11,9 +11,17 @@ import type {
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The shared application shell: the sidebar organization switcher, the
-/// icon-only topbar user menu, and the dedicated administration shell.
+/// The shared application shell: the single sidebar account and organization
+/// menu, the administration topbar account menu, and the dedicated
+/// administration shell.
 let panel: Panel
+
+/// Whether `first` precedes `second` in document order.
+function isBefore(first: Element, second: Element): boolean {
+  return Boolean(
+    first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+  )
+}
 
 const admin = {
   id: "6a1c1f1e-0000-4000-8000-000000000001",
@@ -114,19 +122,25 @@ beforeEach(() => {
 })
 
 describe("the normal application shell", () => {
-  it("puts the organization switcher in the sidebar and the user icon in the topbar", async () => {
+  it("keeps one account menu in the sidebar with organizations and account actions", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
 
     renderApp("/")
 
-    const switcher = await screen.findByRole(
+    const account = await screen.findByRole(
       "button",
-      { name: "Switch organization" },
+      { name: "Account menu" },
       { timeout: 30_000 },
     )
     await waitFor(() => {
-      expect(switcher).toHaveTextContent("Acme")
+      expect(account).toHaveTextContent("Acme")
     })
+    expect(
+      screen.getAllByRole("button", { name: "Account menu" }),
+    ).toHaveLength(1)
+    expect(
+      screen.queryByRole("button", { name: "Switch organization" }),
+    ).not.toBeInTheDocument()
 
     const main = screen.getByRole("navigation", { name: "Main" })
     expect(
@@ -140,32 +154,79 @@ describe("the normal application shell", () => {
       screen.queryByRole("link", { name: "Admin dashboard" }),
     ).not.toBeInTheDocument()
 
-    const account = screen.getByRole("button", { name: "Account menu" })
-    expect(account).not.toHaveTextContent(admin.email)
-
     await userEvent.click(account)
+
+    const options = await screen.findAllByRole("menuitemradio")
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining("Personal"),
+      expect.stringContaining("Acme"),
+    ])
 
     for (const name of [
       "Account",
       "Security",
       "Appearance",
       "Organizations",
-      "Admin dashboard",
-      "Sign out",
+      "Admin Dashboard",
+      "API Keys",
+      "Language",
+      "Logout",
     ]) {
-      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument()
+      expect(
+        screen.getByRole("menuitem", { name: new RegExp(name) }),
+      ).toBeInTheDocument()
     }
 
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((item) => item.textContent ?? "")
-    const themeIndex = labels.findIndex((label) => label.includes("Theme"))
-    const adminIndex = labels.findIndex((label) =>
-      label.includes("Admin dashboard"),
+    const items = screen.getAllByRole("menuitem")
+    const orderedLabels = [
+      "Account",
+      "Security",
+      "Appearance",
+      "Organizations",
+      "Admin Dashboard",
+      "Theme",
+      "API Keys",
+      "Language",
+      "Logout",
+    ]
+    let previous = -1
+    for (const label of orderedLabels) {
+      const index = items.findIndex((item) =>
+        (item.textContent ?? "").startsWith(label),
+      )
+      expect(index, label).toBeGreaterThan(previous)
+      previous = index
+    }
+
+    const organizations = screen.getByRole("menuitem", {
+      name: "Organizations",
+    })
+    const adminItem = screen.getByRole("menuitem", { name: "Admin Dashboard" })
+    const themeItem = items.find((item) =>
+      (item.textContent ?? "").startsWith("Theme"),
     )
-    const apiKeysIndex = labels.findIndex((label) => label.includes("API keys"))
-    expect(themeIndex).toBeLessThan(adminIndex)
-    expect(adminIndex).toBeLessThan(apiKeysIndex)
+    if (!themeItem) throw new Error("Theme menu item is missing")
+    const language = screen.getByRole("menuitem", { name: /Language/ })
+    const logout = screen.getByRole("menuitem", { name: "Logout" })
+    const separators = screen.getAllByRole("separator")
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(organizations, separator) && isBefore(separator, adminItem),
+      ),
+    ).toBe(true)
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(adminItem, separator) && isBefore(separator, themeItem),
+      ),
+    ).toBe(true)
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(language, separator) && isBefore(separator, logout),
+      ),
+    ).toBe(true)
   })
 
   it("summarizes the dashboard with stat cards and an empty state", async () => {
@@ -255,7 +316,10 @@ describe("the normal application shell", () => {
     )
 
     expect(
-      screen.queryByRole("menuitem", { name: "Admin dashboard" }),
+      screen.queryByRole("menuitem", { name: "Admin Dashboard" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("menuitem", { name: "Leave Admin Dashboard" }),
     ).not.toBeInTheDocument()
   })
 
@@ -271,12 +335,32 @@ describe("the normal application shell", () => {
       await screen.findByRole("button", { name: "Account menu" }),
     )
     await userEvent.click(
-      screen.getByRole("menuitem", { name: "Admin dashboard" }),
+      screen.getByRole("menuitem", { name: "Admin Dashboard" }),
     )
 
     expect(
       await screen.findByRole("heading", { name: "Administration" }),
     ).toBeInTheDocument()
+  })
+
+  it("lists the server kinds under the Servers category", async () => {
+    panel.on("GET /api/v1/users/me", () => json(member))
+
+    renderApp("/")
+
+    const main = await screen.findByRole("navigation", { name: "Main" })
+    const servers = within(main).getByRole("button", { name: "Servers" })
+    await userEvent.click(servers)
+
+    expect(
+      within(main).getByRole("link", { name: "Virtual machines" }),
+    ).toHaveAttribute("href", "/servers/vms")
+    expect(
+      within(main).getByRole("link", { name: "Containers" }),
+    ).toHaveAttribute("href", "/servers/containers")
+    expect(
+      within(main).getByRole("link", { name: "Settings" }),
+    ).toHaveAttribute("href", "/settings/account")
   })
 
   it("applies the installation display width and top navigation layout", async () => {
@@ -325,50 +409,113 @@ describe("the administration shell", () => {
       within(adminNav).queryByRole("link", { name: "Overview" }),
     ).not.toBeInTheDocument()
     const sidebar = screen.getByRole("complementary")
-    expect(within(sidebar).getByRole("link", { name: /Leaf/ })).toHaveAttribute(
-      "href",
-      "/admin",
-    )
+    expect(
+      within(sidebar).getByRole("button", { name: "Account menu" }),
+    ).toBeInTheDocument()
+    const brandLink = within(sidebar).getByRole("link", { name: /Leaf/ })
+    expect(brandLink).toHaveAttribute("href", "/admin")
+    const backLink = within(sidebar).getByRole("link", {
+      name: "Back to dashboard",
+    })
+    expect(backLink).toHaveAttribute("href", "/")
+    expect(isBefore(brandLink, backLink)).toBe(true)
+    expect(isBefore(backLink, adminNav)).toBe(true)
 
     const infrastructure = within(adminNav).getByRole("button", {
       name: "Infrastructure",
     })
     expect(infrastructure).toHaveAttribute("aria-expanded", "true")
-    expect(
-      within(adminNav).getByRole("link", { name: "Nodes" }),
-    ).toHaveAttribute("href", "/admin/nodes")
-
-    // Settings, Platform, and Clustering share one collapsible category.
-    const system = within(adminNav).getByRole("button", { name: "System" })
-    expect(system).toHaveAttribute("aria-expanded", "false")
-    await userEvent.click(system)
-    expect(system).toHaveAttribute("aria-expanded", "true")
-
     for (const [label, href] of [
-      ["General Settings", "/admin/settings"],
-      ["Platform", "/admin/platform"],
-      ["Clustering", "/admin/clustering"],
+      ["Network", "/admin/network"],
+      ["Firewalls", "/admin/firewall"],
+      ["Storage", "/admin/storage"],
+      ["Nodes", "/admin/nodes"],
+      ["Databases", "/admin/databases"],
+    ]) {
+      expect(
+        within(adminNav).getByRole("link", { name: label }),
+      ).toHaveAttribute("href", href)
+    }
+    expect(
+      within(adminNav).queryByRole("link", { name: "Backups" }),
+    ).not.toBeInTheDocument()
+
+    // System and Media are gone; the Settings and Servers categories replace them.
+    expect(
+      within(adminNav).queryByRole("button", { name: "System" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Media" }),
+    ).not.toBeInTheDocument()
+
+    const monitoring = within(adminNav).getByRole("button", {
+      name: "Monitoring",
+    })
+    expect(monitoring).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(monitoring)
+    expect(monitoring).toHaveAttribute("aria-expanded", "true")
+    for (const [label, href] of [
+      ["Monitoring", "/admin/monitoring"],
+      ["Audit Logs", "/admin/audit-logs"],
+      ["Health", "/admin/health"],
+      ["Webhooks", "/admin/webhooks"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
 
-    const media = within(adminNav).getByRole("button", { name: "Media" })
-    await userEvent.click(media)
+    const settings = within(adminNav).getByRole("button", { name: "Settings" })
+    expect(settings).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(settings)
+    expect(settings).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
-      ["OS Templates", "/admin/media/templates"],
-      ["ISOs", "/admin/media/isos"],
-      ["Media Groups", "/admin/media/groups"],
+      ["Panel Settings", "/admin/settings"],
+      ["Authentication", "/admin/settings/authentication"],
+      ["Mail", "/admin/settings/mail"],
+      ["Backup Settings", "/admin/settings/backups"],
+      ["Virtualization Settings", "/admin/settings/virtualization"],
+      ["Container Settings", "/admin/settings/containers"],
+      ["Limits & Security", "/admin/settings/limits"],
+      ["API Credentials", "/admin/settings/api-credentials"],
+      ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
 
+    const servers = within(adminNav).getByRole("button", { name: "Servers" })
+    await userEvent.click(servers)
+    for (const [label, href] of [
+      ["VMs", "/admin/servers/vms"],
+      ["Containers", "/admin/servers/containers"],
+      ["Eggs", "/admin/eggs"],
+      ["Operating Systems", "/admin/servers/operating-systems"],
+      ["Backups", "/admin/backups"],
+    ]) {
+      expect(
+        within(adminNav).getByRole("link", { name: label }),
+      ).toHaveAttribute("href", href)
+    }
     expect(
-      within(sidebar).getByRole("link", { name: "Back to dashboard" }),
-    ).toHaveAttribute("href", "/")
+      within(adminNav).queryByRole("link", { name: "Docker Images" }),
+    ).not.toBeInTheDocument()
+
+    const directory = within(adminNav).getByRole("button", {
+      name: "Directory",
+    })
+    await userEvent.click(directory)
+    expect(
+      within(adminNav).getByRole("link", { name: "Users" }),
+    ).toHaveAttribute("href", "/admin/users")
+    expect(
+      within(adminNav).getByRole("link", { name: "Organizations" }),
+    ).toHaveAttribute("href", "/admin/organizations")
+    expect(
+      within(adminNav).queryByRole("link", { name: "Access Control" }),
+    ).not.toBeInTheDocument()
+
     expect(
       screen.getAllByRole("banner").every(
         (banner) =>
@@ -377,6 +524,154 @@ describe("the administration shell", () => {
           }) === null,
       ),
     ).toBe(true)
+  })
+
+  it("searches administration resources from the sidebar", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/search", () =>
+      json(
+        page([
+          { kind: "user", id: admin.id, label: "user@example.com" },
+          { kind: "ip-pool", id: "pool-1", label: "public-pool" },
+          { kind: "server", id: "server-1", label: "web-1" },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/users", () => json(page([admin, member])))
+    panel.on("GET /api/v1/roles", () => json(page([])))
+
+    renderApp("/admin/nodes")
+
+    const sidebar = await screen.findByRole("complementary", undefined, {
+      timeout: 30_000,
+    })
+    const backLink = within(sidebar).getByRole("link", {
+      name: "Back to dashboard",
+    })
+    const search = within(sidebar).getByRole("searchbox", {
+      name: "Search administration",
+    })
+    const adminNav = within(sidebar).getByRole("navigation", {
+      name: "Administration",
+    })
+    expect(isBefore(backLink, search)).toBe(true)
+    expect(isBefore(search, adminNav)).toBe(true)
+
+    await userEvent.type(search, "user")
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some((call) => {
+          const url = new URL(call.url)
+          return (
+            url.pathname === "/api/v1/search" &&
+            url.searchParams.get("q") === "user"
+          )
+        }),
+      ).toBe(true)
+    })
+    expect(await screen.findByText("public-pool")).toBeInTheDocument()
+    expect(screen.getByText("web-1")).toBeInTheDocument()
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /user@example\.com/ }),
+    )
+
+    expect(
+      await screen.findByRole("heading", { name: "Users" }),
+    ).toBeInTheDocument()
+  })
+
+  it("keeps the active category collapsed after it is toggled closed", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    const infrastructure = within(adminNav).getByRole("button", {
+      name: "Infrastructure",
+    })
+    expect(infrastructure).toHaveAttribute("aria-expanded", "true")
+    await userEvent.click(
+      within(adminNav).getByRole("button", { name: "Settings" }),
+    )
+    expect(
+      within(adminNav).getByRole("button", { name: "Settings" }),
+    ).toHaveAttribute("aria-expanded", "true")
+
+    await userEvent.click(infrastructure)
+
+    expect(infrastructure).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it("marks only the active settings section in the administration navigation", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+
+    renderApp("/admin/settings/containers")
+
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    const settingsButton = within(adminNav).getByRole("button", {
+      name: "Settings",
+    })
+    if (settingsButton.getAttribute("aria-expanded") === "false") {
+      await userEvent.click(settingsButton)
+    }
+
+    expect(
+      within(adminNav).getByRole("link", { name: "Panel Settings" }),
+    ).not.toHaveAttribute("data-status", "active")
+    expect(
+      within(adminNav).getByRole("link", { name: "Container Settings" }),
+    ).toHaveAttribute("data-status", "active")
+  })
+
+  it("does not load extension points or extension screens", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    expect(
+      panel.calls.some((call) => call.url.includes("/extensions/points")),
+    ).toBe(false)
+  })
+
+  it("leaves the administration area from the account menu", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Account menu" }),
+    )
+
+    expect(
+      screen.queryByRole("menuitem", { name: "Admin Dashboard" }),
+    ).not.toBeInTheDocument()
+    const leave = screen.getByRole("menuitem", {
+      name: "Leave Admin Dashboard",
+    })
+    expect(leave).toHaveAttribute("href", "/")
+    await userEvent.click(leave)
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument()
   })
 
   it("shows operational metrics on the administration overview", async () => {
@@ -448,19 +743,31 @@ describe("the administration shell", () => {
       await within(adminNav).findByRole("link", { name: "Nodes" }),
     ).toBeInTheDocument()
     expect(
-      within(adminNav).queryByRole("button", { name: "Access" }),
+      within(adminNav).queryByRole("link", { name: "Audit" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Directory" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Servers" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Billing" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("link", { name: "Audit Logs" }),
     ).not.toBeInTheDocument()
 
-    // Clustering also accepts node list, so System stays reachable but only
-    // offers the sections the caller may actually use.
+    // Node list also reaches Virtualization Settings, so Settings stays
+    // reachable with only the permitted section.
     await userEvent.click(
-      within(adminNav).getByRole("button", { name: "System" }),
+      within(adminNav).getByRole("button", { name: "Settings" }),
     )
     expect(
-      within(adminNav).getByRole("link", { name: "Clustering" }),
+      within(adminNav).getByRole("link", { name: "Virtualization Settings" }),
     ).toBeInTheDocument()
     expect(
-      within(adminNav).queryByRole("link", { name: "General Settings" }),
+      within(adminNav).queryByRole("link", { name: "Panel Settings" }),
     ).not.toBeInTheDocument()
   })
 

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { Bell, CirclePlay, Server, Square, TriangleAlert } from "lucide-react"
 import { dismissNotice, listNotices, listServers } from "@/client"
@@ -8,17 +8,16 @@ import {
   StatCard,
   Surface,
 } from "@/components/interface/primitives"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { keys, toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
+import { useQueryData } from "@/features/admin/kit"
+import { keys } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/")({
   component: Dashboard,
 })
 
 function Dashboard() {
-  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const dismiss = useMutation({
     mutationFn: async (id: string) => {
@@ -28,30 +27,15 @@ function Dashboard() {
       void queryClient.invalidateQueries({ queryKey: keys.resource("notices") })
     },
   })
-  const servers = useQuery({
-    queryKey: keys.servers,
-    queryFn: async () => {
-      try {
-        const { data } = await listServers({ throwOnError: true })
 
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const servers = useQueryData(keys.servers, async () => {
+    const { data } = await listServers({ throwOnError: true })
+    return data?.data ?? []
   })
 
-  const notices = useQuery({
-    queryKey: keys.resource("notices"),
-    queryFn: async () => {
-      try {
-        const { data } = await listNotices({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const notices = useQueryData(keys.resource("notices"), async () => {
+    const { data } = await listNotices({ throwOnError: true })
+    return data?.data ?? []
   })
 
   const items = servers.data ?? []
@@ -66,36 +50,36 @@ function Dashboard() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title={t("dashboard.title")}
-        description={t("dashboard.description")}
+        title="Dashboard"
+        description="A quick view of your servers and notifications."
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label={t("dashboard.serversUp")}
+          label="Servers up"
           value={running}
-          hint={t("dashboard.total", { count: items.length })}
+          hint={`${items.length} total`}
           icon={CirclePlay}
           tone="success"
         />
         <StatCard
-          label={t("dashboard.errors")}
+          label="Errors"
           value={failing}
-          hint={t("dashboard.errorHint")}
+          hint="Servers reporting errors"
           icon={TriangleAlert}
           tone="destructive"
         />
         <StatCard
-          label={t("dashboard.stopped")}
+          label="Stopped"
           value={stopped}
-          hint={t("dashboard.stoppedHint")}
+          hint="Servers powered off"
           icon={Square}
           tone="neutral"
         />
         <StatCard
-          label={t("dashboard.notifications")}
+          label="Notifications"
           value={activeNotices}
-          hint={t("dashboard.notices", { count: notices.data?.length ?? 0 })}
+          hint={`${notices.data?.length ?? 0} notices`}
           icon={Bell}
           tone="info"
         />
@@ -103,7 +87,7 @@ function Dashboard() {
 
       {activeNoticeItems.length > 0 ? (
         <Surface className="flex flex-col gap-3 p-4">
-          <h2 className="text-sm font-medium">{t("dashboard.noticesTitle")}</h2>
+          <h2 className="text-sm font-medium">Notices</h2>
           <div className="flex flex-col divide-y rounded-lg border">
             {activeNoticeItems.map((notice) => (
               <div
@@ -120,7 +104,7 @@ function Dashboard() {
                   disabled={dismiss.isPending}
                   onClick={() => dismiss.mutate(notice.id)}
                 >
-                  {t("dashboard.noticeDismiss")}
+                  Dismiss
                 </Button>
               </div>
             ))}
@@ -131,26 +115,24 @@ function Dashboard() {
       <Surface className="flex flex-col gap-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <h2 className="text-sm font-medium">
-              {t("dashboard.recentServers")}
-            </h2>
+            <h2 className="text-sm font-medium">Recent servers</h2>
             <p className="text-sm text-muted-foreground">
-              {t("dashboard.recentDescription")}
+              Open one to power it or attach a console.
             </p>
           </div>
           <Button variant="outline" size="sm" asChild>
-            <Link to="/servers">{t("dashboard.viewServers")}</Link>
+            <Link to="/servers">View servers</Link>
           </Button>
         </div>
 
         {items.length === 0 ? (
           <EmptyState
             icon={Server}
-            title={t("dashboard.emptyTitle")}
-            description={t("dashboard.emptyDescription")}
+            title="No servers yet"
+            description="Create a server to see it here and manage its power, console, and lifecycle."
             action={
               <Button size="sm" asChild>
-                <Link to="/servers">{t("dashboard.createServer")}</Link>
+                <Link to="/servers">Create a server</Link>
               </Button>
             }
           />
@@ -164,9 +146,9 @@ function Dashboard() {
                 className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted"
               >
                 <span className="truncate font-medium">{server.name}</span>
-                <Badge variant={serverStatusTone(server.status)}>
+                <StatusBadge tone={serverStatusTone(server.status)}>
                   {server.status}
-                </Badge>
+                </StatusBadge>
               </Link>
             ))}
           </div>

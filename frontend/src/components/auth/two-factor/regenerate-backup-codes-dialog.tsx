@@ -1,7 +1,6 @@
 import { KeyRound } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -15,11 +14,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  errorMessage,
-  useRegenerateRecoveryCodes,
-} from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { useRegenerateRecoveryCodes } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 import { BackupCodes } from "./backup-codes"
 
 export type RegenerateBackupCodesDialogProps = {
@@ -32,7 +28,6 @@ export function RegenerateBackupCodesDialog({
   open,
   onOpenChange,
 }: RegenerateBackupCodesDialogProps) {
-  const { t } = useTranslation()
   const regenerate = useRegenerateRecoveryCodes()
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[]>([])
@@ -51,13 +46,14 @@ export function RegenerateBackupCodesDialog({
       const data = await regenerate.mutateAsync(code.trim())
       setCodes(data.recovery_codes)
       setCode("")
-      toast.success(t("auth.twoFactor.regenerated"))
+      toast.success("Recovery codes regenerated.")
     } catch (error) {
       toast.error(errorMessage(error))
     }
   }
 
   return (
+    // shared-components: allowed — the recovery-code dialog needs a code field and one-time codes
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         {codes.length > 0 ? (
@@ -66,17 +62,15 @@ export function RegenerateBackupCodesDialog({
               <AlertDialogMedia>
                 <KeyRound />
               </AlertDialogMedia>
-              <AlertDialogTitle>
-                {t("auth.twoFactor.newCodes")}
-              </AlertDialogTitle>
+              <AlertDialogTitle>New recovery codes</AlertDialogTitle>
               <AlertDialogDescription>
-                {t("auth.twoFactor.newCodesDesc")}
+                Store these codes now. They will not be shown again.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <BackupCodes codes={codes} />
             <AlertDialogFooter>
               <Button type="button" onClick={() => handleOpenChange(false)}>
-                {t("common.done")}
+                Done
               </Button>
             </AlertDialogFooter>
           </div>
@@ -86,16 +80,14 @@ export function RegenerateBackupCodesDialog({
               <AlertDialogMedia>
                 <KeyRound />
               </AlertDialogMedia>
-              <AlertDialogTitle>
-                {t("auth.twoFactor.regenerateTitle")}
-              </AlertDialogTitle>
+              <AlertDialogTitle>Regenerate recovery codes</AlertDialogTitle>
               <AlertDialogDescription>
-                {t("auth.twoFactor.regenerateDesc")}
+                Confirm with a code from your authenticator app.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <Field>
               <FieldLabel htmlFor="regenerate-two-factor-code">
-                {t("auth.twoFactor.authCode")}
+                Authentication code
               </FieldLabel>
               <Input
                 id="regenerate-two-factor-code"
@@ -110,11 +102,11 @@ export function RegenerateBackupCodesDialog({
             <AlertDialogFooter>
               <AlertDialogCancel asChild>
                 <Button type="button" variant="outline">
-                  {t("common.cancel")}
+                  Cancel
                 </Button>
               </AlertDialogCancel>
               <Button type="submit" disabled={regenerate.isPending}>
-                {t("auth.twoFactor.regenerateSubmit")}
+                Regenerate
               </Button>
             </AlertDialogFooter>
           </form>

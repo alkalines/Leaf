@@ -305,6 +305,25 @@ async fn a_valid_handoff_token_logs_in_and_a_forged_one_is_401() {
     .await;
     assert_eq!(current.status(), StatusCode::OK);
 
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sessions")
+            .header("cookie", &session_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let sessions = json(listed).await;
+    let current_session = sessions["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|session| session["current"] == true)
+        .expect("the current session");
+    assert_eq!(current_session["remember_me"], true, "{sessions}");
+
     let forged = send(
         &app,
         Request::builder()

@@ -1,5 +1,4 @@
 import type { UserView } from "@/client"
-import type { MessageKey } from "@/lib/i18n"
 
 /// The subset of the session response the admin shell needs to authorize
 /// navigation and routes.
@@ -72,218 +71,216 @@ export function canAccessAdmin(session: AdminSession): boolean {
 /// One entry of the administration navigation.
 export type AdminSection = {
   key:
-    | "nodes"
-    | "users"
-    | "access"
-    | "organizations"
-    | "servers"
-    | "settings"
-    | "media-templates"
-    | "media-isos"
-    | "media-groups"
-    | "storage"
     | "network"
-    | "dns"
     | "firewall"
+    | "storage"
+    | "nodes"
     | "backups"
-    | "eggs"
-    | "mounts"
     | "databases"
-    | "operations"
-    | "activity"
-    | "webhooks"
-    | "logs"
-    | "health"
+    | "monitoring"
     | "audit-logs"
-    | "clustering"
-    | "platform"
-    | "panel"
-    | "extensions"
-  labelKey: MessageKey
+    | "health"
+    | "webhooks"
+    | "vms"
+    | "containers"
+    | "eggs"
+    | "operating-systems"
+    | "users"
+    | "organizations"
+    | "panel-settings"
+    | "authentication"
+    | "mail"
+    | "backup-settings"
+    | "virtualization-settings"
+    | "container-settings"
+    | "limits-security"
+    | "api-credentials"
+    | "access-controls"
+    | "billing-invoices"
+    | "billing-expenses"
+    | "billing-products"
+    | "billing-payment-gateways"
+    | "billing-integrations"
+  label: string
   to:
-    | "/admin/nodes"
-    | "/admin/users"
-    | "/admin/access"
-    | "/admin/organizations"
-    | "/admin/servers"
-    | "/admin/settings"
-    | "/admin/media/templates"
-    | "/admin/media/isos"
-    | "/admin/media/groups"
-    | "/admin/storage"
     | "/admin/network"
-    | "/admin/dns"
     | "/admin/firewall"
+    | "/admin/storage"
+    | "/admin/nodes"
     | "/admin/backups"
-    | "/admin/eggs"
-    | "/admin/mounts"
     | "/admin/databases"
-    | "/admin/operations"
-    | "/admin/activity"
-    | "/admin/webhooks"
-    | "/admin/logs"
-    | "/admin/health"
+    | "/admin/monitoring"
     | "/admin/audit-logs"
-    | "/admin/clustering"
-    | "/admin/platform"
-    | "/admin/panel"
-    | "/admin/extensions"
+    | "/admin/health"
+    | "/admin/webhooks"
+    | "/admin/servers/vms"
+    | "/admin/servers/containers"
+    | "/admin/eggs"
+    | "/admin/servers/operating-systems"
+    | "/admin/users"
+    | "/admin/organizations"
+    | "/admin/settings"
+    | "/admin/settings/authentication"
+    | "/admin/settings/mail"
+    | "/admin/settings/backups"
+    | "/admin/settings/virtualization"
+    | "/admin/settings/containers"
+    | "/admin/settings/access-controls"
+    | "/admin/settings/limits"
+    | "/admin/settings/api-credentials"
+    | "/admin/billing/invoices"
+    | "/admin/billing/expenses"
+    | "/admin/billing/products"
+    | "/admin/billing/payment-gateways"
+    | "/admin/billing/integrations"
   permissions: readonly string[]
 }
 
 /// A collapsible group of administration sections.
 export type AdminCategory = {
-  key: "infrastructure" | "access" | "operations" | "media" | "system"
-  labelKey: MessageKey
+  key:
+    | "infrastructure"
+    | "monitoring"
+    | "servers"
+    | "directory"
+    | "settings"
+    | "billing"
+  label: string
   sections: readonly AdminSection[]
 }
 
 /// The admin sections in navigation order. Each entry names the permissions
 /// that make it reachable; a Root Admin bypasses the permission check.
+/// Placeholders without a capability permission yet are gated by `root admin`.
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
-    key: "nodes",
-    labelKey: "admin.nav.section.nodes",
-    to: "/admin/nodes",
-    permissions: ["node list"],
-  },
-  {
-    key: "users",
-    labelKey: "admin.nav.section.users",
-    to: "/admin/users",
-    permissions: ["user list"],
-  },
-  {
-    key: "access",
-    labelKey: "admin.nav.section.access",
-    to: "/admin/access",
-    permissions: ["role list"],
-  },
-  {
-    key: "organizations",
-    labelKey: "admin.nav.section.organizations",
-    to: "/admin/organizations",
-    permissions: ["organization list"],
-  },
-  {
-    key: "servers",
-    labelKey: "admin.nav.section.servers",
-    to: "/admin/servers",
-    permissions: ["server list"],
-  },
-  {
-    key: "settings",
-    labelKey: "admin.nav.section.settings",
-    to: "/admin/settings",
-    permissions: ["settings view", "settings list"],
-  },
-  {
-    key: "media-templates",
-    labelKey: "admin.nav.section.mediaTemplates",
-    to: "/admin/media/templates",
-    permissions: ["media list"],
-  },
-  {
-    key: "media-isos",
-    labelKey: "admin.nav.section.mediaIsos",
-    to: "/admin/media/isos",
-    permissions: ["media list"],
-  },
-  {
-    key: "media-groups",
-    labelKey: "admin.nav.section.mediaGroups",
-    to: "/admin/media/groups",
-    permissions: ["media list"],
-  },
-  {
-    key: "storage",
-    labelKey: "admin.nav.section.storage",
-    to: "/admin/storage",
-    permissions: ["storage list", "volume list"],
-  },
-  {
     key: "network",
-    labelKey: "admin.nav.section.network",
+    label: "Network",
     to: "/admin/network",
     permissions: ["network list", "ip-pool list"],
   },
   {
-    key: "dns",
-    labelKey: "admin.nav.section.dns",
-    to: "/admin/dns",
-    permissions: ["dns list"],
-  },
-  {
     key: "firewall",
-    labelKey: "admin.nav.section.firewall",
+    label: "Firewalls",
     to: "/admin/firewall",
     permissions: ["firewall list"],
   },
   {
+    key: "storage",
+    label: "Storage",
+    to: "/admin/storage",
+    permissions: ["storage list", "volume list", "mount list", "mount view"],
+  },
+  {
+    key: "nodes",
+    label: "Nodes",
+    to: "/admin/nodes",
+    permissions: ["node list"],
+  },
+  {
     key: "backups",
-    labelKey: "admin.nav.section.backups",
+    label: "Backups",
     to: "/admin/backups",
     permissions: ["backup list"],
   },
   {
-    key: "eggs",
-    labelKey: "admin.nav.section.eggs",
-    to: "/admin/eggs",
-    permissions: ["egg list", "egg view"],
-  },
-  {
-    key: "mounts",
-    labelKey: "admin.nav.section.mounts",
-    to: "/admin/mounts",
-    permissions: ["mount list", "mount view"],
-  },
-  {
     key: "databases",
-    labelKey: "admin.nav.section.databases",
+    label: "Databases",
     to: "/admin/databases",
     permissions: ["database list", "database view"],
   },
   {
-    key: "operations",
-    labelKey: "admin.nav.section.operations",
-    to: "/admin/operations",
-    permissions: ["monitoring view", "log list"],
+    key: "monitoring",
+    label: "Monitoring",
+    to: "/admin/monitoring",
+    permissions: ["monitoring view"],
   },
   {
     key: "audit-logs",
-    labelKey: "admin.nav.section.auditLogs",
+    label: "Audit Logs",
     to: "/admin/audit-logs",
-    permissions: ["log list"],
-  },
-  {
-    key: "activity",
-    labelKey: "admin.nav.section.activity",
-    to: "/admin/activity",
-    permissions: ["log list"],
-  },
-  {
-    key: "webhooks",
-    labelKey: "admin.nav.section.webhooks",
-    to: "/admin/webhooks",
-    permissions: ["log list"],
-  },
-  {
-    key: "logs",
-    labelKey: "admin.nav.section.logs",
-    to: "/admin/logs",
-    permissions: ["log list", "log view"],
+    permissions: ["log list", "log view", "monitoring view"],
   },
   {
     key: "health",
-    labelKey: "admin.nav.section.health",
+    label: "Health",
     to: "/admin/health",
     permissions: ["health view"],
   },
   {
-    key: "clustering",
-    labelKey: "admin.nav.section.clustering",
-    to: "/admin/clustering",
+    key: "webhooks",
+    label: "Webhooks",
+    to: "/admin/webhooks",
+    permissions: ["log list"],
+  },
+  {
+    key: "vms",
+    label: "VMs",
+    to: "/admin/servers/vms",
+    permissions: ["server list"],
+  },
+  {
+    key: "containers",
+    label: "Containers",
+    to: "/admin/servers/containers",
+    permissions: [ROOT_ADMIN_PERMISSION],
+  },
+  {
+    key: "eggs",
+    label: "Eggs",
+    to: "/admin/eggs",
+    permissions: ["egg list", "egg view"],
+  },
+  {
+    key: "operating-systems",
+    label: "Operating Systems",
+    to: "/admin/servers/operating-systems",
+    permissions: ["media list"],
+  },
+  {
+    key: "users",
+    label: "Users",
+    to: "/admin/users",
+    permissions: ["user list"],
+  },
+  {
+    key: "organizations",
+    label: "Organizations",
+    to: "/admin/organizations",
+    permissions: ["organization list"],
+  },
+  {
+    key: "panel-settings",
+    label: "Panel Settings",
+    to: "/admin/settings",
+    permissions: ["settings view", "settings list", "notice list"],
+  },
+  {
+    key: "authentication",
+    label: "Authentication",
+    to: "/admin/settings/authentication",
+    permissions: ["sso list", "sso view", "sso create", "sso update"],
+  },
+  {
+    key: "mail",
+    label: "Mail",
+    to: "/admin/settings/mail",
+    permissions: ["email list", "email view", "settings view", "settings list"],
+  },
+  {
+    key: "backup-settings",
+    label: "Backup Settings",
+    to: "/admin/settings/backups",
+    permissions: ["backup list"],
+  },
+  {
+    key: "virtualization-settings",
+    label: "Virtualization Settings",
+    to: "/admin/settings/virtualization",
     permissions: [
+      "plan list",
+      "recipe list",
+      "panel view",
       "clustering list",
       "import list",
       "baremetal list",
@@ -293,33 +290,63 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     ],
   },
   {
-    key: "platform",
-    labelKey: "admin.nav.section.platform",
-    to: "/admin/platform",
-    permissions: [
-      "plan list",
-      "api-credential list",
-      "notice list",
-      "email list",
-      "recipe list",
-    ],
+    key: "container-settings",
+    label: "Container Settings",
+    to: "/admin/settings/containers",
+    permissions: ["settings view", "settings list"],
   },
   {
-    key: "panel",
-    labelKey: "admin.nav.section.panel",
-    to: "/admin/panel",
+    key: "limits-security",
+    label: "Limits & Security",
+    to: "/admin/settings/limits",
     permissions: [
-      "panel view",
-      "panel update",
       "settings view",
       "settings list",
+      "panel view",
+      "panel update",
     ],
   },
   {
-    key: "extensions",
-    labelKey: "admin.nav.section.extensions",
-    to: "/admin/extensions",
-    permissions: ["settings view", "settings list"],
+    key: "api-credentials",
+    label: "API Credentials",
+    to: "/admin/settings/api-credentials",
+    permissions: ["api-credential list"],
+  },
+  {
+    key: "access-controls",
+    label: "Access Controls",
+    to: "/admin/settings/access-controls",
+    permissions: ["role list"],
+  },
+  {
+    key: "billing-invoices",
+    label: "Invoices",
+    to: "/admin/billing/invoices",
+    permissions: [ROOT_ADMIN_PERMISSION],
+  },
+  {
+    key: "billing-expenses",
+    label: "Expenses",
+    to: "/admin/billing/expenses",
+    permissions: [ROOT_ADMIN_PERMISSION],
+  },
+  {
+    key: "billing-products",
+    label: "Products",
+    to: "/admin/billing/products",
+    permissions: [ROOT_ADMIN_PERMISSION],
+  },
+  {
+    key: "billing-payment-gateways",
+    label: "Payment Gateways",
+    to: "/admin/billing/payment-gateways",
+    permissions: [ROOT_ADMIN_PERMISSION],
+  },
+  {
+    key: "billing-integrations",
+    label: "Custom Integrations",
+    to: "/admin/billing/integrations",
+    permissions: [ROOT_ADMIN_PERMISSION],
   },
 ]
 
@@ -333,60 +360,69 @@ function section(key: AdminSection["key"]): AdminSection {
   return entry
 }
 
-/// Administration categories in navigation order. General Settings, Platform,
-/// and Clustering deliberately share the System category.
+/// Administration categories in navigation order.
 export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   {
     key: "infrastructure",
-    labelKey: "admin.nav.category.infrastructure",
+    label: "Infrastructure",
     sections: [
-      section("nodes"),
-      section("servers"),
-      section("storage"),
       section("network"),
-      section("dns"),
       section("firewall"),
-      section("backups"),
-      section("eggs"),
-      section("mounts"),
+      section("storage"),
+      section("nodes"),
       section("databases"),
     ],
   },
   {
-    key: "access",
-    labelKey: "admin.nav.category.access",
-    sections: [section("users"), section("access"), section("organizations")],
-  },
-  {
-    key: "operations",
-    labelKey: "admin.nav.category.operations",
+    key: "monitoring",
+    label: "Monitoring",
     sections: [
-      section("operations"),
+      section("monitoring"),
       section("audit-logs"),
-      section("activity"),
-      section("webhooks"),
-      section("logs"),
       section("health"),
+      section("webhooks"),
     ],
   },
   {
-    key: "media",
-    labelKey: "admin.nav.category.media",
+    key: "servers",
+    label: "Servers",
     sections: [
-      section("media-templates"),
-      section("media-isos"),
-      section("media-groups"),
+      section("vms"),
+      section("containers"),
+      section("eggs"),
+      section("operating-systems"),
+      section("backups"),
     ],
   },
   {
-    key: "system",
-    labelKey: "admin.nav.category.system",
+    key: "directory",
+    label: "Directory",
+    sections: [section("users"), section("organizations")],
+  },
+  {
+    key: "settings",
+    label: "Settings",
     sections: [
-      section("settings"),
-      section("platform"),
-      section("clustering"),
-      section("panel"),
-      section("extensions"),
+      section("panel-settings"),
+      section("authentication"),
+      section("mail"),
+      section("backup-settings"),
+      section("virtualization-settings"),
+      section("container-settings"),
+      section("limits-security"),
+      section("api-credentials"),
+      section("access-controls"),
+    ],
+  },
+  {
+    key: "billing",
+    label: "Billing",
+    sections: [
+      section("billing-invoices"),
+      section("billing-expenses"),
+      section("billing-products"),
+      section("billing-payment-gateways"),
+      section("billing-integrations"),
     ],
   },
 ]

@@ -1,10 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { AdminMediaTemplatesScreen } from "@/components/admin/media/templates"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// OS templates now live on the Operating Systems screen.
 export const Route = createFileRoute("/_app/admin/media/templates")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["media list"])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/servers/operating-systems" })
   },
-  component: AdminMediaTemplatesScreen,
+  component: () => null,
 })

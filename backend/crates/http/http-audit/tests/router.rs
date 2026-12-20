@@ -8,8 +8,9 @@ use domain_access::{Permission, Role, RoleRepository as _};
 use domain_api_keys::KeyOwner;
 use domain_audit::{Actor, AuditEvent, AuditOutcome, AuditSubject, AuthMethod};
 use domain_organizations::MemberRole;
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, OrganizationId, RoleId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, RoleId, ServerId, UserId};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -58,6 +59,16 @@ async fn login(app: &Router, email: &str, password: &str) -> String {
         .next()
         .expect("the name=value pair")
         .to_owned()
+}
+
+async fn register(harness: &Harness, email: &str) -> UserId {
+    harness
+        .state
+        .auth
+        .register(email, "pw")
+        .await
+        .expect("registers")
+        .id()
 }
 
 async fn call(app: &Router, method: &str, cookie: &str, path: &str) -> Response {
@@ -232,6 +243,32 @@ async fn admin_lists_filters_paginates_and_never_caches() {
     .await;
     assert_eq!(next_page["data"].as_array().expect("a page").len(), 1);
     assert!(next_page["meta"]["next_cursor"].is_null());
+
+    let page_two = json(
+        call(
+            &app,
+            "GET",
+            &admin_cookie,
+            "/api/v1/logs?category=server&page=2&per_page=2",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_two["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(page_two["meta"]["total"], 3);
+
+    let searched = json(
+        call(
+            &app,
+            "GET",
+            &admin_cookie,
+            "/api/v1/logs?category=server&search=updated",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(searched["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(searched["data"][0]["event"], "server.updated");
 
     let refused = call(&app, "GET", &owner_cookie, "/api/v1/logs").await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
@@ -603,4 +640,166 @@ async fn self_feed_returns_only_own_entries() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], own.id().to_string());
     assert_eq!(entries[0]["ip"], "203.0.113.1");
+}
+
+async fn seed_server(harness: &Harness, owner: UserId, name: &str) -> Server {
+    let spec = ServerSpec::builder()
+        .cores(2)
+        .memory_mb(1024)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec");
+    let server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        NodeId::new(),
+        name.to_owned(),
+        ServerKind::Vm,
+        spec,
+    )
+    .expect("a valid server");
+    harness.servers.create(&server).await.expect("stored");
+    server
+}
+
+async fn seed_server_entry(
+    harness: &Harness,
+    event: AuditEvent,
+    context: &domain_audit::AuditContext,
+    server: ServerId,
+    second: i64,
+) -> domain_audit::AuditEntry {
+    let draft = context
+        .draft(event, at(second))
+        .with_outcome(AuditOutcome::Success)
+        .with_server(server)
+        .with_subject(AuditSubject::server(server, None));
+    harness
+        .state
+        .audit
+        .record(&draft)
+        .await
+        .expect("audit recorded")
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers server scoping, administrator redaction, and admin viewing together"
+)]
+async fn server_feed_scopes_to_the_server_and_redacts_restricted_actors() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let owner = register(&harness, "owner@example.com").await;
+    let other = register(&harness, "other@example.com").await;
+    let admin = register(&harness, "admin@example.com").await;
+    harness.grant_root_admin(admin).await;
+    register(&harness, "stranger@example.com").await;
+    let server = seed_server(&harness, owner, "web").await;
+    let other_server = seed_server(&harness, other, "other").await;
+    let owner_context = actor(owner, "owner@example.com", "203.0.113.1");
+    let other_context = actor(other, "other@example.com", "203.0.113.2");
+    let admin_context = actor(admin, "admin@example.com", "203.0.113.3");
+    let own = seed_server_entry(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &owner_context,
+        server.id(),
+        10,
+    )
+    .await;
+    let foreign = seed_server_entry(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &other_context,
+        other_server.id(),
+        20,
+    )
+    .await;
+    let other_on_server = seed_server_entry(
+        &harness,
+        AuditEvent::ServerUpdated,
+        &other_context,
+        server.id(),
+        30,
+    )
+    .await;
+    let admin_on_server = seed_server_entry(
+        &harness,
+        AuditEvent::AdminServerLimitsUpdated,
+        &admin_context,
+        server.id(),
+        40,
+    )
+    .await;
+    let owner_cookie = login(&app, "owner@example.com", "pw").await;
+    let path = format!(
+        "/api/v1/servers/{}/audit-logs?server_id={}",
+        server.id(),
+        other_server.id()
+    );
+    let response = call(&app, "GET", &owner_cookie, &path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+    let body = json(response).await;
+    let entries = body["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["id"], admin_on_server.id().to_string());
+    assert_eq!(entries[1]["id"], other_on_server.id().to_string());
+    assert_eq!(entries[2]["id"], own.id().to_string());
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["id"] != foreign.id().to_string())
+    );
+    assert_eq!(entries[2]["ip"], "203.0.113.1");
+    assert_eq!(entries[0]["ip"], "203.0.113.3");
+    assert_eq!(entries[1]["ip"], "203.0.113.2");
+
+    harness
+        .state
+        .activity_hide_admin
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let response = call(&app, "GET", &owner_cookie, &path).await;
+    let body = json(response).await;
+    let entries = body["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["id"], admin_on_server.id().to_string());
+    assert_eq!(entries[0]["ip"], serde_json::Value::Null);
+    assert_eq!(entries[1]["id"], other_on_server.id().to_string());
+    assert_eq!(entries[1]["ip"], serde_json::Value::Null);
+    assert_eq!(entries[2]["id"], own.id().to_string());
+    assert_eq!(entries[2]["ip"], "203.0.113.1");
+
+    let stranger_cookie = login(&app, "stranger@example.com", "pw").await;
+    let response = call(
+        &app,
+        "GET",
+        &stranger_cookie,
+        &format!("/api/v1/servers/{}/audit-logs", server.id()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let admin_cookie = login(&app, "admin@example.com", "pw").await;
+    let response = call(
+        &app,
+        "GET",
+        &admin_cookie,
+        &format!("/api/v1/servers/{}/audit-logs", server.id()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["data"][0]["ip"], "203.0.113.3");
+    harness
+        .state
+        .activity_hide_admin
+        .store(false, std::sync::atomic::Ordering::Relaxed);
 }

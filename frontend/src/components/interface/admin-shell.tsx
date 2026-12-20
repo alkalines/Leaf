@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router"
+import { useRouterState } from "@tanstack/react-router"
 import { cn } from "cn"
 import {
   Activity,
@@ -6,123 +6,125 @@ import {
   ArrowLeft,
   Boxes,
   Building2,
-  ChevronDown,
+  Container,
   Cpu,
+  CreditCard,
   Database,
   Egg,
-  FolderInput,
-  Globe,
   HardDrive,
   HeartPulse,
-  Image,
   KeyRound,
   LayoutGrid,
+  Mail,
+  Gauge,
+  Monitor,
   Network,
-  Puzzle,
+  Package,
+  Plug,
+  Receipt,
   ScrollText,
   Server,
   Settings,
   Shield,
   Users,
+  Wallet,
   Webhook,
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
   type AdminCategory,
   type AdminSection,
-  hasPermission,
   visibleCategories,
 } from "@/components/admin/permissions"
-import { UserButton } from "@/components/auth/user/user-button"
-import { buttonVariants } from "@/components/ui/button"
+import { AccountMenu } from "@/components/auth/user/account-menu"
+import { AdminSearch } from "@/components/interface/admin-search"
+import {
+  Sidebar,
+  SidebarBrand,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarLink,
+  SidebarNav,
+} from "@/components/interface/sidebar"
 import { useSession } from "@/features/sessions/hooks"
-import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
-import { useExtensionPoints } from "@/lib/extensions"
-import { useTranslation } from "@/lib/i18n"
-import { RenderHook } from "@/lib/render-hooks"
+import { BrandingFooter, useBranding } from "@/lib/branding"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
-  nodes: Cpu,
-  users: Users,
-  access: KeyRound,
-  organizations: Building2,
-  servers: Server,
-  settings: Settings,
-  "media-templates": Image,
-  "media-isos": Image,
-  "media-groups": Image,
-  storage: HardDrive,
   network: Network,
-  dns: Globe,
   firewall: Shield,
+  storage: HardDrive,
+  nodes: Cpu,
   backups: Archive,
-  eggs: Egg,
-  mounts: FolderInput,
   databases: Database,
-  operations: Activity,
-  activity: Activity,
-  webhooks: Webhook,
-  logs: ScrollText,
-  health: HeartPulse,
+  monitoring: Activity,
   "audit-logs": ScrollText,
-  clustering: Boxes,
-  platform: LayoutGrid,
-  panel: Settings,
-  extensions: Puzzle,
+  health: HeartPulse,
+  webhooks: Webhook,
+  vms: Server,
+  containers: Container,
+  eggs: Egg,
+  "operating-systems": Monitor,
+  users: Users,
+  organizations: Building2,
+  "panel-settings": Settings,
+  "virtualization-settings": LayoutGrid,
+  "container-settings": Container,
+  "limits-security": Gauge,
+  "api-credentials": KeyRound,
+  "access-controls": KeyRound,
+  "backup-settings": Archive,
+  authentication: KeyRound,
+  mail: Mail,
+  "billing-invoices": Receipt,
+  "billing-expenses": Wallet,
+  "billing-products": Package,
+  "billing-payment-gateways": CreditCard,
+  "billing-integrations": Plug,
 }
 
 const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {
   infrastructure: Server,
-  access: Users,
-  operations: Activity,
-  media: Image,
-  system: Settings,
+  monitoring: Activity,
+  servers: Boxes,
+  directory: Users,
+  settings: Settings,
+  billing: CreditCard,
 }
-
-const subnavClass =
-  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
 
 /// The dedicated administration shell: it replaces the normal sidebar and
 /// organization switcher with category-based admin navigation, keeps the brand
-/// link as the administration home, and offers a sidebar link back to the
-/// normal dashboard.
+/// link as the administration home, places the link back to the normal
+/// dashboard directly below the brand link, and keeps the account menu at the
+/// bottom of the sidebar.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
-  const { t } = useTranslation()
   const { branding } = useBranding()
-  const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
-  const screens = adminScreens.filter(
-    (screen) =>
-      !screen.required_permission ||
-      (session.data
-        ? hasPermission(session.data, screen.required_permission)
-        : false),
-  )
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const activeCategory = categories.find((category) =>
+  const activeCategoryKey = categories.find((category) =>
     category.sections.some(
       (section) =>
         pathname === section.to || pathname.startsWith(`${section.to}/`),
     ),
-  )
+  )?.key
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>(
-    () => (activeCategory ? { [activeCategory.key]: true } : {}),
+    () => (activeCategoryKey ? { [activeCategoryKey]: true } : {}),
   )
 
   // Navigating to a section opens its category without collapsing the others
-  // the administrator already opened.
+  // the administrator already opened. Keying the effect by category and path
+  // keeps a manual collapse from being reopened until the next navigation.
   useEffect(() => {
-    if (!activeCategory) return
+    if (!activeCategoryKey || !pathname) return
 
     setOpenCategories((previous) =>
-      previous[activeCategory.key]
+      previous[activeCategoryKey]
         ? previous
-        : { ...previous, [activeCategory.key]: true },
+        : { ...previous, [activeCategoryKey]: true },
     )
-  }, [activeCategory])
+  }, [activeCategoryKey, pathname])
 
   function toggle(category: AdminCategory) {
     setOpenCategories((previous) => ({
@@ -133,107 +135,54 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
-      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-64 md:border-r md:border-b-0 md:p-3">
-        <Link
-          to="/admin"
-          className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
-        >
-          <Brandmark className="truncate" />
-          <span className="ml-auto rounded-md bg-muted px-1.5 py-0.5 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-            {t("shell.admin.badge")}
-          </span>
-        </Link>
+      <Sidebar width="wide">
+        <SidebarBrand to="/admin" label="Admin" />
 
-        <nav
-          aria-label={t("shell.admin.title")}
-          className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
-        >
+        <SidebarLink to="/" icon={ArrowLeft}>
+          Back to dashboard
+        </SidebarLink>
+
+        <AdminSearch />
+
+        <SidebarNav label="Administration" variant="fill">
           {categories.map((category) => {
-            const CategoryIcon = categoryIcons[category.key]
             const open = Boolean(openCategories[category.key])
-            const listId = `admin-category-${category.key}`
 
             return (
-              <div key={category.key} className="flex flex-col gap-0.5">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={listId}
-                  onClick={() => toggle(category)}
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <CategoryIcon className="size-4" />
-                  <span className="whitespace-nowrap">
-                    {t(category.labelKey)}
-                  </span>
-                  <ChevronDown
-                    className={cn(
-                      "ml-auto size-3.5 transition-transform",
-                      open && "rotate-180",
-                    )}
-                  />
-                </button>
-                {open ? (
-                  <div
-                    id={listId}
-                    className="ml-3 flex flex-col gap-0.5 border-l pl-2"
+              <SidebarGroup
+                key={category.key}
+                label={category.label}
+                icon={categoryIcons[category.key]}
+                open={open}
+                onToggle={() => toggle(category)}
+                controlsId={`admin-category-${category.key}`}
+              >
+                {category.sections.map((section) => (
+                  <SidebarLink
+                    key={section.key}
+                    to={section.to}
+                    activeOptions={{ exact: true }}
+                    icon={sectionIcons[section.key]}
                   >
-                    {category.sections.map((section) => {
-                      const SectionIcon = sectionIcons[section.key]
-                      return (
-                        <Link
-                          key={section.key}
-                          to={section.to}
-                          className={subnavClass}
-                        >
-                          <SectionIcon className="size-4" />
-                          {t(section.labelKey)}
-                        </Link>
-                      )
-                    })}
-                  </div>
-                ) : null}
-              </div>
+                    {section.label}
+                  </SidebarLink>
+                ))}
+              </SidebarGroup>
             )
           })}
+        </SidebarNav>
 
-          {screens.length > 0 ? (
-            <div className="flex flex-col gap-0.5">
-              {screens.map((screen) => (
-                <Link key={screen.id} to={screen.route} className={subnavClass}>
-                  <Puzzle className="size-4" />
-                  {screen.title}
-                </Link>
-              ))}
-            </div>
-          ) : null}
-        </nav>
-
-        <div className="mt-auto border-t pt-2">
-          <Link
-            to="/"
-            className={cn(
-              buttonVariants({ variant: "outline", size: "sm" }),
-              "w-full justify-start",
-            )}
-          >
-            <ArrowLeft />
-            {t("shell.admin.back")}
-          </Link>
-        </div>
-      </aside>
+        <SidebarFooter>
+          <AccountMenu />
+        </SidebarFooter>
+      </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate text-sm text-muted-foreground">
-              {t("shell.admin.title")}
+              Administration
             </span>
-            <RenderHook position="header-widgets" />
-          </div>
-          <div className="flex items-center gap-2">
-            <RenderHook position="header-actions" />
-            <UserButton inAdmin />
           </div>
         </header>
 
@@ -246,13 +195,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 : "max-w-6xl",
             )}
           >
-            <RenderHook position="page-components" />
             {children}
           </div>
         </main>
-        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
-        <RenderHook position="footer-end" />
       </div>
     </div>
   )

@@ -1,7 +1,6 @@
 import { Check, Copy } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,12 +14,10 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
-  errorMessage,
   useBeginTwoFactor,
   useConfirmTwoFactor,
 } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
-import { RenderHook } from "@/lib/render-hooks"
+import { errorMessage } from "@/lib/api"
 import { BackupCodes } from "./backup-codes"
 
 type Step = "start" | "verify" | "backupCodes"
@@ -35,7 +32,6 @@ export function EnableTwoFactorDialog({
   open,
   onOpenChange,
 }: EnableTwoFactorDialogProps) {
-  const { t } = useTranslation()
   const begin = useBeginTwoFactor()
   const confirm = useConfirmTwoFactor()
   const [step, setStep] = useState<Step>("start")
@@ -76,7 +72,7 @@ export function EnableTwoFactorDialog({
       const data = await confirm.mutateAsync(code.trim())
       setCodes(data.recovery_codes)
       setStep("backupCodes")
-      toast.success(t("auth.twoFactor.enabledToast"))
+      toast.success("Two-factor authentication enabled.")
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -92,22 +88,21 @@ export function EnableTwoFactorDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("auth.twoFactor.enableTitle")}</DialogTitle>
+          <DialogTitle>Enable two-factor authentication</DialogTitle>
           <DialogDescription>
             {step === "start"
-              ? t("auth.twoFactor.startDesc")
+              ? "Start enrollment to receive an authenticator secret."
               : step === "verify"
-                ? t("auth.twoFactor.verifyDesc")
-                : t("auth.twoFactor.codesDesc")}
+                ? "Add the secret to your authenticator app, then confirm a code."
+                : "Store these recovery codes somewhere safe. They are shown once."}
           </DialogDescription>
         </DialogHeader>
-        <RenderHook position="form-steps" formStep={step} />
 
         {step === "start" && (
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
             <DialogClose asChild>
               <Button type="button" variant="outline">
-                {t("common.cancel")}
+                Cancel
               </Button>
             </DialogClose>
             <Button
@@ -115,17 +110,18 @@ export function EnableTwoFactorDialog({
               disabled={begin.isPending}
               onClick={() => void start()}
             >
-              {t("auth.twoFactor.start")}
+              Start activation
             </Button>
           </div>
         )}
 
         {step === "verify" && activation && (
-          <form onSubmit={verify} className="flex flex-col gap-4">
+          <form
+            onSubmit={verify}
+            className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+          >
             <Field>
-              <FieldLabel htmlFor="two-factor-secret">
-                {t("auth.twoFactor.setupKey")}
-              </FieldLabel>
+              <FieldLabel htmlFor="two-factor-secret">Setup key</FieldLabel>
               <div className="flex gap-2">
                 <Input
                   id="two-factor-secret"
@@ -136,7 +132,7 @@ export function EnableTwoFactorDialog({
                   type="button"
                   variant="outline"
                   size="icon"
-                  aria-label={t("auth.twoFactor.copySetupKey")}
+                  aria-label="Copy setup key"
                   onClick={() => void copySecret()}
                 >
                   {copied ? (
@@ -149,7 +145,7 @@ export function EnableTwoFactorDialog({
             </Field>
             <Field>
               <FieldLabel htmlFor="two-factor-code">
-                {t("auth.twoFactor.codeFromApp")}
+                Code from the app
               </FieldLabel>
               <Input
                 id="two-factor-code"
@@ -164,22 +160,22 @@ export function EnableTwoFactorDialog({
             <DialogFooter>
               <DialogClose asChild>
                 <Button type="button" variant="outline">
-                  {t("common.cancel")}
+                  Cancel
                 </Button>
               </DialogClose>
               <Button type="submit" disabled={confirm.isPending}>
-                {t("auth.twoFactor.confirmActivation")}
+                Confirm activation
               </Button>
             </DialogFooter>
           </form>
         )}
 
         {step === "backupCodes" && (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
             <BackupCodes codes={codes} />
             <DialogFooter>
               <Button type="button" onClick={() => handleOpenChange(false)}>
-                {t("common.done")}
+                Done
               </Button>
             </DialogFooter>
           </div>

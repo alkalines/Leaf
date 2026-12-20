@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, UserId};
 
 use crate::permission::Permission;
 use crate::server_permission::{ServerPermission, ServerPermissionSet};
@@ -24,6 +24,8 @@ pub struct ServerAccess {
     permissions: PermissionSet,
     allowed_nodes: Option<BTreeSet<NodeId>>,
     owner_id: Option<UserId>,
+    owner_organization: Option<OrganizationId>,
+    actor_organizations: BTreeSet<OrganizationId>,
     node_id: NodeId,
     subuser_permissions: Option<ServerPermissionSet>,
     read_only: bool,
@@ -49,10 +51,24 @@ impl ServerAccess {
             permissions,
             allowed_nodes,
             owner_id,
+            owner_organization: None,
+            actor_organizations: BTreeSet::new(),
             node_id,
             subuser_permissions,
             read_only: false,
         }
+    }
+
+    /// Recognize an organization owner and the organizations the actor belongs to.
+    #[must_use]
+    pub fn with_organization_owner(
+        mut self,
+        owner_organization: Option<OrganizationId>,
+        actor_organizations: BTreeSet<OrganizationId>,
+    ) -> Self {
+        self.owner_organization = owner_organization;
+        self.actor_organizations = actor_organizations;
+        self
     }
 
     /// Restrict the actor to read-only server permissions, as demo mode does.
@@ -62,6 +78,12 @@ impl ServerAccess {
         self
     }
 
+    fn is_owner(&self) -> bool {
+        self.owner_id == Some(self.actor_id)
+            || self
+                .owner_organization
+                .is_some_and(|organization| self.actor_organizations.contains(&organization))
+    }
     /// Whether the actor is a Root Admin.
     #[must_use]
     pub fn is_root_admin(&self) -> bool {
@@ -104,7 +126,7 @@ impl ServerAccess {
         }
 
         self.is_root_admin()
-            || self.owner_id == Some(self.actor_id)
+            || self.is_owner()
             || self.permissions.allows(Permission::ServerView)
             || self.permissions.allows(Permission::ServerUpdate)
             || self.subuser_permissions.is_some()
@@ -115,7 +137,7 @@ impl ServerAccess {
     pub fn holds_all_permissions(&self) -> bool {
         !self.read_only
             && (self.is_root_admin()
-                || self.owner_id == Some(self.actor_id)
+                || self.is_owner()
                 || self.permissions.allows(Permission::ServerUpdate))
     }
 
@@ -346,6 +368,29 @@ mod tests {
             assert!(access.allows(*permission), "owner must hold {permission}");
         }
         assert_eq!(access.require(ServerPermission::SettingsReinstall), Ok(()));
+    }
+
+    #[test]
+    fn organization_member_owns_an_organization_server() {
+        let organization = OrganizationId::new();
+        let actor = UserId::new();
+        let organizations = BTreeSet::from([organization]);
+        let access = ServerAccess::new(
+            actor,
+            PermissionSet::empty(),
+            None,
+            None,
+            NodeId::new(),
+            None,
+        )
+        .with_organization_owner(Some(organization), organizations);
+
+        for permission in ServerPermission::ALL {
+            assert!(
+                access.allows(*permission),
+                "organization member must hold {permission}"
+            );
+        }
     }
 
     #[test]

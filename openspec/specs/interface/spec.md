@@ -37,34 +37,34 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 - **THEN** account, security, appearance, and organizations appear as a vertical navigation link list rather than tabs
 
 ### Requirement: Authenticated application shell
-The authenticated interface outside administration SHALL render a sidebar with the brand home link, primary navigation, and the organization switcher at the bottom, alongside a topbar with an icon-only account menu trigger. The Dashboard page SHALL NOT appear as a sidebar navigation entry; it SHALL be reached by clicking the brand name or logo. The organization switcher SHALL NOT live inside the account menu.
+The authenticated interface outside administration SHALL render a sidebar with the brand home link, primary navigation, and one account and organization menu at the bottom. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The Dashboard page SHALL NOT appear as a sidebar navigation entry; it SHALL be reached by clicking the brand name or logo. The account and organization menu SHALL be the only account menu outside administration, holding both the account actions and the organization list.
 
-#### Scenario: Sidebar and topbar layout
+#### Scenario: Sidebar layout
 - **WHEN** a signed-in user opens the dashboard
-- **THEN** the sidebar lists Servers and Settings plus the organization switcher at the bottom, and the topbar shows the account icon
+- **THEN** the sidebar lists Servers and Settings plus the single account and organization menu at the bottom, and no separate account menu appears in a topbar
 
 #### Scenario: Brand link opens the dashboard
 - **WHEN** a user clicks the brand name or logo in the sidebar
 - **THEN** the Dashboard page opens
 
-#### Scenario: Account menu holds account actions
-- **WHEN** the user opens the account menu
-- **THEN** the menu shows identity, account and settings links, theme, language, and sign out, while the trigger itself shows only the account icon
+#### Scenario: Account menu holds account and organization actions
+- **WHEN** the user opens the account and organization menu
+- **THEN** the menu shows the account identity, Personal before the account's organizations with create and manage actions, Account, Security, Appearance, Organizations, Admin Dashboard for an administrator, Theme, API Keys, Language, and Logout
 
 #### Scenario: Admin entry only for administrators
-- **WHEN** an administrator opens the account menu
-- **THEN** Admin dashboard appears between Theme and API keys, and a regular member does not see it
+- **WHEN** an administrator opens the account and organization menu
+- **THEN** Admin Dashboard appears between Organizations and Theme, and a regular member does not see it
 
-#### Scenario: Organization switcher lives in the sidebar
-- **WHEN** a user opens the organization switcher at the bottom of the sidebar
+#### Scenario: Organization list lives in the account menu
+- **WHEN** a user opens the account and organization menu at the bottom of the sidebar
 - **THEN** Personal appears before the account's organizations, and creating or managing an organization is available
 
 ### Requirement: Dedicated administration shell
-Administration routes SHALL render a dedicated shell that replaces the normal sidebar and organization switcher. The administration sidebar SHALL show the brand home link, permission-filtered categories whose headers are collapsible buttons with nested navigation links, and the link back to the normal dashboard; it SHALL NOT show an Overview navigation entry, and the back link SHALL NOT live in the topbar. A non-administrator SHALL be kept out.
+Administration routes SHALL render a dedicated shell that replaces the normal sidebar and organization switcher. The administration sidebar SHALL show the brand home link, permission-filtered categories whose headers are collapsible buttons with nested navigation links, the link back to the normal dashboard, and the account menu at the bottom; it SHALL NOT show an Overview navigation entry, and the back link SHALL NOT live in the topbar. A non-administrator SHALL be kept out.
 
 #### Scenario: Administration replaces the normal shell
 - **WHEN** an administrator opens an administration screen
-- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, and Back to dashboard is in the sidebar
+- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, Back to dashboard is in the sidebar, and the account menu is at the bottom of the sidebar
 
 #### Scenario: Brand link opens the administration overview
 - **WHEN** an administrator clicks the brand name or logo in the administration sidebar
@@ -134,3 +134,18 @@ Installation branding SHALL apply to both the normal and administration shells, 
 #### Scenario: Theme defaults apply to the shells
 - **WHEN** an administrator sets a default or forced theme
 - **THEN** both shells and the sign-in view follow that appearance setting
+
+### Requirement: Audit Logs navigation and server activity page
+The administration navigation SHALL offer Audit Logs under Monitoring instead of Activity Logs. The server detail Activity Log page SHALL render the server audit feed from `GET /api/v1/servers/{id}/audit-logs` in the shared data grid and SHALL NOT request the legacy activity endpoint.
+
+#### Scenario: Admin navigation names Audit Logs
+- **WHEN** an administrator with a log or monitoring permission opens the administration navigation
+- **THEN** Audit Logs appears under Monitoring and links to `/admin/audit-logs`
+
+#### Scenario: Server Activity Log reads the audit feed
+- **WHEN** a user with activity read opens a server's Activity Log page
+- **THEN** the interface requests `/api/v1/servers/{id}/audit-logs` and renders the entries
+
+#### Scenario: Legacy activity endpoint not requested
+- **WHEN** the server Activity Log page loads
+- **THEN** the interface does not request `/api/v1/servers/{id}/activity`

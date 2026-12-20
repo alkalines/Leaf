@@ -285,19 +285,23 @@ pub async fn reinstall(
     Ok((StatusCode::ACCEPTED, Json(view(&server))))
 }
 
-/// `POST /servers/{id}/clone`: clone the server into a new one.
+/// `POST /servers/{id}/clone`: clone the server into a new one as an
+/// administrator.
+///
+/// User-side cloning is deferred until the `add-user-server-clone-migration`
+/// change lands.
 ///
 /// # Errors
 ///
-/// Returns `404` for an invisible server, `409` when refused, and `422` for a
-/// blank name.
+/// Returns `403` for a non-administrator, `404` for an invisible server, `409`
+/// when refused, and `422` for a blank name.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/clone",
     operation_id = "cloneServer",
     request_body = CloneRequest,
     params(("id" = String, description = "The server id")),
-    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn clone(
     user: CurrentUser,
@@ -870,35 +874,23 @@ pub async fn set_self_shutdown(
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-administrator and `404` for an invisible server.
+/// Returns `404` for an invisible server and `409` when the server is being
+/// deleted.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/suspend",
     operation_id = "suspendServer",
     params(("id" = String, description = "The server id")),
-    responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn suspend(
-    request_actor: http_core::Actor,
+    user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ServerView>, ApiError> {
-    request_actor.require(domain_access::Permission::ServerUpdate)?;
-    let id = parse_server(&id)?;
-    let is_admin = request_actor.is_admin();
-    let (_, actor) = crate::actor_for_server(
-        &state,
-        request_actor.user_id,
-        request_actor.permissions,
-        is_admin,
-        request_actor.token_id,
-        id,
-        &[],
-    )
-    .await?;
     let server = state
         .servers
-        .suspend(actor, id)
+        .suspend(crate::actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 

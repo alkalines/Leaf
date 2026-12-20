@@ -91,8 +91,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
-use tower_sessions::SessionManagerLayer;
-use tower_sessions::SessionStore;
+use tower_sessions::{Expiry, SessionManagerLayer, SessionStore};
 use tower_sessions_sqlx_store::PostgresStore;
 
 mod installer;
@@ -773,6 +772,13 @@ async fn build_state(
         organizations.clone(),
         Arc::clone(&clock),
     ));
+    let audited_tasks = || -> Arc<dyn domain_operations::TaskRepository> {
+        Arc::new(app_operations::AuditedTaskRepository::new(
+            Arc::new(PgTaskRepository::new(connection.clone())),
+            audit_sink.clone(),
+            Arc::clone(&clock),
+        ))
+    };
     let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
         leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings.clone(), cipher.clone())
             .with_overrides(mail_overrides.clone())
@@ -826,6 +832,7 @@ async fn build_state(
             servers.clone(),
             gateway.clone(),
             Arc::new(PgVpsPlanRepository::new(connection.clone())),
+            Arc::new(PgNodeGroupRepository::new(connection.clone())),
             audit_sink.clone(),
         )
         .with_template_mailer(notifications.clone()),
@@ -901,7 +908,7 @@ async fn build_state(
             Arc::new(PgBackupRepository::new(connection.clone())),
             Arc::new(PgRestoreRepository::new(connection.clone())),
             databases.clone(),
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
         )
         .with_clock(Arc::clone(&clock))
         .with_template_mailer(notifications.clone()),
@@ -936,7 +943,7 @@ async fn build_state(
         cipher.clone(),
         Arc::clone(&clock),
         gateway.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
         queue.clone(),
         audit_sink.clone(),
     ));
@@ -995,7 +1002,7 @@ async fn build_state(
         Arc::new(PgDistributionRepository::new(connection.clone())),
         gateway.clone(),
         nodes.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
     ));
     let storage = Arc::new(StorageService::new(
         Arc::new(PgPoolRepository::new(connection.clone())),
@@ -1004,7 +1011,7 @@ async fn build_state(
         Arc::new(PgDiskRepository::new(connection.clone())),
         gateway.clone(),
         servers.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
+        audited_tasks(),
     ));
     let firewall = Arc::new(FirewallService::new(
         Arc::new(PgFirewallPlanRepository::new(connection.clone())),
@@ -1025,7 +1032,7 @@ async fn build_state(
             Arc::new(PgRestoreRepository::new(connection.clone())),
             servers.clone(),
             queue.clone(),
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
             audit_sink.clone(),
             Arc::new(PgBackupHostRepository::new(connection.clone())),
             Arc::new(PgBackupSettingsRepository::new(connection.clone())),
@@ -1056,7 +1063,7 @@ async fn build_state(
     );
     let operations = Arc::new(
         OperationsService::new(
-            Arc::new(PgTaskRepository::new(connection.clone())),
+            audited_tasks(),
             Arc::new(PgMonitoringRepository::new(connection.clone())),
             servers.clone(),
             audit_sink.clone(),
@@ -1421,7 +1428,11 @@ fn app(
             state.clone(),
             http_core::maintenance_guard,
         ))
-        .layer(session_layer(store, config.session_cookie_secure));
+        .layer(session_layer(
+            store,
+            config.session_cookie_secure,
+            config.session_remember_me_seconds,
+        ));
 
     Router::new()
         .route(
@@ -1470,9 +1481,17 @@ fn app(
         .with_state(state)
 }
 
-/// Build the session layer with the panel's cookie policy.
-fn session_layer<Store: SessionStore>(store: Store, secure: bool) -> SessionManagerLayer<Store> {
-    SessionManagerLayer::new(store).with_secure(secure)
+/// Build the session layer with the panel's persistent cookie policy.
+fn session_layer<Store: SessionStore>(
+    store: Store,
+    secure: bool,
+    remember_me_seconds: i64,
+) -> SessionManagerLayer<Store> {
+    SessionManagerLayer::new(store)
+        .with_secure(secure)
+        .with_expiry(Expiry::OnInactivity(
+            tower_sessions::cookie::time::Duration::seconds(remember_me_seconds),
+        ))
 }
 
 fn openapi_router() -> Router<http_core::AppState> {
@@ -1606,7 +1625,11 @@ mod tests {
     async fn cookie_header(secure: bool) -> String {
         let router = Router::new()
             .route("/", get(set_value))
-            .layer(session_layer(MemoryStore::default(), secure));
+            .layer(session_layer(
+                MemoryStore::default(),
+                secure,
+                leaf_kernel::policy::SessionPolicy::default().remember_me_seconds,
+            ));
         let response = router
             .oneshot(
                 Request::builder()
@@ -1627,13 +1650,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_cookie_honours_the_configured_secure_flag() {
+    async fn the_session_cookie_is_persistent_and_honours_the_configured_secure_flag() {
         let insecure = cookie_header(false).await;
         assert!(insecure.contains("SameSite=Strict"), "{insecure}");
+        assert!(insecure.contains("Max-Age=2592000"), "{insecure}");
         assert!(!insecure.contains("Secure"), "{insecure}");
 
         let secure = cookie_header(true).await;
         assert!(secure.contains("Secure"), "{secure}");
+        assert!(secure.contains("Max-Age=2592000"), "{secure}");
     }
 
     #[test]

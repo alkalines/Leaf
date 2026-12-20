@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use domain_access::{Permission, ServerPermission};
 use domain_mounts::{Mount, MountId};
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::id::{EggId, NodeId, ServerId};
@@ -141,8 +141,12 @@ pub struct MountAssociationQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the id.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of `GET /servers/{id}/mounts`.
@@ -159,8 +163,12 @@ pub struct ServerMountQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the mount label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of `GET /mounts`.
@@ -179,8 +187,12 @@ pub struct MountListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the mount label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /mounts`: every mount visible to the caller, filtered and sorted.
@@ -223,13 +235,15 @@ pub async fn list(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.target)
+    })))
 }
 
 /// `POST /mounts`: define a mount.
@@ -636,13 +650,15 @@ pub async fn list_server_mounts(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.target)
+    })))
 }
 
 fn paged_ids(
@@ -655,13 +671,13 @@ fn paged_ids(
     let direction = SortDirection::parse(query.direction.as_deref())?;
     ids.retain(|id| text_matches(id, filter.as_deref()));
     sort_strings(&mut ids, direction, Clone::clone);
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(ids),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(ids, Clone::clone)))
 }
 
 /// `POST /servers/{id}/mounts`: attach a user-mountable mount to a server.

@@ -8,7 +8,7 @@ use domain_media::fakes::{
     InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
     InMemoryTemplateRepository,
 };
-use domain_media::{Architecture, MediaSource, TemplateFormat};
+use domain_media::{Architecture, MediaGroupId, MediaSource, TemplateFormat, TemplateId};
 use domain_nodes::NodeRepository as _;
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_nodes::gateway::MediaEntry;
@@ -116,6 +116,7 @@ async fn a_personal_iso_is_visible_only_to_its_owner() {
             distribution: "generic".to_owned(),
             architecture: Architecture::X86_64,
             owner: Some(owner),
+            media_group: None,
         })
         .await
         .expect("iso");
@@ -259,4 +260,107 @@ async fn a_distribution_in_use_is_found_through_the_repository() {
         .find(|item| item.id() == distribution.id())
         .expect("listed");
     assert_eq!(stored.id(), distribution.id());
+}
+
+#[tokio::test]
+async fn a_media_group_stores_updates_and_clears_its_artwork() {
+    let (service, _) = service();
+    let group = service
+        .create_group(
+            "staff".to_owned(),
+            Some("https://example.test/staff.png".to_owned()),
+        )
+        .await
+        .expect("group created");
+    assert_eq!(group.artwork(), Some("https://example.test/staff.png"));
+
+    let stored = service
+        .list_groups()
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|item| item.id() == group.id())
+        .expect("listed");
+    assert_eq!(stored.artwork(), Some("https://example.test/staff.png"));
+
+    let updated = service
+        .update_group(
+            group.id(),
+            "support".to_owned(),
+            Some("https://example.test/support.png".to_owned()),
+        )
+        .await
+        .expect("group updated");
+    assert_eq!(updated.name(), "support");
+    assert_eq!(updated.artwork(), Some("https://example.test/support.png"));
+
+    let cleared = service
+        .update_group(group.id(), "support".to_owned(), None)
+        .await
+        .expect("artwork cleared");
+    assert_eq!(cleared.artwork(), None);
+
+    let stored = service
+        .list_groups()
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|item| item.id() == group.id())
+        .expect("listed");
+    assert_eq!(stored.artwork(), None);
+
+    let missing = service
+        .update_group(MediaGroupId::new(), "missing".to_owned(), None)
+        .await
+        .expect_err("unknown group");
+    assert!(matches!(missing, DomainError::NotFound { .. }), "{missing}");
+}
+
+#[tokio::test]
+async fn a_template_media_group_can_be_assigned_and_cleared() {
+    let (service, _) = service();
+    let template = service
+        .create_template(new_template("alpine-3.22"))
+        .await
+        .expect("template");
+    let group = MediaGroupId::new();
+
+    let assigned = service
+        .set_template_media_group(template.id(), Some(group))
+        .await
+        .expect("assigned");
+    assert_eq!(assigned.media_group(), Some(group));
+    let stored = service.template(template.id()).await.expect("stored");
+    assert_eq!(stored.media_group(), Some(group));
+
+    let cleared = service
+        .set_template_media_group(template.id(), None)
+        .await
+        .expect("cleared");
+    assert_eq!(cleared.media_group(), None);
+
+    let missing = service
+        .set_template_media_group(TemplateId::new(), Some(group))
+        .await
+        .expect_err("unknown template");
+    assert!(matches!(missing, DomainError::NotFound { .. }), "{missing}");
+}
+
+#[tokio::test]
+async fn an_iso_stores_its_media_group() {
+    let (service, _) = service();
+    let group = MediaGroupId::new();
+    let iso = service
+        .create_iso(NewIso {
+            name: "tools.iso".to_owned(),
+            source: MediaSource::file("/isos/tools.iso".to_owned()).expect("valid file"),
+            distribution: "generic".to_owned(),
+            architecture: Architecture::X86_64,
+            owner: None,
+            media_group: Some(group),
+        })
+        .await
+        .expect("iso");
+
+    assert_eq!(iso.media_group(), Some(group));
 }

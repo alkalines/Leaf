@@ -41,6 +41,7 @@ app-databases.workspace = true
 app-installer.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
+domain-operations.workspace = true
 domain-audit.workspace = true
 app-audit.workspace = true
 domain-api-keys.workspace = true

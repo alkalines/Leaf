@@ -1,232 +1,180 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Plus, RotateCcw } from "lucide-react"
+import { useMemo } from "react"
 import {
   createEmailTemplate,
-  getEmailSettings,
-  listEmailTemplates,
-  saveEmailSettings,
-  sendMail,
-  testMailTransport,
+  type EmailTemplateView,
   updateEmailTemplate,
 } from "@/client"
-import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
-import { useTranslation } from "@/lib/i18n"
+import { ErrorAlert } from "@/components/interface/primitives"
 
-/// Mail settings and email templates.
-export function EmailSettings() {
-  const { t } = useTranslation()
-  const templates = useList(["platform", "email-templates"], async () => {
-    const { data } = await listEmailTemplates({ throwOnError: true })
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { Input } from "@/components/ui/input"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { Field } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 
-    return data?.data ?? []
+const templatesKey = ["platform", "email-templates"] as const
+
+type TemplateDraft = {
+  kind: string
+  subject: string
+  body: string
+}
+
+const emptyDraft: TemplateDraft = {
+  kind: "password_reset",
+  subject: "",
+  body: "",
+}
+
+/// Email templates used for outgoing mail.
+export function EmailTemplatesSettings() {
+  const queryClient = useQueryClient()
+  const {
+    open: creating,
+    setOpen: setCreating,
+    draft,
+    setDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyDraft)
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: templatesKey })
+  }
+
+  const createTemplate = useMutation({
+    mutationFn: async () => {
+      await createEmailTemplate({
+        body: {
+          kind: draft.kind,
+          subject: draft.subject,
+          body: draft.body,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      closeSheet()
+      refresh()
+    },
   })
-  const emailSettings = useList(["platform", "email-settings"], async () => {
-    const { data } = await getEmailSettings({ throwOnError: true })
-
-    return data ? [data] : []
-  })
-  const invalidate = [
-    ["platform", "email-templates"],
-    ["platform", "email-settings"],
-  ]
-  const resetTemplate = useAction(
-    (id: string) =>
-      updateEmailTemplate({
+  const resetTemplate = useMutation({
+    mutationFn: async (id: string) => {
+      await updateEmailTemplate({
         path: { id },
         body: { subject: "Reset", body: "Reset" },
         throwOnError: true,
-      }),
-    invalidate,
-  )
-  const testTransport = useAction(async () => {
-    await testMailTransport({ throwOnError: true })
-  }, invalidate)
-  const sendTestMail = useAction(async () => {
-    await sendMail({
-      body: { subject: "Test", body: "Test message", user_id: null },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const [templateKind, setTemplateKind] = useText("password_reset")
-  const [templateSubject, setTemplateSubject] = useText()
-  const [templateBody, setTemplateBody] = useText()
-  const createTemplateAction = useAction(async () => {
-    await createEmailTemplate({
-      body: {
-        kind: templateKind,
-        subject: templateSubject,
-        body: templateBody,
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
+      })
+    },
+    onSuccess: refresh,
+  })
 
-  const email = emailSettings.data?.[0]
-  const [mailFrom, setMailFrom] = useText()
-  const [mailTransport, setMailTransport] = useText("smtp")
-  const [mailHost, setMailHost] = useText()
-  const [mailPort, setMailPort] = useText("587")
-  const [mailUsername, setMailUsername] = useText()
-  const [mailPassword, setMailPassword] = useText()
-  const saveMail = useAction(async () => {
-    await saveEmailSettings({
-      body: {
-        from_address: mailFrom,
-        transport: mailTransport,
-        host: mailHost,
-        port: Number(mailPort),
-        username: mailUsername,
-        password_ciphertext: mailPassword,
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
+  const templateFailure = createTemplate.error ?? resetTemplate.error
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, EmailTemplateView>[]>(
+    () =>
+      tableColumns<EmailTemplateView>([
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => <span className="font-medium">{row.kind}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 160,
+        },
+        {
+          id: "subject",
+          title: "Subject",
+          cell: (row) => row.subject,
+        },
+      ]),
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-4">
-      <Section
-        title={t("admin.platform.emailTemplates")}
-        error={
-          templates.error ?? createTemplateAction.error ?? resetTemplate.error
-        }
-      >
-        <FormRow
-          submit={t("admin.platform.createTemplate")}
-          pending={createTemplateAction.isPending}
-          onSubmit={() => createTemplateAction.mutate(undefined)}
-        >
-          <Field
-            id="template-kind"
-            label={t("admin.platform.kind")}
-            value={templateKind}
-            onChange={setTemplateKind}
-            required
-          />
-          <Field
-            id="template-subject"
-            label={t("admin.platform.subject")}
-            value={templateSubject}
-            onChange={setTemplateSubject}
-            required
-          />
-          <Field
-            id="template-body"
-            label={t("admin.platform.body")}
-            value={templateBody}
-            onChange={setTemplateBody}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={templates.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("admin.platform.kind"), render: (row) => row.kind },
-            {
-              header: t("admin.platform.subject"),
-              render: (row) => row.subject,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={resetTemplate.isPending}
-                  onClick={() => resetTemplate.mutate(row.id)}
-                >
-                  {t("admin.platform.reset")}
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
+      <ErrorAlert error={templateFailure} />
 
-      <Section
-        title={t("admin.platform.mailSettings")}
-        error={saveMail.error ?? testTransport.error ?? sendTestMail.error}
+      <ResourceTable
+        title="Email templates"
+        description="Templates used for outgoing mail."
+        columns={columns}
+        getRowId={(template) => template.id}
+        getRowLabel={(template) => template.kind}
+        queryKey={templatesKey}
+        query={(request) =>
+          fetchPage<EmailTemplateView>("/api/v1/email/templates", request)
+        }
+        searchPlaceholder="Search templates…"
+        rowActions={(template) => {
+          const actions: RowAction[] = [
+            {
+              label: "Reset",
+              icon: RotateCcw,
+              disabled: resetTemplate.isPending,
+              onSelect: () => resetTemplate.mutate(template.id),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add template",
+            icon: Plus,
+            onClick: () => {
+              openSheet()
+            },
+          },
+        ]}
+      />
+
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Add template"
+        description="Create an email template."
+        submitLabel="Create template"
+        pending={createTemplate.isPending}
+        error={createTemplate.error}
+        onSubmit={() => createTemplate.mutate()}
       >
-        {email ? (
-          <p className="text-sm text-muted-foreground">
-            {t("admin.platform.currentSender", {
-              address: email.from_address,
-              transport: email.transport,
-            })}
-          </p>
-        ) : null}
-        <FormRow
-          submit={t("admin.platform.saveMail")}
-          pending={saveMail.isPending}
-          onSubmit={() => saveMail.mutate(undefined)}
-        >
-          <Field
-            id="mail-from"
-            label={t("admin.platform.fromAddress")}
-            value={mailFrom}
-            onChange={setMailFrom}
+        <Field id="template-kind" label="Kind">
+          <Input
+            id="template-kind"
             required
+            value={draft.kind}
+            onChange={(event) =>
+              setDraft({ ...draft, kind: event.target.value })
+            }
           />
-          <Field
-            id="mail-transport"
-            label={t("admin.platform.transport")}
-            value={mailTransport}
-            onChange={setMailTransport}
+        </Field>
+        <Field id="template-subject" label="Subject">
+          <Input
+            id="template-subject"
             required
+            value={draft.subject}
+            onChange={(event) =>
+              setDraft({ ...draft, subject: event.target.value })
+            }
           />
-          <Field
-            id="mail-host"
-            label={t("common.host")}
-            value={mailHost}
-            onChange={setMailHost}
+        </Field>
+        <Field id="template-body" label="Body">
+          <Input
+            id="template-body"
+            required
+            value={draft.body}
+            onChange={(event) =>
+              setDraft({ ...draft, body: event.target.value })
+            }
           />
-          <Field
-            id="mail-port"
-            label={t("common.port")}
-            type="number"
-            value={mailPort}
-            onChange={setMailPort}
-          />
-          <Field
-            id="mail-username"
-            label={t("common.username")}
-            value={mailUsername}
-            onChange={setMailUsername}
-          />
-          <Field
-            id="mail-password"
-            label={t("common.password")}
-            type="password"
-            value={mailPassword}
-            onChange={setMailPassword}
-          />
-        </FormRow>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={testTransport.isPending}
-            onClick={() => testTransport.mutate(undefined)}
-          >
-            {t("admin.platform.testTransport")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={sendTestMail.isPending}
-            onClick={() => sendTestMail.mutate(undefined)}
-          >
-            {t("admin.platform.sendTestMail")}
-          </Button>
-        </div>
-      </Section>
+        </Field>
+      </FormSheet>
     </div>
   )
 }

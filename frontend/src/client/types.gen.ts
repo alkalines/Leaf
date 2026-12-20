@@ -95,6 +95,20 @@ export type AddAddress = {
 };
 
 /**
+ * What an administrator posts to add a contiguous address range to a pool.
+ */
+export type AddAddressRange = {
+  /**
+   * First IPv4 address in the range.
+   */
+  first: string;
+  /**
+   * Last IPv4 address in the range.
+   */
+  last: string;
+};
+
+/**
  * What an administrator posts to add a member to a group.
  */
 export type AddGroupMember = {
@@ -829,13 +843,17 @@ export type AuditListResponse = {
 };
 
 /**
- * The cursor metadata of an audit list.
+ * The pagination metadata of an audit list.
  */
 export type AuditMeta = {
   /**
    * The cursor for the next page, when more entries exist.
    */
   next_cursor?: number | null;
+  /**
+   * The total number of matching entries when a page-numbered query is used.
+   */
+  total?: number | null;
 };
 
 /**
@@ -2596,9 +2614,17 @@ export type CreateImportSource = {
  */
 export type CreateIpPool = {
   /**
+   * Initial addresses added to the pool as free.
+   */
+  addresses?: Array<string>;
+  /**
    * The subnet in CIDR notation.
    */
   cidr: string;
+  /**
+   * DNS servers handed to servers in the pool; at most two.
+   */
+  dns_servers?: Array<string>;
   /**
    * The gateway address inside the subnet.
    */
@@ -2607,6 +2633,14 @@ export type CreateIpPool = {
    * The pool name.
    */
   name: string;
+  /**
+   * Node group ids whose member nodes the pool serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the pool serves.
+   */
+  nodes?: Array<string>;
 };
 
 /**
@@ -2618,9 +2652,25 @@ export type CreateIpv6 = {
    */
   cidr: string;
   /**
+   * DNS servers handed to servers in the subnet; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
    * The gateway address.
    */
   gateway: string;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the subnet serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the subnet serves.
+   */
+  nodes?: Array<string>;
 };
 
 /**
@@ -2635,6 +2685,10 @@ export type CreateIso = {
    * The distribution.
    */
   distribution: string;
+  /**
+   * The optional media group id.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -2679,6 +2733,10 @@ export type CreateLoadBalancer = {
  * What an administrator posts to create a media group.
  */
 export type CreateMediaGroup = {
+  /**
+   * The artwork override URL or asset id.
+   */
+  artwork?: string | null;
   /**
    * The group name.
    */
@@ -3058,6 +3116,10 @@ export type CreateTemplate = {
    * The image format.
    */
   format: string;
+  /**
+   * The optional media group id.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -5414,6 +5476,10 @@ export type IpPoolView = {
    */
   netmask: string;
   /**
+   * Associated node group ids.
+   */
+  node_groups: Array<string>;
+  /**
    * Associated node ids.
    */
   nodes: Array<string>;
@@ -5428,6 +5494,10 @@ export type IpPoolView = {
  */
 export type Ipv6SubnetView = {
   /**
+   * Allocated addresses.
+   */
+  addresses: Array<string>;
+  /**
    * Allocated address count.
    */
   allocated: number;
@@ -5436,6 +5506,10 @@ export type Ipv6SubnetView = {
    */
   cidr: string;
   /**
+   * DNS servers.
+   */
+  dns_servers: Array<string>;
+  /**
    * The gateway.
    */
   gateway: string;
@@ -5443,6 +5517,22 @@ export type Ipv6SubnetView = {
    * The subnet id.
    */
   id: string;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * The netmask derived from the prefix.
+   */
+  netmask: string;
+  /**
+   * Associated node group ids.
+   */
+  node_groups: Array<string>;
+  /**
+   * Associated node ids.
+   */
+  nodes: Array<string>;
 };
 
 /**
@@ -5461,6 +5551,10 @@ export type IsoView = {
    * The ISO id.
    */
   id: string;
+  /**
+   * The media group restricting visibility, when set.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -5916,6 +6010,10 @@ export type MailSentView = {
  * One media group as the API renders it.
  */
 export type MediaGroupView = {
+  /**
+   * The artwork override URL or asset id, when set.
+   */
+  artwork?: string | null;
   /**
    * The group id.
    */
@@ -8898,6 +8996,10 @@ export type PageOfIpPoolView = {
      */
     netmask: string;
     /**
+     * Associated node group ids.
+     */
+    node_groups: Array<string>;
+    /**
      * Associated node ids.
      */
     nodes: Array<string>;
@@ -8925,6 +9027,10 @@ export type PageOfIpv6SubnetView = {
    */
   data: Array<{
     /**
+     * Allocated addresses.
+     */
+    addresses: Array<string>;
+    /**
      * Allocated address count.
      */
     allocated: number;
@@ -8933,6 +9039,10 @@ export type PageOfIpv6SubnetView = {
      */
     cidr: string;
     /**
+     * DNS servers.
+     */
+    dns_servers: Array<string>;
+    /**
      * The gateway.
      */
     gateway: string;
@@ -8940,6 +9050,22 @@ export type PageOfIpv6SubnetView = {
      * The subnet id.
      */
     id: string;
+    /**
+     * The subnet name.
+     */
+    name: string;
+    /**
+     * The netmask derived from the prefix.
+     */
+    netmask: string;
+    /**
+     * Associated node group ids.
+     */
+    node_groups: Array<string>;
+    /**
+     * Associated node ids.
+     */
+    nodes: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -8971,6 +9097,10 @@ export type PageOfIsoView = {
      * The ISO id.
      */
     id: string;
+    /**
+     * The media group restricting visibility, when set.
+     */
+    media_group?: string | null;
     /**
      * The display name.
      */
@@ -9092,6 +9222,10 @@ export type PageOfMediaGroupView = {
    * The items on this page.
    */
   data: Array<{
+    /**
+     * The artwork override URL or asset id, when set.
+     */
+    artwork?: string | null;
     /**
      * The group id.
      */
@@ -9992,6 +10126,10 @@ export type PageOfRoleView = {
    */
   data: Array<{
     /**
+     * How many users hold the role.
+     */
+    assigned_users: number;
+    /**
      * Whether this is a built-in role.
      */
     built_in: boolean;
@@ -10806,6 +10944,10 @@ export type PageOfTemplateView = {
      * The template id.
      */
     id: string;
+    /**
+     * The media group restricting visibility, when set.
+     */
+    media_group?: string | null;
     /**
      * The display name.
      */
@@ -12666,6 +12808,10 @@ export type RoleUpdateRequest = {
  */
 export type RoleView = {
   /**
+   * How many users hold the role.
+   */
+  assigned_users: number;
+  /**
    * Whether this is a built-in role.
    */
   built_in: boolean;
@@ -14017,8 +14163,8 @@ export type SettingsLocksResponse = {
 };
 
 /**
- * Generated SFTP credentials as the API renders them; the password is shown
- * once.
+ * Generated SFTP credentials as the API renders them; the password is
+ * decrypted for the owning user's settings view.
  */
 export type SftpCredentialView = {
   /**
@@ -14504,6 +14650,10 @@ export type TemplateView = {
    */
   id: string;
   /**
+   * The media group restricting visibility, when set.
+   */
+  media_group?: string | null;
+  /**
    * The display name.
    */
   name: string;
@@ -14890,6 +15040,64 @@ export type UpdateEggRequest = {
    * A new semantic version.
    */
   version?: string | null;
+};
+
+/**
+ * What an administrator posts to update an IP pool's editable settings.
+ */
+export type UpdateIpPool = {
+  /**
+   * DNS servers handed to servers in the pool; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
+   * The pool name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the pool serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the pool serves.
+   */
+  nodes?: Array<string>;
+};
+
+/**
+ * What an administrator posts to update an IPv6 subnet's editable settings.
+ */
+export type UpdateIpv6 = {
+  /**
+   * DNS servers handed to servers in the subnet; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
+   * The subnet name.
+   */
+  name: string;
+  /**
+   * Node group ids whose member nodes the subnet serves.
+   */
+  node_groups?: Array<string>;
+  /**
+   * Node ids the subnet serves.
+   */
+  nodes?: Array<string>;
+};
+
+/**
+ * What an administrator changes about a media group.
+ */
+export type UpdateMediaGroup = {
+  /**
+   * The artwork override URL or asset id, or `null` to clear it.
+   */
+  artwork?: string | null;
+  /**
+   * The group name.
+   */
+  name: string;
 };
 
 /**
@@ -15425,6 +15633,10 @@ export type UpdateTemplate = {
    * A new distribution.
    */
   distribution?: string | null;
+  /**
+   * A new media group id; an empty string clears it.
+   */
+  media_group?: string | null;
   /**
    * A new name.
    */
@@ -16530,9 +16742,17 @@ export type ListAccountActivityData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the event name or description.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/activity";
 };
@@ -16580,9 +16800,17 @@ export type ListAdminActivityData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the event name or description.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/admin/activity";
 };
@@ -16658,7 +16886,24 @@ export type AdminRevokeApiKeyResponse =
 export type AdminListOrganizationsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/admin/organizations";
 };
 
@@ -16717,6 +16962,18 @@ export type AdminListServersData = {
      * Only this organization's servers
      */
     organization_id?: string;
+    /**
+     * The 1-based page number
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the server name, owner, or organization
+     */
+    search?: string;
   };
   url: "/api/v1/admin/servers";
 };
@@ -16768,9 +17025,17 @@ export type ListAlertsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the alert kind, severity, or message.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/alerts";
 };
@@ -16918,9 +17183,17 @@ export type ListApiCredentialsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the credential memo or key id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/api-credentials";
 };
@@ -17117,9 +17390,17 @@ export type ListBackupHostsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the host's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backup-hosts";
 };
@@ -17192,9 +17473,17 @@ export type ListBackupHostSchemasData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the schema name or label.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backup-hosts/schemas";
 };
@@ -17384,9 +17673,17 @@ export type ListBackupHistoryData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the entry's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backups/history";
 };
@@ -17434,9 +17731,17 @@ export type ListOrphanedBackupsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the backup's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backups/orphaned";
 };
@@ -17476,9 +17781,17 @@ export type ListPanelBackupsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the archive location.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backups/panel";
 };
@@ -17555,9 +17868,17 @@ export type ListBackupPlansData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the plan's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backups/plans";
 };
@@ -17675,9 +17996,17 @@ export type ListBackupDestinationsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the destination's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/backups/servers";
 };
@@ -18150,7 +18479,24 @@ export type RestoreBackupResponse =
 export type ListBaremetalData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/baremetal";
 };
 
@@ -18274,9 +18620,17 @@ export type ListDatabaseHostsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the host label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/database-hosts";
 };
@@ -18444,7 +18798,24 @@ export type UpdateDatabaseHostResponse =
 export type ListDistributionsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/distributions";
 };
 
@@ -18535,7 +18906,24 @@ export type DeleteDistributionResponse =
 export type ListDnsPlansData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/dns-plans";
 };
 
@@ -18593,7 +18981,24 @@ export type CreateDnsPlanResponse =
 export type ListDnsServersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/dns-servers";
 };
 
@@ -18718,7 +19123,24 @@ export type TestDnsServerResponse =
 export type ListDnsZonesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/dns-zones";
 };
 
@@ -18934,7 +19356,24 @@ export type EnableReverseDnsResponse =
 export type ListDomainForwardingsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/domain-forwardings";
 };
 
@@ -19039,9 +19478,13 @@ export type ListEggCatalogData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/egg-catalog";
 };
@@ -19163,9 +19606,17 @@ export type ListEggsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the egg label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/eggs";
 };
@@ -19475,9 +19926,17 @@ export type ListEggVariablesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the variable label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/eggs/{id}/variables";
 };
@@ -19798,9 +20257,17 @@ export type ListEmailTemplatesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the template kind.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/email/templates";
 };
@@ -19985,9 +20452,17 @@ export type ListExtensionsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the extension label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/extensions";
 };
@@ -20043,9 +20518,13 @@ export type BrowseExtensionHubData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/extensions/hub";
 };
@@ -20105,9 +20584,13 @@ export type SearchExtensionHubData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/extensions/hub/search";
 };
@@ -20658,7 +21141,24 @@ export type UpdateExtensionFromSourceResponse =
 export type ListFirewallPlansData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/firewall/plans";
 };
 
@@ -20890,9 +21390,17 @@ export type ListHooksData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the hook point or extension.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/hooks";
 };
@@ -21005,9 +21513,17 @@ export type ListImportSourcesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the platform or address.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/imports";
 };
@@ -21385,9 +21901,17 @@ export type ListInstallersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the installer name or kind.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/installers";
 };
@@ -21409,7 +21933,24 @@ export type ListInstallersResponse =
 export type ListMyInvitationsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/invitations";
 };
 
@@ -21474,7 +22015,24 @@ export type AcceptInvitationResponse =
 export type ListIpLogsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/ip-logs";
 };
 
@@ -21498,7 +22056,24 @@ export type ListIpLogsResponse = ListIpLogsResponses[keyof ListIpLogsResponses];
 export type ListIpPoolsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/ip-pools";
 };
 
@@ -21549,6 +22124,44 @@ export type CreateIpPoolResponses = {
 export type CreateIpPoolResponse =
   CreateIpPoolResponses[keyof CreateIpPoolResponses];
 
+export type UpdateIpPoolData = {
+  body: UpdateIpPool;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}";
+};
+
+export type UpdateIpPoolErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateIpPoolResponses = {
+  200: IpPoolView;
+};
+
+export type UpdateIpPoolResponse =
+  UpdateIpPoolResponses[keyof UpdateIpPoolResponses];
+
 export type ListPoolAddressesData = {
   body?: never;
   path: {
@@ -21579,9 +22192,17 @@ export type ListPoolAddressesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the pool address.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/ip-pools/{id}/addresses";
 };
@@ -21649,6 +22270,86 @@ export type AddPoolAddressResponses = {
 
 export type AddPoolAddressResponse =
   AddPoolAddressResponses[keyof AddPoolAddressResponses];
+
+export type AddPoolAddressRangeData = {
+  body: AddAddressRange;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}/addresses/range";
+};
+
+export type AddPoolAddressRangeErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AddPoolAddressRangeResponses = {
+  200: IpPoolView;
+};
+
+export type AddPoolAddressRangeResponse =
+  AddPoolAddressRangeResponses[keyof AddPoolAddressRangeResponses];
+
+export type RemovePoolAddressData = {
+  body?: never;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+    /**
+     * The address id
+     */
+    address_id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}/addresses/{address_id}";
+};
+
+export type RemovePoolAddressErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type RemovePoolAddressResponses = {
+  200: IpPoolView;
+};
+
+export type RemovePoolAddressResponse =
+  RemovePoolAddressResponses[keyof RemovePoolAddressResponses];
 
 export type AllocateIpData = {
   body: AllocateRequest;
@@ -21723,7 +22424,24 @@ export type SetPoolPtrResponse = SetPoolPtrResponses[keyof SetPoolPtrResponses];
 export type ListIpv6SubnetsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/ipv6-subnets";
 };
 
@@ -21774,6 +22492,44 @@ export type CreateIpv6SubnetResponses = {
 export type CreateIpv6SubnetResponse =
   CreateIpv6SubnetResponses[keyof CreateIpv6SubnetResponses];
 
+export type UpdateIpv6SubnetData = {
+  body: UpdateIpv6;
+  path: {
+    /**
+     * The subnet id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ipv6-subnets/{id}";
+};
+
+export type UpdateIpv6SubnetErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateIpv6SubnetResponses = {
+  200: Ipv6SubnetView;
+};
+
+export type UpdateIpv6SubnetResponse =
+  UpdateIpv6SubnetResponses[keyof UpdateIpv6SubnetResponses];
+
 export type AllocateIpv6Data = {
   body?: never;
   path: {
@@ -21815,7 +22571,24 @@ export type AllocateIpv6Response =
 export type ListIsosData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/isos";
 };
 
@@ -21895,7 +22668,24 @@ export type DeleteIsoResponse = DeleteIsoResponses[keyof DeleteIsoResponses];
 export type ListLoadBalancersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/load-balancers";
 };
 
@@ -22063,6 +22853,10 @@ export type ListAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -22078,6 +22872,14 @@ export type ListAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/logs";
 };
@@ -22212,6 +23014,10 @@ export type ListMyAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -22227,6 +23033,14 @@ export type ListMyAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/me/audit-logs";
 };
@@ -22252,7 +23066,24 @@ export type ListMyAuditLogsResponse =
 export type ListMediaGroupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/media-groups";
 };
 
@@ -22336,6 +23167,44 @@ export type DeleteMediaGroupResponses = {
 export type DeleteMediaGroupResponse =
   DeleteMediaGroupResponses[keyof DeleteMediaGroupResponses];
 
+export type UpdateMediaGroupData = {
+  body: UpdateMediaGroup;
+  path: {
+    /**
+     * The media group id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/media-groups/{id}";
+};
+
+export type UpdateMediaGroupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateMediaGroupResponses = {
+  200: MediaGroupView;
+};
+
+export type UpdateMediaGroupResponse =
+  UpdateMediaGroupResponses[keyof UpdateMediaGroupResponses];
+
 export type ListMountsData = {
   body?: never;
   path?: never;
@@ -22365,9 +23234,17 @@ export type ListMountsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the mount label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/mounts";
 };
@@ -22560,9 +23437,17 @@ export type ListMountEggsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/mounts/{id}/eggs";
 };
@@ -22685,9 +23570,17 @@ export type ListMountNodesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/mounts/{id}/nodes";
 };
@@ -22810,9 +23703,17 @@ export type ListMountServersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/mounts/{id}/servers";
 };
@@ -22985,9 +23886,17 @@ export type ListNodeGroupsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the group name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/node-groups";
 };
@@ -23143,9 +24052,17 @@ export type ListNodesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100
+     * Items per page, at most 200
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the node label fields
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`
+     */
+    filter?: string;
   };
   url: "/api/v1/nodes";
 };
@@ -23237,9 +24154,17 @@ export type ListDeployableNodesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the node label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/nodes/deployable";
 };
@@ -23283,9 +24208,17 @@ export type ListPlacementData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the node name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/nodes/placement";
 };
@@ -23432,7 +24365,24 @@ export type ListAllocationsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/nodes/{id}/allocations";
 };
 
@@ -24019,9 +24969,17 @@ export type ListNodeSamplesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the sample timestamp.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/nodes/{id}/samples";
 };
@@ -24221,9 +25179,17 @@ export type ListTransferBatchesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the batch status or id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/nodes/{id}/transfer-batches";
 };
@@ -24361,9 +25327,17 @@ export type ListNoticesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the notice title.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/notices";
 };
@@ -24533,7 +25507,24 @@ export type GetOpenApiDocumentResponses = {
 export type ListOrganizationsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/organizations";
 };
 
@@ -24796,6 +25787,10 @@ export type ListOrganizationAuditLogsData = {
      */
     subject_id?: string;
     /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
      * Only entries at or after this RFC 3339 instant.
      */
     from?: string;
@@ -24811,6 +25806,14 @@ export type ListOrganizationAuditLogsData = {
      * The maximum number of entries to return.
      */
     limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
   };
   url: "/api/v1/organizations/{id}/audit-logs";
 };
@@ -24845,7 +25848,24 @@ export type ListOrganizationInvitationsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/organizations/{id}/invitations";
 };
 
@@ -24890,7 +25910,24 @@ export type ListOrganizationMembersData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/organizations/{id}/members";
 };
 
@@ -25418,9 +26455,17 @@ export type ListPanelLogsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the log file name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/panel/logs";
 };
@@ -25910,9 +26955,17 @@ export type ListPasskeysData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the passkey name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/passkeys";
 };
@@ -26055,9 +27108,17 @@ export type ListPassthroughDevicesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the device label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/passthrough";
 };
@@ -26146,7 +27207,24 @@ export type ListPermissionsResponse =
 export type ListUserPlansData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/plans/user";
 };
 
@@ -26200,7 +27278,24 @@ export type CreateUserPlanResponse =
 export type ListVpsPlansData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/plans/vps";
 };
 
@@ -26295,7 +27390,24 @@ export type DeleteVpsPlanResponse =
 export type ListRecipesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/recipes";
 };
 
@@ -26433,9 +27545,17 @@ export type ListRolesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the role name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/roles";
 };
@@ -26613,9 +27733,17 @@ export type SearchPanelData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the hit label.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/search";
 };
@@ -26637,7 +27765,24 @@ export type SearchPanelResponse =
 export type ListSecurityGroupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/security-groups";
 };
 
@@ -26880,9 +28025,17 @@ export type ListServerGroupsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the group name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/server-groups";
 };
@@ -27046,6 +28199,18 @@ export type ListServersData = {
      * Only servers in this state
      */
     state?: string;
+    /**
+     * The 1-based page number
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the server name, owner, or organization
+     */
+    search?: string;
   };
   url: "/api/v1/servers";
 };
@@ -27338,9 +28503,17 @@ export type ListServerActivityData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the event name or description.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/activity";
 };
@@ -27397,9 +28570,17 @@ export type ListServerAddressesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the address or pool id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/addresses";
 };
@@ -27452,9 +28633,17 @@ export type ListServerAllocationsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the allocation label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/allocations";
 };
@@ -27608,9 +28797,17 @@ export type ListInstalledApplicationsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the installer or server id.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/applications";
 };
@@ -27632,6 +28829,109 @@ export type ListInstalledApplicationsResponses = {
 
 export type ListInstalledApplicationsResponse =
   ListInstalledApplicationsResponses[keyof ListInstalledApplicationsResponses];
+
+export type ListServerAuditLogsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Filter by category.
+     */
+    category?: string;
+    /**
+     * Filter by event.
+     */
+    event?: string;
+    /**
+     * Filter by outcome.
+     */
+    outcome?: string;
+    /**
+     * Filter by acting user id.
+     */
+    actor_id?: string;
+    /**
+     * Filter by API token id.
+     */
+    token_id?: string;
+    /**
+     * Filter by organization id.
+     */
+    organization_id?: string;
+    /**
+     * Filter by server id.
+     */
+    server_id?: string;
+    /**
+     * Filter by node id.
+     */
+    node_id?: string;
+    /**
+     * Filter by subject type.
+     */
+    subject_type?: string;
+    /**
+     * Filter by subject id.
+     */
+    subject_id?: string;
+    /**
+     * Search event, category, outcome, and actor label text.
+     */
+    search?: string;
+    /**
+     * Only entries at or after this RFC 3339 instant.
+     */
+    from?: string;
+    /**
+     * Only entries at or before this RFC 3339 instant.
+     */
+    to?: string;
+    /**
+     * Return entries with a sequence strictly below this cursor.
+     */
+    cursor?: number;
+    /**
+     * The maximum number of entries to return.
+     */
+    limit?: number;
+    /**
+     * The 1-based page number for page-numbered views.
+     */
+    page?: number;
+    /**
+     * The page size for page-numbered views.
+     */
+    per_page?: number;
+  };
+  url: "/api/v1/servers/{id}/audit-logs";
+};
+
+export type ListServerAuditLogsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ListServerAuditLogsResponses = {
+  200: AuditListResponse;
+};
+
+export type ListServerAuditLogsResponse =
+  ListServerAuditLogsResponses[keyof ListServerAuditLogsResponses];
 
 export type ListServerBackupsData = {
   body?: never;
@@ -27663,9 +28963,17 @@ export type ListServerBackupsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the backup's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/backups";
 };
@@ -27848,9 +29156,17 @@ export type ListServerBandwidthData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the bandwidth record.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/bandwidth";
 };
@@ -27971,9 +29287,17 @@ export type ServerBandwidthHistoryData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the sample timestamp.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/bandwidth/history";
 };
@@ -28122,6 +29446,10 @@ export type CloneServerErrors = {
    */
   401: unknown;
   /**
+   * refused
+   */
+  403: unknown;
+  /**
    * not found
    */
   404: unknown;
@@ -28198,9 +29526,17 @@ export type ListServerCommandHistoryData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the command.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/commands/history";
 };
@@ -28394,9 +29730,17 @@ export type ListServerConsoleSessionsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the host or keymap.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/console-sessions";
 };
@@ -28453,9 +29797,17 @@ export type ListContainersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the container label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/containers";
 };
@@ -28550,9 +29902,17 @@ export type ListContainerImagesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the image name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/containers/images";
 };
@@ -28765,9 +30125,17 @@ export type ListServerDatabasesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the database label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/databases";
 };
@@ -28999,9 +30367,17 @@ export type ListServerDisksData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the disk label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/disks";
 };
@@ -29103,9 +30479,17 @@ export type ListServerFilesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the file name or path.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/files";
 };
@@ -29529,9 +30913,17 @@ export type SearchServerFilesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the file name or path.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/files/search";
 };
@@ -29995,9 +31387,17 @@ export type ListServerIpLogData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the IP log entry.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/ip-log";
 };
@@ -30292,9 +31692,17 @@ export type ListServerMountsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the mount label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/mounts";
 };
@@ -30587,9 +31995,17 @@ export type ListPowerActionsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the action or status.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/power-actions";
 };
@@ -30884,9 +32300,17 @@ export type ListServerRestoresData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the restore's status.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/restores";
 };
@@ -30981,9 +32405,17 @@ export type ListServerSamplesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the sample timestamp.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/samples";
 };
@@ -31070,9 +32502,17 @@ export type ListServerSchedulesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the schedule name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/schedules";
 };
@@ -31543,6 +32983,40 @@ export type SetSelfShutdownResponses = {
 export type SetSelfShutdownResponse =
   SetSelfShutdownResponses[keyof SetSelfShutdownResponses];
 
+export type GetSftpCredentialsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/sftp/credentials";
+};
+
+export type GetSftpCredentialsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetSftpCredentialsResponses = {
+  200: SftpCredentialView | null;
+};
+
+export type GetSftpCredentialsResponse =
+  GetSftpCredentialsResponses[keyof GetSftpCredentialsResponses];
+
 export type GenerateSftpCredentialsData = {
   body?: never;
   path: {
@@ -31832,9 +33306,17 @@ export type ListSubusersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the subuser's email.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/subusers";
 };
@@ -32031,10 +33513,6 @@ export type SuspendServerErrors = {
    * no session
    */
   401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
   /**
    * not found
    */
@@ -32511,9 +33989,17 @@ export type ListServerVolumesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the volume label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/servers/{id}/volumes";
 };
@@ -32699,9 +34185,17 @@ export type GetEffectivePermissionsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the permission name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/sessions/permissions";
 };
@@ -33227,9 +34721,17 @@ export type ListLinkedIdentitiesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the identity label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/sso/identities";
 };
@@ -33312,9 +34814,17 @@ export type ListSsoOAuthProvidersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the provider name or label.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/sso/oauth-providers";
 };
@@ -33336,7 +34846,24 @@ export type ListSsoOAuthProvidersResponse =
 export type ListSsoProvidersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/sso/providers";
 };
 
@@ -33500,9 +35027,17 @@ export type ListSignInProvidersData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the provider label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/sso/sign-in-providers";
 };
@@ -33646,7 +35181,24 @@ export type RefreshOrphanedDisksResponse =
 export type ListOrphanedDisksData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/storage/orphans";
 };
 
@@ -33717,7 +35269,24 @@ export type RemoveOrphanedDiskResponse =
 export type ListStoragePoolsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/storage/pools";
 };
 
@@ -33812,7 +35381,24 @@ export type DeleteStoragePoolResponse =
 export type ListStorageServersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/storage/servers";
 };
 
@@ -33888,9 +35474,17 @@ export type ListTaskTypesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the action or extension.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/task-types";
 };
@@ -33912,7 +35506,32 @@ export type ListTaskTypesResponse =
 export type ListTasksData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Filter by task type
+     */
+    task_type?: string;
+    /**
+     * Filter by subject
+     */
+    subject?: string;
+    /**
+     * Filter by status
+     */
+    status?: string;
+    /**
+     * The 1-based page number
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the task type, subject, or status
+     */
+    search?: string;
+  };
   url: "/api/v1/tasks";
 };
 
@@ -34152,7 +35771,32 @@ export type SucceedTaskResponse =
 export type ListTemplatesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only templates of this distribution
+     */
+    distribution?: string;
+    /**
+     * Only templates of this architecture
+     */
+    architecture?: string;
+    /**
+     * Only templates available on this node
+     */
+    node_id?: string;
+    /**
+     * The 1-based page number
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the template name, distribution, version, or architecture
+     */
+    search?: string;
+  };
   url: "/api/v1/templates";
 };
 
@@ -34323,7 +35967,24 @@ export type CheckUsernameResponse =
 export type ListUsersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/users";
 };
 
@@ -34947,7 +36608,24 @@ export type SaveVirtAiSettingsResponse =
 export type ListVolumesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/volumes";
 };
 
@@ -35207,7 +36885,24 @@ export type AcceptVpcPeeringResponse =
 export type ListVpcsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 200.
+     */
+    per_page?: number;
+    /**
+     * Case-insensitive text matched against the resource's label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a [`FilterGroup`].
+     */
+    filter?: string;
+  };
   url: "/api/v1/vpcs";
 };
 
@@ -35415,9 +37110,17 @@ export type ListWebhooksData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the webhook label fields.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/webhooks";
 };
@@ -35486,9 +37189,17 @@ export type ListWebhookEventsData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the event name or label.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/webhooks/events";
 };
@@ -35532,9 +37243,17 @@ export type ListWebhookTypesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the type name.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/webhooks/types";
 };
@@ -35667,9 +37386,17 @@ export type ListWebhookDeliveriesData = {
      */
     page?: number;
     /**
-     * Items per page, at most 100.
+     * Items per page, at most 200.
      */
     per_page?: number;
+    /**
+     * Case-insensitive text matched against the delivery event.
+     */
+    search?: string;
+    /**
+     * URL-encoded JSON describing a `FilterGroup`.
+     */
+    filter?: string;
   };
   url: "/api/v1/webhooks/{id}/deliveries";
 };

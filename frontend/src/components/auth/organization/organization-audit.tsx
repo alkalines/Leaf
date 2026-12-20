@@ -20,8 +20,6 @@ export function OrganizationAudit({
         scope={scope}
         title="Audit Log"
         description="Activity recorded for this organization. The API scopes entries to your membership role."
-        emptyTitle="No audit entries"
-        emptyDescription="Activity for this organization will appear here."
       />
     </div>
   )

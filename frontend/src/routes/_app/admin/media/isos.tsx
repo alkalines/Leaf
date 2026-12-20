@@ -1,10 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { AdminMediaIsosScreen } from "@/components/admin/media/isos"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// ISOs now live on the Operating Systems screen.
 export const Route = createFileRoute("/_app/admin/media/isos")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["media list"])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/servers/operating-systems" })
   },
-  component: AdminMediaIsosScreen,
+  component: () => null,
 })

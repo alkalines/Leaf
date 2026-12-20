@@ -216,6 +216,21 @@ impl SubuserService {
             .map(|subuser| subuser.permissions().clone()))
     }
 
+    /// Every subuser user id of a server, without a caller permission check.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn subuser_ids(&self, server_id: ServerId) -> Result<Vec<UserId>, DomainError> {
+        Ok(self
+            .subusers
+            .list_by_server(server_id)
+            .await?
+            .into_iter()
+            .map(|subuser| subuser.user_id())
+            .collect())
+    }
+
     /// The servers from `candidates` the actor may see.
     ///
     /// # Errors
@@ -764,9 +779,9 @@ fn build_access(
     server: &Server,
     subuser_permissions: Option<ServerPermissionSet>,
 ) -> ServerAccess {
-    let owner_id = match server.owner() {
-        ServerOwner::User(id) => Some(id),
-        ServerOwner::Organization(_) => None,
+    let (owner_id, owner_organization) = match server.owner() {
+        ServerOwner::User(id) => (Some(id), None),
+        ServerOwner::Organization(id) => (None, Some(id)),
     };
 
     ServerAccess::new(
@@ -777,6 +792,7 @@ fn build_access(
         server.node_id(),
         subuser_permissions,
     )
+    .with_organization_owner(owner_organization, actor.organizations().clone())
     .with_read_only(actor.is_read_only())
 }
 

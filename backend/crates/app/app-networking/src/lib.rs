@@ -15,11 +15,11 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use domain_networking::{
-    BandwidthRecord, BandwidthSample, IpLogAction, IpLogEntry, IpPool, IpPoolId, IpPoolRepository,
-    Ipv4Cidr, Ipv6Cidr, Ipv6Subnet, Ipv6SubnetId, Ipv6SubnetRepository, NatGateway, NatGatewayId,
-    NetworkOperationsRepository, Peering, PeeringId, PoolIp, SecurityGroup, SecurityGroupId,
-    SecurityGroupRepository, SecurityRule, ServerGroupId, Vpc, VpcId, VpcRepository, VpcSubnet,
-    VpcSubnetId,
+    BandwidthRecord, BandwidthSample, IpAddressId, IpLogAction, IpLogEntry, IpPool, IpPoolId,
+    IpPoolRepository, Ipv4Cidr, Ipv6Cidr, Ipv6Subnet, Ipv6SubnetId, Ipv6SubnetRepository,
+    NatGateway, NatGatewayId, NetworkOperationsRepository, NodeGroupId, Peering, PeeringId, PoolIp,
+    SecurityGroup, SecurityGroupId, SecurityGroupRepository, SecurityRule, ServerGroupId, Vpc,
+    VpcId, VpcRepository, VpcSubnet, VpcSubnetId,
 };
 use domain_nodes::NodeGateway;
 use domain_platform::TemplateMailer;
@@ -39,6 +39,70 @@ pub struct NewIpPool {
     pub cidr: String,
     /// The gateway address inside the subnet.
     pub gateway: Ipv4Addr,
+    /// DNS servers handed to servers in the pool.
+    pub dns_servers: Vec<IpAddr>,
+    /// Nodes the pool serves.
+    pub nodes: Vec<NodeId>,
+    /// Node groups whose member nodes the pool serves.
+    pub node_groups: Vec<NodeGroupId>,
+    /// Initial addresses added to the pool as free.
+    pub addresses: Vec<Ipv4Addr>,
+}
+
+/// What a caller supplies to update an IP pool's editable settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateIpPool {
+    /// The pool name.
+    pub name: String,
+    /// DNS servers handed to servers in the pool.
+    pub dns_servers: Vec<IpAddr>,
+    /// Nodes the pool serves.
+    pub nodes: Vec<NodeId>,
+    /// Node groups whose member nodes the pool serves.
+    pub node_groups: Vec<NodeGroupId>,
+}
+
+/// What a caller supplies to create an IPv6 subnet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIpv6Subnet {
+    /// The subnet name.
+    pub name: String,
+    /// The subnet in CIDR notation.
+    pub cidr: String,
+    /// The gateway address inside the subnet.
+    pub gateway: Ipv6Addr,
+    /// DNS servers handed to servers in the subnet.
+    pub dns_servers: Vec<IpAddr>,
+    /// Nodes the subnet serves.
+    pub nodes: Vec<NodeId>,
+    /// Node groups whose member nodes the subnet serves.
+    pub node_groups: Vec<NodeGroupId>,
+}
+
+/// What a caller supplies to update an IPv6 subnet's editable settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateIpv6Subnet {
+    /// The subnet name.
+    pub name: String,
+    /// DNS servers handed to servers in the subnet.
+    pub dns_servers: Vec<IpAddr>,
+    /// Nodes the subnet serves.
+    pub nodes: Vec<NodeId>,
+    /// Node groups whose member nodes the subnet serves.
+    pub node_groups: Vec<NodeGroupId>,
+}
+
+/// The most addresses one range request may add.
+const MAX_POOL_ADDRESS_RANGE: usize = 5000;
+
+fn ensure_dns_limit(servers: &[IpAddr]) -> Result<(), DomainError> {
+    if servers.len() > 2 {
+        return Err(DomainError::validation(
+            "dns_servers",
+            "at most two dns servers",
+        ));
+    }
+    Ok(())
 }
 
 /// IP pool, VPC, security group, peering, and bandwidth use cases.
@@ -51,6 +115,7 @@ pub struct NetworkingService {
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
     plans: Arc<dyn domain_platform::VpsPlanRepository>,
+    node_groups: Arc<dyn domain_platform::NodeGroupRepository>,
     template_mailer: Option<Arc<dyn TemplateMailer>>,
     audit: Arc<dyn AuditSink>,
 }
@@ -71,6 +136,7 @@ impl NetworkingService {
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
         plans: Arc<dyn domain_platform::VpsPlanRepository>,
+        node_groups: Arc<dyn domain_platform::NodeGroupRepository>,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
@@ -82,6 +148,7 @@ impl NetworkingService {
             servers,
             gateway,
             plans,
+            node_groups,
             template_mailer: None,
             audit,
         }
@@ -145,12 +212,76 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR, or
-    /// gateway outside the subnet.
+    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR,
+    /// gateway outside the subnet, more than two DNS servers, more than 5000
+    /// initial addresses, or an address outside the subnet, and
+    /// [`DomainError::Conflict`] for a duplicate initial address.
     pub async fn create_pool(&self, new: NewIpPool) -> Result<IpPool, DomainError> {
+        ensure_dns_limit(&new.dns_servers)?;
+        if new.addresses.len() > MAX_POOL_ADDRESS_RANGE {
+            return Err(DomainError::validation(
+                "addresses",
+                format!("at most {MAX_POOL_ADDRESS_RANGE} addresses"),
+            ));
+        }
         let cidr = Ipv4Cidr::parse(&new.cidr)?;
-        let pool = IpPool::new(IpPoolId::new(), new.name, cidr, new.gateway)?;
+        let mut pool = IpPool::new(IpPoolId::new(), new.name, cidr, new.gateway)?;
+        pool.set_dns_servers(new.dns_servers);
+        pool.set_nodes(new.nodes);
+        pool.set_node_groups(new.node_groups);
+        for address in new.addresses {
+            pool.add_address(PoolIp::new(IpAddressId::new(), address))?;
+        }
         self.pools.create(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Update an IP pool's name, DNS servers, nodes, and node groups.
+    ///
+    /// The network, gateway, and addresses stay unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool and
+    /// [`DomainError::Validation`] for a blank name or more than two DNS
+    /// servers.
+    pub async fn update_pool(
+        &self,
+        id: IpPoolId,
+        update: UpdateIpPool,
+    ) -> Result<IpPool, DomainError> {
+        ensure_dns_limit(&update.dns_servers)?;
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.rename(update.name)?;
+        pool.set_dns_servers(update.dns_servers);
+        pool.set_nodes(update.nodes);
+        pool.set_node_groups(update.node_groups);
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Remove an address that is not assigned to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool or address and
+    /// [`DomainError::Conflict`] when the address is assigned to a server.
+    pub async fn remove_address(
+        &self,
+        id: IpPoolId,
+        address: IpAddressId,
+    ) -> Result<IpPool, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.remove_address(address)?;
+        self.pools.update(&pool).await?;
         Ok(pool)
     }
 
@@ -163,13 +294,56 @@ impl NetworkingService {
         self.pools.list().await
     }
 
-    /// Pools serving a node.
+    /// Pools serving a node directly or through one of its node groups.
     ///
     /// # Errors
     ///
     /// Propagates storage failures.
     pub async fn pools_on(&self, node: NodeId) -> Result<Vec<IpPool>, DomainError> {
-        self.pools.list_by_node(node).await
+        let groups = self.node_group_ids_of(node).await?;
+        let pools = self.pools.list().await?;
+        Ok(pools
+            .into_iter()
+            .filter(|pool| {
+                pool.nodes().contains(&node)
+                    || pool
+                        .node_groups()
+                        .iter()
+                        .any(|group| groups.contains(group))
+            })
+            .collect())
+    }
+
+    /// IPv6 subnets serving a node directly or through one of its node groups.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn subnets_on(&self, node: NodeId) -> Result<Vec<Ipv6Subnet>, DomainError> {
+        let groups = self.node_group_ids_of(node).await?;
+        let subnets = self.ipv6.list().await?;
+        Ok(subnets
+            .into_iter()
+            .filter(|subnet| {
+                subnet.nodes().contains(&node)
+                    || subnet
+                        .node_groups()
+                        .iter()
+                        .any(|group| groups.contains(group))
+            })
+            .collect())
+    }
+
+    async fn node_group_ids_of(
+        &self,
+        node: NodeId,
+    ) -> Result<std::collections::BTreeSet<NodeGroupId>, DomainError> {
+        let groups = self.node_groups.list().await?;
+        Ok(groups
+            .into_iter()
+            .filter(|group| group.nodes().contains(&node))
+            .map(|group| NodeGroupId::from_uuid(group.id().as_uuid()))
+            .collect())
     }
 
     /// Add an address to a pool.
@@ -190,6 +364,29 @@ impl NetworkingService {
             .await?
             .ok_or_else(|| DomainError::not_found("ip pool"))?;
         pool.add_address(PoolIp::new(domain_networking::IpAddressId::new(), address))?;
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Add every missing address between two inclusive endpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool,
+    /// [`DomainError::Validation`] for an inverted or out-of-subnet range or
+    /// one longer than 5000 addresses, and propagates storage failures.
+    pub async fn add_address_range(
+        &self,
+        id: IpPoolId,
+        first: Ipv4Addr,
+        last: Ipv4Addr,
+    ) -> Result<IpPool, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.add_address_range(first, last, MAX_POOL_ADDRESS_RANGE)?;
         self.pools.update(&pool).await?;
         Ok(pool)
     }
@@ -400,16 +597,44 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a malformed CIDR or gateway
-    /// outside the subnet.
-    pub async fn create_ipv6(
-        &self,
-        cidr: String,
-        gateway: Ipv6Addr,
-    ) -> Result<Ipv6Subnet, DomainError> {
-        let cidr = Ipv6Cidr::parse(&cidr)?;
-        let subnet = Ipv6Subnet::new(Ipv6SubnetId::new(), cidr, gateway)?;
+    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR,
+    /// gateway outside the subnet, or more than two DNS servers.
+    pub async fn create_ipv6(&self, new: NewIpv6Subnet) -> Result<Ipv6Subnet, DomainError> {
+        ensure_dns_limit(&new.dns_servers)?;
+        let cidr = Ipv6Cidr::parse(&new.cidr)?;
+        let mut subnet = Ipv6Subnet::new(Ipv6SubnetId::new(), new.name, cidr, new.gateway)?;
+        subnet.set_dns_servers(new.dns_servers);
+        subnet.set_nodes(new.nodes);
+        subnet.set_node_groups(new.node_groups);
         self.ipv6.create(&subnet).await?;
+        Ok(subnet)
+    }
+
+    /// Update an IPv6 subnet's name, DNS servers, nodes, and node groups.
+    ///
+    /// The network, gateway, and allocations stay unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown subnet and
+    /// [`DomainError::Validation`] for a blank name or more than two DNS
+    /// servers.
+    pub async fn update_ipv6(
+        &self,
+        id: Ipv6SubnetId,
+        update: UpdateIpv6Subnet,
+    ) -> Result<Ipv6Subnet, DomainError> {
+        ensure_dns_limit(&update.dns_servers)?;
+        let mut subnet = self
+            .ipv6
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
+        subnet.rename(update.name)?;
+        subnet.set_dns_servers(update.dns_servers);
+        subnet.set_nodes(update.nodes);
+        subnet.set_node_groups(update.node_groups);
+        self.ipv6.update(&subnet).await?;
         Ok(subnet)
     }
 
@@ -972,7 +1197,7 @@ impl domain_servers::ServerAddressAllocator for NetworkingService {
             });
         }
         if ipv6 {
-            let subnets = self.ipv6.list_by_node(node).await?;
+            let subnets = self.subnets_on(node).await?;
             if let Some(subnet) = subnets.first() {
                 let address = self.allocate_ipv6(subnet.id(), actor).await?;
                 allocated.push(domain_servers::ServerAddress {

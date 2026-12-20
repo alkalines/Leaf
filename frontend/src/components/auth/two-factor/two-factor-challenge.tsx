@@ -17,14 +17,13 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { errorMessage, useVerifyLogin } from "@/features/sessions/hooks"
-import { keys } from "@/lib/api"
+import { useVerifyLogin } from "@/features/sessions/hooks"
+import { errorMessage, keys } from "@/lib/api"
 import {
   clearTwoFactorMethods,
   readTwoFactorMethods,
   type TwoFactorMethod,
 } from "@/lib/auth/two-factor-methods"
-import { useTranslation } from "@/lib/i18n"
 import { OtpField } from "../otp-field"
 import { useIsHydrated } from "../use-is-hydrated"
 import { clearChallengeToken, readChallengeToken } from "./challenge-storage"
@@ -41,7 +40,6 @@ export function TwoFactorChallenge({
   className,
   redirectTo,
 }: TwoFactorChallengeProps) {
-  const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const verify = useVerifyLogin()
@@ -99,13 +97,13 @@ export function TwoFactorChallenge({
 
   const alternatives: { key: ChallengeMethod; label: string }[] = [
     ...(method !== "totp" && methods.includes("totp")
-      ? [{ key: "totp" as const, label: t("auth.twoFactor.useTotp") }]
+      ? [{ key: "totp" as const, label: "Use authenticator app" }]
       : []),
     ...(method !== "otp" && methods.includes("otp")
-      ? [{ key: "otp" as const, label: t("auth.twoFactor.useOtp") }]
+      ? [{ key: "otp" as const, label: "Use emailed code" }]
       : []),
     ...(method !== "backup"
-      ? [{ key: "backup" as const, label: t("auth.twoFactor.useBackup") }]
+      ? [{ key: "backup" as const, label: "Use a backup code" }]
       : []),
   ]
 
@@ -113,16 +111,14 @@ export function TwoFactorChallenge({
     return (
       <Card className={cn("w-full max-w-sm", className)}>
         <CardHeader>
-          <h1 className="text-xl font-semibold">
-            {t("auth.twoFactor.challengeTitle")}
-          </h1>
+          <h1 className="text-xl font-semibold">Two-factor authentication</h1>
           <CardDescription>
-            {t("auth.twoFactor.challengeExpired")}
+            Start signing in again to receive a new challenge.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Button asChild variant="outline">
-            <Link to="/auth/sign-in">{t("auth.backToSignIn")}</Link>
+            <Link to="/auth/sign-in">Back to sign in</Link>
           </Button>
         </CardContent>
       </Card>
@@ -132,15 +128,13 @@ export function TwoFactorChallenge({
   return (
     <Card className={cn("w-full", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">
-          {t("auth.twoFactor.challengeTitle")}
-        </h1>
+        <h1 className="text-xl font-semibold">Two-factor authentication</h1>
         <CardDescription>
           {isBackup
-            ? t("auth.twoFactor.enterBackup")
+            ? "Enter one of your recovery codes."
             : method === "otp"
-              ? t("auth.twoFactor.enterOtp")
-              : t("auth.twoFactor.enterTotp")}
+              ? "Enter the code sent to your email."
+              : "Enter the code from your authenticator app."}
         </CardDescription>
       </CardHeader>
 
@@ -148,10 +142,11 @@ export function TwoFactorChallenge({
         <form onSubmit={finish} className="flex flex-col gap-4">
           <FieldGroup>
             {isBackup ? (
-              <Field>
-                <FieldLabel htmlFor="backup-code">
-                  {t("auth.twoFactor.backupCode")}
-                </FieldLabel>
+              <Field
+                key="backup"
+                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+              >
+                <FieldLabel htmlFor="backup-code">Backup code</FieldLabel>
                 <Input
                   id="backup-code"
                   autoComplete="one-time-code"
@@ -163,7 +158,9 @@ export function TwoFactorChallenge({
               </Field>
             ) : (
               <OtpField
-                label={t("auth.twoFactor.authCode")}
+                key={method}
+                className="animate-in fade-in-0 duration-[160ms] ease-out motion-safe:slide-in-from-bottom-1 motion-safe:duration-200"
+                label="Authentication code"
                 length={codeLength}
                 value={code}
                 disabled={verify.isPending}
@@ -173,7 +170,7 @@ export function TwoFactorChallenge({
 
             <div className="flex flex-col gap-3">
               <Button type="submit" disabled={disabled || !canSubmit}>
-                {t("auth.twoFactor.verify")}
+                Verify
               </Button>
 
               {alternatives.map((alternative) => (
@@ -194,7 +191,7 @@ export function TwoFactorChallenge({
         <div className="mt-4 flex w-full flex-col items-center gap-3">
           <FieldDescription className="text-center">
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              {t("auth.backToSignIn")}
+              Back to sign in
             </Link>
           </FieldDescription>
         </div>

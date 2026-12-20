@@ -7,7 +7,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{IpAddressId, IpPoolId, Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, ServerGroupId};
+use crate::ids::{IpAddressId, IpPoolId, Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, NodeGroupId};
 
 /// The allocation state of one address in a pool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +156,7 @@ impl PoolIp {
     }
 }
 
-/// An IPv4 pool serving a set of nodes and server groups.
+/// An IPv4 pool serving a set of nodes and node groups.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IpPool {
     id: IpPoolId,
@@ -165,7 +165,8 @@ pub struct IpPool {
     gateway: Ipv4Addr,
     dns_servers: Vec<IpAddr>,
     nodes: BTreeSet<NodeId>,
-    server_groups: BTreeSet<ServerGroupId>,
+    #[serde(default)]
+    node_groups: BTreeSet<NodeGroupId>,
     addresses: Vec<PoolIp>,
     reverse_dns: bool,
 }
@@ -200,7 +201,7 @@ impl IpPool {
             gateway,
             dns_servers: Vec::new(),
             nodes: BTreeSet::new(),
-            server_groups: BTreeSet::new(),
+            node_groups: BTreeSet::new(),
             addresses: Vec::new(),
             reverse_dns: false,
         })
@@ -248,10 +249,10 @@ impl IpPool {
         &self.nodes
     }
 
-    /// The server groups the pool is associated with.
+    /// The node groups the pool is associated with.
     #[must_use]
-    pub fn server_groups(&self) -> &BTreeSet<ServerGroupId> {
-        &self.server_groups
+    pub fn node_groups(&self) -> &BTreeSet<NodeGroupId> {
+        &self.node_groups
     }
 
     /// The addresses in the pool.
@@ -271,14 +272,37 @@ impl IpPool {
         self.dns_servers = servers;
     }
 
+    /// Replace the pool name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn rename(&mut self, name: String) -> Result<(), DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        self.name = name;
+        Ok(())
+    }
+
     /// Associate a node with the pool.
     pub fn add_node(&mut self, node: NodeId) {
         self.nodes.insert(node);
     }
 
-    /// Associate a server group with the pool.
-    pub fn add_server_group(&mut self, group: ServerGroupId) {
-        self.server_groups.insert(group);
+    /// Replace the nodes the pool serves.
+    pub fn set_nodes(&mut self, nodes: Vec<NodeId>) {
+        self.nodes = nodes.into_iter().collect();
+    }
+
+    /// Associate a node group with the pool.
+    pub fn add_node_group(&mut self, group: NodeGroupId) {
+        self.node_groups.insert(group);
+    }
+
+    /// Replace the node groups the pool is associated with.
+    pub fn set_node_groups(&mut self, groups: Vec<NodeGroupId>) {
+        self.node_groups = groups.into_iter().collect();
     }
 
     /// Enable or disable reverse DNS for the pool.
@@ -310,6 +334,57 @@ impl IpPool {
 
         self.addresses.push(ip);
         Ok(())
+    }
+
+    /// Add every missing address between two inclusive endpoints.
+    ///
+    /// Endpoints must be ordered, lie inside the subnet, and the inclusive
+    /// span must not exceed `max`. Existing addresses are skipped, so
+    /// repeating the same range adds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the range is inverted, an
+    /// endpoint is outside the subnet, or the span exceeds `max`.
+    pub fn add_address_range(
+        &mut self,
+        first: Ipv4Addr,
+        last: Ipv4Addr,
+        max: usize,
+    ) -> Result<usize, DomainError> {
+        if first > last {
+            return Err(DomainError::validation(
+                "range",
+                "first address must not follow last",
+            ));
+        }
+        if !self.cidr.contains(first) {
+            return Err(DomainError::validation("first", "outside the pool subnet"));
+        }
+        if !self.cidr.contains(last) {
+            return Err(DomainError::validation("last", "outside the pool subnet"));
+        }
+
+        let span = u64::from(u32::from(last) - u32::from(first)) + 1;
+        let cap = u64::try_from(max).unwrap_or(u64::MAX);
+        if span > cap {
+            return Err(DomainError::validation(
+                "range",
+                format!("at most {max} addresses"),
+            ));
+        }
+
+        let mut added = 0;
+        for value in u32::from(first)..=u32::from(last) {
+            let address = Ipv4Addr::from(value);
+            if self.addresses.iter().any(|ip| ip.address() == address) {
+                continue;
+            }
+            self.addresses
+                .push(PoolIp::new(IpAddressId::new(), address));
+            added += 1;
+        }
+        Ok(added)
     }
 
     /// Find an address by identifier.
@@ -403,10 +478,16 @@ impl IpPool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ipv6Subnet {
     id: Ipv6SubnetId,
+    #[serde(default)]
+    name: String,
     cidr: Ipv6Cidr,
     gateway: Ipv6Addr,
     pool_id: Option<IpPoolId>,
     nodes: BTreeSet<NodeId>,
+    #[serde(default)]
+    node_groups: BTreeSet<NodeGroupId>,
+    #[serde(default)]
+    dns_servers: Vec<IpAddr>,
     allocated: BTreeSet<Ipv6Addr>,
 }
 
@@ -415,19 +496,30 @@ impl Ipv6Subnet {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the gateway is outside the
-    /// subnet.
-    pub fn new(id: Ipv6SubnetId, cidr: Ipv6Cidr, gateway: Ipv6Addr) -> Result<Self, DomainError> {
+    /// Returns [`DomainError::Validation`] when the name is blank or the
+    /// gateway is outside the subnet.
+    pub fn new(
+        id: Ipv6SubnetId,
+        name: String,
+        cidr: Ipv6Cidr,
+        gateway: Ipv6Addr,
+    ) -> Result<Self, DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
         if !cidr.contains(gateway) {
             return Err(DomainError::validation("gateway", "outside the subnet"));
         }
 
         Ok(Self {
             id,
+            name,
             cidr,
             gateway,
             pool_id: None,
             nodes: BTreeSet::new(),
+            node_groups: BTreeSet::new(),
+            dns_servers: Vec::new(),
             allocated: BTreeSet::new(),
         })
     }
@@ -438,10 +530,22 @@ impl Ipv6Subnet {
         self.id
     }
 
+    /// The subnet name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// The CIDR.
     #[must_use]
     pub fn cidr(&self) -> Ipv6Cidr {
         self.cidr
+    }
+
+    /// The netmask derived from the prefix.
+    #[must_use]
+    pub fn netmask(&self) -> Ipv6Addr {
+        self.cidr.netmask()
     }
 
     /// The gateway.
@@ -462,6 +566,36 @@ impl Ipv6Subnet {
         &self.nodes
     }
 
+    /// The node groups the subnet is associated with.
+    #[must_use]
+    pub fn node_groups(&self) -> &BTreeSet<NodeGroupId> {
+        &self.node_groups
+    }
+
+    /// The configured DNS servers.
+    #[must_use]
+    pub fn dns_servers(&self) -> &[IpAddr] {
+        &self.dns_servers
+    }
+
+    /// Replace the subnet name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn rename(&mut self, name: String) -> Result<(), DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        self.name = name;
+        Ok(())
+    }
+
+    /// Replace the DNS servers.
+    pub fn set_dns_servers(&mut self, servers: Vec<IpAddr>) {
+        self.dns_servers = servers;
+    }
+
     /// Associate the subnet with an IPv4 pool.
     pub fn set_pool_id(&mut self, pool_id: Option<IpPoolId>) {
         self.pool_id = pool_id;
@@ -470,6 +604,21 @@ impl Ipv6Subnet {
     /// Associate a node with the subnet.
     pub fn add_node(&mut self, node: NodeId) {
         self.nodes.insert(node);
+    }
+
+    /// Replace the nodes the subnet serves.
+    pub fn set_nodes(&mut self, nodes: Vec<NodeId>) {
+        self.nodes = nodes.into_iter().collect();
+    }
+
+    /// Associate a node group with the subnet.
+    pub fn add_node_group(&mut self, group: NodeGroupId) {
+        self.node_groups.insert(group);
+    }
+
+    /// Replace the node groups the subnet is associated with.
+    pub fn set_node_groups(&mut self, groups: Vec<NodeGroupId>) {
+        self.node_groups = groups.into_iter().collect();
     }
 
     /// Allocate the next free address.
@@ -705,6 +854,7 @@ mod tests {
     fn ipv6_subnet_allocates_distinct_addresses_and_releases() {
         let mut subnet = Ipv6Subnet::new(
             Ipv6SubnetId::new(),
+            "public-v6".to_owned(),
             Ipv6Cidr::parse("2001:db8:1::/64").expect("valid"),
             "2001:db8:1::1".parse().expect("valid"),
         )
@@ -748,5 +898,215 @@ mod tests {
             .set_ptr(Ipv4Addr::new(10, 0, 0, 99), "x".to_owned())
             .expect_err("unknown address");
         assert!(matches!(missing, DomainError::NotFound { .. }));
+    }
+
+    #[test]
+    fn add_address_range_fills_gaps_between_endpoints() {
+        let mut pool = pool();
+        pool.add_address(PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 12)))
+            .expect("valid");
+
+        let added = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("valid range");
+
+        assert_eq!(added, 3);
+        assert_eq!(pool.addresses().len(), 4);
+        for last in 10..=13 {
+            assert!(
+                pool.find_address_by_value(Ipv4Addr::new(10, 0, 0, last))
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn add_address_range_skips_existing_addresses_and_is_idempotent() {
+        let mut pool = pool();
+        for last in 10..=12 {
+            pool.add_address(PoolIp::new(
+                IpAddressId::new(),
+                Ipv4Addr::new(10, 0, 0, last),
+            ))
+            .expect("valid");
+        }
+
+        let added = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("valid range");
+        assert_eq!(added, 1);
+        assert_eq!(pool.addresses().len(), 4);
+
+        let repeated = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("idempotent range");
+        assert_eq!(repeated, 0);
+        assert_eq!(pool.addresses().len(), 4);
+    }
+
+    #[test]
+    fn add_address_range_rejects_an_inverted_range() {
+        let mut pool = pool();
+        let error = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 13),
+                Ipv4Addr::new(10, 0, 0, 10),
+                100,
+            )
+            .expect_err("inverted range");
+
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(pool.addresses().len(), 0);
+    }
+
+    #[test]
+    fn add_address_range_rejects_endpoints_outside_the_subnet() {
+        let mut pool = pool();
+        let outside_first = pool
+            .add_address_range(
+                Ipv4Addr::new(9, 255, 255, 255),
+                Ipv4Addr::new(10, 0, 0, 10),
+                100,
+            )
+            .expect_err("first outside the subnet");
+        assert!(matches!(outside_first, DomainError::Validation { field, .. } if field == "first"));
+
+        let outside_last = pool
+            .add_address_range(Ipv4Addr::new(10, 0, 0, 10), Ipv4Addr::new(10, 0, 1, 1), 100)
+            .expect_err("last outside the subnet");
+        assert!(matches!(outside_last, DomainError::Validation { field, .. } if field == "last"));
+        assert_eq!(pool.addresses().len(), 0);
+    }
+
+    #[test]
+    fn add_address_range_rejects_a_span_over_the_cap_without_overflowing() {
+        let mut pool = pool();
+        let error = pool
+            .add_address_range(Ipv4Addr::new(10, 0, 0, 0), Ipv4Addr::new(10, 0, 0, 10), 10)
+            .expect_err("eleven addresses over a cap of ten");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(pool.addresses().len(), 0);
+
+        let mut full = IpPool::new(
+            IpPoolId::new(),
+            "all".to_owned(),
+            Ipv4Cidr::parse("0.0.0.0/0").expect("valid"),
+            Ipv4Addr::UNSPECIFIED,
+        )
+        .expect("valid pool");
+        let huge = full
+            .add_address_range(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 5000)
+            .expect_err("the whole IPv4 space is over the cap");
+        assert!(matches!(huge, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(full.addresses().len(), 0);
+    }
+
+    #[test]
+    fn pool_settings_replace_scope_and_rename() {
+        let mut pool = pool();
+        let node = NodeId::new();
+        let group = NodeGroupId::new();
+
+        pool.rename("renamed".to_owned()).expect("valid name");
+        pool.set_nodes(vec![node]);
+        pool.set_node_groups(vec![group]);
+
+        assert_eq!(pool.name(), "renamed");
+        assert!(pool.nodes().contains(&node));
+        assert!(pool.node_groups().contains(&group));
+
+        let replacement = NodeGroupId::new();
+        pool.set_node_groups(vec![replacement]);
+        assert!(!pool.node_groups().contains(&group));
+        assert!(pool.node_groups().contains(&replacement));
+
+        let error = pool.rename(" ".to_owned()).expect_err("blank name");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "name"));
+    }
+
+    #[test]
+    fn pool_payload_without_node_groups_decodes_empty() {
+        let mut pool = pool();
+        pool.add_node_group(NodeGroupId::new());
+        let mut payload = serde_json::to_value(&pool).expect("serializes");
+        payload
+            .as_object_mut()
+            .expect("an object")
+            .remove("node_groups");
+
+        let decoded: IpPool = serde_json::from_value(payload).expect("decodes old payload");
+        assert_eq!(decoded.node_groups().len(), 0);
+    }
+
+    #[test]
+    fn ipv6_subnet_settings_store_nameservers_and_node_groups() {
+        let mut subnet = Ipv6Subnet::new(
+            Ipv6SubnetId::new(),
+            "public-v6".to_owned(),
+            Ipv6Cidr::parse("2001:db8:1::/64").expect("valid"),
+            "2001:db8:1::1".parse().expect("valid"),
+        )
+        .expect("valid subnet");
+        let node = NodeId::new();
+        let group = NodeGroupId::new();
+        let dns: Vec<IpAddr> = vec!["2606:4700:4700::1111".parse().expect("dns")];
+
+        subnet.set_dns_servers(dns.clone());
+        subnet.set_nodes(vec![node]);
+        subnet.set_node_groups(vec![group]);
+
+        assert_eq!(subnet.name(), "public-v6");
+        assert_eq!(
+            subnet.netmask(),
+            "ffff:ffff:ffff:ffff::".parse::<Ipv6Addr>().expect("mask")
+        );
+        assert_eq!(subnet.dns_servers(), dns.as_slice());
+        assert!(subnet.nodes().contains(&node));
+        assert!(subnet.node_groups().contains(&group));
+
+        subnet.rename("renamed".to_owned()).expect("valid name");
+        assert_eq!(subnet.name(), "renamed");
+
+        let blank = Ipv6Subnet::new(
+            Ipv6SubnetId::new(),
+            " ".to_owned(),
+            Ipv6Cidr::parse("2001:db8:2::/64").expect("valid"),
+            "2001:db8:2::1".parse().expect("valid"),
+        )
+        .expect_err("blank name");
+        assert!(matches!(blank, DomainError::Validation { field, .. } if field == "name"));
+    }
+
+    #[test]
+    fn ipv6_subnet_payload_without_new_fields_decodes_defaults() {
+        let subnet = Ipv6Subnet::new(
+            Ipv6SubnetId::new(),
+            "public-v6".to_owned(),
+            Ipv6Cidr::parse("2001:db8:1::/64").expect("valid"),
+            "2001:db8:1::1".parse().expect("valid"),
+        )
+        .expect("valid subnet");
+        let mut payload = serde_json::to_value(&subnet).expect("serializes");
+        let object = payload.as_object_mut().expect("an object");
+        object.remove("name");
+        object.remove("dns_servers");
+        object.remove("node_groups");
+
+        let decoded: Ipv6Subnet = serde_json::from_value(payload).expect("decodes old payload");
+        assert_eq!(decoded.name(), "");
+        assert_eq!(decoded.dns_servers().len(), 0);
+        assert_eq!(decoded.node_groups().len(), 0);
     }
 }

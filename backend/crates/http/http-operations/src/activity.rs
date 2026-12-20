@@ -9,7 +9,8 @@ use domain_audit::{
     Actor as AuditActor, AuditEvent, AuditSource, AuthMethod,
 };
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, PageQuery, SearchPageQuery, SortDirection, resolve_sort,
+    sort_strings,
 };
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
@@ -63,8 +64,12 @@ pub struct ActivityQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the event name or description.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// One daemon-reported activity event.
@@ -187,13 +192,13 @@ pub async fn list_server_activity(
         std::collections::BTreeMap::new();
     let mut visible = Vec::with_capacity(page.entries().len());
     for entry in page.entries() {
-        let keep = if hide_admin {
-            match entry.actor().and_then(AuditActor::user_id) {
-                None => true,
-                Some(actor_id) if Some(actor_id) == owner_id => true,
+        let restricted_admin = hide_admin
+            && match entry.actor().and_then(AuditActor::user_id) {
+                None => false,
+                Some(actor_id) if Some(actor_id) == owner_id => false,
                 Some(actor_id) => {
                     if let Some(known) = subuser_cache.get(&actor_id) {
-                        *known
+                        !*known
                     } else {
                         let is_subuser = state
                             .subusers
@@ -202,14 +207,13 @@ pub async fn list_server_activity(
                             .map_err(ApiError::from)?
                             .is_some();
                         subuser_cache.insert(actor_id, is_subuser);
-                        is_subuser
+                        !is_subuser
                     }
                 }
-            }
+            };
+        if restricted_admin {
+            visible.push(entry.redacted_ip());
         } else {
-            true
-        };
-        if keep {
             visible.push(entry.clone());
         }
     }
@@ -319,6 +323,7 @@ pub async fn ingest_node_activity(
         }
         let draft = ActivityDraft::new(event, actor, occurred_at)
             .with_server(server_id)
+            .with_node(node)
             .with_source(AuditSource::Agent)
             .with_ip(item.ip)
             .with_description(item.description)
@@ -372,13 +377,19 @@ fn paged_views(
         "id" => view.id.clone(),
         _ => view.at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!(
+            "{} {}",
+            view.event,
+            view.description.clone().unwrap_or_default()
+        )
+    })))
 }
 
 /// The bearer token of a request, when the authorization header carries one.
@@ -390,9 +401,13 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-fn views(actor: &Actor, records: Vec<ActivityEntry>, scope: &ActivityScope) -> Vec<ActivityView> {
-    let sees_ip = actor.allows(Permission::LogView);
-    let mut records = records;
+fn views(
+    actor: &Actor,
+    mut records: Vec<ActivityEntry>,
+    scope: &ActivityScope,
+) -> Vec<ActivityView> {
+    let sees_ip =
+        actor.allows(Permission::LogView) || matches!(scope, ActivityScope::Server { .. });
     records.sort_by_key(ActivityEntry::occurred_at);
     records
         .into_iter()

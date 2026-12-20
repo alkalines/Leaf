@@ -2,6 +2,7 @@
 //! the document, theme defaults, and shared brand components.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import {
   createContext,
@@ -199,6 +200,26 @@ export function Brandmark({ className }: BrandmarkProps) {
     <span className={cn("text-lg font-semibold tracking-tight", className)}>
       {branding.site_name}
     </span>
+  )
+}
+
+export type BrandLinkProps = {
+  to: "/" | "/admin"
+  className?: string
+  children?: ReactNode
+}
+
+/// The brand home link: the configured logo or site name opening the given
+/// home route, with optional trailing content such as the Admin label.
+export function BrandLink({ to, className, children }: BrandLinkProps) {
+  return (
+    <Link
+      to={to}
+      className={cn("flex items-center gap-2 text-sm font-semibold", className)}
+    >
+      <Brandmark className="truncate" />
+      {children}
+    </Link>
   )
 }
 

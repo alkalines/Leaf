@@ -1,12 +1,12 @@
 //! Operational activity records for the Pelican-parity per-server feed.
 
-use leaf_kernel::id::{ActivityEntryId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{ActivityEntryId, NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::context::AuditContext;
-use crate::entry::{Actor, AuditSubject, normalize_timestamp};
-use crate::event::{AuditEvent, AuditSource, AuthMethod, EventScope};
+use crate::entry::{Actor, AuditDraft, AuditEntry, AuditSubject, normalize_timestamp};
+use crate::event::{AuditEvent, AuditOutcome, AuditSource, AuthMethod, EventScope};
 use crate::redaction::{DEFAULT_MAX_PROPERTY_BYTES, bound_text, redact_properties};
 
 /// The input for appending an operational activity record.
@@ -21,8 +21,12 @@ pub struct ActivityDraft {
     properties: Value,
     subjects: Vec<AuditSubject>,
     server_id: Option<ServerId>,
+    #[serde(default)]
+    node_id: Option<NodeId>,
     organization_id: Option<OrganizationId>,
     source: AuditSource,
+    #[serde(default = "default_activity_outcome")]
+    outcome: AuditOutcome,
 }
 
 impl ActivityDraft {
@@ -39,8 +43,10 @@ impl ActivityDraft {
             properties: Value::Object(serde_json::Map::new()),
             subjects: Vec::new(),
             server_id: None,
+            node_id: None,
             organization_id: None,
             source: AuditSource::Panel,
+            outcome: AuditOutcome::Success,
         }
     }
 
@@ -101,6 +107,20 @@ impl ActivityDraft {
     #[must_use]
     pub fn with_organization(mut self, organization_id: OrganizationId) -> Self {
         self.organization_id = Some(organization_id);
+        self
+    }
+
+    /// Set the node the activity belongs to.
+    #[must_use]
+    pub fn with_node(mut self, node_id: NodeId) -> Self {
+        self.node_id = Some(node_id);
+        self
+    }
+
+    /// Set the outcome of the activity.
+    #[must_use]
+    pub fn with_outcome(mut self, outcome: AuditOutcome) -> Self {
+        self.outcome = outcome;
         self
     }
 
@@ -171,10 +191,111 @@ impl ActivityDraft {
         self.organization_id
     }
 
+    /// The node, when applicable.
+    #[must_use]
+    pub fn node_id(&self) -> Option<NodeId> {
+        self.node_id
+    }
+
+    /// The outcome of the activity.
+    #[must_use]
+    pub fn outcome(&self) -> AuditOutcome {
+        self.outcome
+    }
+
     /// Where the activity came from.
     #[must_use]
     pub fn source(&self) -> AuditSource {
         self.source
+    }
+
+    /// Convert this activity into an audit draft stored in the audit ledger.
+    #[must_use]
+    pub fn to_audit_draft(&self) -> AuditDraft {
+        let actor = self.actor.clone().unwrap_or_else(|| match self.source {
+            AuditSource::Agent => Actor::system("node", Some("agent")),
+            AuditSource::System => Actor::system("panel", None),
+            AuditSource::Api | AuditSource::Panel => Actor::system("panel", Some("activity")),
+        });
+        let mut properties = self.properties.clone();
+        if let Some(description) = &self.description {
+            match properties.as_object_mut() {
+                Some(map) => {
+                    map.entry("description".to_owned())
+                        .or_insert_with(|| Value::String(description.clone()));
+                }
+                None => {
+                    properties = serde_json::json!({
+                        "description": description,
+                        "value": properties,
+                    });
+                }
+            }
+        }
+        let mut draft = AuditDraft::new(self.event, actor, self.occurred_at)
+            .with_outcome(self.outcome)
+            .with_subjects(self.subjects.clone())
+            .with_source(self.source)
+            .with_properties(properties);
+        if let Some(ip) = &self.ip {
+            draft = draft.with_client(Some(ip.clone()), None);
+        }
+        if let Some(server_id) = self.server_id {
+            draft = draft.with_server(server_id);
+        }
+        if let Some(node_id) = self.node_id {
+            draft = draft.with_node(node_id);
+        }
+        if let Some(organization_id) = self.organization_id {
+            draft = draft.with_organization(organization_id);
+        }
+        draft
+    }
+}
+
+fn default_activity_outcome() -> AuditOutcome {
+    AuditOutcome::Success
+}
+
+impl From<&ActivityDraft> for AuditDraft {
+    fn from(draft: &ActivityDraft) -> Self {
+        draft.to_audit_draft()
+    }
+}
+
+impl From<&AuditEntry> for ActivityEntry {
+    fn from(entry: &AuditEntry) -> Self {
+        let mut properties = entry.properties().clone();
+        let description = properties
+            .as_object_mut()
+            .and_then(|map| map.remove("description"))
+            .and_then(|value| value.as_str().map(str::to_owned));
+        let mut draft = ActivityDraft::new(
+            entry.event(),
+            Some(entry.actor().clone()),
+            entry.occurred_at(),
+        )
+        .with_id(ActivityEntryId::from_uuid(entry.id().as_uuid()))
+        .with_outcome(entry.outcome())
+        .with_subjects(entry.subjects().to_vec())
+        .with_source(entry.source())
+        .with_properties(properties);
+        if let Some(ip) = entry.ip() {
+            draft = draft.with_ip(Some(ip.to_owned()));
+        }
+        if let Some(description) = description {
+            draft = draft.with_description(Some(description));
+        }
+        if let Some(server_id) = entry.server_id() {
+            draft = draft.with_server(server_id);
+        }
+        if let Some(node_id) = entry.node_id() {
+            draft = draft.with_node(node_id);
+        }
+        if let Some(organization_id) = entry.organization_id() {
+            draft = draft.with_organization(organization_id);
+        }
+        Self::new(draft)
     }
 }
 
@@ -255,6 +376,18 @@ impl ActivityEntry {
     #[must_use]
     pub fn organization_id(&self) -> Option<OrganizationId> {
         self.draft.organization_id()
+    }
+
+    /// The node, when applicable.
+    #[must_use]
+    pub fn node_id(&self) -> Option<NodeId> {
+        self.draft.node_id()
+    }
+
+    /// The outcome of the activity.
+    #[must_use]
+    pub fn outcome(&self) -> AuditOutcome {
+        self.draft.outcome()
     }
 
     /// Where the activity came from.
@@ -357,13 +490,13 @@ pub enum ActivityScope {
 impl ActivityScope {
     /// Whether a record is visible in the scope.
     ///
-    /// User and server feeds expose only operational `server:` events, so
+    /// All activity feeds expose only operational `server:` events, so
     /// administrative, organization, system, security, and status audit
     /// entries never appear there.
     #[must_use]
     pub fn allows(&self, entry: &ActivityEntry) -> bool {
         match self {
-            Self::Global => true,
+            Self::Global => entry.event().scope() == EventScope::Server,
             Self::Server { server_id, .. } => {
                 entry.server_id() == Some(*server_id) && entry.event().scope() == EventScope::Server
             }

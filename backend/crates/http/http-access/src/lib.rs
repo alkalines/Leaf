@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use domain_access::{Permission, Role};
 use domain_extensions::ExtensionPointRegistry;
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use leaf_kernel::id::{NodeId, RoleId, UserId};
@@ -38,6 +38,8 @@ pub struct RoleView {
     pub node_ids: Option<Vec<String>>,
     /// Whether this is a built-in role.
     pub built_in: bool,
+    /// How many users hold the role.
+    pub assigned_users: u64,
 }
 
 /// What a caller posts to create a role.
@@ -118,8 +120,12 @@ pub struct RoleListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the role name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 /// `GET /roles`: every role.
 ///
@@ -142,25 +148,27 @@ pub async fn list_roles(
     let name = text_filter(query.name.as_deref());
     let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
     let direction = SortDirection::parse(query.direction.as_deref())?;
-    let mut views: Vec<RoleView> = state
-        .access
-        .list_roles()
-        .await
-        .map_err(ApiError::from)?
-        .iter()
-        .map(view)
+    let roles = state.access.list_roles().await.map_err(ApiError::from)?;
+    let mut views = Vec::with_capacity(roles.len());
+    for role in &roles {
+        views.push(view(&state, role).await?);
+    }
+    let mut views: Vec<RoleView> = views
+        .into_iter()
         .filter(|view| text_matches(&view.name, name.as_deref()))
         .collect();
     sort_strings(&mut views, direction, |view| match sort {
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -198,7 +206,7 @@ pub async fn create_role(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok((StatusCode::CREATED, Json(view(&role))))
+    Ok((StatusCode::CREATED, Json(view(&state, &role).await?)))
 }
 
 /// `GET /roles/{id}`: one role.
@@ -223,7 +231,7 @@ pub async fn get_role(
         .get_role(parse_role_id(&id)?)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(view(&role)))
+    Ok(Json(view(&state, &role).await?))
 }
 
 /// `PATCH /roles/{id}`: change a role.
@@ -270,7 +278,7 @@ pub async fn update_role(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(view(&role)))
+    Ok(Json(view(&state, &role).await?))
 }
 
 /// `DELETE /roles/{id}`: remove a role.
@@ -418,8 +426,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
 }
 
 /// Render one role for the API.
-fn view(role: &Role) -> RoleView {
-    RoleView {
+async fn view(state: &AppState, role: &Role) -> Result<RoleView, ApiError> {
+    let assigned_users = state
+        .access
+        .assignment_count(role.id())
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(RoleView {
         id: role.id().to_string(),
         name: role.name().to_owned(),
         permissions: role.permission_names(),
@@ -427,7 +441,8 @@ fn view(role: &Role) -> RoleView {
             .node_ids()
             .map(|nodes| nodes.iter().map(ToString::to_string).collect()),
         built_in: role.is_built_in(),
-    }
+        assigned_users,
+    })
 }
 
 /// The catalog: every permission, grouped by its leading token.

@@ -160,100 +160,118 @@ beforeEach(() => {
 })
 
 describe("the node detail screen", () => {
-  it("gives a node administrator the overview, allocations, diagnostics, and bulk actions", {
-    timeout: 90_000,
-  }, async () => {
-    panel.on("GET /api/v1/users/me", () => json(rootAdmin))
-    panel.on(`GET /api/v1/nodes/${node.id}/diagnostics`, () =>
-      json({
-        endpoints: { "/api/system": "ok" },
-        log_lines: ["agent started"],
-      }),
-    )
+  it(
+    "gives a node administrator the overview, allocations, diagnostics, and bulk actions",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+      panel.on(`GET /api/v1/nodes/${node.id}/diagnostics`, () =>
+        json({
+          endpoints: { "/api/system": "ok" },
+          log_lines: ["agent started"],
+        }),
+      )
 
-    renderApp(`/admin/nodes/${node.id}`)
+      renderApp(`/admin/nodes/${node.id}`)
 
-    expect(
-      await screen.findByRole("heading", { name: "alpha" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("Reachable")).toBeInTheDocument()
-    expect(screen.getByText("WebSocket connected")).toBeInTheDocument()
-    expect(await screen.findByText("1.4.0")).toBeInTheDocument()
-    expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
-    expect(
-      await screen.findByRole("button", { name: "Rotate credential" }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Add allocation" }),
-    ).toBeInTheDocument()
-    expect(
-      await screen.findByRole("button", { name: "Apply power action" }),
-    ).toBeInTheDocument()
-    expect(screen.getByLabelText("Select game-server")).toBeInTheDocument()
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("Reachable")).toBeInTheDocument()
+      expect(screen.getByText("WebSocket connected")).toBeInTheDocument()
+      expect(await screen.findByText("1.4.0")).toBeInTheDocument()
+      expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
+      expect(
+        await screen.findByRole("button", { name: "Rotate credential" }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Add allocation" }),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByRole("button", { name: "Apply power action" }),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByLabelText("Select game-server"),
+      ).toBeInTheDocument()
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Collect diagnostics" }),
-    )
-    expect(await screen.findByText("agent started")).toBeInTheDocument()
-  })
+      await userEvent.click(
+        screen.getByRole("button", { name: "Collect diagnostics" }),
+      )
+      expect(await screen.findByText("agent started")).toBeInTheDocument()
+    },
+  )
 
-  it("hides the controls a read-only node administrator lacks permission for", {
-    timeout: 90_000,
-  }, async () => {
-    panel.on("GET /api/v1/users/me", () =>
-      json(administrator(["node view", "node list", "allocation list"])),
-    )
+  it(
+    "hides the controls a read-only node administrator lacks permission for",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () =>
+        json(administrator(["node view", "node list", "allocation list"])),
+      )
 
-    renderApp(`/admin/nodes/${node.id}`)
+      renderApp(`/admin/nodes/${node.id}`)
 
-    expect(
-      await screen.findByRole("heading", { name: "alpha" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
-    expect(await screen.findByText("redacted")).toBeInTheDocument()
-    for (const name of [
-      "Rotate credential",
-      "Enrollment token",
-      "Deployment command",
-      "Add allocation",
-      "Add block",
-      "Remove",
-      "Apply power action",
-    ]) {
-      expect(screen.queryByRole("button", { name })).toBeNull()
-    }
-    expect(within(screen.getByRole("main")).queryByText("Servers")).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Collect diagnostics" }),
-    ).toBeInTheDocument()
-  })
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
+      expect(await screen.findByText("redacted")).toBeInTheDocument()
+      for (const name of [
+        "Rotate credential",
+        "Enrollment token",
+        "Deployment command",
+        "Add allocation",
+        "Add block",
+        "Remove",
+        "Apply power action",
+      ]) {
+        expect(screen.queryByRole("button", { name })).toBeNull()
+      }
+      expect(
+        within(screen.getByRole("main")).queryByRole("heading", {
+          name: "Servers",
+        }),
+      ).toBeNull()
+      expect(
+        screen.getByRole("button", { name: "Collect diagnostics" }),
+      ).toBeInTheDocument()
+    },
+  )
 
-  it("hides the port on an allocation whose port display is disabled", {
-    timeout: 90_000,
-  }, async () => {
-    panel.on("GET /api/v1/users/me", () => json(rootAdmin))
-    panel.on(`GET /api/v1/nodes/${node.id}/allocations`, () =>
-      json(
-        page([
-          {
-            id: "allocation-1",
-            node_id: node.id,
-            ip: "203.0.113.10",
-            port: 27015,
-            alias: null,
-            server_id: null,
-            show_port: false,
-          },
-        ]),
-      ),
-    )
+  it(
+    "hides the port on an allocation whose port display is disabled",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+      panel.on(`GET /api/v1/nodes/${node.id}/allocations`, () =>
+        json(
+          page([
+            {
+              id: "allocation-1",
+              node_id: node.id,
+              ip: "203.0.113.10",
+              port: 27015,
+              alias: null,
+              server_id: null,
+              show_port: false,
+            },
+          ]),
+        ),
+      )
 
-    renderApp(`/admin/nodes/${node.id}`)
+      renderApp(`/admin/nodes/${node.id}`)
 
-    expect(
-      await screen.findByRole("heading", { name: "alpha" }, SLOW),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
-    expect(screen.queryByText("203.0.113.10:27015")).toBeNull()
-  })
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
+      expect(screen.queryByText("203.0.113.10:27015")).toBeNull()
+    },
+  )
 })

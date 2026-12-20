@@ -1,34 +1,109 @@
-import { useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
 import {
+  Copy,
+  Download,
+  FileArchive,
+  FolderPlus,
+  Link2,
+  Lock,
+  Pencil,
+  Search,
+  Settings2,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react"
+import { useMemo, useState } from "react"
+import {
+  chmodServerFile,
   compressServerFiles,
   copyServerFile,
   createServerDirectory,
   createSignedFileUrl,
+  type DownloadedFileView,
   decompressServerFile,
+  deleteServerFile,
+  downloadServerFile,
   type FileEntryView,
   pullServerFile,
+  renameServerFile,
   searchServerFiles,
+  uploadServerFile,
 } from "@/client"
-import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  SelectInput,
-  SelectOption,
-  useAction,
-  useText,
-} from "@/features/admin/kit"
-import { useServerAccess } from "@/features/servers/access"
-import { errorMessage } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 
-function splitSources(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
+import { MultiValueInput } from "@/components/interface/multi-value-input"
+import {
+  EmptyState,
+  ErrorAlert,
+  PageHeader,
+  SettingsGroup,
+  SettingsRow,
+  Surface,
+} from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
+import { clientPage, fetchPage } from "@/features/admin/query"
+import {
+  ResourceTable,
+  type ResourceTableAction,
+  type RowAction,
+} from "@/features/admin/resource-table"
+import { useServerAccess } from "@/features/servers/access"
+
+type ToolKind =
+  | "search"
+  | "directory"
+  | "copy"
+  | "compress"
+  | "decompress"
+  | "pull"
+  | "signed"
+
+const TOOL_COPY: Record<
+  ToolKind,
+  { title: string; description: string; submit: string }
+> = {
+  search: {
+    title: "Search files",
+    description: "Find entries under a root by pattern.",
+    submit: "Search files",
+  },
+  directory: {
+    title: "Create directory",
+    description: "Create one directory inside the server root.",
+    submit: "Create directory",
+  },
+  copy: {
+    title: "Copy file",
+    description: "Copy one path to another inside the server root.",
+    submit: "Copy",
+  },
+  compress: {
+    title: "Compress files",
+    description: "Archive one or more paths into a new archive.",
+    submit: "Compress",
+  },
+  decompress: {
+    title: "Decompress archive",
+    description: "Extract an archive into a destination directory.",
+    submit: "Decompress",
+  },
+  pull: {
+    title: "Pull URL",
+    description: "Download a remote URL into the server.",
+    submit: "Pull URL",
+  },
+  signed: {
+    title: "Create signed URL",
+    description: "Mint a temporary URL to download or upload one path.",
+    submit: "Create signed URL",
+  },
 }
 
 /// File search, directory creation, copy, archive, remote pull, and signed
@@ -41,98 +116,136 @@ export function ServerFileTools({
   onChanged?: () => void
 }) {
   const access = useServerAccess()
-  const { t } = useTranslation()
-  const [searchPath, setSearchPath] = useText()
-  const [searchPattern, setSearchPattern] = useText()
+  const queryClient = useQueryClient()
+  const [tool, setTool] = useState<ToolKind | null>(null)
+  const [searchPath, setSearchPath] = useState("")
+  const [searchPattern, setSearchPattern] = useState("")
   const [results, setResults] = useState<FileEntryView[]>([])
-  const [directoryPath, setDirectoryPath] = useText()
-  const [copyFrom, setCopyFrom] = useText()
-  const [copyTo, setCopyTo] = useText()
-  const [compressSources, setCompressSources] = useText()
-  const [compressDestination, setCompressDestination] = useText()
-  const [compressFormat, setCompressFormat] = useText("tar.gz")
-  const [decompressSource, setDecompressSource] = useText()
-  const [decompressDestination, setDecompressDestination] = useText()
-  const [pullUrl, setPullUrl] = useText()
-  const [pullDirectory, setPullDirectory] = useText()
-  const [pullFilename, setPullFilename] = useText()
-  const [pullHeader, setPullHeader] = useText()
-  const [signedPath, setSignedPath] = useText()
-  const [signedAction, setSignedAction] = useText("download")
+  const [directoryPath, setDirectoryPath] = useState("")
+  const [copyFrom, setCopyFrom] = useState("")
+  const [copyTo, setCopyTo] = useState("")
+  const [compressSources, setCompressSources] = useState<string[]>([])
+  const [compressDestination, setCompressDestination] = useState("")
+  const [compressFormat, setCompressFormat] = useState("tar.gz")
+  const [decompressSource, setDecompressSource] = useState("")
+  const [decompressDestination, setDecompressDestination] = useState("")
+  const [pullUrl, setPullUrl] = useState("")
+  const [pullDirectory, setPullDirectory] = useState("")
+  const [pullFilename, setPullFilename] = useState("")
+  const [pullHeader, setPullHeader] = useState("")
+  const [signedPath, setSignedPath] = useState("")
+  const [signedAction, setSignedAction] = useState("download")
   const [signedUrl, setSignedUrl] = useState("")
 
-  const invalidate = [["server", server.id, "files"]]
-  const search = useAction(async () => {
-    const { data } = await searchServerFiles({
-      path: { id: server.id },
-      query: {
-        path: searchPath.trim() === "" ? undefined : searchPath.trim(),
-        pattern: searchPattern,
-      },
-      throwOnError: true,
-    })
-    setResults(data?.data ?? [])
-  }, invalidate)
-  const makeDirectory = useAction(async () => {
-    await createServerDirectory({
-      path: { id: server.id },
-      body: { path: directoryPath },
-      throwOnError: true,
-    })
+  const afterChange = () => {
+    setTool(null)
     onChanged?.()
-  }, invalidate)
-  const copy = useAction(async () => {
-    await copyServerFile({
-      path: { id: server.id },
-      body: { path: copyFrom, new_path: copyTo },
-      throwOnError: true,
+    void queryClient.invalidateQueries({
+      queryKey: ["server", server.id, "files"],
     })
-    onChanged?.()
-  }, invalidate)
-  const compress = useAction(async () => {
-    await compressServerFiles({
-      path: { id: server.id },
-      body: {
-        sources: splitSources(compressSources),
-        destination: compressDestination,
-        format: compressFormat,
-      },
-      throwOnError: true,
-    })
-    onChanged?.()
-  }, invalidate)
-  const decompress = useAction(async () => {
-    await decompressServerFile({
-      path: { id: server.id },
-      body: {
-        source: decompressSource,
-        destination: decompressDestination,
-      },
-      throwOnError: true,
-    })
-    onChanged?.()
-  }, invalidate)
-  const pull = useAction(async () => {
-    await pullServerFile({
-      path: { id: server.id },
-      body: {
-        url: pullUrl,
-        directory: pullDirectory,
-        filename: pullFilename,
-        header: pullHeader.trim() === "" ? undefined : pullHeader,
-      },
-      throwOnError: true,
-    })
-    onChanged?.()
-  }, invalidate)
-  const signed = useAction(async () => {
-    const { data } = await createSignedFileUrl({
-      path: { id: server.id },
-      body: { action: signedAction, path: signedPath },
-      throwOnError: true,
-    })
-    setSignedUrl(data?.url ?? "")
-  }, invalidate)
+  }
+
+  const search = useMutation({
+    mutationFn: async () => {
+      const { data } = await searchServerFiles({
+        path: { id: server.id },
+        query: {
+          path: searchPath.trim() === "" ? undefined : searchPath.trim(),
+          pattern: searchPattern,
+        },
+        throwOnError: true,
+      })
+
+      return data?.data ?? []
+    },
+    onSuccess: (items) => {
+      setResults(items)
+      setTool(null)
+    },
+  })
+
+  const makeDirectory = useMutation({
+    mutationFn: async () => {
+      await createServerDirectory({
+        path: { id: server.id },
+        body: { path: directoryPath },
+        throwOnError: true,
+      })
+    },
+    onSuccess: afterChange,
+  })
+
+  const copy = useMutation({
+    mutationFn: async () => {
+      await copyServerFile({
+        path: { id: server.id },
+        body: { path: copyFrom, new_path: copyTo },
+        throwOnError: true,
+      })
+    },
+    onSuccess: afterChange,
+  })
+
+  const compress = useMutation({
+    mutationFn: async () => {
+      await compressServerFiles({
+        path: { id: server.id },
+        body: {
+          sources: compressSources,
+          destination: compressDestination,
+          format: compressFormat,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: afterChange,
+  })
+
+  const decompress = useMutation({
+    mutationFn: async () => {
+      await decompressServerFile({
+        path: { id: server.id },
+        body: {
+          source: decompressSource,
+          destination: decompressDestination,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: afterChange,
+  })
+
+  const pull = useMutation({
+    mutationFn: async () => {
+      await pullServerFile({
+        path: { id: server.id },
+        body: {
+          url: pullUrl,
+          directory: pullDirectory,
+          filename: pullFilename,
+          header: pullHeader.trim() === "" ? undefined : pullHeader,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: afterChange,
+  })
+
+  const signed = useMutation({
+    mutationFn: async () => {
+      const { data } = await createSignedFileUrl({
+        path: { id: server.id },
+        body: { action: signedAction, path: signedPath },
+        throwOnError: true,
+      })
+
+      return data?.url ?? ""
+    },
+    onSuccess: (url) => {
+      setSignedUrl(url)
+      setTool(null)
+    },
+  })
 
   const failure =
     search.error ??
@@ -143,223 +256,766 @@ export function ServerFileTools({
     pull.error ??
     signed.error
 
+  const pending =
+    search.isPending ||
+    makeDirectory.isPending ||
+    copy.isPending ||
+    compress.isPending ||
+    decompress.isPending ||
+    pull.isPending ||
+    signed.isPending
+
+  const submitTool = () => {
+    switch (tool) {
+      case "search":
+        search.mutate()
+        break
+      case "directory":
+        makeDirectory.mutate()
+        break
+      case "copy":
+        copy.mutate()
+        break
+      case "compress":
+        compress.mutate()
+        break
+      case "decompress":
+        decompress.mutate()
+        break
+      case "pull":
+        pull.mutate()
+        break
+      case "signed":
+        signed.mutate()
+        break
+    }
+  }
+
+  const resultColumns = useMemo<ColumnDef<DataGridFeatures, FileEntryView>[]>(
+    () =>
+      tableColumns<FileEntryView>([
+        {
+          id: "path",
+          title: "Path",
+          cell: (row) => <span className="font-medium">{row.path}</span>,
+          primary: true,
+          minSize: 160,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+      ]),
+    [],
+  )
+
+  const copyText = tool ? TOOL_COPY[tool] : TOOL_COPY.search
+
   return (
-    <Section
-      title={t("servers.files.title")}
-      description={t("servers.files.description")}
-      error={failure}
-    >
-      <FormRow
-        submit={t("servers.files.searchFiles")}
-        pending={search.isPending}
-        onSubmit={() => search.mutate(undefined)}
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={failure} />
+      <SettingsGroup
+        title="File tools"
+        description="Search, directories, copy, archives, remote pull, and signed URLs."
       >
-        <Field
-          id="file-search-path"
-          label={t("servers.files.searchRoot")}
-          value={searchPath}
-          onChange={setSearchPath}
-        />
-        <Field
-          id="file-search-pattern"
-          label={t("servers.files.pattern")}
-          value={searchPattern}
-          onChange={setSearchPattern}
-          required
-        />
-      </FormRow>
+        <SettingsRow
+          title="Search files"
+          description="Find entries under a root by pattern."
+        >
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setTool("search")}
+          >
+            <Search className="size-3.5" />
+            Search files
+          </Button>
+        </SettingsRow>
+        {access.can("file.create") ? (
+          <>
+            <SettingsRow
+              title="Create directory"
+              description="Create one directory inside the server root."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTool("directory")}
+              >
+                <FolderPlus className="size-3.5" />
+                Create directory
+              </Button>
+            </SettingsRow>
+            <SettingsRow
+              title="Copy file"
+              description="Copy one path to another inside the server root."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTool("copy")}
+              >
+                <Copy className="size-3.5" />
+                Copy
+              </Button>
+            </SettingsRow>
+            <SettingsRow
+              title="Pull URL"
+              description="Download a remote URL into the server."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTool("pull")}
+              >
+                <Download className="size-3.5" />
+                Pull URL
+              </Button>
+            </SettingsRow>
+          </>
+        ) : null}
+        {access.can("file.archive") ? (
+          <>
+            <SettingsRow
+              title="Compress files"
+              description="Archive one or more paths into a new archive."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTool("compress")}
+              >
+                <FileArchive className="size-3.5" />
+                Compress
+              </Button>
+            </SettingsRow>
+            <SettingsRow
+              title="Decompress archive"
+              description="Extract an archive into a destination directory."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTool("decompress")}
+              >
+                <FileArchive className="size-3.5" />
+                Decompress
+              </Button>
+            </SettingsRow>
+          </>
+        ) : null}
+        <SettingsRow
+          title="Signed URL"
+          description="Mint a download or upload URL for one path."
+        >
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setTool("signed")}
+          >
+            <Link2 className="size-3.5" />
+            Create signed URL
+          </Button>
+        </SettingsRow>
+        <SettingsRow
+          title="Clear results"
+          description="Hide search results and the signed URL."
+        >
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setResults([])
+              setSignedUrl("")
+            }}
+          >
+            <X className="size-3.5" />
+            Clear results
+          </Button>
+        </SettingsRow>
+      </SettingsGroup>
+
+      {signedUrl ? (
+        <Surface className="p-3">
+          {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- status live region rendered as a paragraph; output would change its layout. */}
+          <p role="status" className="text-xs break-all text-muted-foreground">
+            {signedUrl}
+          </p>
+        </Surface>
+      ) : null}
+
       {results.length > 0 ? (
-        <DataTable
-          rows={results}
-          rowKey={(row) => row.path}
-          columns={[
-            { header: t("common.path"), render: (row) => row.path },
-            { header: t("common.kind"), render: (row) => row.kind },
-            { header: t("common.size"), render: (row) => row.size_bytes },
+        <ResourceTable
+          title="Search results"
+          description="Files matching the search pattern."
+          columns={resultColumns}
+          getRowId={(entry) => entry.path}
+          getRowLabel={(entry) => entry.path}
+          queryKey={[
+            "server",
+            server.id,
+            "files",
+            "search-results",
+            results.map((entry) => entry.path).join(","),
           ]}
+          query={async (request) =>
+            clientPage(
+              results,
+              request,
+              (entry) => `${entry.path} ${entry.kind}`,
+            )
+          }
+          filters={[
+            { key: "path", label: "Path", type: "text" },
+            { key: "kind", label: "Kind", type: "text" },
+            { key: "size_bytes", label: "Size", type: "number" },
+          ]}
+          showRowActions={false}
         />
       ) : null}
 
-      {access.can("file.create") ? (
-        <FormRow
-          submit={t("servers.files.createDirectory")}
-          pending={makeDirectory.isPending}
-          onSubmit={() => makeDirectory.mutate(undefined)}
-        >
+      <FormSheet
+        open={tool !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTool(null)
+          }
+        }}
+        title={copyText.title}
+        description={copyText.description}
+        submitLabel={copyText.submit}
+        pending={pending}
+        error={failure}
+        onSubmit={submitTool}
+      >
+        {tool === "search" ? (
+          <>
+            <Field
+              id="file-search-path"
+              label="Search root"
+              value={searchPath}
+              onChange={setSearchPath}
+            />
+            <Field
+              id="file-search-pattern"
+              label="Pattern"
+              value={searchPattern}
+              onChange={setSearchPattern}
+              required
+            />
+          </>
+        ) : null}
+        {tool === "directory" ? (
           <Field
             id="file-directory-path"
-            label={t("servers.files.directoryPath")}
+            label="Directory path"
             value={directoryPath}
             onChange={setDirectoryPath}
             required
           />
-        </FormRow>
-      ) : null}
-
-      {access.can("file.create") ? (
-        <FormRow
-          submit={t("servers.files.copy")}
-          pending={copy.isPending}
-          onSubmit={() => copy.mutate(undefined)}
-        >
-          <Field
-            id="file-copy-from"
-            label={t("common.from")}
-            value={copyFrom}
-            onChange={setCopyFrom}
-            required
-          />
-          <Field
-            id="file-copy-to"
-            label={t("common.to")}
-            value={copyTo}
-            onChange={setCopyTo}
-            required
-          />
-        </FormRow>
-      ) : null}
-
-      {access.can("file.archive") ? (
-        <>
-          <FormRow
-            submit={t("servers.files.compress")}
-            pending={compress.isPending}
-            onSubmit={() => compress.mutate(undefined)}
-          >
+        ) : null}
+        {tool === "copy" ? (
+          <>
             <Field
+              id="file-copy-from"
+              label="From"
+              value={copyFrom}
+              onChange={setCopyFrom}
+              required
+            />
+            <Field
+              id="file-copy-to"
+              label="To"
+              value={copyTo}
+              onChange={setCopyTo}
+              required
+            />
+          </>
+        ) : null}
+        {tool === "compress" ? (
+          <>
+            <MultiValueInput
               id="file-compress-sources"
-              label={t("servers.files.sources")}
+              label="Sources"
               value={compressSources}
               onChange={setCompressSources}
+              placeholder="Add source path…"
               required
             />
             <Field
               id="file-compress-destination"
-              label={t("servers.files.archivePath")}
+              label="Archive path"
               value={compressDestination}
               onChange={setCompressDestination}
               required
             />
             <Field
               id="file-compress-format"
-              label={t("common.format")}
+              label="Format"
               value={compressFormat}
               onChange={setCompressFormat}
               required
             />
-          </FormRow>
-
-          <FormRow
-            submit={t("servers.files.decompress")}
-            pending={decompress.isPending}
-            onSubmit={() => decompress.mutate(undefined)}
-          >
+          </>
+        ) : null}
+        {tool === "decompress" ? (
+          <>
             <Field
               id="file-decompress-source"
-              label={t("servers.files.archivePath")}
+              label="Archive path"
               value={decompressSource}
               onChange={setDecompressSource}
               required
             />
             <Field
               id="file-decompress-destination"
-              label={t("servers.files.destinationDirectory")}
+              label="Destination directory"
               value={decompressDestination}
               onChange={setDecompressDestination}
               required
             />
-          </FormRow>
-        </>
+          </>
+        ) : null}
+        {tool === "pull" ? (
+          <>
+            <Field
+              id="file-pull-url"
+              label="URL"
+              value={pullUrl}
+              onChange={setPullUrl}
+              required
+            />
+            <Field
+              id="file-pull-directory"
+              label="Directory"
+              value={pullDirectory}
+              onChange={setPullDirectory}
+              required
+            />
+            <Field
+              id="file-pull-filename"
+              label="Filename"
+              value={pullFilename}
+              onChange={setPullFilename}
+              required
+            />
+            <Field
+              id="file-pull-header"
+              label="Header (optional)"
+              value={pullHeader}
+              onChange={setPullHeader}
+            />
+          </>
+        ) : null}
+        {tool === "signed" ? (
+          <>
+            <Field
+              id="file-signed-path"
+              label="Path"
+              value={signedPath}
+              onChange={setSignedPath}
+              required
+            />
+            <Field id="file-signed-action" label="Action">
+              <SelectInput
+                id="file-signed-action"
+                value={signedAction}
+                onChange={setSignedAction}
+              >
+                <SelectOption value="download">Download</SelectOption>
+                <SelectOption value="upload">Upload</SelectOption>
+              </SelectInput>
+            </Field>
+          </>
+        ) : null}
+      </FormSheet>
+    </div>
+  )
+}
+
+/// The server Files page: a file browser with upload, download, rename,
+/// permissions, delete, and the file tools.
+export function FilesPage({ serverId }: { serverId: string }) {
+  const access = useServerAccess()
+  const queryClient = useQueryClient()
+  const [uploading, setUploading] = useState(false)
+  const [uploadPath, setUploadPath] = useState("")
+  const [uploadContent, setUploadContent] = useState("")
+  const [uploadPermissions, setUploadPermissions] = useState("0644")
+  const [renaming, setRenaming] = useState(false)
+  const [renameFrom, setRenameFrom] = useState("")
+  const [renameTo, setRenameTo] = useState("")
+  const [chmoding, setChmoding] = useState(false)
+  const [chmodPath, setChmodPath] = useState("")
+  const [chmodMode, setChmodMode] = useState("0644")
+  const [deleting, setDeleting] = useState<FileEntryView | null>(null)
+  const [downloaded, setDownloaded] = useState<DownloadedFileView | null>(null)
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["server", serverId, "files"],
+    })
+  }
+
+  const upload = useMutation({
+    mutationFn: async () => {
+      await uploadServerFile({
+        path: { id: serverId },
+        body: {
+          path: uploadPath,
+          content: uploadContent,
+          permissions: uploadPermissions,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setUploading(false)
+      setUploadPath("")
+      setUploadContent("")
+      setUploadPermissions("0644")
+      invalidate()
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: async (target: string) => {
+      await deleteServerFile({
+        path: { id: serverId, path: target },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setDeleting(null)
+      invalidate()
+    },
+  })
+
+  const rename = useMutation({
+    mutationFn: async () => {
+      await renameServerFile({
+        path: { id: serverId },
+        body: { path: renameFrom, new_path: renameTo },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setRenaming(false)
+      setRenameFrom("")
+      setRenameTo("")
+      invalidate()
+    },
+  })
+
+  const chmod = useMutation({
+    mutationFn: async () => {
+      await chmodServerFile({
+        path: { id: serverId },
+        body: { path: chmodPath, permissions: chmodMode },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setChmoding(false)
+      setChmodPath("")
+      setChmodMode("0644")
+      invalidate()
+    },
+  })
+
+  const download = useMutation({
+    mutationFn: async (target: string) => {
+      const { data } = await downloadServerFile({
+        path: { id: serverId },
+        query: { path: target },
+        throwOnError: true,
+      })
+
+      return data ?? null
+    },
+    onSuccess: (data) => {
+      setDownloaded(data)
+    },
+  })
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, FileEntryView>[]>(
+    () =>
+      tableColumns<FileEntryView>([
+        {
+          id: "path",
+          title: "Path",
+          cell: (row) => <span className="font-medium">{row.path}</span>,
+          primary: true,
+          minSize: 180,
+        },
+        {
+          id: "kind",
+          title: "Kind",
+          cell: (row) => (row.is_dir ? "directory" : (row.kind ?? "file")),
+        },
+        {
+          id: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+        {
+          id: "permissions",
+          title: "Permissions",
+          cell: (row) => row.permissions,
+        },
+      ]),
+    [],
+  )
+
+  if (!access.can("file.read")) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader
+          title="Files"
+          description="Browse and manage files on this server."
+        />
+        <EmptyState
+          icon={Lock}
+          title="File access required"
+          description="You do not have permission to view this server's files."
+        />
+      </div>
+    )
+  }
+
+  const actions: ResourceTableAction[] = []
+  if (access.can("file.create")) {
+    actions.push({
+      label: "Upload file",
+      icon: Upload,
+      onClick: () => {
+        setUploadPath("")
+        setUploadContent("")
+        setUploadPermissions("0644")
+        setUploading(true)
+      },
+    })
+  }
+  if (access.can("file.update")) {
+    actions.push({
+      label: "Rename",
+      icon: Pencil,
+      onClick: () => {
+        setRenameFrom("")
+        setRenameTo("")
+        setRenaming(true)
+      },
+    })
+    actions.push({
+      label: "Change permissions",
+      icon: Settings2,
+      onClick: () => {
+        setChmodPath("")
+        setChmodMode("0644")
+        setChmoding(true)
+      },
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="Files"
+        description="Browse and manage files on this server."
+      />
+      <ErrorAlert
+        error={
+          upload.error ??
+          remove.error ??
+          rename.error ??
+          chmod.error ??
+          download.error
+        }
+      />
+      <ResourceTable
+        title="Files"
+        description="Files and directories inside the server root."
+        columns={columns}
+        getRowId={(entry) => entry.path}
+        getRowLabel={(entry) => entry.path}
+        queryKey={["server", serverId, "files"]}
+        query={(request) =>
+          fetchPage<FileEntryView>(`/api/v1/servers/${serverId}/files`, request)
+        }
+        searchPlaceholder="Search files…"
+        filters={[
+          { key: "path", label: "Path", type: "text" },
+          { key: "name", label: "Name", type: "text" },
+          { key: "kind", label: "Kind", type: "text" },
+          { key: "size_bytes", label: "Size", type: "number" },
+          { key: "permissions", label: "Permissions", type: "text" },
+        ]}
+        empty="This directory is empty."
+        actions={actions.length > 0 ? actions : undefined}
+        rowActions={(entry) => {
+          const rowActions: RowAction[] = []
+          if (!entry.is_dir) {
+            rowActions.push({
+              label: "Download",
+              icon: Download,
+              disabled: download.isPending,
+              onSelect: () => download.mutate(entry.path),
+            })
+          }
+          if (access.can("file.delete")) {
+            rowActions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeleting(entry),
+            })
+          }
+          return rowActions
+        }}
+      />
+
+      {downloaded ? (
+        <Surface className="flex flex-col gap-2 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-medium">
+              Downloaded {downloaded.path}
+            </h2>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDownloaded(null)}
+            >
+              Close
+            </Button>
+          </div>
+          <pre className="max-h-64 overflow-auto text-xs">
+            {downloaded.content ?? "Binary file content is not shown."}
+          </pre>
+        </Surface>
       ) : null}
 
-      {access.can("file.create") ? (
-        <FormRow
-          submit={t("servers.files.pullUrl")}
-          pending={pull.isPending}
-          onSubmit={() => pull.mutate(undefined)}
-        >
-          <Field
-            id="file-pull-url"
-            label={t("servers.files.url")}
-            value={pullUrl}
-            onChange={setPullUrl}
-            required
-          />
-          <Field
-            id="file-pull-directory"
-            label={t("servers.files.directory")}
-            value={pullDirectory}
-            onChange={setPullDirectory}
-            required
-          />
-          <Field
-            id="file-pull-filename"
-            label={t("servers.files.filename")}
-            value={pullFilename}
-            onChange={setPullFilename}
-            required
-          />
-          <Field
-            id="file-pull-header"
-            label={t("servers.files.header")}
-            value={pullHeader}
-            onChange={setPullHeader}
-          />
-        </FormRow>
-      ) : null}
+      <ServerFileTools server={{ id: serverId }} onChanged={invalidate} />
 
-      <FormRow
-        submit={t("servers.files.createSignedUrl")}
-        pending={signed.isPending}
-        onSubmit={() => signed.mutate(undefined)}
+      <FormSheet
+        open={uploading}
+        onOpenChange={setUploading}
+        title="Upload file"
+        description="Write a file inside the server root."
+        submitLabel="Upload"
+        pending={upload.isPending}
+        error={upload.error}
+        onSubmit={() => upload.mutate()}
       >
         <Field
-          id="file-signed-path"
-          label={t("common.path")}
-          value={signedPath}
-          onChange={setSignedPath}
+          id="file-path"
+          label="Path"
+          value={uploadPath}
+          onChange={setUploadPath}
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="file-signed-action" className="text-sm font-medium">
-            {t("common.action")}
-          </label>
-          <SelectInput
-            id="file-signed-action"
-            value={signedAction}
-            onChange={setSignedAction}
-            className="w-40"
-          >
-            <SelectOption value="download">
-              {t("servers.files.download")}
-            </SelectOption>
-            <SelectOption value="upload">
-              {t("servers.files.upload")}
-            </SelectOption>
-          </SelectInput>
-        </div>
-      </FormRow>
-      {signedUrl ? (
-        <p role="status" className="text-xs break-all text-muted-foreground">
-          {signedUrl}
-        </p>
-      ) : null}
-      {failure ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(failure)}
-        </p>
-      ) : null}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => {
-          setResults([])
-          setSignedUrl("")
-        }}
+        <Field id="file-content" label="Content">
+          <Textarea
+            id="file-content"
+            required
+            value={uploadContent}
+            onChange={(event) => setUploadContent(event.target.value)}
+          />
+        </Field>
+        <Field
+          id="file-permissions"
+          label="Permissions"
+          value={uploadPermissions}
+          onChange={setUploadPermissions}
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={renaming}
+        onOpenChange={setRenaming}
+        title="Rename"
+        description="Rename or move one path inside the server root."
+        submitLabel="Rename"
+        pending={rename.isPending}
+        error={rename.error}
+        onSubmit={() => rename.mutate()}
       >
-        {t("servers.files.clearResults")}
-      </Button>
-    </Section>
+        <Field
+          id="rename-from"
+          label="From"
+          value={renameFrom}
+          onChange={setRenameFrom}
+          required
+        />
+        <Field
+          id="rename-to"
+          label="To"
+          value={renameTo}
+          onChange={setRenameTo}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={chmoding}
+        onOpenChange={setChmoding}
+        title="Change permissions"
+        description="Set the permission bits for one path."
+        submitLabel="Change permissions"
+        pending={chmod.isPending}
+        error={chmod.error}
+        onSubmit={() => chmod.mutate()}
+      >
+        <Field
+          id="chmod-path"
+          label="Path"
+          value={chmodPath}
+          onChange={setChmodPath}
+          required
+        />
+        <Field
+          id="chmod-mode"
+          label="Permissions"
+          value={chmodMode}
+          onChange={setChmodMode}
+          required
+        />
+      </FormSheet>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null)
+          }
+        }}
+        title="Delete file"
+        description={
+          <>Delete {deleting?.path}? This action cannot be undone.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.path)
+          }
+        }}
+      />
+    </div>
   )
 }

@@ -78,8 +78,9 @@ user *args:
 # Build the panel runtime image and start the dev stack: Postgres, migrations,
 # development certificates when missing, then the panel API, the mock agent
 # and the job worker. The API is published on host loopback, so the Vite dev
-# server (`just web`) proxies to it. `dev-up` seeds the mock node `agent` and
-# waits for the health route.
+# server (`just web`) proxies to it. `dev-up` waits for the health route,
+# reconciles the mock node `agent` and waits for the worker heartbeat to bring
+# it online.
 dev-up: build-panel
     {{docker-cmd}} compose up -d --wait postgres
     mkdir -p data/pki
@@ -99,10 +100,20 @@ dev-up: build-panel
         echo "dev-up: the API never answered; run just dev-logs" >&2; exit 1; \
     fi; \
     echo "dev-up: the stack is up; follow it with just dev-logs"
-    # The mock node the panel provisions on. Idempotent, so a re-run only
-    # brings it back after an administrator deleted it.
+    # The mock node the panel provisions on. The upsert repairs a stale record
+    # (for example one left by an older run with a loopback hostname, which the
+    # domain validation rejects), so a re-run converges on the compose agent.
     {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
-        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do nothing"
+        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do update set hostname = excluded.hostname, port = excluded.port, location = excluded.location, status = excluded.status"
+    @status=""; \
+    for _ in $(seq 1 60); do \
+        status="$({{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -tAc "select status from nodes where name = 'agent'")"; \
+        if [ "$status" = "online" ]; then \
+            echo "dev-up: the mock node is online"; exit 0; \
+        fi; \
+        sleep 1; \
+    done; \
+    echo "dev-up: the mock node never came online (status: ${status:-missing}); run just dev-logs" >&2; exit 1
 
 # Follow the stack's logs: agent, API and worker.
 dev-logs:
@@ -214,12 +225,12 @@ hakari:
 # Check formatting.
 fmt-check:
     {{cargo-run}} fmt --all -- --check
-    cd {{frontend}} && bunx biome format
+    cd {{frontend}} && bun run format:check
 
 # Format everything.
 fmt:
     {{cargo-run}} fmt --all
-    cd {{frontend}} && bunx biome format --write
+    cd {{frontend}} && bun run format
 
 # Lint everything.
 lint:
@@ -232,10 +243,14 @@ test:
     {{cargo-run}} build -p leaf-agent
     {{cargo-run}} nextest run --workspace --no-tests=pass
 
-# Run the database-backed test suite against the dev Postgres, applying the
-# migrations first so a fresh database works without a manual `just migrate`.
-test-db: migrate
-    {{cargo-run-db}} nextest run -p persistence -p jobs --features db-tests --no-tests=pass
+# Run the database-backed test suite against a dedicated database on the dev
+# Postgres, so it never locks or clears the dev stack's `leaf` database.
+test-db:
+    {{docker-cmd}} compose up -d --wait postgres
+    @{{docker-cmd}} compose exec -T postgres psql -U leaf -d postgres -tAc "select 1 from pg_database where datname = 'leaf_test'" | grep -q 1 \
+        || {{docker-cmd}} compose exec -T postgres psql -U leaf -d postgres -v ON_ERROR_STOP=1 -c "create database leaf_test"
+    {{docker-cmd}} compose run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend cargo run -q -p db-migration
+    {{docker-cmd}} compose run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend cargo nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
 # Run end-to-end tests: a clean database, migrations, certificates, the mock
 # agent, the API, the worker, the API suite, and the browser suite, with a

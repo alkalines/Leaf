@@ -5,8 +5,8 @@ import { toast } from "sonner"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { errorMessage, useUpdateMe } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { useUpdateMe } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type ChangeAvatarProps = {
   className?: string
@@ -25,7 +25,6 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 /// Upload or clear the current account's avatar.
 export function ChangeAvatar({ className }: ChangeAvatarProps) {
-  const { t } = useTranslation()
   const update = useUpdateMe()
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -36,7 +35,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
     if (!file) return
 
     if (file.size > MAX_AVATAR_BYTES) {
-      toast.error(t("auth.avatar.tooLarge"))
+      toast.error("The image must be 1 MB or smaller.")
       return
     }
 
@@ -44,7 +43,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
     try {
       const dataUrl = await readFileAsDataUrl(file)
       await update.mutateAsync({ avatar: dataUrl })
-      toast.success(t("auth.avatar.updated"))
+      toast.success("Avatar updated.")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : errorMessage(error))
     } finally {
@@ -56,7 +55,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
     setBusy(true)
     try {
       await update.mutateAsync({ avatar: null })
-      toast.success(t("auth.avatar.removed"))
+      toast.success("Avatar removed.")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : errorMessage(error))
     } finally {
@@ -66,7 +65,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 
   return (
     <Field className={cn(className)}>
-      <FieldLabel>{t("auth.avatar.title")}</FieldLabel>
+      <FieldLabel>Avatar</FieldLabel>
       <div className="flex items-center gap-3">
         <UserAvatar className="size-14" />
         <div className="flex flex-wrap gap-2">
@@ -85,7 +84,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
             onClick={() => inputRef.current?.click()}
           >
             <Upload className="size-4" />
-            {t("auth.avatar.upload")}
+            Upload avatar
           </Button>
           <Button
             type="button"
@@ -95,7 +94,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
             onClick={() => void handleClear()}
           >
             <Trash2 className="size-4" />
-            {t("common.remove")}
+            Remove
           </Button>
         </div>
       </div>

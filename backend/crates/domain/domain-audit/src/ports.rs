@@ -779,20 +779,20 @@ async fn activity_feed_and_retention(contract: AuditContract) {
         .query_activity(&crate::activity::ActivityQuery::new(), &account)
         .await
         .expect("account activity");
-    assert_eq!(page.entries(), &[activity_entry]);
+    assert_eq!(page.entries(), std::slice::from_ref(&activity_entry));
 
     let pruned = contract
         .repository
         .prune_activity(at(25))
         .await
         .expect("prune activity");
-    assert_eq!(pruned, 1);
+    assert_eq!(pruned, 0);
     let page = contract
         .repository
         .query_activity(&crate::activity::ActivityQuery::new(), &global)
         .await
         .expect("global activity after prune");
-    assert_eq!(page.entries(), []);
+    assert_eq!(page.entries(), &[activity_entry]);
 
     assert!(
         contract

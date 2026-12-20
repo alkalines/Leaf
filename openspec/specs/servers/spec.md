@@ -221,10 +221,10 @@ A server SHALL allow lifecycle transitions between `running` or `stopped` and ea
 - **THEN** its state goes `stopped → resizing → stopped`
 
 ### Requirement: Suspension
-An administrator SHALL suspend a server, stopping the instance, marking it suspended, and pushing the state to its node; an administrator or the owner SHALL unsuspend it, clearing suspension, pushing the state, and leaving it stopped until started. Suspending a suspended server or unsuspending a normal one is a no-op. Suspension is refused with 409 during an active transfer. A suspended server refuses user power and lifecycle actions with 409, and suspension is logged.
+The owner or an administrator SHALL suspend a server, stopping the instance, marking it suspended, and pushing the state to its node; the owner or an administrator SHALL unsuspend it, clearing suspension, pushing the state, and leaving it stopped until started. Suspending a suspended server or unsuspending a normal one is a no-op. Suspension is refused with 409 during an active transfer. A suspended server refuses user power and lifecycle actions with 409, and suspension is logged.
 
 #### Scenario: Suspend running server
-- **WHEN** an administrator suspends a running server
+- **WHEN** the owner or an administrator suspends a running server
 - **THEN** the instance stops and the server reports suspended
 
 #### Scenario: Suspended server refuses power
@@ -232,19 +232,19 @@ An administrator SHALL suspend a server, stopping the instance, marking it suspe
 - **THEN** the response is 409
 
 #### Scenario: Unsuspend clears suspension
-- **WHEN** an administrator unsuspends a suspended server
+- **WHEN** the owner or an administrator unsuspends a suspended server
 - **THEN** the server reports not suspended and can be started
 
 #### Scenario: Suspend pushes state to node
-- **WHEN** an administrator suspends a server whose node is reachable
+- **WHEN** the owner or an administrator suspends a server whose node is reachable
 - **THEN** the node receives the suspended configuration and stops the instance
 
 #### Scenario: Suspend during transfer refused
-- **WHEN** an administrator suspends a server with an active transfer
+- **WHEN** the owner or an administrator suspends a server with an active transfer
 - **THEN** the response is 409
 
 #### Scenario: Suspension no-op
-- **WHEN** an administrator suspends an already suspended server
+- **WHEN** the owner or an administrator suspends an already suspended server
 - **THEN** the server stays suspended and no state change is recorded
 
 ### Requirement: Server limits and feature quotas
@@ -403,15 +403,19 @@ A server SHALL be in a conflict state while suspended, installing, uninstalled, 
 - **THEN** the response is 409
 
 ### Requirement: Server detail interface covers the new operations
-The server detail interface SHALL offer tabs for console, files, backups, schedules, databases, mounts, allocations, subusers, startup, webhooks, activity, and settings, exposing the operations the API allows. Controls the caller lacks permission for SHALL be hidden and server-side refusals SHALL be shown as errors.
+The server detail interface SHALL offer routed sidebar pages for console, monitoring, activity, files, network, access control, schedules, databases, startup, backups, volumes and disks, settings, and rescue. Network combines firewall and allocations as stacked cards, volumes and disks include mounts, and Server settings includes the Notifications placeholder card. Controls the caller lacks permission for SHALL be hidden.
 
 #### Scenario: Owner sees file browser
-- **WHEN** the owner opens the files tab
+- **WHEN** the owner opens the files page
 - **THEN** the current directory lists with actions for the owner's permissions
 
 #### Scenario: Subuser sees limited controls
 - **WHEN** a subuser without backup permission opens the server
-- **THEN** the backups tab is absent
+- **THEN** the backups page link is absent
+
+#### Scenario: Server pages are routes
+- **WHEN** the owner opens files, schedules, databases, startup, volumes and disks, network, or settings
+- **THEN** each opens at its own server route without a tab bar
 
 ### Requirement: Caller access on a server
 The panel SHALL report the caller's effective permissions on a server, and whether the caller holds every permission as the owner or an administrator, so interfaces can hide controls the caller lacks permission for. A caller who cannot see the server SHALL receive 404.

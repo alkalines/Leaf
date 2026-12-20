@@ -1126,7 +1126,7 @@ async fn notes_tags_self_shutdown_and_lock_follow_the_domain_rules() {
 }
 
 #[tokio::test]
-async fn configuration_and_suspension_are_administrator_controls() {
+async fn configuration_is_administrator_only_and_suspension_allows_owner() {
     let lifecycle = lifecycle_fixture().await;
     let app = &lifecycle.app;
     let path = format!("/api/v1/servers/{}", lifecycle.server);
@@ -1180,7 +1180,19 @@ async fn configuration_and_suspension_are_administrator_controls() {
         None,
     )
     .await;
-    assert_eq!(owner_suspend.status(), StatusCode::FORBIDDEN);
+    assert_eq!(owner_suspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(owner_suspend).await["suspended"], true);
+
+    let owner_unsuspend = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/unsuspend"),
+        None,
+    )
+    .await;
+    assert_eq!(owner_unsuspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(owner_unsuspend).await["suspended"], false);
 
     let suspend = lifecycle_call(
         app,
@@ -1293,7 +1305,7 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
     );
 
     let clone_fixture = lifecycle_fixture().await;
-    let clone = lifecycle_call(
+    let owner_clone = lifecycle_call(
         &clone_fixture.app,
         "POST",
         &clone_fixture.owner,
@@ -1301,8 +1313,17 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
         Some(serde_json::json!({ "name": "clone-1" })),
     )
     .await;
+    assert_eq!(owner_clone.status(), StatusCode::FORBIDDEN);
+
+    let clone = lifecycle_call(
+        &clone_fixture.app,
+        "POST",
+        &clone_fixture.admin,
+        &format!("/api/v1/servers/{}/clone", clone_fixture.server),
+        Some(serde_json::json!({ "name": "clone-1" })),
+    )
+    .await;
     assert_eq!(clone.status(), StatusCode::ACCEPTED);
-    assert_eq!(lifecycle_json(clone).await["status"], "running");
     let clone_jobs = clone_fixture.harness.jobs.enqueued();
     assert!(
         !clone_jobs
@@ -4453,7 +4474,7 @@ async fn a_power_action_with_an_api_key_records_the_access_token() {
 
     let recorded = fixture
         .harness
-        .activity_access_token("server:power.stop")
+        .activity_access_token("server.power_requested")
         .await;
     assert_eq!(recorded, Some(key_id));
 }
@@ -4564,4 +4585,76 @@ async fn settings_changes_are_refused_with_409_in_every_conflict_state() {
             "{state}: remove icon"
         );
     }
+}
+
+#[tokio::test]
+async fn paged_server_lists_accept_query_string_page_numbers() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    for (path, cookie) in [
+        (
+            "/api/v1/admin/servers?page=1&per_page=25",
+            fixture.admin.as_str(),
+        ),
+        ("/api/v1/servers?page=1&per_page=25", fixture.owner.as_str()),
+    ] {
+        let response = send(
+            &app,
+            Request::builder()
+                .uri(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("a readable body");
+        let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+        assert_eq!(page["meta"]["page"], 1, "{page}");
+        assert_eq!(page["meta"]["per_page"], 25, "{page}");
+    }
+}
+
+#[tokio::test]
+async fn structured_filters_narrow_servers_and_reject_unknown_fields() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let matching = format!(
+        "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22owner_id%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22{}%22%7D%5D%7D",
+        fixture.owner_id
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(matching)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "mine");
+
+    let unknown = "/api/v1/admin/servers?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22password%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22secret%22%7D%5D%7D";
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(unknown)
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -9,7 +9,7 @@ use axum::routing::{
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_organizations::{Invitation, MemberRole, Membership, Organization};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::id::{InvitationId, OrganizationId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -115,12 +115,13 @@ pub struct ActiveOrganizationView {
     get,
     path = "/api/v1/organizations",
     operation_id = "listOrganizations",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<OrganizationView>))
 )]
 pub async fn list(
     user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<OrganizationView>>, ApiError> {
     let organizations = state
         .organizations
@@ -129,7 +130,9 @@ pub async fn list(
         .map_err(ApiError::from)?;
     let views: Vec<OrganizationView> = organizations.iter().map(view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.slug)
+    })))
 }
 
 /// `POST /organizations`: create an organization; the creator becomes owner.
@@ -265,14 +268,14 @@ pub async fn delete(
     get,
     path = "/api/v1/organizations/{id}/members",
     operation_id = "listOrganizationMembers",
-    params(("id" = String, description = "The resource id")),
+    params(("id" = String, description = "The resource id"), SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<MemberView>))
 )]
 pub async fn list_members(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<MemberView>>, ApiError> {
     let id = parse_org(&id)?;
     let members = state
@@ -282,7 +285,9 @@ pub async fn list_members(
         .map_err(ApiError::from)?;
     let views: Vec<MemberView> = members.iter().map(member_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.user_id, view.role)
+    })))
 }
 
 /// `POST /organizations/{id}/members`: add a member directly.
@@ -398,14 +403,14 @@ pub async fn remove_member(
     get,
     path = "/api/v1/organizations/{id}/invitations",
     operation_id = "listOrganizationInvitations",
-    params(("id" = String, description = "The resource id")),
+    params(("id" = String, description = "The resource id"), SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<InvitationView>))
 )]
 pub async fn list_invitations(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<InvitationView>>, ApiError> {
     let id = parse_org(&id)?;
     let invitations = state
@@ -415,7 +420,9 @@ pub async fn list_invitations(
         .map_err(ApiError::from)?;
     let views: Vec<InvitationView> = invitations.iter().map(invitation_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.email, view.role)
+    })))
 }
 
 /// `POST /organizations/{id}/invitations`: invite an email address.
@@ -463,12 +470,13 @@ pub async fn invite(
     get,
     path = "/api/v1/invitations",
     operation_id = "listMyInvitations",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<InvitationView>))
 )]
 pub async fn my_invitations(
     user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<InvitationView>>, ApiError> {
     let account = state
         .auth
@@ -482,7 +490,9 @@ pub async fn my_invitations(
         .map_err(ApiError::from)?;
     let views: Vec<InvitationView> = invitations.iter().map(invitation_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.email, view.role)
+    })))
 }
 
 /// `POST /invitations/{id}/acceptance`: accept an invitation.
@@ -641,18 +651,21 @@ pub async fn clear_active_organization(
     get,
     path = "/api/v1/admin/organizations",
     operation_id = "adminListOrganizations",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<OrganizationView>), (status = 403, description = "refused"))
 )]
 pub async fn admin_list(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<OrganizationView>>, ApiError> {
     actor.require(Permission::OrganizationList)?;
     let organizations = state.organizations.list().await.map_err(ApiError::from)?;
     let views: Vec<OrganizationView> = organizations.iter().map(view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.slug)
+    })))
 }
 
 /// `DELETE /admin/organizations/{id}`: remove an organization as an

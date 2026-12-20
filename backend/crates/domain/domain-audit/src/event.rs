@@ -26,11 +26,13 @@ pub enum AuditCategory {
     Api,
     /// IP allocation, release, and change.
     Ip,
+    /// Asynchronous task queue lifecycle.
+    Task,
 }
 
 impl AuditCategory {
     /// Every category, in declaration order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Admin,
         Self::Organization,
         Self::User,
@@ -39,6 +41,7 @@ impl AuditCategory {
         Self::Security,
         Self::Api,
         Self::Ip,
+        Self::Task,
     ];
 
     /// The wire form of the category.
@@ -53,6 +56,7 @@ impl AuditCategory {
             Self::Security => "security",
             Self::Api => "api",
             Self::Ip => "ip",
+            Self::Task => "task",
         }
     }
 }
@@ -76,6 +80,7 @@ impl FromStr for AuditCategory {
             "security" => Ok(Self::Security),
             "api" => Ok(Self::Api),
             "ip" => Ok(Self::Ip),
+            "task" => Ok(Self::Task),
             _ => Err(DomainError::validation("category", "unknown")),
         }
     }
@@ -298,6 +303,8 @@ macro_rules! audit_events {
                     AuditCategory::Security
                 } else if wire.starts_with("api.") {
                     AuditCategory::Api
+                } else if wire.starts_with("task.") {
+                    AuditCategory::Task
                 } else {
                     AuditCategory::Ip
                 }
@@ -628,6 +635,13 @@ audit_events! {
     SystemActivityPruned => "system.activity_pruned",
     SystemTransferTimeout => "system.transfer_timeout",
     SystemActivityLogged => "system.activity_logged",
+
+    // Asynchronous task queue lifecycle.
+    TaskQueued => "task.queued",
+    TaskStarted => "task.started",
+    TaskSucceeded => "task.succeeded",
+    TaskFailed => "task.failed",
+    TaskCancelled => "task.cancelled",
 
     // Backfilled entries from the retired audit log table.
     AdminLegacy => "admin.legacy",

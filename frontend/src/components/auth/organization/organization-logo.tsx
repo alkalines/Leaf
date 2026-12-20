@@ -1,6 +1,6 @@
 import { cn } from "cn"
-import { Briefcase } from "lucide-react"
 import type { ComponentProps, ReactNode } from "react"
+import { GeneratedAvatar } from "@/components/auth/generated-avatar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -25,7 +25,7 @@ const sizeClasses: Record<OrganizationLogoSize, string> = {
   lg: "size-12",
 }
 
-/// Organization avatar with initials fallback.
+/// Organization avatar with a generated fallback.
 export function OrganizationLogo({
   className,
   fallback,
@@ -41,7 +41,7 @@ export function OrganizationLogo({
     )
   }
 
-  const initials = organization?.name?.slice(0, 2).toUpperCase()
+  const name = organization?.name || "Organization"
   const logo = organization?.logo?.trim() || undefined
 
   return (
@@ -49,9 +49,9 @@ export function OrganizationLogo({
       className={cn("rounded-full", sizeClasses[size], className)}
       {...props}
     >
-      <AvatarImage alt={organization?.name ?? "Organization"} src={logo} />
-      <AvatarFallback className="text-muted-foreground!">
-        {fallback || initials || <Briefcase className="size-4" />}
+      <AvatarImage alt={name} src={logo} />
+      <AvatarFallback className="bg-muted! p-0">
+        {fallback || <GeneratedAvatar name={name} label={name} />}
       </AvatarFallback>
     </Avatar>
   )

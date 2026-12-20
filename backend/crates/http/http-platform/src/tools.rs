@@ -18,13 +18,14 @@ use domain_platform::{
 };
 use domain_servers::Server;
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use utoipa::{IntoParams, ToSchema};
 
 // --- VirtAI -------------------------------------------------------------
@@ -313,8 +314,12 @@ pub struct ContainerListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the container label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of container image lists.
@@ -329,8 +334,12 @@ pub struct ContainerImageQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the image name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// What an owner posts to run a container.
@@ -422,13 +431,15 @@ pub async fn list_containers(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.image)
+    })))
 }
 
 /// `GET /servers/{id}/containers/images`.
@@ -461,13 +472,13 @@ pub async fn list_container_images(
         .filter(|image| text_matches(image, filter.as_deref()))
         .collect();
     sort_strings(&mut images, direction, Clone::clone);
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(images),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(images, Clone::clone)))
 }
 
 /// `POST /servers/{id}/containers`.
@@ -1010,8 +1021,12 @@ pub struct ListFilesQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the file name or path.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// Query parameters for searching files.
@@ -1031,8 +1046,12 @@ pub struct SearchFilesQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the file name or path.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// One downloaded file as the API renders it.
@@ -1074,12 +1093,16 @@ pub async fn list_files(
         .map_err(ApiError::from)?;
     file_page(
         files.iter().map(file_view).collect(),
-        query.name.as_deref(),
-        query.kind.as_deref(),
-        query.sort.as_deref(),
-        query.direction.as_deref(),
-        query.page,
-        query.per_page,
+        FilePageQuery {
+            name: query.name.as_deref(),
+            kind: query.kind.as_deref(),
+            sort: query.sort.as_deref(),
+            direction: query.direction.as_deref(),
+            page: query.page,
+            per_page: query.per_page,
+            search: query.search.as_deref(),
+            filter: query.filter.as_deref(),
+        },
     )
 }
 
@@ -1111,32 +1134,43 @@ pub async fn search_files(
         .map_err(ApiError::from)?;
     file_page(
         files.iter().map(file_view).collect(),
-        None,
-        query.kind.as_deref(),
-        query.sort.as_deref(),
-        query.direction.as_deref(),
-        query.page,
-        query.per_page,
+        FilePageQuery {
+            name: None,
+            kind: query.kind.as_deref(),
+            sort: query.sort.as_deref(),
+            direction: query.direction.as_deref(),
+            page: query.page,
+            per_page: query.per_page,
+            search: query.search.as_deref(),
+            filter: query.filter.as_deref(),
+        },
     )
+}
+
+#[derive(Clone, Copy)]
+struct FilePageQuery<'a> {
+    name: Option<&'a str>,
+    kind: Option<&'a str>,
+    sort: Option<&'a str>,
+    direction: Option<&'a str>,
+    page: Option<u64>,
+    per_page: Option<u64>,
+    search: Option<&'a str>,
+    filter: Option<&'a str>,
 }
 
 fn file_page(
     mut views: Vec<FileEntryView>,
-    name: Option<&str>,
-    kind: Option<&str>,
-    sort: Option<&str>,
-    direction: Option<&str>,
-    page: Option<u64>,
-    per_page: Option<u64>,
+    query: FilePageQuery<'_>,
 ) -> Result<Json<Page<FileEntryView>>, ApiError> {
-    let name = text_filter(name);
-    let kind = text_filter(kind);
+    let name = text_filter(query.name);
+    let kind = text_filter(query.kind);
     let sort = resolve_sort(
-        sort,
+        query.sort,
         "name",
         &["name", "path", "kind", "size_bytes", "modified_at_unix_ms"],
     )?;
-    let direction = SortDirection::parse(direction)?;
+    let direction = SortDirection::parse(query.direction)?;
     views.retain(|view| text_matches(&view.name, name.as_deref()));
     views.retain(|view| text_matches(&view.kind, kind.as_deref()));
     sort_strings(&mut views, direction, |view| match sort {
@@ -1146,7 +1180,11 @@ fn file_page(
         "modified_at_unix_ms" => format!("{:020}", view.modified_at_unix_ms),
         _ => view.name.clone(),
     });
-    Ok(Json(PageQuery { page, per_page }.paginate(views)))
+    let search =
+        SearchPageQuery::from_parts(query.page, query.per_page, query.search, query.filter);
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.path)
+    })))
 }
 
 /// `GET /servers/{id}/files/download`.
@@ -1674,8 +1712,8 @@ fn require_any_file_permission(
 
 // --- SFTP -------------------------------------------------------------------
 
-/// Generated SFTP credentials as the API renders them; the password is shown
-/// once.
+/// Generated SFTP credentials as the API renders them; the password is
+/// decrypted for the owning user's settings view.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SftpCredentialView {
     /// The server.
@@ -1697,6 +1735,37 @@ pub struct SftpLogin {
     pub username: String,
     /// The password.
     pub password: String,
+}
+
+/// `GET /servers/{id}/sftp/credentials`: the caller's stored SFTP credentials.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/sftp/credentials", operation_id = "getSftpCredentials", params(("id" = String, description = "The server id")), responses((status = 200, body = Option<SftpCredentialView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn get_sftp_credentials(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Option<SftpCredentialView>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileSftp)
+        .map_err(ApiError::from)?;
+    let credentials = state
+        .tools
+        .sftp_credentials(actor.user_id, server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(credentials.map(|(credential, password)| {
+        SftpCredentialView {
+            server_id: credential.server_id().to_string(),
+            username: credential.username().to_owned(),
+            fingerprint: credential.fingerprint().to_owned(),
+            password,
+        }
+    })))
 }
 
 /// `POST /servers/{id}/sftp/credentials`.
@@ -1812,8 +1881,12 @@ pub struct InstallerListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the installer name or kind.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of installed application lists.
@@ -1828,8 +1901,12 @@ pub struct ApplicationListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the installer or server id.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The install task started by `POST /servers/{id}/installers`.
@@ -1871,13 +1948,15 @@ pub async fn list_installers(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.kind)
+    })))
 }
 
 /// `POST /servers/{id}/installers`.
@@ -1947,13 +2026,15 @@ pub async fn list_applications(
         "server_id" => view.server_id.clone(),
         _ => view.installer.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.installer, view.server_id)
+    })))
 }
 
 fn installer_view(installer: &Installer) -> InstallerView {
@@ -1997,8 +2078,18 @@ async fn server_access(
         .allowed_node_ids(actor.user_id)
         .await
         .map_err(ApiError::from)?;
+    let memberships = state
+        .organizations
+        .memberships_of_user(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let organizations: BTreeSet<_> = memberships
+        .into_iter()
+        .map(|membership| membership.organization_id())
+        .collect();
     let subuser_actor =
         app_access::Actor::new(actor.user_id, actor.permissions.clone(), allowed_nodes)
+            .with_organizations(organizations)
             .with_read_only(state.settings.demo_mode())
             .with_access_token(actor.token_id);
     state
@@ -2088,7 +2179,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/servers/{id}/sftp/credentials",
-            route_post(generate_sftp_credentials),
+            route_get(get_sftp_credentials).post(generate_sftp_credentials),
         )
         .route("/api/v1/sftp/authenticate", route_post(authenticate_sftp))
         .route("/api/v1/installers", route_get(list_installers))

@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
 import { Console } from "./console"
 
@@ -126,9 +125,7 @@ function renderConsole(
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <LanguageProvider>
-        <Console serverId="s1" kind="container" running {...props} />
-      </LanguageProvider>
+      <Console serverId="s1" kind="container" running {...props} />
     </QueryClientProvider>,
   )
 }
@@ -280,6 +277,41 @@ describe("the console", () => {
     })
     expect(rfbAttachments[0].url).toContain("/api/v1/servers/s1/vnc")
     expect(rfbAttachments[0].password).toBe("session-pw")
+  })
+
+  it("switches a virtual machine from VNC to the serial console", async () => {
+    const panel = installPanel()
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "de-de",
+      }),
+    )
+    rfbAttachments.length = 0
+    FakeSocket.instances.length = 0
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbAttachments).toHaveLength(1)
+    })
+    expect(screen.getByRole("button", { name: "VNC" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Serial" }))
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    expect(FakeSocket.instances[0].url).toContain("/api/v1/servers/s1/console")
+    expect(screen.getByRole("button", { name: "Serial" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
   })
 
   it("shows the error when the VNC session cannot open", async () => {

@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { useTranslation } from "@/lib/i18n"
 
 export type AuthResultProps = {
   className?: string
@@ -27,7 +26,6 @@ export function AuthResult({
   description,
   redirectTo,
 }: AuthResultProps) {
-  const { t } = useTranslation()
   const Icon = intent === "success" ? CircleCheckIcon : CircleXIcon
   const target = redirectTo?.startsWith("/") ? redirectTo : "/"
 
@@ -42,24 +40,19 @@ export function AuthResult({
           )}
         />
         <CardTitle className="text-xl">
-          {title ??
-            (intent === "success"
-              ? t("auth.result.allSet")
-              : t("auth.result.wentWrong"))}
+          {title ?? (intent === "success" ? "All set" : "Something went wrong")}
         </CardTitle>
         <CardDescription>
           {description ??
             (intent === "success"
-              ? t("auth.result.success")
-              : t("auth.result.failure"))}
+              ? "Authentication completed successfully."
+              : "We could not finish this request. Return to sign in and try again.")}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <Button asChild className="w-full">
           <Link to={intent === "success" ? target : "/auth/sign-in"}>
-            {intent === "success"
-              ? t("auth.result.continue")
-              : t("auth.result.signIn")}
+            {intent === "success" ? "Continue" : "Sign in"}
           </Link>
         </Button>
       </CardContent>

@@ -41,9 +41,9 @@ Prefer straightforward code over both dense clusters and fragmented call chains.
 
 ## Lint and format discipline
 
-- Backend: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` (both inside `just verify`). Frontend: `bunx biome check` (also `just verify`).
+- Backend: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` (both inside `just verify`). Frontend: `bun run lint` (Oxlint and the Leaf plugin rules) and `bun run format:check` (Prettier), both inside `just verify`.
 - Fix the warnings your change introduces. Complexity, nesting-depth, unused-code and dead-code warnings are review signals: simplify the logic or delete the code, never shuffle it into a helper or rename it to dodge the lint.
-- Suppression is one specific rule on one specific line, with a reason: `#[expect(clippy::…, reason = "…")]` (prefer `expect` over `allow`; an unfulfilled expectation is reported) and `// biome-ignore lint/<rule>: reason` on the line above. Do not weaken `[workspace.lints]`, add crate-wide `#![allow]`, or exclude hand-written code to make a check pass.
+- Suppression is one specific rule on one specific line, with a reason: `#[expect(clippy::…, reason = "…")]` (prefer `expect` over `allow`; an unfulfilled expectation is reported) and `// oxlint-disable-next-line <rule> -- reason` on the line above (or an `oxlint-disable` / `oxlint-enable` region around a multi-line JSX element). Do not weaken `[workspace.lints]`, add crate-wide `#![allow]`, or exclude hand-written code to make a check pass.
 - Use an underscore prefix only for intentionally unused bindings required by a contract.
 - No `dbg!`, `println!`, `eprintln!` or `console.log` in library/application code; use `tracing` with structured fields, or the frontend's logging helper.
 - No commented-out code and no stale comments in logic you touch.

@@ -1,5 +1,4 @@
 import { cn } from "cn"
-import { type MessageKey, useTranslation } from "@/lib/i18n"
 
 /** Fixed segment identities, so the bars keep their own React keys. */
 const STRENGTH_SEGMENTS = [1, 2, 3, 4] as const
@@ -7,17 +6,21 @@ const STRENGTH_SEGMENTS = [1, 2, 3, 4] as const
 type FilledLevel = "weak" | "fair" | "good" | "strong"
 
 const segmentColors: Record<FilledLevel, string> = {
+  // interface-style: allowed — password strength status segment
   weak: "bg-destructive",
-  fair: "bg-amber-500",
-  good: "bg-sky-500",
-  strong: "bg-emerald-500",
+  // interface-style: allowed — password strength status segment
+  fair: "bg-warning",
+  // interface-style: allowed — password strength status segment
+  good: "bg-info",
+  // interface-style: allowed — password strength status segment
+  strong: "bg-success",
 }
 
-const LEVEL_LABEL_KEYS: Record<FilledLevel, MessageKey> = {
-  weak: "auth.strength.weak",
-  fair: "auth.strength.fair",
-  good: "auth.strength.good",
-  strong: "auth.strength.strong",
+const LEVEL_LABELS: Record<FilledLevel, string> = {
+  weak: "Weak",
+  fair: "Fair",
+  good: "Good",
+  strong: "Strong",
 }
 
 const MIN_LENGTH = 8
@@ -54,7 +57,6 @@ export function PasswordStrengthMeter({
   password,
   className,
 }: PasswordStrengthMeterProps) {
-  const { t } = useTranslation()
   const { score, level } = scorePassword(password)
 
   if (level === null) return null
@@ -75,9 +77,9 @@ export function PasswordStrengthMeter({
       </div>
 
       <p aria-live="polite" className="text-xs text-muted-foreground">
-        {t("auth.strength.label")}{" "}
+        Password strength:{" "}
         <span className="font-medium text-foreground">
-          {t(LEVEL_LABEL_KEYS[level])}
+          {LEVEL_LABELS[level]}
         </span>
       </p>
     </div>

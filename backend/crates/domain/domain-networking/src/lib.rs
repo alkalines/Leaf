@@ -16,8 +16,8 @@ pub use dns::{
 };
 pub use ids::{
     DnsRecordId, DnsServerId, DnsZoneId, DomainForwardingId, IpAddressId, IpLogId, IpPoolId,
-    Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, NatGatewayId, PeeringId, PoolAddress, SecurityGroupId,
-    ServerGroupId, VpcId, VpcSubnetId,
+    Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, NatGatewayId, NodeGroupId, PeeringId, PoolAddress,
+    SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
 };
 pub use pool::{IpLogAction, IpLogEntry, IpPool, IpState, Ipv6Subnet, PoolIp};
 pub use ports::{

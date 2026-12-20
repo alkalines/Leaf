@@ -1,8 +1,7 @@
 import { Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
-import { Badge } from "@/components/ui/badge"
+import { StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -16,13 +15,13 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
+import { useSession } from "@/features/sessions/hooks"
 import {
   useCreateSsoProvider,
   useDeleteSsoProvider,
   useSsoProviders,
 } from "@/features/settings/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { errorMessage } from "@/lib/api"
 
 export type OrganizationSsoProvidersProps = {
   className?: string
@@ -35,10 +34,14 @@ export function OrganizationSsoProviders({
   className,
   organizationId,
 }: OrganizationSsoProvidersProps) {
-  const { t } = useTranslation()
   const providers = useSsoProviders()
   const create = useCreateSsoProvider()
   const remove = useDeleteSsoProvider()
+  const account = useSession().data
+  const permissions = account?.permissions ?? []
+  const rootAdmin = permissions.includes("root admin")
+  const canCreate = rootAdmin || permissions.includes("sso create")
+  const canDelete = rootAdmin || permissions.includes("sso delete")
   const [providerId, setProviderId] = useState("")
   const [issuer, setIssuer] = useState("")
   const [clientId, setClientId] = useState("")
@@ -68,7 +71,7 @@ export function OrganizationSsoProviders({
       setClientId("")
       setClientSecret("")
       setCallbackUrl("")
-      toast.success(t("auth.sso.created"))
+      toast.success("SSO provider created.")
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -77,7 +80,7 @@ export function OrganizationSsoProviders({
   async function removeOne(id: string) {
     try {
       await remove.mutateAsync(id)
-      toast.success(t("auth.sso.removed"))
+      toast.success("SSO provider removed.")
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -85,7 +88,11 @@ export function OrganizationSsoProviders({
 
   return (
     <div className={className}>
-      <h2 className="mb-3 text-sm font-semibold">{t("auth.sso.providers")}</h2>
+      <h2 className="mb-1 text-sm font-semibold">Organization SSO</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Members sign in by entering their email; the panel redirects them to
+        this organization's identity provider when SSO is configured.
+      </p>
       <Card className="p-0">
         <CardContent className="p-0">
           {providers.isPending ? (
@@ -98,7 +105,7 @@ export function OrganizationSsoProviders({
             </p>
           ) : list.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              {t("auth.sso.empty")}
+              No SSO providers configured for this organization.
             </p>
           ) : (
             <div className="divide-y">
@@ -110,102 +117,96 @@ export function OrganizationSsoProviders({
                   <ItemContent>
                     <ItemTitle>
                       {provider.provider_id}
-                      <Badge
-                        variant={provider.enabled ? "default" : "secondary"}
+                      <StatusBadge
+                        tone={provider.enabled ? "default" : "secondary"}
                       >
-                        {provider.enabled
-                          ? t("auth.sso.enabled")
-                          : t("auth.sso.disabled")}
-                      </Badge>
+                        {provider.enabled ? "Enabled" : "Disabled"}
+                      </StatusBadge>
                     </ItemTitle>
                     <ItemDescription>
                       {provider.issuer || provider.client_id}
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("auth.sso.remove", {
-                        provider: provider.provider_id,
-                      })}
-                      disabled={remove.isPending}
-                      onClick={() => void removeOne(provider.id)}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
+                    {canDelete ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Remove ${provider.provider_id}`}
+                        disabled={remove.isPending}
+                        onClick={() => void removeOne(provider.id)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    ) : null}
                   </ItemActions>
                 </Item>
               ))}
             </div>
           )}
         </CardContent>
-        <CardFooter>
-          <form
-            onSubmit={submit}
-            className="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
-          >
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-provider-id">
-                {t("auth.sso.providerId")}
-              </FieldLabel>
-              <Input
-                id="sso-provider-id"
-                value={providerId}
-                onChange={(event) => setProviderId(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-issuer">
-                {t("auth.sso.issuer")}
-              </FieldLabel>
-              <Input
-                id="sso-issuer"
-                value={issuer}
-                onChange={(event) => setIssuer(event.target.value)}
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-id">
-                {t("auth.sso.clientId")}
-              </FieldLabel>
-              <Input
-                id="sso-client-id"
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-secret">
-                {t("auth.sso.clientSecret")}
-              </FieldLabel>
-              <Input
-                id="sso-client-secret"
-                type="password"
-                value={clientSecret}
-                onChange={(event) => setClientSecret(event.target.value)}
-                required
-              />
-            </Field>
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-callback">
-                {t("auth.sso.callback")}
-              </FieldLabel>
-              <Input
-                id="sso-callback"
-                value={callbackUrl}
-                onChange={(event) => setCallbackUrl(event.target.value)}
-                required
-              />
-            </Field>
-            <Button type="submit" size="sm" disabled={create.isPending}>
-              {t("auth.sso.add")}
-            </Button>
-          </form>
-        </CardFooter>
+        {canCreate ? (
+          <CardFooter>
+            <form
+              onSubmit={submit}
+              className="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
+            >
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-provider-id">Provider id</FieldLabel>
+                <Input
+                  id="sso-provider-id"
+                  value={providerId}
+                  onChange={(event) => setProviderId(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-issuer">Issuer</FieldLabel>
+                <Input
+                  id="sso-issuer"
+                  required
+                  placeholder="https://idp.example.com"
+                  value={issuer}
+                  onChange={(event) => setIssuer(event.target.value)}
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-client-id">Client id</FieldLabel>
+                <Input
+                  id="sso-client-id"
+                  value={clientId}
+                  onChange={(event) => setClientId(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-client-secret">
+                  Client secret
+                </FieldLabel>
+                <Input
+                  id="sso-client-secret"
+                  type="password"
+                  value={clientSecret}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field className="min-w-40 flex-1">
+                <FieldLabel htmlFor="sso-callback">Callback URL</FieldLabel>
+                <Input
+                  id="sso-callback"
+                  value={callbackUrl}
+                  onChange={(event) => setCallbackUrl(event.target.value)}
+                  required
+                />
+              </Field>
+              <Button type="submit" size="sm" disabled={create.isPending}>
+                Add provider
+              </Button>
+            </form>
+          </CardFooter>
+        ) : null}
       </Card>
     </div>
   )

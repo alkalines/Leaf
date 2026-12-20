@@ -208,6 +208,19 @@ async fn a_two_factor_account_gets_202_and_no_session_until_verification() {
     )
     .await;
     assert_eq!(current.status(), StatusCode::OK);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sessions")
+            .header("cookie", &session_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let sessions = json(listed).await;
+    assert_eq!(sessions["data"][0]["remember_me"], true, "{sessions}");
 }
 
 #[tokio::test]

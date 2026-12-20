@@ -594,21 +594,14 @@ impl AuditSink for WebhookAuditSink {
     async fn append_with_activity(
         &self,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
-        let entry = self.inner.append_with_activity(draft, activity).await?;
+        let entry = self.inner.append(draft).await?;
         self.notify_event(
             draft.event().as_str(),
             draft.server_id(),
             draft.properties().clone(),
         );
-        if let Some(activity) = activity {
-            self.notify_activity(
-                activity.event().as_str(),
-                activity.server_id(),
-                activity.properties().clone(),
-            );
-        }
         Ok(entry)
     }
 
@@ -616,10 +609,10 @@ impl AuditSink for WebhookAuditSink {
         &self,
         transaction: &mut dyn AuditTransaction,
         draft: &AuditDraft,
-        activity: Option<&ActivityDraft>,
+        _activity: Option<&ActivityDraft>,
     ) -> Result<AuditEntry, DomainError> {
         self.inner
-            .append_with_activity_in(transaction, draft, activity)
+            .append_with_activity_in(transaction, draft, None)
             .await
     }
 

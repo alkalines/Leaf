@@ -9,8 +9,8 @@ use axum::{Json, Router};
 use domain_servers::{ConsoleSession, ServerKind, ServerStatus};
 use futures::{SinkExt, StreamExt};
 use http_core::{
-    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
-    text_filter, text_matches,
+    ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -88,8 +88,12 @@ pub struct ConsoleSessionQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the host or keymap.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
@@ -305,13 +309,15 @@ pub async fn list_sessions(
         "host" => view.host.clone(),
         _ => view.started_at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.host, view.keymap)
+    })))
 }
 
 fn session_view(session: &ConsoleSession, now: jiff::Timestamp) -> ConsoleSessionView {

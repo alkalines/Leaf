@@ -1,75 +1,105 @@
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil, Plus, Trash2 } from "lucide-react"
+import { useMemo, useState } from "react"
 import {
   createDatabaseHost,
   type DatabaseHostView,
   deleteDatabaseHost,
-  listDatabaseHosts,
+  type NodeView,
   updateDatabaseHost,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { Field, useAction, useList } from "@/features/admin/kit"
+import { fetchAllPages, fetchPage } from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useSession } from "@/features/sessions/hooks"
+import { NodeRestrictionField } from "./node-restriction-field"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
-function splitNodes(value: string): string[] {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
+type HostDraft = {
+  name: string
+  hostname: string
+  port: string
+  username: string
+  password: string
+  maxDatabases: string
+  nodes: string[]
+}
+
+const emptyHostDraft: HostDraft = {
+  name: "",
+  hostname: "",
+  port: "3306",
+  username: "",
+  password: "",
+  maxDatabases: "0",
+  nodes: [],
+}
+
+function draftFromHost(host: DatabaseHostView): HostDraft {
+  return {
+    name: host.name,
+    hostname: host.hostname,
+    port: String(host.port),
+    username: host.username,
+    password: "",
+    maxDatabases: String(host.max_databases),
+    nodes: host.nodes,
+  }
 }
 
 /// Database hosts where servers' databases are provisioned.
 export function DatabaseHostsScreen() {
   const account = useSession().data
-  const { t } = useTranslation()
   const canCreate = account ? hasPermission(account, "database create") : false
   const canUpdate = account ? hasPermission(account, "database update") : false
   const canDelete = account ? hasPermission(account, "database delete") : false
 
-  const [name, setName] = useText()
-  const [hostname, setHostname] = useText()
-  const [port, setPort] = useText("3306")
-  const [username, setUsername] = useText()
-  const [password, setPassword] = useText()
-  const [maxDatabases, setMaxDatabases] = useText("0")
-  const [nodes, setNodes] = useText()
-  const [selectedHostId, setSelectedHostId] = useState<string | null>(null)
-  const [editName, setEditName] = useText()
-  const [editHostname, setEditHostname] = useText()
-  const [editPort, setEditPort] = useText("3306")
-  const [editUsername, setEditUsername] = useText()
-  const [editPassword, setEditPassword] = useText()
-  const [editMaxDatabases, setEditMaxDatabases] = useText("0")
-  const [editNodes, setEditNodes] = useText()
-  const hosts = useList(["admin", "database-hosts"], async () => {
-    const { data } = await listDatabaseHosts({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const selected = (hosts.data ?? []).find((host) => host.id === selectedHostId)
+  const [editor, setEditor] = useState<{
+    host: DatabaseHostView | null
+  } | null>(null)
+  const [draft, setDraft] = useState<HostDraft>(emptyHostDraft)
+  const [deleting, setDeleting] = useState<DatabaseHostView | null>(null)
+  const canReadNodes = account ? hasPermission(account, "node list") : false
+  const nodes = useList(
+    ["admin", "database-hosts", "node-options"],
+    () => fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
+    editor !== null && canReadNodes,
+  )
 
   const invalidate = [["admin", "database-hosts"]]
-  const create = useAction(async () => {
+  const create = useAction(async (input: HostDraft) => {
     await createDatabaseHost({
       body: {
-        name,
-        hostname: hostname.trim(),
-        port: Number(port),
-        username,
-        password,
-        max_databases: Number(maxDatabases),
-        nodes: splitNodes(nodes),
+        name: input.name,
+        hostname: input.hostname.trim(),
+        port: Number(input.port),
+        username: input.username,
+        password: input.password,
+        max_databases: Number(input.maxDatabases),
+        nodes: input.nodes,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const update = useAction(async (input: { id: string; draft: HostDraft }) => {
+    await updateDatabaseHost({
+      path: { id: input.id },
+      body: {
+        name: input.draft.name,
+        hostname: input.draft.hostname.trim(),
+        port: Number(input.draft.port),
+        username: input.draft.username,
+        password:
+          input.draft.password.trim() === "" ? undefined : input.draft.password,
+        max_databases: Number(input.draft.maxDatabases),
+        nodes: input.draft.nodes,
       },
       throwOnError: true,
     })
@@ -78,247 +108,214 @@ export function DatabaseHostsScreen() {
     (id: string) => deleteDatabaseHost({ path: { id }, throwOnError: true }),
     invalidate,
   )
-  const update = useAction(async () => {
-    if (selectedHostId === null) {
-      return
-    }
-    await updateDatabaseHost({
-      path: { id: selectedHostId },
-      body: {
-        name: editName,
-        hostname: editHostname.trim(),
-        port: Number(editPort),
-        username: editUsername,
-        password: editPassword.trim() === "" ? undefined : editPassword,
-        max_databases: Number(editMaxDatabases),
-        nodes: splitNodes(editNodes),
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
 
-  function startEdit(host: DatabaseHostView) {
-    setSelectedHostId(host.id)
-    setEditName(host.name)
-    setEditHostname(host.hostname)
-    setEditPort(String(host.port))
-    setEditUsername(host.username)
-    setEditPassword("")
-    setEditMaxDatabases(String(host.max_databases))
-    setEditNodes(host.nodes.join(", "))
-  }
+  const columns = useMemo<ColumnDef<DataGridFeatures, DatabaseHostView>[]>(
+    () =>
+      tableColumns<DatabaseHostView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => `${row.hostname}:${row.port}`,
+        },
+        {
+          id: "username",
+          accessorKey: "username",
+          title: "User",
+          cell: (row) => row.username,
+        },
+        {
+          id: "databases",
+          title: "Databases",
+          cell: (row) =>
+            `${row.database_count} / ${
+              row.max_databases === 0 ? "unlimited" : row.max_databases
+            }`,
+        },
+        {
+          id: "status",
+          title: "Status",
+          cell: (row) =>
+            row.full ? (
+              <Badge variant="destructive">full</Badge>
+            ) : (
+              <Badge variant="outline">available</Badge>
+            ),
+        },
+        {
+          id: "nodes",
+          title: "Nodes",
+          cell: (row) => row.nodes.join(", ") || "global",
+        },
+      ]),
+    [],
+  )
 
-  const failure = hosts.error ?? create.error ?? remove.error ?? update.error
+  const failure = create.error ?? update.error ?? remove.error
+  const editing = editor?.host ?? null
+  const saving = editing ? update : create
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title={t("admin.databases.title")}
-        description={t("admin.databases.description")}
+        title="Databases"
+        description="Database hosts, their limits, credentials, and region or node associations."
       />
 
-      {failure ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(failure)}
-        </p>
-      ) : null}
+      <ErrorAlert error={failure} />
 
-      {canCreate ? (
-        <Section title={t("admin.databases.createHost")} error={create.error}>
-          <FormRow
-            submit={t("admin.databases.createHostSubmit")}
-            pending={create.isPending}
-            onSubmit={() => create.mutate(undefined)}
-          >
-            <Field
-              id="db-host-name"
-              label={t("common.name")}
-              value={name}
-              onChange={setName}
-              required
-            />
-            <Field
-              id="db-host-hostname"
-              label={t("common.hostname")}
-              value={hostname}
-              onChange={setHostname}
-              required
-            />
-            <Field
-              id="db-host-port"
-              label={t("common.port")}
-              type="number"
-              value={port}
-              onChange={setPort}
-              required
-            />
-            <Field
-              id="db-host-username"
-              label={t("admin.databases.adminUsername")}
-              value={username}
-              onChange={setUsername}
-              required
-            />
-            <Field
-              id="db-host-password"
-              label={t("admin.databases.adminPassword")}
-              type="password"
-              value={password}
-              onChange={setPassword}
-              required
-            />
-            <Field
-              id="db-host-max"
-              label={t("admin.databases.maxDatabasesZero")}
-              type="number"
-              value={maxDatabases}
-              onChange={setMaxDatabases}
-            />
-            <Field
-              id="db-host-nodes"
-              label={t("admin.databases.nodeIds")}
-              value={nodes}
-              onChange={setNodes}
-            />
-          </FormRow>
-        </Section>
-      ) : null}
+      <ResourceTable
+        title="Databases"
+        columns={columns}
+        getRowId={(host) => host.id}
+        getRowLabel={(host) => host.name}
+        queryKey={["admin", "database-hosts"]}
+        query={(request) =>
+          fetchPage<DatabaseHostView>("/api/v1/database-hosts", request)
+        }
+        searchPlaceholder="Search databases…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "hostname", label: "Hostname", type: "text" },
+        ]}
+        actions={
+          canCreate
+            ? [
+                {
+                  label: "Add database",
+                  icon: Plus,
+                  onClick: () => {
+                    setDraft(emptyHostDraft)
+                    setEditor({ host: null })
+                  },
+                },
+              ]
+            : []
+        }
+        rowActions={(host) => {
+          const actions: RowAction[] = []
+          if (canUpdate) {
+            actions.push({
+              label: "Edit",
+              icon: Pencil,
+              onSelect: () => {
+                setDraft(draftFromHost(host))
+                setEditor({ host })
+              },
+            })
+          }
+          if (canDelete) {
+            actions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setDeleting(host),
+            })
+          }
+          return actions
+        }}
+      />
 
-      <Section title={t("admin.databases.hosts")} error={hosts.error}>
-        <DataTable
-          rows={hosts.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
-            {
-              header: t("common.address"),
-              render: (row) => `${row.hostname}:${row.port}`,
-            },
-            {
-              header: t("admin.databases.user"),
-              render: (row) => row.username,
-            },
-            {
-              header: t("admin.databases.databases"),
-              render: (row) =>
-                t("admin.databases.count", {
-                  count: row.database_count,
-                  limit:
-                    row.max_databases === 0
-                      ? t("common.unlimited")
-                      : row.max_databases,
-                }),
-            },
-            {
-              header: t("common.status"),
-              render: (row) =>
-                row.full ? (
-                  <Badge variant="destructive">
-                    {t("admin.databases.full")}
-                  </Badge>
-                ) : (
-                  <Badge variant="secondary">
-                    {t("admin.databases.available")}
-                  </Badge>
-                ),
-            },
-            {
-              header: t("admin.mounts.nodes"),
-              render: (row) =>
-                row.nodes.join(", ") || t("admin.databases.global"),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <span className="flex flex-wrap gap-2">
-                  {canUpdate ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => startEdit(row)}
-                    >
-                      {t("common.edit")}
-                    </Button>
-                  ) : null}
-                  {canDelete ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(row.id)}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  ) : null}
-                </span>
-              ),
-            },
-          ]}
+      <FormSheet
+        open={editor !== null}
+        onOpenChange={(open) => !open && setEditor(null)}
+        title={editing ? `Edit ${editing.name}` : "Add database"}
+        description="Register a database host and associate it with regions, nodes, or both."
+        submitLabel={editing ? "Save database" : "Add database"}
+        pending={saving.isPending}
+        error={saving.error}
+        onSubmit={() => {
+          if (editing) {
+            update.mutate(
+              { id: editing.id, draft },
+              { onSuccess: () => setEditor(null) },
+            )
+          } else {
+            create.mutate(draft, { onSuccess: () => setEditor(null) })
+          }
+        }}
+      >
+        <Field
+          id="db-host-name"
+          label="Name"
+          value={draft.name}
+          onChange={(name) => setDraft({ ...draft, name })}
+          required
         />
-      </Section>
+        <Field
+          id="db-host-hostname"
+          label="Hostname"
+          value={draft.hostname}
+          onChange={(hostname) => setDraft({ ...draft, hostname })}
+          required
+        />
+        <Field
+          id="db-host-port"
+          label="Port"
+          type="number"
+          value={draft.port}
+          onChange={(port) => setDraft({ ...draft, port })}
+          required
+        />
+        <Field
+          id="db-host-username"
+          label="Admin username"
+          value={draft.username}
+          onChange={(username) => setDraft({ ...draft, username })}
+          required
+        />
+        <Field
+          id="db-host-password"
+          label={editing ? "New password (optional)" : "Admin password"}
+          type="password"
+          value={draft.password}
+          onChange={(password) => setDraft({ ...draft, password })}
+          required={!editing}
+        />
+        <Field
+          id="db-host-max"
+          label="Max databases (0 = unlimited)"
+          type="number"
+          value={draft.maxDatabases}
+          onChange={(maxDatabases) => setDraft({ ...draft, maxDatabases })}
+        />
+        <NodeRestrictionField
+          id="db-host-nodes"
+          label="Regions and nodes"
+          nodes={nodes.data ?? []}
+          selected={draft.nodes}
+          onChange={(nodes) => setDraft({ ...draft, nodes })}
+          loading={nodes.isPending}
+          allowCustom={!canReadNodes}
+        />
+      </FormSheet>
 
-      {selected && canUpdate ? (
-        <Section
-          title={t("admin.databases.edit", { name: selected.name })}
-          error={update.error}
-        >
-          <FormRow
-            submit={t("admin.databases.saveHost")}
-            pending={update.isPending}
-            onSubmit={() => update.mutate(undefined)}
-          >
-            <Field
-              id="db-host-edit-name"
-              label={t("common.name")}
-              value={editName}
-              onChange={setEditName}
-              required
-            />
-            <Field
-              id="db-host-edit-hostname"
-              label={t("common.hostname")}
-              value={editHostname}
-              onChange={setEditHostname}
-              required
-            />
-            <Field
-              id="db-host-edit-port"
-              label={t("common.port")}
-              type="number"
-              value={editPort}
-              onChange={setEditPort}
-              required
-            />
-            <Field
-              id="db-host-edit-username"
-              label={t("admin.databases.adminUsername")}
-              value={editUsername}
-              onChange={setEditUsername}
-              required
-            />
-            <Field
-              id="db-host-edit-password"
-              label={t("admin.databases.newPassword")}
-              type="password"
-              value={editPassword}
-              onChange={setEditPassword}
-            />
-            <Field
-              id="db-host-edit-max"
-              label={t("admin.databases.maxDatabases")}
-              type="number"
-              value={editMaxDatabases}
-              onChange={setEditMaxDatabases}
-            />
-            <Field
-              id="db-host-edit-nodes"
-              label={t("admin.databases.nodeIds")}
-              value={editNodes}
-              onChange={setEditNodes}
-            />
-          </FormRow>
-        </Section>
-      ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Delete database host"
+        description={
+          <>
+            Delete {deleting?.name}? Databases provisioned on it are not
+            removed.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }

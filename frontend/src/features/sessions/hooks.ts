@@ -34,7 +34,7 @@ import {
   verifyEmail,
   verifyLogin,
 } from "@/client"
-import { ApiError, keys, toApiError } from "@/lib/api"
+import { keys, toApiError } from "@/lib/api"
 
 /// The account behind the current session, as `GET /users/me` returns it.
 export type PanelSession = SessionView
@@ -114,7 +114,8 @@ export function useRegister() {
   })
 }
 
-/// Log in with an email or username.
+/// Log in with an email or username. Interactive sessions are always
+/// remembered.
 ///
 /// Resolves with a [`PanelSession`] when the account has no second factor, or
 /// a [`PanelChallenge`] that must be passed to [`useVerifyLogin`].
@@ -125,14 +126,13 @@ export function useLogin() {
     mutationFn: async (input: {
       identifier: string
       password: string
-      rememberMe?: boolean
       captchaResponse?: string
     }) => {
       const { data } = await login({
         body: {
           identifier: input.identifier,
           password: input.password,
-          remember_me: input.rememberMe,
+          remember_me: true,
           captcha_response: input.captchaResponse,
         },
         throwOnError: true,
@@ -490,11 +490,4 @@ export function useRegenerateRecoveryCodes() {
       return data
     },
   })
-}
-
-/// The message a form shows for a failure, naming the field the API blamed.
-export function errorMessage(error: unknown): string {
-  const apiError = error instanceof ApiError ? error : toApiError(error)
-
-  return apiError.message
 }

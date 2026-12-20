@@ -1,151 +1,251 @@
-import { useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil, Plus, Trash2 } from "lucide-react"
+import { useMemo, useState } from "react"
 import {
   createNotice,
   deleteNotice,
-  listNotices,
   listUsers,
   type NoticeView,
   updateNotice,
 } from "@/client"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
 import {
-  DataTable,
   Field,
-  FormRow,
-  Section,
   SelectInput,
   SelectOption,
-  useAction,
-  useList,
-  useText,
+  useQueryData,
 } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { keys } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
+
+const noticesKey = ["platform", "notices"] as const
+
+type NoticeDraft = {
+  title: string
+  body: string
+  audience: string
+  users: string[]
+}
+
+const emptyDraft: NoticeDraft = {
+  title: "",
+  body: "",
+  audience: "all",
+  users: [],
+}
 
 /// User notices shown in the panel.
 export function NoticesSettings() {
-  const { t } = useTranslation()
-  const notices = useList(["platform", "notices"], async () => {
-    const { data } = await listNotices({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const invalidate = [["platform", "notices"]]
-  const removeNotice = useAction(
-    (id: string) => deleteNotice({ path: { id }, throwOnError: true }),
-    invalidate,
-  )
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [noticeTitle, setNoticeTitle] = useText()
-  const [noticeBody, setNoticeBody] = useText()
-  const [audience, setAudience] = useText("all")
-  const [selectedUsers, setSelectedUsers] = useState<string[]>([])
-  const users = useList(
+  const [draft, setDraft] = useState<NoticeDraft>(emptyDraft)
+  const [deleting, setDeleting] = useState<NoticeView | null>(null)
+
+  const users = useQueryData(
     keys.users,
     async () => {
       const { data } = await listUsers({ throwOnError: true })
-
       return data?.data ?? []
     },
-    audience === "users",
+    { enabled: open && draft.audience === "users" },
   )
-  const toggleUser = (id: string) => {
-    setSelectedUsers((current) =>
-      current.includes(id)
-        ? current.filter((userId) => userId !== id)
-        : [...current, id],
-    )
-  }
-  const resetForm = () => {
+
+  function closeSheet() {
+    setOpen(false)
     setEditingId(null)
-    setNoticeTitle("")
-    setNoticeBody("")
-    setAudience("all")
-    setSelectedUsers([])
+    setDraft(emptyDraft)
   }
-  const startEdit = (notice: NoticeView) => {
-    setEditingId(notice.id)
-    setNoticeTitle(notice.title)
-    setNoticeBody(notice.body)
-    setAudience(notice.audience)
-    setSelectedUsers(notice.users)
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = {
+        title: draft.title,
+        body: draft.body,
+        audience: draft.audience,
+        users: draft.audience === "users" ? draft.users : [],
+      }
+      if (editingId === null) {
+        await createNotice({ body, throwOnError: true })
+      } else {
+        await updateNotice({
+          path: { id: editingId },
+          body,
+          throwOnError: true,
+        })
+      }
+    },
+    onSuccess: () => {
+      closeSheet()
+      void queryClient.invalidateQueries({ queryKey: noticesKey })
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      await deleteNotice({ path: { id }, throwOnError: true })
+    },
+    onSuccess: () => {
+      setDeleting(null)
+      void queryClient.invalidateQueries({ queryKey: noticesKey })
+    },
+  })
+
+  const failure = save.error ?? remove.error
+
+  function toggleUser(id: string) {
+    setDraft((current) => ({
+      ...current,
+      users: current.users.includes(id)
+        ? current.users.filter((userId) => userId !== id)
+        : [...current.users, id],
+    }))
   }
-  const saveNotice = useAction(async () => {
-    const body = {
-      title: noticeTitle,
-      body: noticeBody,
-      audience,
-      users: audience === "users" ? selectedUsers : [],
-    }
-    if (editingId === null) {
-      await createNotice({ body, throwOnError: true })
-    } else {
-      await updateNotice({
-        path: { id: editingId },
-        body,
-        throwOnError: true,
-      })
-    }
-    resetForm()
-  }, invalidate)
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, NoticeView>[]>(
+    () =>
+      tableColumns<NoticeView>([
+        {
+          id: "title",
+          accessorKey: "title",
+          title: "Title",
+          cell: (row) => <span className="font-medium">{row.title}</span>,
+          primary: true,
+          sorting: true,
+          minSize: 180,
+        },
+        {
+          id: "body",
+          title: "Body",
+          cell: (row) => row.body,
+        },
+        {
+          id: "audience",
+          title: "Audience",
+          cell: (row) => row.audience,
+        },
+        {
+          id: "active",
+          title: "Active",
+          cell: (row) => (
+            <StatusBadge tone={activeStatusTone(row.active)}>
+              {row.active ? "yes" : "no"}
+            </StatusBadge>
+          ),
+        },
+      ]),
+    [],
+  )
 
   return (
-    <Section
-      title={t("admin.platform.notices")}
-      error={
-        notices.error ?? users.error ?? saveNotice.error ?? removeNotice.error
-      }
-    >
-      <FormRow
-        submit={
-          editingId === null
-            ? t("admin.platform.createNotice")
-            : t("admin.platform.saveNotice")
-        }
-        pending={saveNotice.isPending}
-        onSubmit={() => saveNotice.mutate(undefined)}
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={failure} />
+
+      <ResourceTable
+        title="Notices"
+        description="Notices shown in the panel."
+        columns={columns}
+        getRowId={(notice) => notice.id}
+        getRowLabel={(notice) => notice.title}
+        queryKey={noticesKey}
+        query={(request) => fetchPage<NoticeView>("/api/v1/notices", request)}
+        searchPlaceholder="Search notices…"
+        rowActions={(notice) => {
+          const actions: RowAction[] = [
+            {
+              label: "Edit",
+              icon: Pencil,
+              onSelect: () => {
+                setEditingId(notice.id)
+                setDraft({
+                  title: notice.title,
+                  body: notice.body,
+                  audience: notice.audience,
+                  users: notice.users,
+                })
+                setOpen(true)
+              },
+            },
+            {
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeleting(notice),
+            },
+          ]
+          return actions
+        }}
+        actions={[
+          {
+            label: "Add notice",
+            icon: Plus,
+            onClick: () => {
+              setEditingId(null)
+              setDraft(emptyDraft)
+              setOpen(true)
+            },
+          },
+        ]}
+      />
+
+      <FormSheet
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeSheet()
+        }}
+        title={editingId === null ? "Add notice" : "Edit notice"}
+        description="Publish a notice to panel users."
+        submitLabel={editingId === null ? "Create notice" : "Save notice"}
+        pending={save.isPending}
+        error={save.error ?? users.error}
+        onSubmit={() => save.mutate()}
       >
-        <Field
-          id="notice-title"
-          label={t("admin.platform.noticeTitle")}
-          value={noticeTitle}
-          onChange={setNoticeTitle}
-          required
-        />
-        <Field
-          id="notice-body"
-          label={t("admin.platform.noticeBody")}
-          value={noticeBody}
-          onChange={setNoticeBody}
-          required
-        />
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="notice-audience">
-            {t("admin.platform.noticeAudience")}
-          </Label>
+        <Field id="notice-title" label="Title">
+          <Input
+            id="notice-title"
+            required
+            value={draft.title}
+            onChange={(event) =>
+              setDraft({ ...draft, title: event.target.value })
+            }
+          />
+        </Field>
+        <Field id="notice-body" label="Body">
+          <Input
+            id="notice-body"
+            required
+            value={draft.body}
+            onChange={(event) =>
+              setDraft({ ...draft, body: event.target.value })
+            }
+          />
+        </Field>
+        <Field id="notice-audience" label="Audience">
           <SelectInput
             id="notice-audience"
-            value={audience}
-            onChange={setAudience}
-            className="w-48"
+            value={draft.audience}
+            onChange={(audience) => setDraft({ ...draft, audience })}
           >
-            <SelectOption value="all">
-              {t("admin.platform.audienceAll")}
-            </SelectOption>
-            <SelectOption value="admins">
-              {t("admin.platform.audienceAdmins")}
-            </SelectOption>
-            <SelectOption value="users">
-              {t("admin.platform.audienceUsers")}
-            </SelectOption>
+            <SelectOption value="all">All users</SelectOption>
+            <SelectOption value="admins">Administrators</SelectOption>
+            <SelectOption value="users">Selected users</SelectOption>
           </SelectInput>
-        </div>
-        {audience === "users" ? (
-          <div className="flex w-full flex-col gap-1.5">
-            <Label>{t("admin.platform.noticeUsers")}</Label>
+        </Field>
+        {draft.audience === "users" ? (
+          <div className="flex flex-col gap-1.5">
+            <Label>Users</Label>
             <div className="max-h-40 overflow-y-auto rounded-lg border p-2">
               {(users.data ?? []).map((user) => (
                 <label
@@ -155,7 +255,7 @@ export function NoticesSettings() {
                 >
                   <Checkbox
                     id={`notice-user-${user.id}`}
-                    checked={selectedUsers.includes(user.id)}
+                    checked={draft.users.includes(user.id)}
                     onCheckedChange={() => toggleUser(user.id)}
                   />
                   {user.email}
@@ -164,53 +264,21 @@ export function NoticesSettings() {
             </div>
           </div>
         ) : null}
-        {editingId === null ? null : (
-          <Button type="button" variant="outline" onClick={resetForm}>
-            {t("common.cancel")}
-          </Button>
-        )}
-      </FormRow>
-      <DataTable
-        rows={notices.data ?? []}
-        rowKey={(row) => row.id}
-        columns={[
-          {
-            header: t("admin.platform.noticeTitle"),
-            render: (row) => row.title,
-          },
-          { header: t("admin.platform.noticeBody"), render: (row) => row.body },
-          {
-            header: t("admin.platform.noticesActive"),
-            render: (row) => (
-              <Badge variant={row.active ? "default" : "outline"}>
-                {row.active ? t("common.yes") : t("common.no")}
-              </Badge>
-            ),
-          },
-          {
-            header: "",
-            render: (row) => (
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => startEdit(row)}
-                >
-                  {t("common.edit")}
-                </Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeNotice.isPending}
-                  onClick={() => removeNotice.mutate(row.id)}
-                >
-                  {t("common.delete")}
-                </Button>
-              </div>
-            ),
-          },
-        ]}
+      </FormSheet>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(next) => !next && setDeleting(null)}
+        title="Delete notice"
+        description={
+          <>Delete {deleting?.title}? It will no longer be shown to users.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
       />
-    </Section>
+    </div>
   )
 }

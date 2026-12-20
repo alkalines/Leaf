@@ -24,7 +24,7 @@ use domain_backups::{
 use domain_nodes::{NODE_CREDENTIAL_PREFIX, NODE_READ_SCOPE};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_actor,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_actor,
     resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -573,8 +573,12 @@ pub struct BackupListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the backup's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of panel database backups.
@@ -589,8 +593,12 @@ pub struct PanelBackupQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the archive location.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of backup host schemas.
@@ -605,8 +613,12 @@ pub struct BackupSchemaQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the schema name or label.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of restore lifecycle records.
@@ -621,8 +633,12 @@ pub struct RestoreListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the restore's status.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of backup destinations.
@@ -639,8 +655,12 @@ pub struct DestinationListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the destination's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of backup plans.
@@ -657,8 +677,12 @@ pub struct PlanListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the plan's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of backup hosts.
@@ -675,8 +699,12 @@ pub struct BackupHostListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the host's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of the master backup history.
@@ -695,8 +723,12 @@ pub struct HistoryListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the entry's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /backups/servers`: every backup destination.
@@ -737,13 +769,15 @@ pub async fn list_destinations(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.bucket, view.directory)
+    })))
 }
 
 /// `POST /backups/servers`: register a backup destination.
@@ -908,12 +942,14 @@ pub async fn list_plans(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -1520,13 +1556,18 @@ pub async fn master_history(
         "id" => view.backup.id.clone(),
         _ => view.backup.created_at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {}",
+            view.server_name, view.backup.backup_type, view.backup.status
+        )
+    })))
 }
 
 /// `GET /servers/{id}/backups`: a server's backup history.
@@ -1603,12 +1644,14 @@ pub async fn panel_backups(
         "size_bytes" => format!("{:020}", view.size_bytes),
         _ => view.created_at.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.location.clone()),
     ))
 }
 
@@ -1783,13 +1826,15 @@ pub async fn list_host_schemas(
         "label" => view.label.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(schemas),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(schemas, |view| {
+        format!("{} {}", view.name, view.label)
+    })))
 }
 
 /// `GET /backup-hosts`: every backup host the administrator may see.
@@ -1832,13 +1877,15 @@ pub async fn list_hosts(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.schema)
+    })))
 }
 
 /// `POST /backup-hosts`: register a backup host.
@@ -2516,12 +2563,14 @@ pub async fn server_restores(
         "id" => view.id.clone(),
         _ => view.created_at.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.status.clone()),
     ))
 }
 
@@ -2546,13 +2595,15 @@ fn paged_backups(
         "id" => view.id.clone(),
         _ => view.created_at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.backup_type, view.status)
+    })))
 }
 
 /// `GET /restores/{id}`: one restore lifecycle record.

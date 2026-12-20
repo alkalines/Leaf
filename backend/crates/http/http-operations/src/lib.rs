@@ -13,7 +13,7 @@ use domain_operations::{
     MonitoringSample, Task, TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
 };
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -57,9 +57,11 @@ pub struct TaskQuery {
     pub subject: Option<String>,
     /// Filter by status.
     pub status: Option<String>,
+    /// When true, return only queued and running tasks.
+    pub active: Option<bool>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// What a caller posts to queue a task.
@@ -199,8 +201,12 @@ pub struct RangeQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the sample timestamp.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// One alert as the API renders it.
@@ -246,8 +252,12 @@ pub struct AlertQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the alert kind, severity, or message.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /tasks`: tasks visible to the caller.
@@ -259,6 +269,14 @@ pub struct AlertQuery {
     get,
     path = "/api/v1/tasks",
     operation_id = "listTasks",
+    params(
+        ("task_type" = Option<String>, Query, description = "Filter by task type"),
+        ("subject" = Option<String>, Query, description = "Filter by subject"),
+        ("status" = Option<String>, Query, description = "Filter by status"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the task type, subject, or status")
+    ),
     responses((status = 200, body = http_core::PageOf<TaskView>), (status = 401, description = "no session"))
 )]
 pub async fn list_tasks(
@@ -287,14 +305,18 @@ pub async fn list_tasks(
             Some(actor.user_id)
         },
     };
-    let tasks = state
+    let mut tasks = state
         .operations
         .list_tasks(&filter)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.page.paginate(tasks.iter().map(task_view).collect()),
-    ))
+    if query.active == Some(true) {
+        tasks.retain(|task| task.status().is_active());
+    }
+    Ok(Json(query.page.filter_and_paginate(
+        tasks.iter().map(task_view).collect(),
+        |view| format!("{} {} {}", view.task_type, view.subject, view.status),
+    )))
 }
 
 /// `POST /tasks`: queue a task.
@@ -703,13 +725,15 @@ pub async fn list_alerts(
         "id" => view.id.clone(),
         _ => view.raised_at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.kind, view.severity, view.message)
+    })))
 }
 
 fn paged_samples(
@@ -729,12 +753,14 @@ fn paged_samples(
         "id" => view.id.clone(),
         _ => view.at.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.at.clone()),
     ))
 }
 

@@ -1205,7 +1205,7 @@ impl SupportGrant {
 /// A single server member of a universal search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHit {
-    /// The record kind (`server`, `user`, `node`, `template`, `iso`, `ip`).
+    /// The record kind (`server`, `user`, `node`, `template`, `iso`, `ip`, `ip-pool`).
     pub kind: String,
     /// The record identifier.
     pub id: String,

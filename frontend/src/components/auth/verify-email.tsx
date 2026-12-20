@@ -2,16 +2,15 @@ import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { FieldDescription } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import {
-  errorMessage,
   useSendVerificationEmail,
   useVerifyEmail,
 } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
 
 export type VerifyEmailProps = {
   className?: string
@@ -20,7 +19,6 @@ export type VerifyEmailProps = {
 
 /// Verify an email token or request a fresh verification link.
 export function VerifyEmail({ className, token }: VerifyEmailProps) {
-  const { t } = useTranslation()
   const verifyEmail = useVerifyEmail()
   const sendVerification = useSendVerificationEmail()
   const [cooldown, setCooldown] = useState(0)
@@ -32,10 +30,10 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
 
     verifyEmail.mutate(token, {
       onSuccess: () => {
-        toast.success(t("auth.verify.toast"))
+        toast.success("Email verified")
       },
     })
-  }, [token, verifyEmail, t])
+  }, [token, verifyEmail])
 
   useEffect(() => {
     if (cooldown <= 0) return undefined
@@ -52,7 +50,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">{t("auth.verify.title")}</h1>
+        <h1 className="text-xl font-semibold">Verify Email</h1>
       </CardHeader>
 
       <CardContent>
@@ -60,15 +58,13 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
           <FieldDescription>
             {token
               ? verifyEmail.isSuccess
-                ? t("auth.verify.verified")
-                : t("auth.verify.verifying")
-              : t("auth.verify.checkEmail")}
+                ? "Your email address is verified."
+                : "Verifying your email address…"
+              : "Check your email for a verification link."}
           </FieldDescription>
 
           {verifyEmail.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {errorMessage(verifyEmail.error)}
-            </p>
+            <ErrorAlert error={verifyEmail.error} />
           ) : null}
 
           {token && verifyEmail.isPending ? <Spinner /> : null}
@@ -76,9 +72,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
           {!token ? (
             <>
               {sendVerification.isError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(sendVerification.error)}
-                </p>
+                <ErrorAlert error={sendVerification.error} />
               ) : null}
               <Button
                 type="button"
@@ -87,7 +81,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
                 onClick={() =>
                   sendVerification.mutate(undefined, {
                     onSuccess: () => {
-                      toast.success(t("auth.verify.sent"))
+                      toast.success("Verification email sent!")
                       setCooldown(60)
                     },
                   })
@@ -95,8 +89,8 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
               >
                 {sendVerification.isPending ? <Spinner /> : null}
                 {isCoolingDown
-                  ? t("auth.verify.resendIn", { seconds: cooldown })
-                  : t("auth.verify.resend")}
+                  ? `Resend in ${cooldown}s`
+                  : "Resend verification email"}
               </Button>
             </>
           ) : null}
@@ -104,9 +98,9 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
 
         <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            {t("auth.verify.already")}{" "}
+            Already verified your email?{" "}
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              {t("auth.signIn.submit")}
+              Sign in
             </Link>
           </FieldDescription>
         </div>

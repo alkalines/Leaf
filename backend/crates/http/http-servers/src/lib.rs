@@ -22,15 +22,14 @@ use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_access::ServerPermission;
 use domain_nodes::gateway::ConsoleFrame;
-use domain_organizations::MemberRole;
 use domain_servers::{
     Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
     ServerSpec, ServerStatus,
 };
 use futures::{SinkExt, StreamExt};
 use http_core::{
-    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
-    text_filter, text_matches,
+    ApiError, AppState, CurrentUser, FilterOperator, Page, SearchPageQuery, SortDirection,
+    resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
@@ -50,8 +49,12 @@ pub struct AddressQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the address or pool id.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of power action history.
@@ -66,8 +69,12 @@ pub struct PowerActionQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the action or status.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of a server's allocations.
@@ -84,8 +91,12 @@ pub struct ServerAllocationQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the allocation label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of server command history.
@@ -100,8 +111,12 @@ pub struct CommandHistoryQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the command.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of transfer batch lists.
@@ -116,8 +131,12 @@ pub struct BatchListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the batch status or id.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// What a user posts to create a server.
@@ -487,13 +506,19 @@ pub async fn addresses(
         "pool_id" => view.pool_id.clone().unwrap_or_default(),
         _ => view.address.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!(
+            "{} {}",
+            view.address,
+            view.pool_id.clone().unwrap_or_default()
+        )
+    })))
 }
 
 /// `GET /servers`: the servers the caller may see.
@@ -509,7 +534,10 @@ pub async fn addresses(
         ("owner_id" = Option<String>, Query, description = "Only this owner's servers"),
         ("tag" = Option<String>, Query, description = "Only servers carrying this tag"),
         ("kind" = Option<String>, Query, description = "Only servers of this kind"),
-        ("state" = Option<String>, Query, description = "Only servers in this state")
+        ("state" = Option<String>, Query, description = "Only servers in this state"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
@@ -552,14 +580,58 @@ pub async fn list(
         })
         .collect();
 
-    Ok(Json(
-        query.page.paginate(
-            matching
-                .iter()
-                .map(|server| view_with_status(server, state.servers.effective_status(server)))
-                .collect(),
-        ),
-    ))
+    let filter = query.page.filter_group()?;
+    let views: Vec<ServerView> = matching
+        .iter()
+        .map(|server| view_with_status(server, state.servers.effective_status(server)))
+        .collect();
+    let views = apply_filter(views, filter.as_ref())?;
+    let matching = query.page.matching(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name,
+            view.hostname.as_deref().unwrap_or_default(),
+            view.owner_id,
+            view.organization_id.as_deref().unwrap_or_default()
+        )
+    });
+    Ok(Json(query.page.page_query().paginate(matching)))
+}
+
+const SERVER_FILTER_FIELDS: &[(&str, &[FilterOperator])] = &[
+    ("owner_id", &[FilterOperator::Eq]),
+    ("organization_id", &[FilterOperator::Eq]),
+    ("state", &[FilterOperator::Eq]),
+    ("kind", &[FilterOperator::Eq]),
+    ("tag", &[FilterOperator::Eq]),
+];
+
+fn apply_filter(
+    views: Vec<ServerView>,
+    filter: Option<&http_core::FilterGroup>,
+) -> Result<Vec<ServerView>, ApiError> {
+    let Some(group) = filter else {
+        return Ok(views);
+    };
+    group.validate(SERVER_FILTER_FIELDS)?;
+
+    Ok(views
+        .into_iter()
+        .filter(|view| {
+            group.matches(|rule| match rule.field.as_str() {
+                "owner_id" => Some(view.owner_id.clone()),
+                "organization_id" => view.organization_id.clone(),
+                "state" => Some(view.status.clone()),
+                "kind" => Some(view.kind.clone()),
+                "tag" => view
+                    .tags
+                    .iter()
+                    .find(|tag| tag.as_str() == rule.value.as_str())
+                    .cloned(),
+                _ => None,
+            })
+        })
+        .collect())
 }
 
 /// `GET /api/v1/admin/servers`: every server, for administration.
@@ -573,7 +645,10 @@ pub async fn list(
     operation_id = "adminListServers",
     params(
         ("owner_id" = Option<String>, Query, description = "Only this user's servers"),
-        ("organization_id" = Option<String>, Query, description = "Only this organization's servers")
+        ("organization_id" = Option<String>, Query, description = "Only this organization's servers"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 403, description = "refused"))
 )]
@@ -610,14 +685,22 @@ pub async fn admin_list(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(
-        query.page.paginate(
-            servers
-                .iter()
-                .map(|server| view_with_status(server, state.servers.effective_status(server)))
-                .collect(),
-        ),
-    ))
+    let filter = query.page.filter_group()?;
+    let views: Vec<ServerView> = servers
+        .iter()
+        .map(|server| view_with_status(server, state.servers.effective_status(server)))
+        .collect();
+    let views = apply_filter(views, filter.as_ref())?;
+    let matching = query.page.matching(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name,
+            view.hostname.as_deref().unwrap_or_default(),
+            view.owner_id,
+            view.organization_id.as_deref().unwrap_or_default()
+        )
+    });
+    Ok(Json(query.page.page_query().paginate(matching)))
 }
 
 /// The list filters of `GET /admin/servers`.
@@ -629,7 +712,7 @@ pub struct AdminListQuery {
     pub organization_id: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// The list filters of `GET /servers`.
@@ -645,7 +728,7 @@ pub struct ListQuery {
     pub state: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// `POST /servers`: create a server and start provisioning.
@@ -1334,13 +1417,15 @@ pub async fn power_history(
             _ => view.action.clone(),
         });
     }
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.action, view.status)
+    })))
 }
 
 /// `GET /servers/{id}/stats/stream`: stats over WebSocket.
@@ -1592,24 +1677,8 @@ pub async fn transfer(
     Ok(Json(view(&server)))
 }
 
-/// The acting user's organization memberships, with their roles.
-async fn memberships(
-    state: &AppState,
-    user_id: UserId,
-) -> Result<Vec<(OrganizationId, MemberRole)>, ApiError> {
-    let memberships = state
-        .organizations
-        .memberships_of_user(user_id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(memberships
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect())
-}
-
 pub(crate) async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
-    actor_for(state, user.id, user.is_admin, user.token_id).await
+    http_core::server_actor_for(state, user.id, user.is_admin, user.token_id).await
 }
 
 pub(crate) async fn actor_for(
@@ -1618,24 +1687,7 @@ pub(crate) async fn actor_for(
     is_admin: bool,
     access_token: Option<ApiKeyId>,
 ) -> Result<Actor, ApiError> {
-    Ok(Actor {
-        user_id,
-        is_admin,
-        organizations: memberships(state, user_id).await?,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user_id)
-            .await
-            .map_err(ApiError::from)?,
-        server_access: None,
-        access_token,
-        audit: match access_token {
-            Some(token) => domain_audit::AuditContext::from_actor(
-                domain_audit::Actor::user_with_token(user_id, user_id.to_string(), None, token),
-            ),
-            None => domain_audit::AuditContext::user(user_id),
-        },
-    })
+    http_core::server_actor_for(state, user_id, is_admin, access_token).await
 }
 
 /// Resolve a server and the service actor for one server-scoped request.
@@ -2073,13 +2125,19 @@ pub async fn list_allocations(
         "id" => view.id.clone(),
         _ => format!("{:05}", view.port),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!(
+            "{} {}",
+            view.address,
+            view.alias.clone().unwrap_or_default()
+        )
+    })))
 }
 
 /// `POST /servers/{id}/allocations`: claim a free allocation.
@@ -2837,13 +2895,13 @@ pub async fn command_history(
         commands = commands.split_off(commands.len() - 50);
     }
     sort_strings(&mut commands, direction, Clone::clone);
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(commands),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(commands, Clone::clone)))
 }
 
 /// What an administrator posts to start a server transfer.
@@ -3252,13 +3310,15 @@ pub async fn list_batches(
         "target_node" => view.target_node.clone(),
         _ => view.status.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.status, view.id)
+    })))
 }
 
 /// `DELETE /transfer-batches/{id}`: cancel a batch transfer.

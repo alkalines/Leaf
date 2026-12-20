@@ -1,11 +1,12 @@
 //! `/servers/{id}/subusers`: per-server subuser management.
+use std::collections::BTreeSet;
 
 use app_access::SubuserEntry;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use leaf_kernel::id::{ServerId, UserId};
@@ -52,8 +53,12 @@ pub struct SubuserListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the subuser's email.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 /// `GET /servers/{id}/subusers`: every subuser of a server.
 ///
@@ -92,12 +97,14 @@ pub async fn list(
         "user_id" => view.user_id.clone(),
         _ => view.email.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.email.clone()),
     ))
 }
 
@@ -257,8 +264,19 @@ async fn access_actor(state: &AppState, actor: Actor) -> Result<app_access::Acto
         .await
         .map_err(ApiError::from)?;
 
+    let memberships = state
+        .organizations
+        .memberships_of_user(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let organizations: BTreeSet<_> = memberships
+        .into_iter()
+        .map(|membership| membership.organization_id())
+        .collect();
+
     Ok(
         app_access::Actor::new(actor.user_id, actor.permissions, allowed_nodes)
+            .with_organizations(organizations)
             .with_read_only(state.settings.demo_mode())
             .with_access_token(actor.token_id),
     )

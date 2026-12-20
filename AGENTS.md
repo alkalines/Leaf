@@ -43,7 +43,7 @@ Ports & adapters, with dependencies pointing inward:
 - Errors: `thiserror` in libs, `anyhow` in bins, `?` instead of `unwrap()` outside tests.
 - Logs with `tracing` and structured fields.
 - Dependencies: add with `cargo add`/`bun add` (they pick the current version), declare in `[workspace.dependencies]` and run `cargo hakari generate`.
-- Frontend: `bun` for everything. Every screen and component follows the shared interface specification in `openspec/specs/interface/spec.md` and the guide in `docs/agents/interface.md`: use the shared primitives and shells, keep page-level navigation free of tabs, and keep administration navigation in permission-filtered categories.
+- Frontend: `bun` for everything. Every screen and component follows the shared interface specification in `openspec/specs/interface/spec.md`, the guide in `docs/agents/interface.md`, and the design contract in `docs/agents/interface-design.md`: use the shared primitives and shells, keep page-level navigation free of tabs, keep administration navigation in permission-filtered categories, and run the interface style guard through `bun run lint`.
 
 ## Git
 
@@ -95,7 +95,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - **Authorization is checked in the backend, per request.** Server access is limited to the owner or an admin (`CurrentUser` and `AdminOnly` extractors). Never trust a client-supplied user or owner id; derive identity from the verified session.
 - **Passwords with Argon2; panel ↔ agent always over gRPC + mTLS, including in dev.** Never add a plaintext or TLS-less path between panel and node, not even behind a dev flag.
 - **The dependency direction is inward.** `domain`/`app` never import `infra`, `http`, `sea-orm`, `axum` or `prost`; `node/*` never imports panel crates. A new outward edge needs a design decision, not a `use`.
-- **Do not weaken a check to pass**: no `#[allow]`/`#![allow]` sweeps, no Biome rule exclusions, no disabled lint in `[workspace.lints]`, no `#[ignore]`, no deleted assertions. Fix the code or justify the exception on that line.
+- **Do not weaken a check to pass**: no `#[allow]`/`#![allow]` sweeps, no Oxlint rule exclusions, no disabled lint in `[workspace.lints]`, no `#[ignore]`, no deleted assertions. Fix the code or justify the exception on that line.
 - **No production data.** Use the dev Postgres from `just dev-db` and the dev certificates; never point tests at a real deployment.
 - **Do not modify `node/wings/` beyond what the task requires.** It is a submodule fork; changes there are separate work with its own commit in that repository.
 - Hard-to-reverse decision not covered here: ask first. The user's request in the chat prevails; if it is permanent, update this file.
@@ -106,7 +106,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - creating or changing an HTTP route → `docs/agents/rest-api.md`
 - writing a test (fakes, database, E2E) → `docs/agents/testing.md`
 - touching `node/*`, Incus or Wings → `docs/agents/node.md`
-- creating or changing any interface screen or component → `openspec/specs/interface/spec.md`, `docs/agents/interface.md`, and `docs/agents/frontend.md`
+- creating or changing any interface screen or component → `openspec/specs/interface/spec.md`, `docs/agents/interface.md`, `docs/agents/interface-design.md`, and `docs/agents/frontend.md`
 - picking the next task → `openspec/changes/` for active work (earliest unstarted change in build order; its `tasks.md` is the checklist, `design.md` the how), and `openspec/specs/` for the behavior already delivered; the whole build order is in `docs/agents/base.md`
 - writing any code → `code-practices` skill; writing docs/specs → `documentation` skill; committing → `git-commits` skill
 - proposing or changing a spec → `openspec-propose` / `openspec-apply-change` / `openspec-archive-change`

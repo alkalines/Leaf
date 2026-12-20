@@ -1,10 +1,10 @@
-import { cn } from "cn"
 import { Monitor, Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { SettingsCard } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardFooter } from "@/components/ui/card"
+import { CardContent } from "@/components/ui/card"
 import {
   Field,
   FieldContent,
@@ -18,25 +18,17 @@ import {
   parsePositiveInteger,
   parsePositiveNumber,
 } from "@/features/servers/console-preferences"
-import {
-  errorMessage,
-  useSession,
-  useUpdateMe,
-} from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { useSession, useUpdateMe } from "@/features/sessions/hooks"
+import { errorMessage } from "@/lib/api"
 
 export type AppearanceProps = {
   className?: string
 }
 
 const OPTIONS = [
-  {
-    value: "system",
-    labelKey: "settings.appearance.system",
-    icon: Monitor,
-  },
-  { value: "light", labelKey: "settings.appearance.light", icon: Sun },
-  { value: "dark", labelKey: "settings.appearance.dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
 ] as const
 
 function customizationObject(value: unknown): Record<string, unknown> {
@@ -50,7 +42,6 @@ function customizationObject(value: unknown): Record<string, unknown> {
 /// Appearance selector backed by `next-themes` and the account preference,
 /// plus the console row and font-size preferences.
 export function Appearance({ className }: AppearanceProps) {
-  const { t } = useTranslation()
   const { theme, setTheme, themes = [], forcedTheme } = useTheme()
   const session = useSession()
   const update = useUpdateMe()
@@ -98,7 +89,7 @@ export function Appearance({ className }: AppearanceProps) {
 
     try {
       await update.mutateAsync({ customization })
-      toast.success(t("settings.appearance.console.saved"))
+      toast.success("Console preferences saved.")
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -106,13 +97,10 @@ export function Appearance({ className }: AppearanceProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">
-        {t("settings.appearance.title")}
-      </h2>
-      <Card className={cn(className)}>
+      <SettingsCard title="Appearance" className={className}>
         <CardContent>
           <Field>
-            <FieldLabel>{t("settings.appearance.theme")}</FieldLabel>
+            <FieldLabel>Theme</FieldLabel>
             <RadioGroup
               value={current}
               onValueChange={choose}
@@ -131,7 +119,7 @@ export function Appearance({ className }: AppearanceProps) {
                         <div className="flex items-center justify-between gap-2">
                           <FieldTitle>
                             <Icon className="size-4 text-muted-foreground" />
-                            {t(option.labelKey)}
+                            {option.label}
                           </FieldTitle>
                           <RadioGroupItem
                             value={option.value}
@@ -146,54 +134,51 @@ export function Appearance({ className }: AppearanceProps) {
             </RadioGroup>
           </Field>
         </CardContent>
-      </Card>
+      </SettingsCard>
 
       <div className="mt-6">
-        <h2 className="mb-3 text-sm font-semibold">
-          {t("settings.appearance.console.title")}
-        </h2>
-        <Card className={cn(className)}>
-          <form onSubmit={saveConsole}>
-            <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              <Field>
-                <FieldLabel htmlFor="console-rows">
-                  {t("settings.appearance.console.rows")}
-                </FieldLabel>
-                <Input
-                  id="console-rows"
-                  type="number"
-                  min={1}
-                  value={rows}
-                  disabled={!account || update.isPending}
-                  onChange={(event) => setRows(event.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="console-font-size">
-                  {t("settings.appearance.console.fontSize")}
-                </FieldLabel>
-                <Input
-                  id="console-font-size"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={fontSize}
-                  disabled={!account || update.isPending}
-                  onChange={(event) => setFontSize(event.target.value)}
-                />
-              </Field>
-            </CardContent>
-            <CardFooter>
-              <Button
-                type="submit"
-                size="sm"
+        <SettingsCard
+          title="Console"
+          className={className}
+          onSubmit={saveConsole}
+          footer={
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!account || update.isPending}
+            >
+              Save console preferences
+            </Button>
+          }
+        >
+          <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
+            <Field>
+              <FieldLabel htmlFor="console-rows">Console rows</FieldLabel>
+              <Input
+                id="console-rows"
+                type="number"
+                min={1}
+                value={rows}
                 disabled={!account || update.isPending}
-              >
-                {t("settings.appearance.console.save")}
-              </Button>
-            </CardFooter>
-          </form>
-        </Card>
+                onChange={(event) => setRows(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="console-font-size">
+                Console font size
+              </FieldLabel>
+              <Input
+                id="console-font-size"
+                type="number"
+                min={1}
+                step={1}
+                value={fontSize}
+                disabled={!account || update.isPending}
+                onChange={(event) => setFontSize(event.target.value)}
+              />
+            </Field>
+          </CardContent>
+        </SettingsCard>
       </div>
     </div>
   )

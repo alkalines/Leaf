@@ -16,6 +16,7 @@ The Virtualizor-parity history at commit `2bf1ee3` contained a prototype: `domai
 - Authenticate CLI calls with existing API keys over the panel HTTP API, emitting stable JSON and structured errors.
 - Ship an agent skill that documents the CLI's command grammar, authentication, permission and refusal semantics, and safe workflow.
 - Integrate both surfaces with the shared `Permission` vocabulary, `Actor` model, audit log, OpenAPI, and admin interface.
+- Leave the Extensions administration rebuild and extension-contributed capabilities to the follow-up `add-extensions` change, which extends the shared operation catalog.
 
 **Non-Goals:**
 
@@ -24,6 +25,7 @@ The Virtualizor-parity history at commit `2bf1ee3` contained a prototype: `domai
 - Supporting MCP over stdio in the first pass; Streamable HTTP is the server transport.
 - Implementing an interactive TUI or duplicating panel business rules in the CLI or skill.
 - Changing `node/wings/` or adding a second hypervisor adapter.
+- Rebuilding the Extensions administration surface, extension lifecycle hooks, secret extension settings, and extension-contributed capabilities; the follow-up `add-extensions` change owns them, while extension discovery, manifest format, sandboxed execution, archive validation, and persistence stay owned by the existing extension backend crates.
 
 ## Decisions
 
@@ -72,6 +74,12 @@ Protocol-level failures use JSON-RPC error responses; admin management endpoints
 ### Administration endpoints and screen
 
 REST management routes live in `http-mcp`: `GET`/`PUT /api/v1/mcp/settings`, `GET`/`POST /api/v1/mcp/keys`, `POST /api/v1/mcp/keys/{id}/rotate`, `DELETE /api/v1/mcp/keys/{id}`, and `GET /api/v1/mcp/configuration`. They follow the existing route, pagination, error, and OpenAPI conventions. The admin frontend adds an MCP settings section behind the new permissions, showing the enable switch, key list without secrets, create/rotate/revoke actions, one-time secret copy control, and the client configuration.
+
+### Extensions deferred to add-extensions
+
+The admin consolidation removed the frontend extension system (the extension points provider, render hooks, extension admin screens, and the admin Hooks screen) while leaving the extension backend, its HTTP API, and its permissions and audit events in place. The rebuild of the Extensions screen, extension lifecycle hooks, secret handling, and the integration of extension-contributed capabilities and extension management into the shared MCP/CLI operation catalog are tracked in the follow-up `add-extensions` change instead of this one. The shared operation catalog and its permission mapping introduced here are the extension point `add-extensions` builds on, and its initial catalog excludes extension operations.
+
+Alternatives considered: keeping the Extensions rebuild in this change (rejected because it combines two large surfaces, the extension administration rebuild and the agent-access adapters, and delays both); building extension-contributed agent access as a separate mechanism (rejected because it would diverge from the shared catalog, permission checks, and audit model defined here).
 
 ## Risks / Trade-offs
 

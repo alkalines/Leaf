@@ -40,4 +40,4 @@
 
 ## Workflow follow-up
 
-- Archive the change after review and update `docs/agents/base.md` with the `mcp` and `agent-cli` capability map entries.
+- Archive the change after review and update `docs/agents/base.md` with the `mcp` and `agent-cli` capability map entries; the `extensions` capability map entry is recorded by `add-extensions`.

@@ -592,12 +592,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the event name or description.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -685,12 +703,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the event name or description.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -768,6 +804,48 @@
         "summary": "`GET /admin/organizations`: every organization, for administration.",
         "description": "# Errors\n\nReturns `403` without `organization list`.",
         "operationId": "adminListOrganizations",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -831,6 +909,37 @@
             "name": "organization_id",
             "in": "query",
             "description": "Only this organization's servers",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the server name, owner, or organization",
             "required": false,
             "schema": {
               "type": "string"
@@ -928,12 +1037,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the alert kind, severity, or message.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1119,12 +1246,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the credential memo or key id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1393,12 +1538,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the host's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1505,12 +1668,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the schema name or label.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1757,12 +1938,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the entry's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1842,12 +2041,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the backup's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1915,12 +2132,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the archive location.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -2036,12 +2271,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the plan's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -2193,12 +2446,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the destination's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -2753,6 +3024,48 @@
         "summary": "`GET /baremetal`: every baremetal server.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listBaremetal",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2933,12 +3246,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the host label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -3126,6 +3457,48 @@
         "summary": "`GET /distributions`: every OS distribution.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listDistributions",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3222,6 +3595,48 @@
         "summary": "`GET /dns-plans`: every DNS plan.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listDnsPlans",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3290,6 +3705,48 @@
         "summary": "`GET /dns-servers`: every registered `PowerDNS` server.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listDnsServers",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3431,6 +3888,48 @@
         "summary": "`GET /dns-zones`: zones visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listDnsZones",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3709,6 +4208,48 @@
         "summary": "`GET /domain-forwardings`: forwarding entries visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listDomainForwardings",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3846,12 +4387,21 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -4012,12 +4562,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the egg label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -4405,12 +4973,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the variable label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -4814,12 +5400,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the template kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5065,12 +5669,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the extension label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5164,12 +5786,21 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5266,12 +5897,21 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5945,6 +6585,48 @@
         "summary": "`GET /firewall/plans`: every firewall plan.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listFirewallPlans",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6258,12 +6940,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the hook point or extension.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6418,12 +7118,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the platform or address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6929,12 +7647,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the installer name or kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6960,6 +7696,48 @@
         "summary": "`GET /invitations`: the caller's pending invitations.",
         "description": "# Errors\n\nReturns `401` without a session.",
         "operationId": "listMyInvitations",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7030,6 +7808,48 @@
         "summary": "`GET /ip-logs`: every IP log entry.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listIpLogs",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7055,6 +7875,48 @@
         "summary": "`GET /ip-pools`: every IPv4 pool.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listIpPools",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7103,6 +7965,58 @@
           },
           "403": {
             "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/ip-pools/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /ip-pools/{id}`: update an IP pool's editable settings.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool, and\n`422` for invalid fields.",
+        "operationId": "updateIpPool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIpPool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
           },
           "422": {
             "description": "validation"
@@ -7176,12 +8090,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the pool address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -7256,6 +8188,109 @@
           },
           "422": {
             "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/ip-pools/{id}/addresses/range": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool, and `422`\nfor a malformed, inverted, out-of-subnet, or oversized range.",
+        "operationId": "addPoolAddressRange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAddressRange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/ip-pools/{id}/addresses/{address_id}": {
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool or\naddress, and `409` when the address is assigned to a server.",
+        "operationId": "removePoolAddress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "address_id",
+            "in": "path",
+            "description": "The address id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
           }
         }
       }
@@ -7367,6 +8402,48 @@
         "summary": "`GET /ipv6-subnets`: every IPv6 subnet.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listIpv6Subnets",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7422,6 +8499,58 @@
         }
       }
     },
+    "/api/v1/ipv6-subnets/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown subnet, and\n`422` for invalid fields.",
+        "operationId": "updateIpv6Subnet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The subnet id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIpv6"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ipv6SubnetView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/ipv6-subnets/{id}/allocate": {
       "post": {
         "tags": [],
@@ -7470,6 +8599,48 @@
         "summary": "`GET /isos`: the ISOs visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listIsos",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7558,6 +8729,48 @@
         "summary": "`GET /load-balancers`: every load balancer.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listLoadBalancers",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7812,6 +9025,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -7847,6 +9069,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -8038,6 +9282,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -8075,6 +9328,28 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -8102,6 +9377,48 @@
         "summary": "`GET /media-groups`: every media group.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listMediaGroups",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8158,6 +9475,56 @@
       }
     },
     "/api/v1/media-groups/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /media-groups/{id}`: edit a media group.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown group, and\n`422` for a blank name.",
+        "operationId": "updateMediaGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The media group id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMediaGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaGroupView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      },
       "delete": {
         "tags": [],
         "summary": "`DELETE /media-groups/{id}`: delete a media group.",
@@ -8253,12 +9620,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the mount label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -8500,12 +9885,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -8665,12 +10068,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -8830,12 +10251,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9046,12 +10485,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the group name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9267,12 +10724,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100",
+            "description": "Items per page, at most 200",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the node label fields",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9430,12 +10905,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the node label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9512,12 +11005,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the node name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9705,6 +11216,46 @@
             "in": "path",
             "description": "The resource id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -10457,12 +12008,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the sample timestamp.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -10737,12 +12306,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the batch status or id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -10950,12 +12537,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the notice title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -11148,6 +12753,48 @@
         "summary": "`GET /organizations`: the caller's organizations.",
         "description": "# Errors\n\nReturns `401` without a session.",
         "operationId": "listOrganizations",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -11522,6 +13169,15 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "description": "Only entries at or after this RFC 3339 instant.",
@@ -11557,6 +13213,28 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
               "minimum": 0
             }
           }
@@ -11595,6 +13273,46 @@
             "in": "path",
             "description": "The resource id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -11666,6 +13384,46 @@
             "in": "path",
             "description": "The resource id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -12312,12 +14070,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the log file name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -12905,12 +14681,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the passkey name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13128,12 +14922,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the device label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13239,6 +15051,48 @@
         "summary": "`GET /plans/user`: every user plan.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listUserPlans",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13300,6 +15154,48 @@
         "summary": "`GET /plans/vps`: every VPS plan.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listVpsPlans",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13397,6 +15293,48 @@
         "summary": "`GET /recipes`: every recipe.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listRecipes",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13569,12 +15507,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the role name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13788,12 +15744,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the hit label.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13819,6 +15793,48 @@
         "summary": "`GET /security-groups`: security groups visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listSecurityGroups",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14127,12 +16143,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the group name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14335,6 +16369,37 @@
             "name": "state",
             "in": "query",
             "description": "Only servers in this state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the server name, owner, or organization",
             "required": false,
             "schema": {
               "type": "string"
@@ -14741,12 +16806,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the event name or description.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14838,12 +16921,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the address or pool id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14932,12 +17033,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the allocation label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15148,12 +17267,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the installer or server id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15172,6 +17309,205 @@
           },
           "404": {
             "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{id}/audit-logs": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /servers/{id}/audit-logs`: one server's audit feed.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not read and `422` for a\nmalformed id or filters.",
+        "operationId": "listServerAuditLogs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter by category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "description": "Filter by event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Filter by outcome.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "description": "Filter by acting user id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "query",
+            "description": "Filter by API token id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Filter by organization id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "description": "Filter by server id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Filter by node id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "description": "Filter by subject type.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Filter by subject id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Search event, category, outcome, and actor label text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only entries at or after this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only entries at or before this RFC 3339 instant.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Return entries with a sequence strictly below this cursor.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The maximum number of entries to return.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "The page size for page-numbered views.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
           }
         }
       }
@@ -15242,12 +17578,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the backup's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15496,12 +17850,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the bandwidth record.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15686,12 +18058,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the sample timestamp.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15844,8 +18234,8 @@
         "tags": [
           "lifecycle"
         ],
-        "summary": "`POST /servers/{id}/clone`: clone the server into a new one.",
-        "description": "# Errors\n\nReturns `404` for an invisible server, `409` when refused, and `422` for a\nblank name.",
+        "summary": "`POST /servers/{id}/clone`: clone the server into a new one as an\nadministrator.",
+        "description": "User-side cloning is deferred until the `add-user-server-clone-migration`\nchange lands.\n\n# Errors\n\nReturns `403` for a non-administrator, `404` for an invisible server, `409`\nwhen refused, and `422` for a blank name.",
         "operationId": "cloneServer",
         "parameters": [
           {
@@ -15880,6 +18270,9 @@
           },
           "401": {
             "description": "no session"
+          },
+          "403": {
+            "description": "refused"
           },
           "404": {
             "description": "not found"
@@ -15996,12 +18389,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the command.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16270,12 +18681,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the host or keymap.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16375,12 +18804,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the container label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16520,12 +18967,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the image name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16830,12 +19295,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the database label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -17130,12 +19613,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the disk label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -17235,12 +19736,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the file name or path.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -17886,12 +20405,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the file name or path.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -18512,12 +21049,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the IP log entry.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -18960,12 +21515,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the mount label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -19354,12 +21927,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the action or status.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -19764,12 +22355,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the restore's status.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -19921,12 +22530,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the sample timestamp.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20064,12 +22691,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the schedule name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20689,6 +23334,52 @@
       }
     },
     "/api/v1/servers/{id}/sftp/credentials": {
+      "get": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "`GET /servers/{id}/sftp/credentials`: the caller's stored SFTP credentials.",
+        "description": "# Errors\n\nReturns `403` without permission and `404` for an invisible server.",
+        "operationId": "getSftpCredentials",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SftpCredentialView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      },
       "post": {
         "tags": [
           "tools"
@@ -21086,12 +23777,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the subuser's email.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -21325,7 +24034,7 @@
           "lifecycle"
         ],
         "summary": "`POST /servers/{id}/suspend`: suspend a server.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator and `404` for an invisible server.",
+        "description": "# Errors\n\nReturns `404` for an invisible server and `409` when the server is being\ndeleted.",
         "operationId": "suspendServer",
         "parameters": [
           {
@@ -21350,9 +24059,6 @@
           },
           "401": {
             "description": "no session"
-          },
-          "403": {
-            "description": "refused"
           },
           "404": {
             "description": "not found"
@@ -22000,12 +24706,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the volume label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -22235,12 +24959,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the permission name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -22944,12 +25686,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the identity label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23071,12 +25831,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the provider name or label.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23102,6 +25880,48 @@
         "summary": "`GET /sso/providers`: every provider configuration, for administration.",
         "description": "# Errors\n\nReturns `403` without `sso list`.",
         "operationId": "listSsoProviders",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23344,12 +26164,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the provider label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23496,6 +26334,48 @@
         "summary": "`GET /storage/orphans`: orphaned disks.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listOrphanedDisks",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23566,6 +26446,48 @@
         "summary": "`GET /storage/pools`: every storage pool.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listStoragePools",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23663,6 +26585,48 @@
         "summary": "`GET /storage/servers`: every storage server.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listStorageServers",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23777,12 +26741,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the action or extension.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23808,6 +26790,66 @@
         "summary": "`GET /tasks`: tasks visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listTasks",
+        "parameters": [
+          {
+            "name": "task_type",
+            "in": "query",
+            "description": "Filter by task type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "Filter by subject",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the task type, subject, or status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -24124,6 +27166,66 @@
         "summary": "`GET /templates`: the templates visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listTemplates",
+        "parameters": [
+          {
+            "name": "distribution",
+            "in": "query",
+            "description": "Only templates of this distribution",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "architecture",
+            "in": "query",
+            "description": "Only templates of this architecture",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Only templates available on this node",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the template name, distribution, version, or architecture",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -24334,6 +27436,48 @@
         "summary": "`GET /users`: every account, for an administrator.",
         "description": "# Errors\n\nReturns `403` without `user list`.",
         "operationId": "listUsers",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -25067,6 +28211,48 @@
         "summary": "`GET /volumes`: every volume.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listVolumes",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -25388,6 +28574,48 @@
         "summary": "`GET /vpcs`: VPCs visible to the caller.",
         "description": "# Errors\n\nPropagates storage failures.",
         "operationId": "listVpcs",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -25685,12 +28913,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the webhook label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -25804,12 +29050,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the event name or label.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -25882,12 +29146,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the type name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -26083,12 +29365,30 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Items per page, at most 100.",
+            "description": "Items per page, at most 200.",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the delivery event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a `FilterGroup`.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -26387,6 +29687,24 @@
           "address": {
             "type": "string",
             "description": "The IPv4 address."
+          }
+        }
+      },
+      "AddAddressRange": {
+        "type": "object",
+        "description": "What an administrator posts to add a contiguous address range to a pool.",
+        "required": [
+          "first",
+          "last"
+        ],
+        "properties": {
+          "first": {
+            "type": "string",
+            "description": "First IPv4 address in the range."
+          },
+          "last": {
+            "type": "string",
+            "description": "Last IPv4 address in the range."
           }
         }
       },
@@ -27483,7 +30801,7 @@
       },
       "AuditMeta": {
         "type": "object",
-        "description": "The cursor metadata of an audit list.",
+        "description": "The pagination metadata of an audit list.",
         "properties": {
           "next_cursor": {
             "type": [
@@ -27492,6 +30810,15 @@
             ],
             "format": "int64",
             "description": "The cursor for the next page, when more entries exist.",
+            "minimum": 0
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The total number of matching entries when a page-numbered query is used.",
             "minimum": 0
           }
         }
@@ -30074,9 +33401,23 @@
           "gateway"
         ],
         "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Initial addresses added to the pool as free."
+          },
           "cidr": {
             "type": "string",
             "description": "The subnet in CIDR notation."
+          },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the pool; at most two."
           },
           "gateway": {
             "type": "string",
@@ -30085,6 +33426,20 @@
           "name": {
             "type": "string",
             "description": "The pool name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the pool serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the pool serves."
           }
         }
       },
@@ -30092,6 +33447,7 @@
         "type": "object",
         "description": "What an administrator posts to create an IPv6 subnet.",
         "required": [
+          "name",
           "cidr",
           "gateway"
         ],
@@ -30100,9 +33456,34 @@
             "type": "string",
             "description": "The subnet CIDR."
           },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the subnet; at most two."
+          },
           "gateway": {
             "type": "string",
             "description": "The gateway address."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the subnet serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the subnet serves."
           }
         }
       },
@@ -30124,6 +33505,13 @@
           "distribution": {
             "type": "string",
             "description": "The distribution."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The optional media group id."
           },
           "name": {
             "type": "string",
@@ -30181,6 +33569,13 @@
           "name"
         ],
         "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id."
+          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -30725,6 +34120,13 @@
           "format": {
             "type": "string",
             "description": "The image format."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The optional media group id."
           },
           "name": {
             "type": "string",
@@ -34054,6 +37456,7 @@
           "netmask",
           "dns_servers",
           "nodes",
+          "node_groups",
           "reverse_dns",
           "address_count"
         ],
@@ -34090,6 +37493,13 @@
             "type": "string",
             "description": "The netmask."
           },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node group ids."
+          },
           "nodes": {
             "type": "array",
             "items": {
@@ -34108,11 +37518,24 @@
         "description": "One IPv6 subnet as the API renders it.",
         "required": [
           "id",
+          "name",
           "cidr",
           "gateway",
-          "allocated"
+          "netmask",
+          "dns_servers",
+          "nodes",
+          "node_groups",
+          "allocated",
+          "addresses"
         ],
         "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allocated addresses."
+          },
           "allocated": {
             "type": "integer",
             "description": "Allocated address count.",
@@ -34122,6 +37545,13 @@
             "type": "string",
             "description": "The subnet CIDR."
           },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers."
+          },
           "gateway": {
             "type": "string",
             "description": "The gateway."
@@ -34129,6 +37559,28 @@
           "id": {
             "type": "string",
             "description": "The subnet id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "netmask": {
+            "type": "string",
+            "description": "The netmask derived from the prefix."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node group ids."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated node ids."
           }
         }
       },
@@ -34156,6 +37608,13 @@
           "id": {
             "type": "string",
             "description": "The ISO id."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media group restricting visibility, when set."
           },
           "name": {
             "type": "string",
@@ -34812,6 +38271,13 @@
           "member_count"
         ],
         "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id, when set."
+          },
           "id": {
             "type": "string",
             "description": "The group id."
@@ -39075,6 +42541,7 @@
                 "netmask",
                 "dns_servers",
                 "nodes",
+                "node_groups",
                 "reverse_dns",
                 "address_count"
               ],
@@ -39110,6 +42577,13 @@
                 "netmask": {
                   "type": "string",
                   "description": "The netmask."
+                },
+                "node_groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node group ids."
                 },
                 "nodes": {
                   "type": "array",
@@ -39147,11 +42621,24 @@
               "description": "One IPv6 subnet as the API renders it.",
               "required": [
                 "id",
+                "name",
                 "cidr",
                 "gateway",
-                "allocated"
+                "netmask",
+                "dns_servers",
+                "nodes",
+                "node_groups",
+                "allocated",
+                "addresses"
               ],
               "properties": {
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Allocated addresses."
+                },
                 "allocated": {
                   "type": "integer",
                   "description": "Allocated address count.",
@@ -39161,6 +42648,13 @@
                   "type": "string",
                   "description": "The subnet CIDR."
                 },
+                "dns_servers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "DNS servers."
+                },
                 "gateway": {
                   "type": "string",
                   "description": "The gateway."
@@ -39168,6 +42662,28 @@
                 "id": {
                   "type": "string",
                   "description": "The subnet id."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The subnet name."
+                },
+                "netmask": {
+                  "type": "string",
+                  "description": "The netmask derived from the prefix."
+                },
+                "node_groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node group ids."
+                },
+                "nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated node ids."
                 }
               }
             },
@@ -39213,6 +42729,13 @@
                 "id": {
                   "type": "string",
                   "description": "The ISO id."
+                },
+                "media_group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The media group restricting visibility, when set."
                 },
                 "name": {
                   "type": "string",
@@ -39384,6 +42907,13 @@
                 "member_count"
               ],
               "properties": {
+                "artwork": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The artwork override URL or asset id, when set."
+                },
                 "id": {
                   "type": "string",
                   "description": "The group id."
@@ -40674,9 +44204,16 @@
                 "id",
                 "name",
                 "permissions",
-                "built_in"
+                "built_in",
+                "assigned_users"
               ],
               "properties": {
+                "assigned_users": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many users hold the role.",
+                  "minimum": 0
+                },
                 "built_in": {
                   "type": "boolean",
                   "description": "Whether this is a built-in role."
@@ -41849,6 +45386,13 @@
                 "id": {
                   "type": "string",
                   "description": "The template id."
+                },
+                "media_group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The media group restricting visibility, when set."
                 },
                 "name": {
                   "type": "string",
@@ -44538,9 +48082,16 @@
           "id",
           "name",
           "permissions",
-          "built_in"
+          "built_in",
+          "assigned_users"
         ],
         "properties": {
+          "assigned_users": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many users hold the role.",
+            "minimum": 0
+          },
           "built_in": {
             "type": "boolean",
             "description": "Whether this is a built-in role."
@@ -46469,7 +50020,7 @@
       },
       "SftpCredentialView": {
         "type": "object",
-        "description": "Generated SFTP credentials as the API renders them; the password is shown\nonce.",
+        "description": "Generated SFTP credentials as the API renders them; the password is\ndecrypted for the owning user's settings view.",
         "required": [
           "server_id",
           "username",
@@ -47177,6 +50728,13 @@
             "type": "string",
             "description": "The template id."
           },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media group restricting visibility, when set."
+          },
           "name": {
             "type": "string",
             "description": "The display name."
@@ -47809,6 +51367,94 @@
               "null"
             ],
             "description": "A new semantic version."
+          }
+        }
+      },
+      "UpdateIpPool": {
+        "type": "object",
+        "description": "What an administrator posts to update an IP pool's editable settings.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the pool; at most two."
+          },
+          "name": {
+            "type": "string",
+            "description": "The pool name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the pool serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the pool serves."
+          }
+        }
+      },
+      "UpdateIpv6": {
+        "type": "object",
+        "description": "What an administrator posts to update an IPv6 subnet's editable settings.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the subnet; at most two."
+          },
+          "name": {
+            "type": "string",
+            "description": "The subnet name."
+          },
+          "node_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node group ids whose member nodes the subnet serves."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the subnet serves."
+          }
+        }
+      },
+      "UpdateMediaGroup": {
+        "type": "object",
+        "description": "What an administrator changes about a media group.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id, or `null` to clear it."
+          },
+          "name": {
+            "type": "string",
+            "description": "The group name."
           }
         }
       },
@@ -48737,6 +52383,13 @@
               "null"
             ],
             "description": "A new distribution."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new media group id; an empty string clears it."
           },
           "name": {
             "type": [

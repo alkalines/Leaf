@@ -253,6 +253,15 @@ impl AccessService {
         self.roles.users_with_role(role_id).await
     }
 
+    /// How many users hold a role.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage error, if any.
+    pub async fn assignment_count(&self, role_id: RoleId) -> Result<u64, DomainError> {
+        self.roles.assignment_count(role_id).await
+    }
+
     /// Assign a role to a user, effective immediately.
     ///
     /// # Errors

@@ -1,7 +1,6 @@
 import { Trash2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
-
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -14,13 +13,12 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
 import {
   useOrganizationMembers,
   useRemoveOrganizationMember,
   useUpdateOrganizationMember,
 } from "@/features/settings/hooks"
-import { useTranslation } from "@/lib/i18n"
+import { errorMessage } from "@/lib/api"
 import { UserAvatar } from "../user/user-avatar"
 
 const ROLES = ["owner", "admin", "member"] as const
@@ -35,7 +33,6 @@ export function OrganizationMembers({
   className,
   organizationId,
 }: OrganizationMembersProps) {
-  const { t } = useTranslation()
   const members = useOrganizationMembers(organizationId)
   const updateRole = useUpdateOrganizationMember(organizationId)
   const remove = useRemoveOrganizationMember(organizationId)
@@ -47,7 +44,7 @@ export function OrganizationMembers({
     setPendingUser(userId)
     try {
       await updateRole.mutateAsync({ userId, body: { role } })
-      toast.success(t("auth.organization.memberRoleUpdated"))
+      toast.success("Member role updated.")
     } catch (error) {
       toast.error(errorMessage(error))
     } finally {
@@ -59,7 +56,7 @@ export function OrganizationMembers({
     setPendingUser(userId)
     try {
       await remove.mutateAsync(userId)
-      toast.success(t("auth.organization.memberRemoved"))
+      toast.success("Member removed.")
     } catch (error) {
       toast.error(errorMessage(error))
     } finally {
@@ -70,14 +67,9 @@ export function OrganizationMembers({
   return (
     <div className={className}>
       <div className="mb-3 flex items-end justify-between gap-3">
-        <h2 className="truncate text-sm font-semibold">
-          {t("auth.organization.members")}
-        </h2>
+        <h2 className="truncate text-sm font-semibold">Members</h2>
         <span className="text-xs text-muted-foreground">
-          {list.length}{" "}
-          {list.length === 1
-            ? t("auth.organization.member")
-            : t("auth.organization.membersCount")}
+          {list.length} {list.length === 1 ? "member" : "members"}
         </span>
       </div>
       <Card className="p-0">
@@ -88,9 +80,7 @@ export function OrganizationMembers({
               <Skeleton className="h-4 w-40" />
             </div>
           ) : list.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground">
-              {t("auth.organization.noMembers")}
-            </p>
+            <p className="p-4 text-sm text-muted-foreground">No members.</p>
           ) : (
             <div className="divide-y">
               {list.map((member) => (
@@ -106,7 +96,7 @@ export function OrganizationMembers({
                       <Badge variant="secondary">{member.role}</Badge>
                     </ItemTitle>
                     <ItemDescription>
-                      {t("auth.organization.joined")}{" "}
+                      Joined{" "}
                       {new Date(member.joined_at).toLocaleDateString(
                         undefined,
                         {
@@ -134,7 +124,7 @@ export function OrganizationMembers({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={t("auth.organization.removeMember")}
+                      aria-label="Remove member"
                       disabled={pendingUser === member.user_id}
                       onClick={() => void removeOne(member.user_id)}
                     >

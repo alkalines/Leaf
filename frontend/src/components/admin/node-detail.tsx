@@ -1,8 +1,22 @@
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
 import {
-  adminListServers,
+  ArrowLeft,
+  ArrowRightLeft,
+  ClipboardList,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Terminal,
+  Trash2,
+  XCircle,
+  Zap,
+} from "lucide-react"
+import { useMemo, useState } from "react"
+import {
+  type AllocationView,
+  type BatchView,
   type BulkPowerOutcome,
   bulkNodePower,
   cancelTransferBatch,
@@ -14,33 +28,47 @@ import {
   getNodeDeployment,
   getNodeOverview,
   issueNodeEnrollmentToken,
-  listAllocations,
-  listNodes,
-  listTransferBatches,
   type NodeView,
   probeNode,
   removeAllocation,
   rotateNodeCredential,
+  type ServerView,
   startTransferBatch,
 } from "@/client"
-import { StatCard } from "@/components/interface/primitives"
-import { Badge, nodeStatusTone } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import {
-  DataTable,
+  ErrorAlert,
+  LoadingText,
+  SettingsGroup,
+  SettingsRow,
+  StatCard,
+  Surface,
+} from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import {
   Field,
-  FormRow,
-  Section,
   SelectInput,
   SelectOption,
   useAction,
   useList,
-  useText,
+  useQueryData,
 } from "@/features/admin/kit"
+import {
+  clientPage,
+  fetchAllPages,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { keys } from "@/lib/api"
+import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 const POWER_ACTIONS = ["start", "stop", "restart", "kill"] as const
@@ -51,28 +79,34 @@ function useRead<T>(
   fetcher: () => Promise<T>,
   enabled: boolean,
 ) {
-  return useQuery({
-    queryKey,
-    enabled,
-    queryFn: async () => {
-      try {
-        return await fetcher()
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
+  return useQueryData(queryKey, fetcher, { enabled })
 }
 
-// Percentages are formatted per screen so the unlimited label follows the active language.
+/// Fetch every page of a collection, narrow it locally, and return one page.
+async function fetchFilteredPage<T extends object>(
+  path: string,
+  request: PageRequest,
+  label: (item: T) => string,
+  transform?: (items: T[]) => T[],
+): Promise<Page<T>> {
+  const items = await fetchAllPages<T>(path, { perPage: 200 })
+  const base = transform ? transform(items) : items
+
+  return clientPage(base, request, label)
+}
+
+type AllocationDraft = { ip: string; port: string; alias: string }
+type BlockDraft = { address: string; port: string }
+type EndpointCheck = { name: string; result: string }
+
+const emptyAllocationDraft: AllocationDraft = { ip: "", port: "", alias: "" }
+const emptyBlockDraft: BlockDraft = { address: "", port: "" }
 
 /// The node detail screen: overview, configuration and deployment, diagnostics,
 /// allocations, bulk server actions, and transfer batches. Every section and
 /// control follows the caller's administrative permissions.
 export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
-  const session = useSession()
-  const account = session.data
-  const { t } = useTranslation()
+  const account = useSession().data
   const can = (permission: string) =>
     account ? hasPermission(account, permission) : false
 
@@ -94,9 +128,7 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
   }
 
   if (!node.data) {
-    return (
-      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-    )
+    return <LoadingText />
   }
 
   return (
@@ -106,7 +138,10 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
         description={`${node.data.hostname}:${node.data.port}`}
         actions={
           <Button asChild variant="outline" size="sm">
-            <Link to="/admin/nodes">{t("admin.node.back")}</Link>
+            <Link to="/admin/nodes">
+              <ArrowLeft className="size-4" />
+              Back to nodes
+            </Link>
           </Button>
         }
       />
@@ -129,9 +164,8 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
 }
 
 function NodeOverview({ node }: { node: NodeView }) {
-  const { t } = useTranslation()
   const overallocation = (value: number) =>
-    value < 0 ? t("common.unlimited") : `${value}%`
+    value < 0 ? "unlimited" : `${value}%`
   const probe = useRead(
     ["nodes", node.id, "probe"],
     async () => {
@@ -159,130 +193,98 @@ function NodeOverview({ node }: { node: NodeView }) {
   const info = overview.data
 
   return (
-    <Section
-      title={t("admin.node.overview")}
-      description={t("admin.node.overviewDesc")}
-      error={probe.error ?? overview.error}
-      actions={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={probe.isFetching || overview.isFetching}
-          onClick={() => {
-            void probe.refetch()
-            void overview.refetch()
-          }}
-        >
-          {t("admin.node.refresh")}
-        </Button>
-      }
-    >
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={probe.error ?? overview.error} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label={t("common.status")}
+          label="Status"
           value={
-            <Badge variant={nodeStatusTone(node.status)}>{node.status}</Badge>
+            <StatusBadge tone={nodeStatusTone(node.status)}>
+              {node.status}
+            </StatusBadge>
           }
         />
         <StatCard
-          label={t("admin.node.cpuCores")}
+          label="CPU cores"
           value={node.cpu_cores}
-          hint={`${t("admin.node.allocated", { value: node.allocated_cpu_cores })} · ${t(
-            "admin.node.overallocation",
-            {
-              value: overallocation(node.cpu_overallocate_percent),
-            },
-          )}`}
+          hint={`${node.allocated_cpu_cores} allocated · Overallocation ${overallocation(node.cpu_overallocate_percent)}`}
         />
         <StatCard
-          label={t("admin.node.memory")}
+          label="Memory"
           value={`${node.memory_total_mb} MB`}
-          hint={`${t("admin.node.allocated", { value: node.allocated_memory_mb })} · ${t(
-            "admin.node.overallocation",
-            {
-              value: overallocation(node.memory_overallocate_percent),
-            },
-          )}`}
+          hint={`${node.allocated_memory_mb} allocated · Overallocation ${overallocation(node.memory_overallocate_percent)}`}
         />
         <StatCard
-          label={t("admin.node.disk")}
+          label="Disk"
           value={`${node.disk_total_gb} GB`}
-          hint={`${t("admin.node.allocated", { value: node.allocated_disk_gb })} · ${t(
-            "admin.node.overallocation",
-            {
-              value: overallocation(node.disk_overallocate_percent),
-            },
-          )}`}
+          hint={`${node.allocated_disk_gb} allocated · Overallocation ${overallocation(node.disk_overallocate_percent)}`}
         />
       </div>
-      <div className="flex flex-wrap gap-2 text-sm">
-        {probe.data ? (
-          <>
-            <Badge variant={probe.data.reachable ? "default" : "destructive"}>
-              {probe.data.reachable
-                ? t("admin.node.reachable")
-                : t("admin.node.unreachable")}
-            </Badge>
-            <Badge variant={probe.data.websocket ? "default" : "destructive"}>
-              {probe.data.websocket
-                ? t("admin.node.wsConnected")
-                : t("admin.node.noWs")}
-            </Badge>
-          </>
-        ) : null}
-      </div>
-      {info ? (
-        <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.version")}
-            </span>{" "}
-            {info.version}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.system")}
-            </span>{" "}
-            {info.system_info.os} {info.system_info.kernel} (
-            {info.system_info.architecture})
-          </p>
-          <p>
-            <span className="text-muted-foreground">{t("admin.node.cpu")}</span>{" "}
-            {info.system_info.cpu_model}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.ipAddresses")}
-            </span>{" "}
-            {info.ip_addresses.join(", ")}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.memoryInUse")}
-            </span>{" "}
-            {t("admin.node.memoryInUseValue", {
-              used: info.utilization.memory_used_mb,
-              total: info.utilization.memory_total_mb,
-            })}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.diskInUse")}
-            </span>{" "}
-            {t("admin.node.diskInUseValue", {
-              used: info.utilization.disk_used_gb,
-              total: info.utilization.disk_total_gb,
-            })}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.load")}
-            </span>{" "}
-            {(info.utilization.load_centi / 100).toFixed(2)}
-          </p>
-        </div>
-      ) : null}
-    </Section>
+      <SettingsGroup
+        title="Overview"
+        description="Capacity, connectivity, software version, and live utilization."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={probe.isFetching || overview.isFetching}
+            onClick={() => {
+              void probe.refetch()
+              void overview.refetch()
+            }}
+          >
+            <RefreshCw className="size-4" />
+            Refresh
+          </Button>
+        }
+      >
+        <SettingsRow title="Connectivity">
+          <div className="flex flex-wrap gap-2">
+            {probe.data ? (
+              <>
+                <StatusBadge
+                  tone={probe.data.reachable ? "outline" : "destructive"}
+                >
+                  {probe.data.reachable ? "Reachable" : "Unreachable"}
+                </StatusBadge>
+                <StatusBadge
+                  tone={probe.data.websocket ? "outline" : "destructive"}
+                >
+                  {probe.data.websocket
+                    ? "WebSocket connected"
+                    : "No WebSocket"}
+                </StatusBadge>
+              </>
+            ) : null}
+          </div>
+        </SettingsRow>
+        <SettingsRow title="Version">{info?.version ?? "—"}</SettingsRow>
+        <SettingsRow title="System">
+          {info
+            ? `${info.system_info.os} ${info.system_info.kernel} (${info.system_info.architecture})`
+            : "—"}
+        </SettingsRow>
+        <SettingsRow title="CPU">
+          {info?.system_info.cpu_model ?? "—"}
+        </SettingsRow>
+        <SettingsRow title="IP addresses">
+          {info ? info.ip_addresses.join(", ") : "—"}
+        </SettingsRow>
+        <SettingsRow title="Memory in use">
+          {info
+            ? `${info.utilization.memory_used_mb} of ${info.utilization.memory_total_mb} MB`
+            : "—"}
+        </SettingsRow>
+        <SettingsRow title="Disk in use">
+          {info
+            ? `${info.utilization.disk_used_gb} of ${info.utilization.disk_total_gb} GB`
+            : "—"}
+        </SettingsRow>
+        <SettingsRow title="Load">
+          {info ? (info.utilization.load_centi / 100).toFixed(2) : "—"}
+        </SettingsRow>
+      </SettingsGroup>
+    </div>
   )
 }
 
@@ -293,7 +295,8 @@ function NodeConfiguration({
   node: NodeView
   canUpdate: boolean
 }) {
-  const { t } = useTranslation()
+  const [deployment, setDeployment] = useState("")
+  const [rotating, setRotating] = useState(false)
   const configuration = useRead(
     ["nodes", node.id, "configuration"],
     async () => {
@@ -307,7 +310,6 @@ function NodeConfiguration({
     true,
   )
   const invalidate = [["nodes", node.id, "configuration"]]
-  const [deployment, setDeployment] = useState("")
   const showDeployment = useAction(async () => {
     const { data } = await getNodeDeployment({
       path: { id: node.id },
@@ -320,125 +322,123 @@ function NodeConfiguration({
       path: { id: node.id },
       throwOnError: true,
     })
-    setDeployment(
-      t("admin.node.credentialValue", {
-        credential: data.credential,
-        scope: data.scope,
-      }),
-    )
+    setDeployment(`Credential ${data.credential} (scope ${data.scope})`)
   }, invalidate)
   const enrollment = useAction(async () => {
     const { data } = await issueNodeEnrollmentToken({
       path: { id: node.id },
       throwOnError: true,
     })
-    setDeployment(
-      t("admin.node.enrollmentValue", {
-        token: data.token,
-        expires: data.expires_at,
-      }),
-    )
+    setDeployment(`Enrollment token ${data.token} (expires ${data.expires_at})`)
   }, invalidate)
 
   const document = configuration.data
 
   return (
-    <Section
-      title={t("admin.node.configuration")}
-      description={t("admin.node.configurationDesc")}
-      error={
-        configuration.error ??
-        showDeployment.error ??
-        rotate.error ??
-        enrollment.error
-      }
-      actions={
-        canUpdate ? (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={showDeployment.isPending}
-              onClick={() => showDeployment.mutate(undefined)}
-            >
-              {t("admin.node.deploymentCommand")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={enrollment.isPending}
-              onClick={() => enrollment.mutate(undefined)}
-            >
-              {t("admin.node.enrollmentToken")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={rotate.isPending}
-              onClick={() => rotate.mutate(undefined)}
-            >
-              {t("admin.node.rotateCredential")}
-            </Button>
-          </>
-        ) : null
-      }
-    >
-      {document ? (
-        <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.panelUrl")}
-            </span>{" "}
-            {document.panel_url}
-          </p>
-          <p>
-            <span className="text-muted-foreground">{t("common.address")}</span>{" "}
-            {document.scheme}://{document.hostname}:{document.port}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.daemonPorts")}
-            </span>{" "}
-            {t("admin.node.daemonPortsValue", {
-              listen: document.daemon_listen_port,
-              connect: document.daemon_connect_port,
-              sftp: document.daemon_sftp_port,
-            })}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.baseDirectory")}
-            </span>{" "}
-            {document.base_directory}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.behindProxy")}
-            </span>{" "}
-            {document.behind_proxy ? t("common.yes") : t("common.no")}
-          </p>
-          <p>
-            <span className="text-muted-foreground">
-              {t("admin.node.credential")}
-            </span>{" "}
-            {document.credential ?? t("admin.node.redacted")}
-          </p>
-        </div>
-      ) : null}
+    <div className="flex flex-col gap-4">
+      <SettingsGroup
+        title="Configuration"
+        description="The agent configuration document and its deployment command."
+        actions={
+          canUpdate ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={showDeployment.isPending}
+                onClick={() => showDeployment.mutate(undefined)}
+              >
+                <Terminal className="size-4" />
+                Deployment command
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={enrollment.isPending}
+                onClick={() => enrollment.mutate(undefined)}
+              >
+                <KeyRound className="size-4" />
+                Enrollment token
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={rotate.isPending}
+                onClick={() => setRotating(true)}
+              >
+                <RotateCw className="size-4" />
+                Rotate credential
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        <SettingsRow title="Panel URL">
+          {document?.panel_url ?? "—"}
+        </SettingsRow>
+        <SettingsRow title="Address">
+          {document
+            ? `${document.scheme}://${document.hostname}:${document.port}`
+            : "—"}
+        </SettingsRow>
+        <SettingsRow title="Daemon ports">
+          {document
+            ? `${document.daemon_listen_port} listen, ${document.daemon_connect_port} connect, ${document.daemon_sftp_port} SFTP`
+            : "—"}
+        </SettingsRow>
+        <SettingsRow title="Base directory">
+          {document?.base_directory ?? "—"}
+        </SettingsRow>
+        <SettingsRow title="Behind proxy">
+          {document ? (document.behind_proxy ? "yes" : "no") : "—"}
+        </SettingsRow>
+        <SettingsRow title="Credential">
+          {document ? (document.credential ?? "redacted") : "—"}
+        </SettingsRow>
+      </SettingsGroup>
+      <ErrorAlert
+        error={
+          configuration.error ??
+          showDeployment.error ??
+          rotate.error ??
+          enrollment.error
+        }
+      />
       {deployment === "" ? null : (
-        <pre
-          role="status"
-          className="overflow-auto rounded-lg border bg-muted p-3 text-xs break-all whitespace-pre-wrap"
-        >
-          {deployment}
-        </pre>
+        <Surface className="p-4">
+          {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- status live region rendered as preformatted text; output would lose its formatting. */}
+          <pre
+            role="status"
+            className="overflow-auto rounded-lg border bg-muted p-3 text-xs break-all whitespace-pre-wrap"
+          >
+            {deployment}
+          </pre>
+          {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
+        </Surface>
       )}
-    </Section>
+      <ConfirmDialog
+        open={rotating}
+        onOpenChange={setRotating}
+        title="Rotate node credential"
+        description={
+          <>
+            Rotate the credential for {node.name}? The node must be updated with
+            the new credential.
+          </>
+        }
+        confirmLabel="Rotate credential"
+        pending={rotate.isPending}
+        onConfirm={() =>
+          rotate.mutate(undefined, {
+            onSuccess: () => setRotating(false),
+          })
+        }
+      />
+    </div>
   )
 }
 
 function NodeDiagnostics({ nodeId }: { nodeId: string }) {
-  const { t } = useTranslation()
   const [report, setReport] = useState<{
     endpoints: Record<string, string>
     lines: string[]
@@ -451,41 +451,85 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
     setReport({ endpoints: data.endpoints, lines: data.log_lines })
   }, [])
 
+  const columns = useMemo<ColumnDef<DataGridFeatures, EndpointCheck>[]>(
+    () =>
+      tableColumns<EndpointCheck>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Endpoint",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "result",
+          accessorKey: "result",
+          title: "Result",
+          cell: (row) => row.result,
+        },
+      ]),
+    [],
+  )
+
   return (
-    <Section
-      title={t("admin.node.diagnostics")}
-      description={t("admin.node.diagnosticsDesc")}
-      error={collect.error}
-      actions={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={collect.isPending}
-          onClick={() => collect.mutate(undefined)}
-        >
-          {t("admin.node.collect")}
-        </Button>
-      }
-    >
+    <div className="flex flex-col gap-4">
+      <SettingsGroup
+        title="Diagnostics and logs"
+        description="Redacted log lines and endpoint checks collected from the node."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={collect.isPending}
+            onClick={() => collect.mutate(undefined)}
+          >
+            <ClipboardList className="size-4" />
+            Collect diagnostics
+          </Button>
+        }
+      >
+        <div className="flex flex-col gap-2 p-4">
+          <h3 className="text-sm font-medium">Log lines</h3>
+          {report ? (
+            <pre className="max-h-64 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
+              {report.lines.length === 0
+                ? "No log lines."
+                : report.lines.join("\n")}
+            </pre>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Collect diagnostics to inspect the node.
+            </p>
+          )}
+        </div>
+      </SettingsGroup>
+      <ErrorAlert error={collect.error} />
       {report ? (
-        <>
-          <DataTable
-            rows={Object.entries(report.endpoints)}
-            rowKey={([name]) => name}
-            empty={t("admin.node.noEndpointChecks")}
-            columns={[
-              { header: t("admin.node.endpoint"), render: ([name]) => name },
-              { header: t("common.result"), render: ([, result]) => result },
-            ]}
-          />
-          <pre className="max-h-64 overflow-auto rounded-lg border bg-muted p-3 text-xs">
-            {report.lines.length === 0
-              ? t("admin.node.noLogLines")
-              : report.lines.join("\n")}
-          </pre>
-        </>
+        <ResourceTable
+          title="Endpoint checks"
+          columns={columns}
+          getRowId={(check) => check.name}
+          getRowLabel={(check) => check.name}
+          queryKey={["nodes", nodeId, "diagnostics-endpoints", report]}
+          query={async (request) => {
+            const checks = Object.entries(report.endpoints).map(
+              ([name, result]) => ({ name, result }),
+            )
+
+            return clientPage(checks, request, (check) =>
+              [check.name, check.result].join(" "),
+            )
+          }}
+          searchPlaceholder="Search endpoint checks…"
+          filters={[
+            { key: "name", label: "Endpoint", type: "text" },
+            { key: "result", label: "Result", type: "text" },
+          ]}
+          empty="No endpoint checks."
+          showRowActions={false}
+        />
       ) : null}
-    </Section>
+    </div>
   )
 }
 
@@ -498,38 +542,37 @@ function NodeAllocations({
   canCreate: boolean
   canDelete: boolean
 }) {
-  const { t } = useTranslation()
-  const allocations = useList(keys.allocations(nodeId), async () => {
-    const { data } = await listAllocations({
-      path: { id: nodeId },
-      throwOnError: true,
-    })
+  const [addingAllocation, setAddingAllocation] = useState(false)
+  const [allocationDraft, setAllocationDraft] =
+    useState<AllocationDraft>(emptyAllocationDraft)
+  const {
+    open: addingBlock,
+    setOpen: setAddingBlock,
+    draft: blockDraft,
+    setDraft: setBlockDraft,
+    openSheet,
+    closeSheet,
+  } = useDraftSheet(emptyBlockDraft)
+  const [deleting, setDeleting] = useState<AllocationView | null>(null)
 
-    return data?.data ?? []
-  })
   const invalidate = [keys.allocations(nodeId)]
-  const [ip, setIp] = useText()
-  const [port, setPort] = useText()
-  const [alias, setAlias] = useText()
-  const [blockAddress, setBlockAddress] = useText()
-  const [blockPort, setBlockPort] = useText()
-  const add = useAction(async () => {
+  const add = useAction(async (input: AllocationDraft) => {
     await createAllocation({
       path: { id: nodeId },
       body: {
-        ip: ip.trim(),
-        port: Number.parseInt(port, 10),
-        alias: alias.trim() === "" ? null : alias.trim(),
+        ip: input.ip.trim(),
+        port: Number.parseInt(input.port, 10),
+        alias: input.alias.trim() === "" ? null : input.alias.trim(),
       },
       throwOnError: true,
     })
   }, invalidate)
-  const addBlock = useAction(async () => {
+  const addBlock = useAction(async (input: BlockDraft) => {
     await createBulkAllocations({
       path: { id: nodeId },
       body: {
-        address: blockAddress.trim(),
-        port: blockPort.trim() === "" ? null : Number.parseInt(blockPort, 10),
+        address: input.address.trim(),
+        port: input.port.trim() === "" ? null : Number.parseInt(input.port, 10),
       },
       throwOnError: true,
     })
@@ -539,125 +582,203 @@ function NodeAllocations({
     invalidate,
   )
 
-  return (
-    <Section
-      title={t("admin.node.allocations")}
-      description={t("admin.node.allocationsDesc")}
-      error={allocations.error ?? add.error ?? addBlock.error ?? remove.error}
-    >
-      {canCreate ? (
-        <>
-          <FormRow
-            submit={t("admin.node.addAllocation")}
-            pending={add.isPending}
-            onSubmit={() => add.mutate(undefined)}
-          >
-            <Field
-              id="allocation-ip"
-              label={t("admin.node.ipAddress")}
-              value={ip}
-              onChange={setIp}
-              required
-            />
-            <Field
-              id="allocation-port"
-              label={t("common.port")}
-              type="number"
-              value={port}
-              onChange={setPort}
-              required
-            />
-            <Field
-              id="allocation-alias"
-              label={t("admin.node.alias")}
-              value={alias}
-              onChange={setAlias}
-            />
-          </FormRow>
-          <FormRow
-            submit={t("admin.node.addBlock")}
-            pending={addBlock.isPending}
-            onSubmit={() => addBlock.mutate(undefined)}
-          >
-            <Field
-              id="allocation-block-address"
-              label={t("admin.node.ipOrBlock")}
-              value={blockAddress}
-              onChange={setBlockAddress}
-              required
-            />
-            <Field
-              id="allocation-block-port"
-              label={t("admin.node.portOptional")}
-              type="number"
-              value={blockPort}
-              onChange={setBlockPort}
-            />
-          </FormRow>
-        </>
-      ) : null}
-      <DataTable
-        rows={allocations.data ?? []}
-        rowKey={(row) => row.id}
-        empty={t("admin.node.noAllocations")}
-        columns={[
-          {
-            header: t("common.address"),
-            render: (row) => {
-              const address =
-                row.show_port === false ? row.ip : `${row.ip}:${row.port}`
+  const columns = useMemo<ColumnDef<DataGridFeatures, AllocationView>[]>(
+    () =>
+      tableColumns<AllocationView>([
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => {
+            const address =
+              row.show_port === false ? row.ip : `${row.ip}:${row.port}`
 
-              return row.alias ? `${row.alias} (${address})` : address
-            },
+            return row.alias ? `${row.alias} (${address})` : address
           },
+          hideable: false,
+        },
+        {
+          id: "server",
+          title: "Server",
+          cell: (row) => row.server_id ?? "free",
+        },
+      ]),
+    [],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={remove.error} />
+      <ResourceTable
+        title="Allocations"
+        description="Addresses that servers on this node can bind."
+        columns={columns}
+        getRowId={(allocation) => allocation.id}
+        getRowLabel={(allocation) => `${allocation.ip}:${allocation.port}`}
+        queryKey={keys.allocations(nodeId)}
+        query={(request) =>
+          fetchFilteredPage<AllocationView>(
+            `/api/v1/nodes/${nodeId}/allocations`,
+            request,
+            (allocation) =>
+              allocation.show_port === false
+                ? allocation.ip
+                : `${allocation.ip}:${allocation.port}`,
+          )
+        }
+        searchPlaceholder="Search allocations…"
+        filters={[
+          { key: "ip", label: "IP", type: "text" },
+          { key: "alias", label: "Alias", type: "text" },
+        ]}
+        actions={
+          canCreate
+            ? [
+                {
+                  label: "Add allocation",
+                  icon: Plus,
+                  onClick: () => {
+                    setAllocationDraft(emptyAllocationDraft)
+                    setAddingAllocation(true)
+                  },
+                },
+                {
+                  label: "Add block",
+                  icon: Plus,
+                  onClick: () => {
+                    openSheet()
+                  },
+                },
+              ]
+            : []
+        }
+        showRowActions={canDelete}
+        rowActions={(allocation) => [
           {
-            header: t("admin.node.server"),
-            render: (row) => row.server_id ?? t("admin.node.free"),
-          },
-          {
-            header: "",
-            render: (row) =>
-              canDelete ? (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(row.id)}
-                >
-                  {t("common.remove")}
-                </Button>
-              ) : null,
+            label: "Remove",
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => setDeleting(allocation),
           },
         ]}
       />
-    </Section>
+
+      <FormSheet
+        open={addingAllocation}
+        onOpenChange={setAddingAllocation}
+        title="Add allocation"
+        description="Bind a port on this node."
+        submitLabel="Add allocation"
+        pending={add.isPending}
+        error={add.error}
+        onSubmit={() =>
+          add.mutate(allocationDraft, {
+            onSuccess: () => {
+              setAddingAllocation(false)
+              setAllocationDraft(emptyAllocationDraft)
+            },
+          })
+        }
+      >
+        <Field
+          id="allocation-ip"
+          label="IP address"
+          value={allocationDraft.ip}
+          onChange={(ip) => setAllocationDraft({ ...allocationDraft, ip })}
+          required
+        />
+        <Field
+          id="allocation-port"
+          label="Port"
+          type="number"
+          value={allocationDraft.port}
+          onChange={(port) => setAllocationDraft({ ...allocationDraft, port })}
+          required
+        />
+        <Field
+          id="allocation-alias"
+          label="Alias"
+          value={allocationDraft.alias}
+          onChange={(alias) =>
+            setAllocationDraft({ ...allocationDraft, alias })
+          }
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={addingBlock}
+        onOpenChange={setAddingBlock}
+        title="Add block"
+        description="Add a CIDR block or port range of allocations."
+        submitLabel="Add block"
+        pending={addBlock.isPending}
+        error={addBlock.error}
+        onSubmit={() =>
+          addBlock.mutate(blockDraft, {
+            onSuccess: () => {
+              closeSheet()
+            },
+          })
+        }
+      >
+        <Field
+          id="allocation-block-address"
+          label="IP or block (CIDR)"
+          value={blockDraft.address}
+          onChange={(address) => setBlockDraft({ ...blockDraft, address })}
+          required
+        />
+        <Field
+          id="allocation-block-port"
+          label="Port (optional)"
+          type="number"
+          value={blockDraft.port}
+          onChange={(port) => setBlockDraft({ ...blockDraft, port })}
+        />
+      </FormSheet>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Remove allocation"
+        description={
+          <>
+            Remove {deleting?.ip}:{deleting?.port}? Servers bound to it are
+            unaffected until reassigned.
+          </>
+        }
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id, {
+              onSuccess: () => setDeleting(null),
+            })
+          }
+        }}
+      />
+    </div>
   )
 }
 
 /// Servers on the node, with bulk power actions and a transfer batch over the
 /// servers the administrator selects.
 function NodeServers({ node }: { node: NodeView }) {
-  const { t } = useTranslation()
-  const servers = useList(["nodes", node.id, "servers"], async () => {
-    const { data } = await adminListServers({ throwOnError: true })
+  const [selected, setSelected] = useState<string[]>([])
+  const [powerOpen, setPowerOpen] = useState(false)
+  const [action, setAction] = useState<string>("stop")
+  const [transferOpen, setTransferOpen] = useState(false)
+  const [targetNode, setTargetNode] = useState("")
+  const [transferError, setTransferError] = useState<string | null>(null)
+  const [outcomes, setOutcomes] = useState<BulkPowerOutcome[]>([])
 
-    return (data?.data ?? []).filter((server) => server.node_id === node.id)
-  })
-  const targets = useList(keys.nodes, async () => {
-    const { data } = await listNodes({ throwOnError: true })
+  const targets = useList(keys.nodes, () =>
+    fetchAllPages<NodeView>("/api/v1/nodes", { perPage: 200 }),
+  )
 
-    return (data?.data ?? []).filter((candidate) => candidate.id !== node.id)
-  })
   const invalidate = [
     ["nodes", node.id, "servers"],
     ["nodes", node.id, "batches"],
   ]
-
-  const [selected, setSelected] = useState<string[]>([])
-  const [action, setAction] = useState<string>("stop")
-  const [targetNode, setTargetNode] = useState("")
-  const [outcomes, setOutcomes] = useState<BulkPowerOutcome[]>([])
-
   const bulk = useAction(async () => {
     const { data } = await bulkNodePower({
       path: { id: node.id },
@@ -674,91 +795,172 @@ function NodeServers({ node }: { node: NodeView }) {
     })
   }, invalidate)
 
-  const toggle = (id: string) =>
-    setSelected((previous) =>
-      previous.includes(id)
-        ? previous.filter((value) => value !== id)
-        : [...previous, id],
-    )
+  const columns = useMemo<ColumnDef<DataGridFeatures, ServerView>[]>(
+    () => [
+      {
+        id: "select",
+        header: () => null,
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={`Select ${row.original.name}`}
+            checked={selected.includes(row.original.id)}
+            onCheckedChange={() =>
+              setSelected((previous) =>
+                previous.includes(row.original.id)
+                  ? previous.filter((value) => value !== row.original.id)
+                  : [...previous, row.original.id],
+              )
+            }
+          />
+        ),
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+      ...tableColumns<ServerView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "state",
+          title: "State",
+          cell: (row) => row.status,
+        },
+      ]),
+    ],
+    [selected],
+  )
+
+  const candidates = (targets.data ?? []).filter(
+    (candidate) => candidate.id !== node.id,
+  )
 
   return (
-    <Section
-      title={t("admin.node.servers")}
-      description={t("admin.node.serversDesc")}
-      error={servers.error ?? targets.error ?? bulk.error ?? transfer.error}
-    >
-      <DataTable
-        rows={servers.data ?? []}
-        rowKey={(row) => row.id}
-        empty={t("admin.node.noServers")}
-        columns={[
-          {
-            header: "",
-            render: (row) => (
-              <input
-                type="checkbox"
-                aria-label={t("admin.node.select", { name: row.name })}
-                checked={selected.includes(row.id)}
-                onChange={() => toggle(row.id)}
-              />
-            ),
-          },
-          { header: t("common.name"), render: (row) => row.name },
-          { header: t("common.state"), render: (row) => row.status },
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={bulk.error ?? transfer.error ?? targets.error} />
+      <ResourceTable
+        title="Servers"
+        description="Select servers to apply a power action or move them to another node."
+        columns={columns}
+        getRowId={(server) => server.id}
+        getRowLabel={(server) => server.name}
+        queryKey={["nodes", node.id, "servers"]}
+        query={(request) =>
+          fetchFilteredPage<ServerView>(
+            "/api/v1/admin/servers",
+            request,
+            (server) => `${server.name} ${server.status}`,
+            (servers) => servers.filter((server) => server.node_id === node.id),
+          )
+        }
+        searchPlaceholder="Search servers…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "status", label: "State", type: "text" },
         ]}
-      />
-      <FormRow
-        submit={t("admin.node.applyPower")}
-        pending={bulk.isPending}
-        onSubmit={() => bulk.mutate(undefined)}
-      >
-        <SelectInput
-          id="bulk-power-action"
-          value={action}
-          onChange={setAction}
-          ariaLabel={t("admin.node.powerAction")}
-        >
-          {POWER_ACTIONS.map((value) => (
-            <SelectOption key={value} value={value}>
-              {value}
-            </SelectOption>
-          ))}
-        </SelectInput>
-      </FormRow>
-      {outcomes.length > 0 ? (
-        <DataTable
-          rows={outcomes}
-          rowKey={(row) => row.server_id}
-          columns={[
-            { header: t("admin.node.server"), render: (row) => row.server_id },
-            { header: t("admin.node.outcome"), render: (row) => row.status },
-            {
-              header: t("admin.node.detail"),
-              render: (row) => row.error ?? "",
+        actions={[
+          {
+            label: "Apply power action",
+            icon: Zap,
+            disabled: selected.length === 0 || bulk.isPending,
+            onClick: () => setPowerOpen(true),
+          },
+          {
+            label: "Start transfer batch",
+            icon: ArrowRightLeft,
+            disabled: selected.length === 0 || transfer.isPending,
+            onClick: () => {
+              setTransferError(null)
+              setTransferOpen(true)
             },
-          ]}
-        />
+          },
+        ]}
+        empty="No servers on this node."
+        showRowActions={false}
+      />
+
+      {outcomes.length > 0 ? (
+        <Surface className="flex flex-col gap-2 p-4">
+          <h2 className="text-sm font-medium">Power results</h2>
+          <ul className="flex flex-col gap-1 text-sm">
+            {outcomes.map((outcome) => (
+              <li key={outcome.server_id}>
+                {outcome.server_id} — {outcome.status}
+                {outcome.error ? `: ${outcome.error}` : ""}
+              </li>
+            ))}
+          </ul>
+        </Surface>
       ) : null}
-      <FormRow
-        submit={t("admin.node.startBatch")}
-        pending={transfer.isPending}
-        onSubmit={() => transfer.mutate(undefined)}
+
+      <FormSheet
+        open={powerOpen}
+        onOpenChange={setPowerOpen}
+        title="Apply power action"
+        description={`Apply the action to ${selected.length} selected servers.`}
+        submitLabel="Apply power action"
+        pending={bulk.isPending}
+        error={bulk.error}
+        onSubmit={() =>
+          bulk.mutate(undefined, { onSuccess: () => setPowerOpen(false) })
+        }
       >
-        <SelectInput
-          id="batch-target"
-          value={targetNode}
-          onChange={setTargetNode}
-          ariaLabel={t("admin.node.targetNode")}
-        >
-          <SelectOption value="">{t("admin.node.pickTargetNode")}</SelectOption>
-          {(targets.data ?? []).map((candidate) => (
-            <SelectOption key={candidate.id} value={candidate.id}>
-              {candidate.name}
-            </SelectOption>
-          ))}
-        </SelectInput>
-      </FormRow>
-    </Section>
+        <Field id="bulk-power-action" label="Power action">
+          <SelectInput
+            id="bulk-power-action"
+            value={action}
+            onChange={setAction}
+            ariaLabel="Power action"
+          >
+            {POWER_ACTIONS.map((value) => (
+              <SelectOption key={value} value={value}>
+                {value}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </Field>
+      </FormSheet>
+
+      <FormSheet
+        open={transferOpen}
+        onOpenChange={setTransferOpen}
+        title="Start transfer batch"
+        description={`Move ${selected.length} selected servers to another node.`}
+        submitLabel="Start transfer batch"
+        pending={transfer.isPending}
+        error={transfer.error ?? transferError}
+        onSubmit={() => {
+          if (targetNode.trim() === "") {
+            setTransferError("Pick a target node.")
+            return
+          }
+          setTransferError(null)
+          transfer.mutate(undefined, {
+            onSuccess: () => setTransferOpen(false),
+          })
+        }}
+      >
+        <Field id="batch-target" label="Target node">
+          <SelectInput
+            id="batch-target"
+            value={targetNode}
+            onChange={setTargetNode}
+            ariaLabel="Target node"
+          >
+            <SelectOption value="">Pick a target node</SelectOption>
+            {candidates.map((candidate) => (
+              <SelectOption key={candidate.id} value={candidate.id}>
+                {candidate.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </Field>
+      </FormSheet>
+    </div>
   )
 }
 
@@ -770,56 +972,71 @@ function NodeTransferBatches({
   nodeId: string
   canCancel: boolean
 }) {
-  const { t } = useTranslation()
-  const batches = useList(["nodes", nodeId, "batches"], async () => {
-    const { data } = await listTransferBatches({
-      path: { id: nodeId },
-      throwOnError: true,
-    })
-
-    return data?.data ?? []
-  })
   const cancel = useAction(
     (id: string) => cancelTransferBatch({ path: { id }, throwOnError: true }),
     [["nodes", nodeId, "batches"]],
   )
 
+  const columns = useMemo<ColumnDef<DataGridFeatures, BatchView>[]>(
+    () =>
+      tableColumns<BatchView>([
+        {
+          id: "id",
+          accessorKey: "id",
+          title: "Batch",
+          cell: (row) => <span className="font-medium">{row.id}</span>,
+          hideable: false,
+        },
+        {
+          id: "status",
+          accessorKey: "status",
+          title: "Status",
+          cell: (row) => row.status,
+        },
+        {
+          id: "servers",
+          title: "Servers",
+          cell: (row) =>
+            row.items
+              .map((item) => `${item.server_id}: ${item.status}`)
+              .join(", "),
+        },
+      ]),
+    [],
+  )
+
   return (
-    <Section
-      title={t("admin.node.batches")}
-      description={t("admin.node.batchesDesc")}
-      error={batches.error ?? cancel.error}
-    >
-      <DataTable
-        rows={batches.data ?? []}
-        rowKey={(row) => row.id}
-        empty={t("admin.node.noBatches")}
-        columns={[
-          { header: t("admin.node.batch"), render: (row) => row.id },
-          { header: t("common.status"), render: (row) => row.status },
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={cancel.error} />
+      <ResourceTable
+        title="Transfer batches"
+        description="Batch transfers that use this node as source or target."
+        columns={columns}
+        getRowId={(batch) => batch.id}
+        getRowLabel={(batch) => batch.id}
+        queryKey={["nodes", nodeId, "batches"]}
+        query={(request) =>
+          fetchFilteredPage<BatchView>(
+            `/api/v1/nodes/${nodeId}/transfer-batches`,
+            request,
+            (batch) =>
+              `${batch.id} ${batch.status} ${batch.source_node} ${batch.target_node}`,
+          )
+        }
+        searchPlaceholder="Search transfer batches…"
+        filters={[{ key: "status", label: "Status", type: "text" }]}
+        empty="No transfer batches."
+        showRowActions={canCancel}
+        rowActions={(batch): RowAction[] => [
           {
-            header: t("admin.node.servers"),
-            render: (row) =>
-              row.items
-                .map((item) => `${item.server_id}: ${item.status}`)
-                .join(", "),
-          },
-          {
-            header: "",
-            render: (row) =>
-              canCancel ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={cancel.isPending}
-                  onClick={() => cancel.mutate(row.id)}
-                >
-                  {t("admin.node.cancel")}
-                </Button>
-              ) : null,
+            label: "Cancel",
+            icon: XCircle,
+            destructive: true,
+            disabled: cancel.isPending,
+            onSelect: () => cancel.mutate(batch.id),
           },
         ]}
       />
-    </Section>
+    </div>
   )
 }

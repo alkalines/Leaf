@@ -1,10 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { AdminAccessScreen } from "@/components/admin/access"
-import { requireAdminPermission } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Admin access control now lives in Settings > Access Controls.
 export const Route = createFileRoute("/_app/admin/access")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["role list"])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/settings/access-controls" })
   },
-  component: AdminAccessScreen,
+  component: () => null,
 })

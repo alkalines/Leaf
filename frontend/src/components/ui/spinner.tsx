@@ -1,17 +1,17 @@
 import { cn } from "cn"
 import { Loader2Icon } from "lucide-react"
-import { useTranslation } from "@/lib/i18n"
 
 function Spinner({ className, ...props }: React.ComponentProps<"svg">) {
-  const { t } = useTranslation()
   return (
+    // oxlint-disable jsx-a11y/prefer-tag-over-role -- the spinner is an icon with an explicit status role.
     <Loader2Icon
       data-slot="spinner"
       role="status"
-      aria-label={t("common.loading")}
+      aria-label="Loading"
       className={cn("size-4 animate-spin", className)}
       {...props}
     />
+    // oxlint-enable jsx-a11y/prefer-tag-over-role
   )
 }
 

@@ -8,8 +8,8 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_sso::{IdentityProvider, LinkedIdentity, PasskeyCredential, ProviderKind};
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
-    SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
+    Actor, ApiError, AppState, CurrentUser, Page, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    SearchPageQuery, SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{IdentityProviderId, OrganizationId, PasskeyId, UserId};
@@ -29,8 +29,12 @@ pub struct OAuthProviderQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the provider name or label.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of sign-in provider lists.
@@ -47,8 +51,12 @@ pub struct SignInProviderQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the provider label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of linked identity lists.
@@ -65,8 +73,12 @@ pub struct IdentityListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the identity label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of passkey lists.
@@ -81,8 +93,12 @@ pub struct PasskeyListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the passkey name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// What an administrator posts to save a provider configuration.
@@ -329,13 +345,15 @@ pub async fn list_oauth_providers(
         "label" => view.label.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(providers),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(providers, |view| {
+        format!("{} {}", view.name, view.label)
+    })))
 }
 
 /// `GET /sso/providers`: every provider configuration, for administration.
@@ -347,18 +365,21 @@ pub async fn list_oauth_providers(
     get,
     path = "/api/v1/sso/providers",
     operation_id = "listSsoProviders",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<ProviderView>), (status = 403, description = "refused"))
 )]
 pub async fn list_providers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<ProviderView>>, ApiError> {
     actor.require(Permission::SsoList)?;
     let providers = state.sso.list_providers().await.map_err(ApiError::from)?;
     let views: Vec<ProviderView> = providers.iter().map(provider_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.provider_id, view.kind)
+    })))
 }
 
 /// `POST /sso/providers`: create a provider configuration.
@@ -520,13 +541,15 @@ pub async fn sign_in_providers(
         "id" => view.id.clone(),
         _ => view.provider_id.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.provider_id, view.kind)
+    })))
 }
 
 /// `POST /sso/discovery`: email-first SSO discovery.
@@ -689,13 +712,15 @@ pub async fn list_identities(
         "subject" => view.subject.clone(),
         _ => view.provider_id.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.provider_id, view.subject)
+    })))
 }
 
 /// `POST /sso/identities`: link an external identity to the caller's account.
@@ -853,12 +878,14 @@ pub async fn list_passkeys(
         "id" => view.id.clone(),
         _ => view.created_at.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -1122,7 +1149,7 @@ async fn start_session(
             name,
             ip,
             user_agent,
-            remember_me: false,
+            remember_me: true,
         })
         .await
         .map_err(ApiError::from)?;

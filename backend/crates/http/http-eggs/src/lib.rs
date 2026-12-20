@@ -18,7 +18,7 @@ use domain_eggs::{
     InstallScript, LogConfiguration, StartupDetection, deserialize_done_lines, deserialize_rules,
 };
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -376,8 +376,12 @@ pub struct VariableListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the variable label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of egg lists.
@@ -394,8 +398,12 @@ pub struct EggListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the egg label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// One variable in an imported egg document.
@@ -586,8 +594,10 @@ pub struct CatalogQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// What an administrator posts to import an egg from the catalog or a URL.
@@ -662,13 +672,15 @@ pub async fn list_eggs(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.identifier)
+    })))
 }
 
 /// `POST /eggs`: create an egg.
@@ -867,13 +879,15 @@ pub async fn list_variables(
         "id" => view.id.clone(),
         _ => format!("{:010}", view.sort_order),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.env_variable)
+    })))
 }
 
 /// `POST /eggs/{id}/variables`: add a variable to an egg.
@@ -1132,11 +1146,11 @@ pub async fn list_catalog(
         "author" => view.author.clone(),
         _ => view.name.clone(),
     });
-    let page = PageQuery {
-        page: query.page,
-        per_page: query.per_page,
-    };
-    Ok(Json(page.paginate(views)))
+    let page =
+        SearchPageQuery::from_parts(query.page, query.per_page, None, query.filter.as_deref());
+    Ok(Json(page.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.identifier)
+    })))
 }
 
 /// `POST /egg-catalog/refresh`: refresh the catalog from the configured index.

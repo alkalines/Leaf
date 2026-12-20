@@ -1,6 +1,6 @@
+import { Construction, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
-import { PageHeader } from "@/components/interface/primitives"
-import { errorMessage } from "@/features/sessions/hooks"
+import { EmptyState, PageHeader } from "@/components/interface/primitives"
 
 /// A page heading and its optional action area.
 export function AdminPageHeader({
@@ -17,15 +17,25 @@ export function AdminPageHeader({
   )
 }
 
-/// An API failure shown with the panel's own detail message.
-export function ErrorAlert({ error }: { error: unknown }) {
-  if (!error) {
-    return null
-  }
-
+/// An inert page for a declared to-be-constructed area: it explains the state
+/// and makes no API calls or offers no controls.
+export function AdminPlaceholder({
+  title,
+  description,
+  icon: Icon = Construction,
+}: {
+  title: string
+  description: string
+  icon?: LucideIcon
+}) {
   return (
-    <p role="alert" className="text-sm text-destructive">
-      {errorMessage(error)}
-    </p>
+    <div className="flex flex-col gap-6">
+      <AdminPageHeader title={title} />
+      <EmptyState
+        icon={Icon}
+        title="To be constructed"
+        description={description}
+      />
+    </div>
   )
 }

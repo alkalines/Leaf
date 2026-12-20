@@ -7,33 +7,33 @@ An append-only record of actions taken in the panel, readable per account, per s
 ## Requirements
 
 ### Requirement: Recorded events
-Each activity record SHALL carry an event name drawn from the shared closed event catalog, a timestamp, the actor when known, the IP address, optional description, properties, the access token used when the action came through one, and one or more subjects such as a server or user.
+Each operational activity record SHALL be stored as an audit entry carrying an event name drawn from the shared closed event catalog, a timestamp, the actor when known, the client address, optional description, properties, the access token used when the action came through one, and one or more subjects such as a server or user. Activity records SHALL use the audit ledger schema and SHALL NOT be stored in a separate activity table.
 
 #### Scenario: Action recorded with actor
 - **WHEN** a user renames a server
-- **THEN** a record exists with the `server:rename` event, that user as actor, the server as subject, and the old and new names in properties
+- **THEN** an audit entry exists with the `server:rename` event, that user as actor, the server as subject, and the old and new names in properties
 
 #### Scenario: Access token recorded
 - **WHEN** an action is performed with an access token
-- **THEN** the record references that token
+- **THEN** the audit entry references that token
 
 ### Requirement: Records are append-only
-Activity records SHALL NOT be updated or deleted through normal application operations. Retention SHALL be configurable, and records older than the retention period SHALL be removed by the retention process.
+Operational activity records SHALL be append-only through the audit ledger and SHALL NOT be updated or deleted through normal application operations. Operational activity SHALL NOT be pruned by an activity retention process.
 
 #### Scenario: Update rejected
-- **WHEN** code attempts to modify an existing activity record
+- **WHEN** code attempts to modify an existing operational activity entry
 - **THEN** the attempt fails with an error
 
 #### Scenario: Old records pruned
-- **WHEN** the retention process runs with a retention of 30 days
-- **THEN** records older than 30 days are removed and newer records remain
+- **WHEN** the panel runs with an activity retention value configured
+- **THEN** operational activity entries older than that value remain in the audit ledger
 
 ### Requirement: Feeds and visibility
-The panel SHALL expose account, server, and administrator global activity feeds. Server feeds are visible to the owner, administrators, and subusers with activity read. IP addresses appear only to the actor and to activity IP view permission. Administrative audit records never appear in user feeds, and hiding administrator activity removes records by administrators who are not the server's owner or a subuser from server feeds.
+The panel SHALL expose account, server, and administrator global activity feeds as projections of audit entries. Administrator actions SHALL always appear in server feeds, with administrator client details omitted from non-administrator server viewers when hiding administrator activity is enabled. Administrative, organization, security, and system entries SHALL NOT appear in user or server activity feeds.
 
 #### Scenario: Owner reads server feed
 - **WHEN** the owner requests the server's activity
-- **THEN** records for that server appear
+- **THEN** audit entries for that server appear
 
 #### Scenario: Stranger refused
 - **WHEN** a user with no access to a server requests its activity
@@ -41,26 +41,26 @@ The panel SHALL expose account, server, and administrator global activity feeds.
 
 #### Scenario: IP hidden
 - **WHEN** a subuser without IP view reads the server feed
-- **THEN** records omit the IP address
+- **THEN** entries omit the IP address for restricted administrator actions
 
 #### Scenario: Admin activity hidden
 - **WHEN** hiding administrator activity is enabled and an administrator acts on a server they do not own
-- **THEN** the server feed omits that record
+- **THEN** the server feed includes the action with administrator client details omitted
 
 #### Scenario: Admin activity shown
 - **WHEN** hiding administrator activity is disabled
-- **THEN** the server feed includes the administrator's record
+- **THEN** the server feed includes the administrator's record with its client details
 
 #### Scenario: Admin reads global feed
-- **WHEN** an administrator opens the activity page
-- **THEN** records from every server and account appear and can be filtered
+- **WHEN** an administrator opens the global activity feed
+- **THEN** audit entries from every server and account appear and can be filtered
 
 ### Requirement: Daemon activity ingestion
-The panel SHALL accept activity batches reported by a node daemon. It SHALL keep only server events for servers owned by the reporting node, resolve the actor by user identifier when present, default a missing IP address to loopback, and record the original timestamp when it cannot be parsed while keeping the reported value in properties.
+The panel SHALL accept activity batches reported by a node daemon and append them to the audit ledger. It SHALL keep only server events for servers owned by the reporting node, resolve the actor by user identifier when present, default a missing IP address to loopback, and record the original timestamp when it cannot be parsed while keeping the reported value in properties.
 
 #### Scenario: Daemon event stored
 - **WHEN** a node reports a file write event for one of its servers
-- **THEN** the event is stored with the server as subject
+- **THEN** an audit entry is stored with the server as subject and the agent as source
 
 #### Scenario: Foreign server ignored
 - **WHEN** a node reports an event for a server on another node
@@ -72,7 +72,7 @@ The panel SHALL accept activity batches reported by a node daemon. It SHALL keep
 
 #### Scenario: Unparseable timestamp kept
 - **WHEN** a node reports an event whose timestamp cannot be parsed
-- **THEN** the record uses the current time and stores the reported timestamp in properties
+- **THEN** the entry uses the current time and stores the reported timestamp in properties
 
 ### Requirement: Administrative audit
 Administrator changes to managed records SHALL produce audit records carrying only changed fields, with secrets, passwords, tokens, access tokens, webhook headers, and endpoints redacted.

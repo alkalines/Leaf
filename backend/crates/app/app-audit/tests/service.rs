@@ -85,6 +85,25 @@ async fn record(
         .expect("record succeeds")
 }
 
+async fn record_for_server(
+    harness: &Harness,
+    event: AuditEvent,
+    context: &AuditContext,
+    server: ServerId,
+    second: i64,
+) -> AuditEntry {
+    let draft = context
+        .draft(event, at(second))
+        .with_outcome(AuditOutcome::Success)
+        .with_server(server)
+        .with_subject(domain_audit::AuditSubject::server(server, None));
+    harness
+        .service
+        .record(&draft)
+        .await
+        .expect("record succeeds")
+}
+
 async fn create_organization(harness: &Harness, slug: &str) -> Organization {
     let organization =
         Organization::new(OrganizationId::new(), slug, "Example Org", None).expect("valid org");
@@ -547,4 +566,70 @@ async fn integrity_requires_log_list_and_refuses_organization_tokens() {
         harness.service.verify_integrity(&org_token).await,
         Err(DomainError::Forbidden)
     );
+}
+
+#[tokio::test]
+async fn server_feed_is_scoped_and_redacts_restricted_actors() {
+    let harness = harness();
+    let owner = UserId::new();
+    let other = UserId::new();
+    let server = ServerId::new();
+    let other_server = ServerId::new();
+    let owner_context = context(owner, "owner@example.test", None, "203.0.113.1");
+    let other_context = context(other, "other@example.test", None, "203.0.113.2");
+    let own = record_for_server(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &owner_context,
+        server,
+        10,
+    )
+    .await;
+    let foreign = record_for_server(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &other_context,
+        other_server,
+        20,
+    )
+    .await;
+    let other_on_server = record_for_server(
+        &harness,
+        AuditEvent::ServerUpdated,
+        &other_context,
+        server,
+        30,
+    )
+    .await;
+
+    let caller = AuditCaller::user(owner, PermissionSet::empty());
+    let mut query = AuditQuery::new();
+    query.server_id = Some(other_server);
+    let response = harness
+        .service
+        .query_server(&caller, server, &query, Some(vec![owner]))
+        .await
+        .expect("server feed");
+    let entries = response.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].id(), other_on_server.id());
+    assert_eq!(entries[1].id(), own.id());
+    assert!(!entries.iter().any(|entry| entry.id() == foreign.id()));
+    assert_eq!(entries[1].ip(), Some("203.0.113.1"));
+    assert_eq!(entries[0].ip(), None);
+
+    let response = harness
+        .service
+        .query_server(&caller, server, &query, None)
+        .await
+        .expect("server feed without admin redaction");
+    assert_eq!(response.entries()[0].ip(), Some("203.0.113.2"));
+
+    let admin = AuditCaller::user(UserId::new(), permissions(&[Permission::LogList]));
+    let response = harness
+        .service
+        .query_server(&admin, server, &AuditQuery::new(), Some(Vec::new()))
+        .await
+        .expect("admin feed");
+    assert_eq!(response.entries()[0].ip(), Some("203.0.113.2"));
 }

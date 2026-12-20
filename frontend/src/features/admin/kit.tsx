@@ -1,23 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  type ColumnDef,
-  type PaginationState,
-  type SortingState,
-  useTable,
-} from "@tanstack/react-table"
 import { cn } from "cn"
 import type * as React from "react"
-import { useMemo, useState } from "react"
-import { Surface } from "@/components/interface/primitives"
-import {
-  DataGrid,
-  DataGridContainer,
-  type DataGridFeatures,
-  dataGridFeatures,
-} from "@/components/reui/data-grid/data-grid"
-import { DataGridPagination } from "@/components/reui/data-grid/data-grid-pagination"
-import { DataGridScrollArea } from "@/components/reui/data-grid/data-grid-scroll-area"
-import { DataGridTable } from "@/components/reui/data-grid/data-grid-table"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -28,128 +12,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
 
-/// One column of a table screen.
-export type Column<T> = {
-  header: string
-  render: (row: T) => React.ReactNode
-}
-
-/// A titled surface holding one group of controls with an optional action row
-/// and an error line.
-export function Section({
-  title,
-  description,
-  actions,
-  error,
-  children,
-}: {
-  title: string
-  description?: string
-  actions?: React.ReactNode
-  error?: unknown
-  children: React.ReactNode
-}) {
-  return (
-    <section data-slot="settings-group" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-sm font-medium">{title}</h2>
-          {description ? (
-            <p className="max-w-2xl text-sm text-muted-foreground">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        {actions ? (
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
-        ) : null}
-      </div>
-      <Surface className="flex flex-col gap-4 p-4">
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {errorMessage(error)}
-          </p>
-        ) : null}
-        {children}
-      </Surface>
-    </section>
-  )
-}
-
-/// A read-only ReUI data grid for simple row lists inside a section surface.
-export function DataTable<T extends object>({
-  columns,
-  rows,
-  rowKey,
-  empty,
-}: {
-  columns: Column<T>[]
-  rows: T[]
-  rowKey: (row: T, index: number) => string
-  empty?: string
-}) {
-  const { t } = useTranslation()
-  const [pagination, setPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: 20,
-  })
-  const [sorting, setSorting] = useState<SortingState>([])
-  const tableColumns = useMemo<ColumnDef<DataGridFeatures, T>[]>(
-    () =>
-      columns.map((column, index) => ({
-        id: `data-table-${index}-${column.header || "actions"}`,
-        header: column.header,
-        cell: ({ row }) => column.render(row.original),
-        enableSorting: false,
-      })),
-    [columns],
-  )
-  const table = useTable({
-    features: dataGridFeatures,
-    columns: tableColumns,
-    data: rows,
-    pageCount: Math.max(1, Math.ceil(rows.length / pagination.pageSize)),
-    getRowId: (row, index) => rowKey(row, index),
-    state: { pagination, sorting },
-    onPaginationChange: setPagination,
-    onSortingChange: setSorting,
-  })
-
-  if (rows.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {empty ?? t("common.empty")}
-      </p>
-    )
-  }
-
-  return (
-    <DataGrid
-      table={table}
-      recordCount={rows.length}
-      tableClassNames={{ edgeCell: "px-3" }}
-      tableLayout={{
-        columnsResizable: true,
-        columnsVisibility: true,
-      }}
-    >
-      <DataGridContainer className="rounded-lg border">
-        <DataGridScrollArea>
-          <DataGridTable />
-        </DataGridScrollArea>
-      </DataGridContainer>
-      <div className="flex justify-end">
-        <DataGridPagination />
-      </div>
-    </DataGrid>
-  )
-}
-
-/// A labelled text input.
+/// A labelled field: a text input by default, or a custom control such as a
+/// select or textarea passed as its child (the child carries the same id).
 export function Field({
   id,
   label,
@@ -158,40 +24,64 @@ export function Field({
   type = "text",
   required = false,
   placeholder,
+  readOnly = false,
+  disabled = false,
+  className,
+  children,
 }: {
   id: string
   label: string
-  value: string
-  onChange: (value: string) => void
+  value?: string
+  onChange?: (value: string) => void
   type?: string
   required?: boolean
   placeholder?: string
+  readOnly?: boolean
+  disabled?: boolean
+  className?: string
+  children?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={cn("flex flex-col gap-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={type}
-        required={required}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      {children ?? (
+        <Input
+          id={id}
+          type={type}
+          required={required}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          disabled={disabled}
+          value={value ?? ""}
+          onChange={(event) => onChange?.(event.target.value)}
+        />
+      )}
     </div>
   )
 }
 
-/// A query returning an array or a page's data, with an empty fallback. Pass
-/// `enabled: false` to skip the request, for data the caller may not read.
-export function useList<T>(
+/// The options a query hook forwards to TanStack Query.
+export type QueryDataOptions<T> = {
+  enabled?: boolean
+  retry?: boolean | number
+  refetchInterval?:
+    | number
+    | false
+    | ((query: { state: { data: T | undefined } }) => number | false)
+}
+
+/// A query whose fetcher failures become [`ApiError`], so every screen reads
+/// the same error shape without a local try/catch.
+export function useQueryData<T>(
   queryKey: readonly unknown[],
-  fetcher: () => Promise<T[]>,
-  enabled = true,
+  fetcher: () => Promise<T>,
+  options: QueryDataOptions<T> = {},
 ) {
   return useQuery({
     queryKey,
-    enabled,
+    enabled: options.enabled,
+    retry: options.retry,
+    refetchInterval: options.refetchInterval,
     queryFn: async () => {
       try {
         return await fetcher()
@@ -200,6 +90,16 @@ export function useList<T>(
       }
     },
   })
+}
+
+/// A query returning an array, with an empty fallback. Pass `enabled: false`
+/// to skip the request, for data the caller may not read.
+export function useList<T>(
+  queryKey: readonly unknown[],
+  fetcher: () => Promise<T[]>,
+  enabled = true,
+) {
+  return useQueryData(queryKey, fetcher, { enabled })
 }
 
 /// A mutation that invalidates the named query keys on success.
@@ -266,7 +166,7 @@ export function SelectInput({
   value,
   onChange,
   children,
-  placeholder,
+  placeholder = "Select",
   disabled = false,
   className,
   ariaLabel,
@@ -280,8 +180,6 @@ export function SelectInput({
   className?: string
   ariaLabel?: string
 }) {
-  const { t } = useTranslation()
-
   return (
     <Select
       value={value === "" ? EMPTY_CHOICE : value}
@@ -293,7 +191,7 @@ export function SelectInput({
         aria-label={ariaLabel}
         className={cn("w-full", className)}
       >
-        <SelectValue placeholder={placeholder ?? t("common.select")} />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>{children}</SelectContent>
     </Select>

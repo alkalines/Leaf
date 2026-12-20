@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import { Bell, BellRing, Cpu, Server, TriangleAlert } from "lucide-react"
 import { adminListServers, listAlerts, listNodes, listNotices } from "@/client"
@@ -6,9 +5,9 @@ import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminAccess } from "@/components/admin/guard"
 import { hasPermission } from "@/components/admin/permissions"
 import { StatCard } from "@/components/interface/primitives"
+import { useQueryData } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
+import { keys } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/")({
   beforeLoad: async ({ context }) => {
@@ -18,7 +17,6 @@ export const Route = createFileRoute("/_app/admin/")({
 })
 
 function AdminOverview() {
-  const { t } = useTranslation()
   const session = useSession()
   const account = session.data
   const canListServers = account ? hasPermission(account, "server list") : false
@@ -27,59 +25,36 @@ function AdminOverview() {
     ? hasPermission(account, "monitoring view")
     : false
 
-  const servers = useQuery({
-    queryKey: ["admin", "servers", "overview"],
-    enabled: canListServers,
-    queryFn: async () => {
-      try {
-        const { data } = await adminListServers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const servers = useQueryData(
+    ["admin", "servers", "overview"],
+    async () => {
+      const { data } = await adminListServers({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canListServers },
+  )
 
-  const nodes = useQuery({
-    queryKey: keys.nodes,
-    enabled: canListNodes,
-    queryFn: async () => {
-      try {
-        const { data } = await listNodes({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const nodes = useQueryData(
+    keys.nodes,
+    async () => {
+      const { data } = await listNodes({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canListNodes },
+  )
 
-  const alerts = useQuery({
-    queryKey: ["operations", "alerts"],
-    enabled: canViewMonitoring,
-    queryFn: async () => {
-      try {
-        const { data } = await listAlerts({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const alerts = useQueryData(
+    ["operations", "alerts"],
+    async () => {
+      const { data } = await listAlerts({ throwOnError: true })
+      return data?.data ?? []
     },
-  })
+    { enabled: canViewMonitoring },
+  )
 
-  const notices = useQuery({
-    queryKey: keys.resource("notices"),
-    queryFn: async () => {
-      try {
-        const { data } = await listNotices({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const notices = useQueryData(keys.resource("notices"), async () => {
+    const { data } = await listNotices({ throwOnError: true })
+    return data?.data ?? []
   })
 
   const serverList = servers.data ?? []
@@ -99,24 +74,24 @@ function AdminOverview() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title={t("admin.overview.title")}
-        description={t("admin.overview.description")}
+        title="Administration"
+        description="Operational metrics for this installation."
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {canListServers ? (
           <>
             <StatCard
-              label={t("dashboard.serversUp")}
+              label="Servers up"
               value={serverUp}
-              hint={t("dashboard.total", { count: serverList.length })}
+              hint={`${serverList.length} total`}
               icon={Server}
               tone="success"
             />
             <StatCard
-              label={t("dashboard.errors")}
+              label="Errors"
               value={serverErrors}
-              hint={t("dashboard.errorHint")}
+              hint="Servers reporting errors"
               icon={TriangleAlert}
               tone="destructive"
             />
@@ -124,26 +99,26 @@ function AdminOverview() {
         ) : null}
         {canListNodes ? (
           <StatCard
-            label={t("admin.overview.nodesOnline")}
+            label="Nodes online"
             value={nodesOnline}
-            hint={t("dashboard.total", { count: nodeList.length })}
+            hint={`${nodeList.length} total`}
             icon={Cpu}
             tone="info"
           />
         ) : null}
         {canViewMonitoring ? (
           <StatCard
-            label={t("admin.overview.activeAlerts")}
+            label="Active alerts"
             value={activeAlerts}
-            hint={t("dashboard.total", { count: alertList.length })}
+            hint={`${alertList.length} total`}
             icon={BellRing}
             tone="warning"
           />
         ) : null}
         <StatCard
-          label={t("dashboard.notifications")}
+          label="Notifications"
           value={activeNotices}
-          hint={t("dashboard.notices", { count: noticeList.length })}
+          hint={`${noticeList.length} total`}
           icon={Bell}
           tone="accent"
         />

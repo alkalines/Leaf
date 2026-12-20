@@ -1,253 +1,234 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Download, Eye, Trash2, Upload, X } from "lucide-react"
+import { useMemo, useState } from "react"
 import {
   deletePanelLog,
-  deletePanelLogs,
   downloadPanelLog,
-  listPanelLogs,
+  type PanelLogView,
   tailPanelLog,
   uploadPanelLog,
 } from "@/client"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert, Surface } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Button } from "@/components/ui/button"
-import { DataTable, Section } from "@/features/admin/kit"
-import { errorMessage, useSession } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
-import { AdminPageHeader } from "./common"
+import { tableColumns } from "@/features/admin/columns"
+import { useAction, useQueryData } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useSession } from "@/features/sessions/hooks"
+
 import { hasPermission } from "./permissions"
+
+/// The header of a downloaded or uploaded log panel.
+function LogPanelHeader({
+  title,
+  onClose,
+}: {
+  title: string
+  onClose: () => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="text-sm font-medium">{title}</h2>
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+        <X className="size-4" />
+        Close
+      </Button>
+    </div>
+  )
+}
 
 /// Panel log files: listing with level counts, tail, download, delete, and
 /// support upload.
-export function LogsScreen() {
-  const queryClient = useQueryClient()
+export function PanelLogsSection() {
   const account = useSession().data
-  const { t } = useTranslation()
   const canView = account ? hasPermission(account, "log view") : false
   const canDelete = account ? hasPermission(account, "log delete") : false
   const [selectedName, setSelectedName] = useState<string | null>(null)
-  const [selectedNames, setSelectedNames] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<PanelLogView | null>(null)
   const [downloaded, setDownloaded] = useState<string | null>(null)
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null)
 
-  const logs = useQuery({
-    queryKey: ["admin", "logs"],
-    queryFn: async () => {
-      try {
-        const { data } = await listPanelLogs({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-  const tail = useQuery({
-    queryKey: ["admin", "logs", selectedName, "tail"],
-    enabled: selectedName !== null && canView,
-    queryFn: async () => {
+  const tail = useQueryData(
+    ["admin", "logs", selectedName, "tail"],
+    async () => {
       if (selectedName === null) {
         return null
       }
-      try {
-        const { data } = await tailPanelLog({
-          path: { name: selectedName },
-          query: { lines: 200 },
-          throwOnError: true,
-        })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["admin", "logs"] })
-  }
-  const remove = useMutation({
-    mutationFn: async (name: string) => {
-      await deletePanelLog({ path: { name }, throwOnError: true })
-    },
-    onSuccess: invalidate,
-  })
-  const removeSelected = useMutation({
-    mutationFn: async () => {
-      await deletePanelLogs({
-        body: { files: selectedNames },
+      const { data } = await tailPanelLog({
+        path: { name: selectedName },
+        query: { lines: 200 },
         throwOnError: true,
       })
-    },
-    onSuccess: () => {
-      setSelectedNames([])
-      invalidate()
-    },
-  })
-  const download = useMutation({
-    mutationFn: async (name: string) => {
-      const { data } = await downloadPanelLog({
-        path: { name },
-        throwOnError: true,
-      })
-
       return data
     },
-    onSuccess: (data) => setDownloaded(data ?? ""),
-  })
-  const upload = useMutation({
-    mutationFn: async (name: string) => {
-      const { data } = await uploadPanelLog({
-        path: { name },
-        throwOnError: true,
-      })
+    { enabled: selectedName !== null && canView },
+  )
 
-      return data
-    },
-    onSuccess: (data) => setUploadedUrl(data?.url ?? null),
-  })
+  const remove = useAction(
+    (name: string) => deletePanelLog({ path: { name }, throwOnError: true }),
+    [["admin", "logs"]],
+  )
+  const download = useAction(async (name: string) => {
+    const { data } = await downloadPanelLog({
+      path: { name },
+      throwOnError: true,
+    })
+    setDownloaded(data ?? "")
+  }, [])
+  const upload = useAction(async (name: string) => {
+    const { data } = await uploadPanelLog({
+      path: { name },
+      throwOnError: true,
+    })
+    setUploadedUrl(data?.url ?? null)
+  }, [])
 
-  const failure =
-    logs.error ??
-    tail.error ??
-    remove.error ??
-    removeSelected.error ??
-    download.error ??
-    upload.error
+  const columns = useMemo<ColumnDef<DataGridFeatures, PanelLogView>[]>(
+    () =>
+      tableColumns<PanelLogView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "File",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "size_bytes",
+          accessorKey: "size_bytes",
+          title: "Size",
+          cell: (row) => row.size_bytes,
+        },
+        {
+          id: "levels",
+          title: "Levels",
+          cell: (row) =>
+            `info ${row.levels.info}, warning ${row.levels.warning}, error ${row.levels.error}`,
+        },
+      ]),
+    [],
+  )
 
-  function toggle(name: string) {
-    setSelectedNames((previous) =>
-      previous.includes(name)
-        ? previous.filter((item) => item !== name)
-        : [...previous, name],
-    )
-  }
+  const failure = remove.error ?? download.error ?? upload.error
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title={t("admin.logs.title")}
-        description={t("admin.logs.description")}
-        actions={
-          canDelete && selectedNames.length > 0 ? (
-            <Button
-              variant="destructive"
-              disabled={removeSelected.isPending}
-              onClick={() => removeSelected.mutate(undefined)}
-            >
-              {t("admin.logs.deleteSelected", {
-                count: selectedNames.length,
-              })}
-            </Button>
-          ) : null
+      <ErrorAlert error={failure} />
+
+      <ResourceTable
+        title="Panel logs"
+        description="Panel log files, recent lines, downloads, deletion, and support uploads."
+        columns={columns}
+        getRowId={(row) => row.name}
+        getRowLabel={(row) => row.name}
+        queryKey={["admin", "logs"]}
+        query={(request) =>
+          fetchPage<PanelLogView>("/api/v1/panel/logs", request)
         }
+        searchPlaceholder="Search log files…"
+        filters={[{ key: "name", label: "File", type: "text" }]}
+        showRowActions={canView || canDelete}
+        rowActions={(row) => {
+          const actions: RowAction[] = []
+          if (canView) {
+            actions.push({
+              label: "View tail",
+              icon: Eye,
+              onSelect: () => setSelectedName(row.name),
+            })
+            actions.push({
+              label: "Download",
+              icon: Download,
+              disabled: download.isPending,
+              onSelect: () => download.mutate(row.name),
+            })
+            actions.push({
+              label: "Upload",
+              icon: Upload,
+              disabled: upload.isPending,
+              onSelect: () => upload.mutate(row.name),
+            })
+          }
+          if (canDelete) {
+            actions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setDeleting(row),
+            })
+          }
+          return actions
+        }}
       />
 
-      {failure ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(failure)}
-        </p>
-      ) : null}
-
-      <Section title={t("admin.logs.logFiles")} error={logs.error}>
-        <DataTable
-          rows={logs.data ?? []}
-          rowKey={(row) => row.name}
-          columns={[
-            {
-              header: "",
-              render: (row) =>
-                canDelete ? (
-                  <input
-                    type="checkbox"
-                    aria-label={t("admin.logs.select", { name: row.name })}
-                    checked={selectedNames.includes(row.name)}
-                    onChange={() => toggle(row.name)}
-                  />
-                ) : null,
-            },
-            { header: t("common.file"), render: (row) => row.name },
-            { header: t("common.size"), render: (row) => row.size_bytes },
-            {
-              header: t("admin.logs.levels"),
-              render: (row) =>
-                t("admin.logs.levelsValue", {
-                  info: row.levels.info,
-                  warning: row.levels.warning,
-                  error: row.levels.error,
-                }),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <span className="flex flex-wrap gap-2">
-                  {canView ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setSelectedName(row.name)}
-                      >
-                        {t("admin.logs.viewTail")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={download.isPending}
-                        onClick={() => download.mutate(row.name)}
-                      >
-                        {t("admin.logs.download")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={upload.isPending}
-                        onClick={() => upload.mutate(row.name)}
-                      >
-                        {t("admin.logs.upload")}
-                      </Button>
-                    </>
-                  ) : null}
-                  {canDelete ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(row.name)}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  ) : null}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
       {selectedName && canView ? (
-        <Section
-          title={t("admin.logs.tailOf", { name: selectedName })}
-          error={tail.error}
-        >
-          <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-            {(tail.data?.lines ?? []).join("\n") || t("admin.logs.noLines")}
+        <Surface className="flex flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-medium">Tail of {selectedName}</h2>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedName(null)}
+            >
+              <X className="size-4" />
+              Close
+            </Button>
+          </div>
+          <ErrorAlert error={tail.error} />
+          <pre className="max-h-96 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
+            {(tail.data?.lines ?? []).join("\n") || "No lines."}
           </pre>
-        </Section>
+        </Surface>
       ) : null}
 
       {downloaded !== null ? (
-        <Section title={t("admin.logs.downloaded")}>
-          <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-            {downloaded || t("admin.logs.emptyFile")}
+        <Surface className="flex flex-col gap-3 p-4">
+          <LogPanelHeader
+            title="Downloaded log"
+            onClose={() => setDownloaded(null)}
+          />
+          <pre className="max-h-96 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
+            {downloaded || "Empty file."}
           </pre>
-        </Section>
+        </Surface>
       ) : null}
 
       {uploadedUrl ? (
-        <Section title={t("admin.logs.uploaded")}>
-          <p className="text-sm">{uploadedUrl}</p>
-        </Section>
+        <Surface className="flex flex-col gap-3 p-4">
+          <LogPanelHeader
+            title="Uploaded log"
+            onClose={() => setUploadedUrl(null)}
+          />
+          <p className="text-sm break-all">{uploadedUrl}</p>
+        </Surface>
       ) : null}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Delete log file"
+        description={
+          <>Delete {deleting?.name}? The file cannot be recovered.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) {
+            const name = deleting.name
+            remove.mutate(name, {
+              onSuccess: () => {
+                setDeleting(null)
+                if (selectedName === name) {
+                  setSelectedName(null)
+                }
+              },
+            })
+          }
+        }}
+      />
     </div>
   )
 }

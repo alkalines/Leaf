@@ -29,7 +29,7 @@ test("an administrator brings a node online and a user runs a server on it", asy
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
-  await page.getByRole("button", { name: "Sign in" }).click()
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
@@ -39,14 +39,16 @@ test("an administrator brings a node online and a user runs a server on it", asy
   // resolves to itself, which the stack writes for this suite.
   const nodeHostname = process.env.E2E_NODE_HOSTNAME ?? "agent"
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
-  await page.locator("#node-name").fill("agent")
-  await page.locator("#node-hostname").fill(nodeHostname)
-  await page.locator("#node-port").fill("7171")
-  await page.locator("#node-location").fill("e2e")
-  await page.getByRole("button", { name: "Register node" }).click()
+  await page.getByRole("button", { name: "Add node" }).click()
+  const nodeSheet = page.getByRole("dialog")
+  await nodeSheet.locator("#create-node-name").fill("agent")
+  await nodeSheet.locator("#create-node-hostname").fill(nodeHostname)
+  await nodeSheet.locator("#create-node-port").fill("7171")
+  await nodeSheet.locator("#create-node-location").fill("e2e")
+  await nodeSheet.getByRole("button", { name: "Register" }).click()
 
   // The status comes from the API, so this waits on the worker, not the page.
   await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
@@ -55,15 +57,17 @@ test("an administrator brings a node online and a user runs a server on it", asy
 
   // A free allocation, since creating a server needs one.
   await page.getByRole("link", { name: "agent", exact: true }).click()
-  await page.locator("#allocation-ip").fill("10.0.0.11")
-  await page.locator("#allocation-port").fill("25565")
   await page.getByRole("button", { name: "Add allocation" }).click()
+  const allocationSheet = page.getByRole("dialog")
+  await allocationSheet.locator("#allocation-ip").fill("10.0.0.11")
+  await allocationSheet.locator("#allocation-port").fill("25565")
+  await allocationSheet.getByRole("button", { name: "Add allocation" }).click()
   await expect(
-    page.getByRole("cell", { name: "10.0.0.11:25565" }),
+    page.getByRole("cell", { name: "10.0.0.11:25565", exact: true }),
   ).toBeVisible()
 
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Sign out" }).click()
+  await page.getByRole("menuitem", { name: "Logout" }).click()
 
   // The account that owns the server, registered through the screen.
   await page.goto("/auth/sign-up")
@@ -74,7 +78,8 @@ test("an administrator brings a node online and a user runs a server on it", asy
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
 
-  await page.getByRole("link", { name: "Servers", exact: true }).click()
+  await page.getByRole("button", { name: "Servers", exact: true }).click()
+  await page.getByRole("link", { name: "Containers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("browser-server")
   await page.getByRole("button", { name: "Create" }).click()

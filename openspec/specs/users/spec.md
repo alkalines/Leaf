@@ -186,7 +186,7 @@ A user SHALL optionally carry an external identifier, unique across users, and a
 - **THEN** the response is 404
 
 ### Requirement: Avatar providers
-The installation SHALL configure an avatar provider of generated initials, gravatar, or uploaded images. When uploads are enabled a user SHALL upload and remove their own avatar; otherwise the chosen provider supplies it.
+The installation SHALL configure an avatar provider of generated avatars, gravatar, or uploaded images. Generated avatars SHALL be deterministic Boring Avatars geometric avatars seeded by the account identity and tinted from the installation's primary and accent colors. When uploads are enabled a user SHALL upload and remove their own avatar; otherwise the chosen provider supplies it.
 
 #### Scenario: Upload avatar when enabled
 - **WHEN** uploads are enabled and a user uploads an image

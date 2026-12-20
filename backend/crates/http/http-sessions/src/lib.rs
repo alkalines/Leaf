@@ -11,8 +11,8 @@ use domain_access::Permission;
 use domain_sessions::DeviceSession;
 use domain_users::{LdapSettings, LoginThrottle};
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
-    SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
+    Actor, ApiError, AppState, CurrentUser, Page, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    SearchPageQuery, SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::SessionId;
@@ -247,7 +247,7 @@ pub async fn verify_login(
         .await
         .map_err(|_| ApiError::invalid_code())?;
 
-    let view = start_session(&state, &session, &headers, &user, false).await?;
+    let view = start_session(&state, &session, &headers, &user, true).await?;
 
     Ok(Json(view))
 }
@@ -328,7 +328,7 @@ pub async fn list(
     _support: SupportGrantActive,
     State(state): State<AppState>,
     session: Session,
-    query: axum::extract::Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DeviceSessionView>>, ApiError> {
     let current = session
         .get::<SessionId>(SESSION_DEVICE_KEY)
@@ -346,7 +346,9 @@ pub async fn list(
         .map(|device| device_view(device, current))
         .collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.id)
+    })))
 }
 
 /// `PATCH /sessions/{id}`: rename one of the caller's sessions.
@@ -454,8 +456,12 @@ pub struct PermissionListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the permission name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /sessions/permissions`: the caller's effective permissions.
@@ -490,13 +496,13 @@ pub async fn permissions(
         .filter(|name| text_matches(name, filter.as_deref()))
         .collect();
     sort_strings(&mut names, direction, Clone::clone);
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(names),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(names, Clone::clone)))
 }
 
 /// The LDAP configuration as reads render it; the bind password is omitted.

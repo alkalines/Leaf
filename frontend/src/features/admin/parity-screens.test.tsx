@@ -1,18 +1,16 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
-  ActivityView,
   AuditEntryView,
   DatabaseHostView,
   EggView,
   HealthReportView,
   MountView,
+  NodeView,
   PanelLogView,
-  PanelSettingsResponse,
   PublicBrandingView,
   UserView,
-  WebhookView,
 } from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
@@ -93,31 +91,35 @@ const databaseHost = {
   nodes: [],
 } satisfies DatabaseHostView
 
-const webhook = {
-  id: "webhook-1",
-  name: "Power events",
-  description: null,
-  endpoint: "https://hooks.example.com/leaf",
-  events: ["server:power.start"],
-  type: "generic",
-  payload_template: null,
-  headers: {},
-  scope: "global",
-  server_id: null,
-  deleted: false,
-} satisfies WebhookView
-
-const activity = {
-  id: "activity-1",
-  event: "server:power.start",
-  at: "2026-12-18T10:00:00Z",
-  actor_id: admin.id,
-  ip: "127.0.0.1",
-  description: "started the server",
-  properties: {},
-  access_token: null,
-  subjects: [{ kind: "server", id: "server-1" }],
-} satisfies ActivityView
+const databaseNode = {
+  id: "6a1c1f1e-0000-4000-8000-00000000000a",
+  name: "agent",
+  hostname: "127.0.0.1",
+  port: 7171,
+  location: "e2e",
+  status: "online",
+  last_seen: "2026-12-15T10:00:00Z",
+  kinds: [],
+  memory_total_mb: 0,
+  disk_total_gb: 0,
+  cpu_cores: 0,
+  allocated_cpu_cores: 0,
+  allocated_memory_mb: 0,
+  allocated_disk_gb: 0,
+  software_versions: {},
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
+} satisfies NodeView
 
 const auditEntry = {
   id: "6a1c1f1e-0000-4000-8000-0000000000b1",
@@ -170,60 +172,6 @@ const logFile = {
   levels: { trace: 0, debug: 0, info: 10, warning: 1, error: 0 },
 } satisfies PanelLogView
 
-const runtimeSettings = {
-  general: {
-    display_units: "binary",
-    display_width: "normal",
-    navigation_layout: "side",
-    default_language: "en-US",
-    client_allocations_enabled: true,
-    client_databases_enabled: true,
-    client_databases_allow_random: true,
-    allocation_creation_enabled: false,
-    allocation_port_range: { start: 20000, end: 30000 },
-    editable_server_descriptions: true,
-    file_edit_limit_bytes: 1048576,
-    transfer_batch_timeout_minutes: 60,
-  },
-  mail: {
-    enabled: true,
-    account_created: true,
-    subuser_added: true,
-    subuser_removed: true,
-    install_completed: true,
-    reinstall_completed: true,
-    backup_completed: true,
-    restore_completed: true,
-    restore_failed: true,
-  },
-  backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
-  miscellaneous: {
-    avatar_provider: "initials",
-    avatar_uploads_enabled: false,
-    captcha_enabled: false,
-    captcha_provider: "none",
-    avatar_providers: ["initials"],
-    captcha_providers: ["none"],
-  },
-  operations: {
-    activity_retention_days: 30,
-    activity_hide_admin: false,
-    webhook_retention_days: 7,
-    webhook_timeout_seconds: 10,
-    rate_limits: {},
-    dashboard_update_entry: true,
-  },
-  extensions: {
-    safe_mode: false,
-    development_mode: false,
-    import_size_limit_bytes: 1048576,
-    hub_url: "",
-    hub_username: "",
-    hub_token_set: false,
-  },
-  locks: { read_only: false, demo_mode: false, locked_fields: [] },
-} satisfies PanelSettingsResponse
-
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/branding", () => json(branding))
@@ -233,6 +181,15 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/users/me", () => json(admin))
 })
+/// The reads the unified Audit Logs screen makes for a root administrator.
+function mockActivityLogsReads() {
+  panel.on("GET /api/v1/tasks", () => json(page([])))
+  panel.on("GET /api/v1/alerts", () => json(page([])))
+  panel.on("GET /api/v1/panel/logs", () => json(page([])))
+  panel.on("GET /api/v1/logs", () =>
+    json({ data: [], meta: { next_cursor: null } }),
+  )
+}
 
 describe("the admin eggs screen", () => {
   it("lists eggs and creates one", { timeout: 60_000 }, async () => {
@@ -247,16 +204,18 @@ describe("the admin eggs screen", () => {
     renderApp("/admin/eggs")
 
     expect(await screen.findByText("Vanilla", {}, SLOW)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText("Name"), "Paper")
-    await userEvent.type(
-      screen.getByLabelText("Docker images (comma-separated)"),
-      "ghcr.io/paper:1",
-    )
-    await userEvent.type(
-      screen.getByLabelText("Startup commands (comma-separated)"),
-      "java -jar paper.jar",
-    )
     await userEvent.click(screen.getByRole("button", { name: "Create egg" }))
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(within(sheet).getByLabelText("Name"), "Paper")
+    const images = within(sheet).getByLabelText("Docker images")
+    await userEvent.type(images, "ghcr.io/paper:1{Enter}")
+    expect(within(sheet).getByText("ghcr.io/paper:1")).toBeInTheDocument()
+    const startups = within(sheet).getByLabelText("Startup commands")
+    await userEvent.type(startups, "java -jar paper.jar{Enter}")
+    expect(within(sheet).getByText("java -jar paper.jar")).toBeInTheDocument()
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Create egg" }),
+    )
 
     await waitFor(() => {
       expect(created).toMatchObject({
@@ -268,31 +227,58 @@ describe("the admin eggs screen", () => {
   })
 })
 
-describe("the admin mounts screen", () => {
-  it("lists mounts and creates one", { timeout: 60_000 }, async () => {
-    let created: unknown
-    panel.on("GET /api/v1/mounts", () => json(page([mount])))
-    panel.on("POST /api/v1/mounts", async (request) => {
-      created = await request.json()
-      return json(mount, 201)
-    })
-
-    renderApp("/admin/mounts")
-
-    expect(await screen.findByText("Shared data", {}, SLOW)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText("Name"), "Media")
-    await userEvent.type(screen.getByLabelText("Source path"), "/srv/media")
-    await userEvent.type(screen.getByLabelText("Target path"), "/mnt/media")
-    await userEvent.click(screen.getByRole("button", { name: "Create mount" }))
-
-    await waitFor(() => {
-      expect(created).toMatchObject({
-        name: "Media",
-        source: "/srv/media",
-        target: "/mnt/media",
+describe("the admin storage screen includes mounts", () => {
+  it(
+    "redirects /admin/mounts and creates a mount",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let created: unknown
+      panel.on("GET /api/v1/storage/pools", () => json(page([])))
+      panel.on("GET /api/v1/storage/servers", () => json(page([])))
+      panel.on("GET /api/v1/volumes", () => json(page([])))
+      panel.on("GET /api/v1/storage/orphans", () => json(page([])))
+      panel.on("GET /api/v1/mounts", () => json(page([mount])))
+      panel.on("POST /api/v1/mounts", async (request) => {
+        created = await request.json()
+        return json(mount, 201)
       })
-    })
-  })
+
+      renderApp("/admin/mounts")
+
+      expect(
+        await screen.findByRole("heading", { name: "Storage" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByText("Shared data", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Create mount" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Name"), "Media")
+      await userEvent.type(
+        within(sheet).getByLabelText("Source path"),
+        "/srv/media",
+      )
+      await userEvent.type(
+        within(sheet).getByLabelText("Target path"),
+        "/mnt/media",
+      )
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Create mount" }),
+      )
+
+      await waitFor(() => {
+        expect(created).toMatchObject({
+          name: "Media",
+          source: "/srv/media",
+          target: "/mnt/media",
+        })
+      })
+    },
+  )
 })
 
 describe("the admin database hosts screen", () => {
@@ -303,16 +289,38 @@ describe("the admin database hosts screen", () => {
       created = await request.json()
       return json(databaseHost, 201)
     })
+    panel.on("GET /api/v1/nodes", () => json(page([databaseNode])))
 
     renderApp("/admin/databases")
 
     expect(await screen.findByText("db-primary")).toBeInTheDocument()
     expect(screen.getByText("db.example.com:3306")).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText("Name"), "db-replica")
-    await userEvent.type(screen.getByLabelText("Hostname"), "db2.example.com")
-    await userEvent.type(screen.getByLabelText("Admin username"), "root")
-    await userEvent.type(screen.getByLabelText("Admin password"), "secret")
-    await userEvent.click(screen.getByRole("button", { name: "Create host" }))
+    await userEvent.click(screen.getByRole("button", { name: "Add database" }))
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(within(sheet).getByLabelText("Name"), "db-replica")
+    await userEvent.type(
+      within(sheet).getByLabelText("Hostname"),
+      "db2.example.com",
+    )
+    await userEvent.type(within(sheet).getByLabelText("Admin username"), "root")
+    await userEvent.type(
+      within(sheet).getByLabelText("Admin password"),
+      "secret",
+    )
+    const combobox = within(sheet).getByLabelText("Regions and nodes")
+    await waitFor(() => {
+      expect(combobox).toBeEnabled()
+    })
+    await userEvent.click(combobox)
+    await userEvent.click(
+      await screen.findByRole("option", { name: "e2e (1 node)" }),
+    )
+    expect(
+      within(sheet).getByRole("button", { name: "Remove agent" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Add database" }),
+    )
 
     await waitFor(() => {
       expect(created).toMatchObject({
@@ -321,51 +329,33 @@ describe("the admin database hosts screen", () => {
         port: 3306,
         username: "root",
         password: "secret",
+        nodes: [databaseNode.id],
       })
     })
   })
 })
 
 describe("the admin webhooks screen", () => {
-  it("lists webhooks and queues a test delivery", async () => {
-    panel.on("GET /api/v1/webhooks", () => json(page([webhook])))
-    panel.on("GET /api/v1/webhooks/types", () =>
-      json(page([{ name: "generic", payload_template: null, max_retries: 3 }])),
-    )
-    panel.on("GET /api/v1/webhooks/events", () =>
-      json(page([{ name: "server:power.start", label: "Power start" }])),
-    )
-    panel.on("POST /api/v1/webhooks/webhook-1/test", () =>
-      json(
-        {
-          id: "delivery-1",
-          event: "server:power.start",
-          endpoint_host: "hooks.example.com",
-          payload: {},
-          success: true,
-          status: 200,
-          error: null,
-          attempted_at: "2026-12-18T10:00:00Z",
-        },
-        202,
-      ),
-    )
+  it(
+    "shows a to-be-constructed placeholder without API calls",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      renderApp("/admin/webhooks")
 
-    renderApp("/admin/webhooks")
-
-    expect(await screen.findByText("Power events")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Test" }))
-
-    await waitFor(() => {
       expect(
-        panel.calls.some(
-          (call) =>
-            call.method === "POST" &&
-            call.url.endsWith("/api/v1/webhooks/webhook-1/test"),
-        ),
-      ).toBe(true)
-    })
-  })
+        await screen.findByRole("heading", { name: "Webhooks" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("To be constructed")).toBeInTheDocument()
+      expect(
+        document.querySelector('[data-slot="table-placeholder"]'),
+      ).not.toBeNull()
+      expect(
+        panel.calls.some((call) => call.url.includes("/api/v1/webhooks")),
+      ).toBe(false)
+    },
+  )
 })
 
 describe("the admin health screen", () => {
@@ -397,8 +387,9 @@ describe("the admin health screen", () => {
   })
 })
 
-describe("the admin logs screen", () => {
-  it("lists logs and views a file tail", async () => {
+describe("the admin activity logs panel logs section", () => {
+  it("redirects /admin/logs and views a file tail", async () => {
+    mockActivityLogsReads()
     panel.on("GET /api/v1/panel/logs", () => json(page([logFile])))
     panel.on("GET /api/v1/panel/logs/app.log/tail", () =>
       json({ name: "app.log", lines: ["line one", "line two"] }),
@@ -406,50 +397,35 @@ describe("the admin logs screen", () => {
 
     renderApp("/admin/logs")
 
+    expect(
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
+    ).toBeInTheDocument()
     expect(await screen.findByText("app.log")).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "View tail" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for app.log" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "View tail" }))
 
     expect(await screen.findByText(/line one/)).toBeInTheDocument()
   })
 })
 
-describe("the admin activity screen", () => {
-  it("lists the global activity feed", async () => {
-    panel.on("GET /api/v1/admin/activity", () => json(page([activity])))
+describe("the admin audit logs activity section", () => {
+  it("redirects /admin/activity and shows Audit Logs without the legacy feed", async () => {
+    mockActivityLogsReads()
+    panel.on("GET /api/v1/logs", () =>
+      json({ data: [auditEntry], meta: { next_cursor: null } }),
+    )
 
     renderApp("/admin/activity")
 
-    expect(await screen.findByText("server:power.start")).toBeInTheDocument()
-    expect(screen.getByText("started the server")).toBeInTheDocument()
-  })
-})
-
-describe("the admin extensions screen", () => {
-  it("saves extension host settings", async () => {
-    let saved: Record<string, unknown> | undefined
-    panel.on("GET /api/v1/extensions", () => json(page([])))
-    panel.on("GET /api/v1/settings", () => json(runtimeSettings))
-    panel.on("PUT /api/v1/settings", async (request) => {
-      saved = (await request.json()) as Record<string, unknown>
-      return json({
-        ...runtimeSettings,
-        extensions: { ...runtimeSettings.extensions, safe_mode: true },
-      })
-    })
-
-    renderApp("/admin/extensions")
-
     expect(
-      await screen.findByRole("heading", { name: "Extensions" }),
+      await screen.findByRole("heading", { name: "Audit Logs", level: 1 }),
     ).toBeInTheDocument()
-    await userEvent.click(await screen.findByLabelText("Safe mode"))
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save extension settings" }),
-    )
-
-    await waitFor(() => {
-      expect(saved).toMatchObject({ extension_safe_mode: true })
-    })
+    expect(await screen.findByText("server.created")).toBeInTheDocument()
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/admin/activity")),
+    ).toBe(false)
   })
 })
 

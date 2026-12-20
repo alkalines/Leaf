@@ -21,7 +21,7 @@ use domain_platform::{
     ServerGroup, ServerGroupId, UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
 };
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -43,8 +43,12 @@ pub struct CredentialListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the credential memo or key id.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of notice lists.
@@ -61,8 +65,12 @@ pub struct NoticeListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the notice title.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of email template lists.
@@ -77,8 +85,12 @@ pub struct EmailTemplateListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the template kind.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of import source lists.
@@ -95,8 +107,12 @@ pub struct ImportSourceListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the platform or address.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of passthrough device lists.
@@ -113,8 +129,12 @@ pub struct PassthroughListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the device label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of node group lists.
@@ -129,8 +149,12 @@ pub struct NodeGroupListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the group name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of server group lists.
@@ -145,8 +169,12 @@ pub struct ServerGroupListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the group name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 // --- Plans ------------------------------------------------------------------
@@ -793,21 +821,23 @@ pub struct SetHa {
     get,
     path = "/api/v1/plans/vps",
     operation_id = "listVpsPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<VpsPlanView>), (status = 401, description = "no session"))
 )]
 pub async fn list_vps_plans(
     _user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<VpsPlanView>>, ApiError> {
     let plans = state
         .platform
         .list_vps_plans()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(vps_plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(vps_plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /plans/vps`: create a VPS plan.
@@ -888,12 +918,13 @@ pub async fn delete_vps_plan(
     get,
     path = "/api/v1/plans/user",
     operation_id = "listUserPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<UserPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_user_plans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<UserPlanView>>, ApiError> {
     actor.require(Permission::PlanList)?;
     let plans = state
@@ -901,9 +932,10 @@ pub async fn list_user_plans(
         .list_user_plans()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(user_plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(user_plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /plans/user`: create a user plan.
@@ -989,13 +1021,15 @@ pub async fn list_credentials(
         "id" => view.id.clone(),
         _ => view.memo.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.memo, view.key_id)
+    })))
 }
 
 /// `POST /api-credentials`: create an API credential pair.
@@ -1174,12 +1208,14 @@ pub async fn list_notices(
         "id" => view.id.clone(),
         _ => view.title.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.title.clone()),
     ))
 }
 
@@ -1329,12 +1365,14 @@ pub async fn list_email_templates(
         "id" => view.id.clone(),
         _ => view.kind.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.kind.clone()),
     ))
 }
 
@@ -1527,12 +1565,13 @@ pub async fn save_email_settings(
     get,
     path = "/api/v1/recipes",
     operation_id = "listRecipes",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<RecipeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_recipes(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<RecipeView>>, ApiError> {
     actor.require(Permission::RecipeList)?;
     let recipes = state
@@ -1540,9 +1579,10 @@ pub async fn list_recipes(
         .list_recipes()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(recipes.iter().map(recipe_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        recipes.iter().map(recipe_view).collect(),
+        |view| format!("{} {}", view.name, view.description),
+    )))
 }
 
 /// `POST /recipes`: create a recipe.
@@ -1676,13 +1716,15 @@ pub async fn list_hooks(
         "point" => view.point.clone(),
         _ => format!("{:012}", view.priority),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.point, view.extension)
+    })))
 }
 
 /// The hook list query.
@@ -1699,8 +1741,12 @@ pub struct HookQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the hook point or extension.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `DELETE /hooks/{point}/{extension}`: unregister a hook.
@@ -1825,13 +1871,15 @@ pub async fn list_import_sources(
         "id" => view.id.clone(),
         _ => view.platform.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.platform, view.address)
+    })))
 }
 
 /// `POST /imports`: register an import source.
@@ -1911,12 +1959,13 @@ pub async fn set_discovered(
     get,
     path = "/api/v1/baremetal",
     operation_id = "listBaremetal",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<BaremetalView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_baremetal(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<BaremetalView>>, ApiError> {
     actor.require(Permission::BaremetalList)?;
     let servers = state
@@ -1924,11 +1973,15 @@ pub async fn list_baremetal(
         .list_baremetal()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query
-            .0
-            .paginate(servers.iter().map(baremetal_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        servers.iter().map(baremetal_view).collect(),
+        |view| {
+            format!(
+                "{} {} {}",
+                view.name, view.hardware, view.management_address
+            )
+        },
+    )))
 }
 
 /// `POST /baremetal`: register a baremetal server.
@@ -2012,12 +2065,13 @@ pub async fn set_baremetal_power(
     get,
     path = "/api/v1/load-balancers",
     operation_id = "listLoadBalancers",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<LoadBalancerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_load_balancers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<LoadBalancerView>>, ApiError> {
     actor.require(Permission::LoadBalancerList)?;
     let balancers = state
@@ -2025,8 +2079,9 @@ pub async fn list_load_balancers(
         .list_load_balancers()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         balancers.iter().map(load_balancer_view).collect(),
+        |view| format!("{} {}", view.name, view.address),
     )))
 }
 
@@ -2176,13 +2231,15 @@ pub async fn list_passthrough(
         "id" => view.id.clone(),
         _ => view.kind.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.kind, view.vendor_id)
+    })))
 }
 
 /// `POST /nodes/{id}/passthrough/refresh`: refresh devices reported by a node.
@@ -2285,12 +2342,14 @@ pub async fn list_node_groups(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -2415,12 +2474,14 @@ pub async fn list_server_groups(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -3243,6 +3304,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::rename_file,
             tools::chmod_file,
             tools::delete_file,
+            tools::get_sftp_credentials,
             tools::create_signed_url,
             tools::download_signed_file,
             tools::upload_signed_file,

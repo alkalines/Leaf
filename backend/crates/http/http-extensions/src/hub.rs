@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use domain_access::Permission;
 use domain_extensions::{ExtensionCategory, HubExtension, HubQuery};
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
 };
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -70,8 +70,10 @@ pub struct HubQueryParams {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 fn hub_query(params: &HubQueryParams) -> Result<HubQuery, ApiError> {
@@ -112,13 +114,11 @@ async fn browse(
         "version" => view.version.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: params.page,
-            per_page: params.per_page,
-        }
-        .paginate(views),
-    ))
+    let search =
+        SearchPageQuery::from_parts(params.page, params.per_page, None, params.filter.as_deref());
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.id, view.name)
+    })))
 }
 
 /// `GET /extensions/hub`: browse and filter the configured extension hub.

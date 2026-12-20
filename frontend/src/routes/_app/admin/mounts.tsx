@@ -1,13 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { MountsScreen } from "@/components/admin/mounts"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Mounts now live in Infrastructure > Storage.
 export const Route = createFileRoute("/_app/admin/mounts")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [
-      "mount list",
-      "mount view",
-    ])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/storage" })
   },
-  component: MountsScreen,
+  component: () => null,
 })

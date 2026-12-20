@@ -4,20 +4,19 @@ import { Slot } from "radix-ui"
 import type * as React from "react"
 
 const badgeVariants = cva(
-  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3!",
+  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-sm border px-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:ring-destructive/20 [&>svg]:pointer-events-none [&>svg]:size-3!",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
-        secondary:
-          "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80",
-        destructive:
-          "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20",
-        outline:
-          "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
-        ghost:
-          "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
-        link: "text-primary underline-offset-4 hover:underline",
+        default: "border-primary/40 text-primary",
+        secondary: "border-border text-muted-foreground",
+        success: "border-success/40 text-success",
+        warning: "border-warning/40 text-warning",
+        info: "border-info/40 text-info",
+        destructive: "border-destructive/40 text-destructive",
+        outline: "border-border text-foreground",
+        ghost: "border-transparent text-muted-foreground",
+        link: "border-transparent text-primary underline-offset-4 hover:underline",
       },
     },
     defaultVariants: {
@@ -52,14 +51,13 @@ type BadgeVariant = NonNullable<VariantProps<typeof badgeVariants>["variant"]>
 export function serverStatusTone(status: string): BadgeVariant {
   switch (status) {
     case "running":
-      return "default"
+      return "success"
     case "error":
-      return "destructive"
     case "suspended":
       return "destructive"
     case "provisioning":
     case "deleting":
-      return "secondary"
+      return "warning"
     default:
       return "outline"
   }
@@ -69,9 +67,9 @@ export function serverStatusTone(status: string): BadgeVariant {
 export function nodeStatusTone(status: string): BadgeVariant {
   switch (status) {
     case "online":
-      return "default"
+      return "success"
     case "maintenance":
-      return "secondary"
+      return "warning"
     case "offline":
       return "destructive"
     default:
@@ -83,7 +81,7 @@ export function nodeStatusTone(status: string): BadgeVariant {
 export function extensionStatusTone(status: string): BadgeVariant {
   switch (status) {
     case "enabled":
-      return "default"
+      return "success"
     case "errored":
     case "crashed":
     case "incompatible":
@@ -93,6 +91,65 @@ export function extensionStatusTone(status: string): BadgeVariant {
     default:
       return "outline"
   }
+}
+
+/// The badge variant for an on/off state such as an enabled provider or an
+/// active notice.
+export function activeStatusTone(active: boolean): BadgeVariant {
+  return active ? "default" : "outline"
+}
+
+/// The badge variant for a quiescent flag such as maintenance or a running
+/// update.
+export function busyStatusTone(busy: boolean): BadgeVariant {
+  return busy ? "secondary" : "outline"
+}
+
+/// The badge variant for an audit outcome.
+export function auditOutcomeTone(outcome: string): BadgeVariant {
+  switch (outcome) {
+    case "success":
+      return "default"
+    case "failure":
+    case "denied":
+      return "destructive"
+    case "interrupted":
+    case "pending":
+      return "secondary"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for a panel health status.
+export function healthTone(status: string): BadgeVariant {
+  switch (status) {
+    case "ok":
+      return "outline"
+    case "warning":
+      return "secondary"
+    case "failed":
+      return "destructive"
+    default:
+      return "secondary"
+  }
+}
+
+/// A compact status label whose variant comes from the state it names.
+export function StatusBadge({
+  tone,
+  children,
+  className,
+}: {
+  tone: BadgeVariant
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <Badge variant={tone} className={className}>
+      {children}
+    </Badge>
+  )
 }
 
 export { Badge, type BadgeVariant, badgeVariants }

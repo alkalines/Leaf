@@ -13,11 +13,11 @@ import {
   openServerVncSession,
   sendServerCommand,
 } from "@/client"
+import { ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
 import { connect, socketUrl } from "@/lib/socket"
 import { consolePreferences } from "./console-preferences"
 
@@ -26,10 +26,10 @@ import { consolePreferences } from "./console-preferences"
 /// A container or a game server gets the xterm console over the panel's
 /// websocket, plus a command input that submits through the panel's command
 /// endpoint and recalls the server's recent commands with the arrow keys. A VM
-/// gets the noVNC client attached to the panel's VNC websocket proxy, which
-/// opens the node session with the server's stored keymap and password. The
-/// socket is the panel's, and the panel relays it to the agent, so the browser
-/// never reaches a node.
+/// defaults to the noVNC client attached to the panel's VNC websocket proxy and
+/// offers a corner switch to the serial console, which uses the same xterm path
+/// as the other kinds. The socket is the panel's, and the panel relays it to
+/// the agent, so the browser never reaches a node.
 export function Console({
   serverId,
   kind,
@@ -39,7 +39,6 @@ export function Console({
   kind: string
   running: boolean
 }) {
-  const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
   const [vncError, setVncError] = useState<string | null>(null)
@@ -53,9 +52,12 @@ export function Console({
   const historyServer = useRef(serverId)
   const session = useSession()
   const { rows, fontSize } = consolePreferences(session.data?.customization)
+  const [mode, setMode] = useState<"vnc" | "serial">("vnc")
+  const usesVnc = kind === "vm" && mode === "vnc"
+  const usesTerminal = kind !== "vm" || mode === "serial"
 
   useEffect(() => {
-    if (kind === "vm" || !running || !host.current || session.isPending) {
+    if (!usesTerminal || !running || !host.current || session.isPending) {
       return
     }
 
@@ -93,7 +95,9 @@ export function Console({
       },
       onClose: () => {
         if (!disposed) {
-          setSocketError(t("servers.console.closed"))
+          setSocketError(
+            "The console connection closed unexpectedly. Check the server state and the node connection, then try again.",
+          )
         }
       },
     })
@@ -118,7 +122,7 @@ export function Console({
       term.dispose()
       terminal.current = null
     }
-  }, [serverId, kind, running, session.isPending, rows, fontSize, t])
+  }, [serverId, usesTerminal, running, session.isPending, rows, fontSize])
 
   // A different server or a restart starts with an empty command line and
   // history, so a command from one server never leaks into another.
@@ -139,7 +143,7 @@ export function Console({
   // The session call returns the password the node expects; the proxy itself
   // opens the node session with the server's stored keymap and password.
   useEffect(() => {
-    if (kind !== "vm" || !running || !host.current) {
+    if (!usesVnc || !running || !host.current) {
       return
     }
 
@@ -183,7 +187,7 @@ export function Console({
         client = null
       }
     }
-  }, [serverId, kind, running])
+  }, [serverId, usesVnc, running])
 
   async function loadHistory(): Promise<void> {
     const id = serverId
@@ -278,38 +282,62 @@ export function Console({
   }
 
   if (kind === "vm") {
-    if (!running) {
-      return (
-        <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-          {t("servers.console.startToAttach")}
-        </div>
-      )
-    }
-
-    if (vncError) {
-      return (
-        <div
-          role="alert"
-          className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-destructive"
-        >
-          {vncError}
-        </div>
-      )
-    }
-
     return (
-      <div
-        ref={host}
-        data-testid="vnc-console"
-        className="h-64 overflow-hidden rounded-lg border bg-black"
-      />
+      <div className="relative">
+        <div className="absolute top-2 right-2 z-10 flex gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "vnc" ? "default" : "outline"}
+            aria-pressed={mode === "vnc"}
+            onClick={() => setMode("vnc")}
+          >
+            VNC
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "serial" ? "default" : "outline"}
+            aria-pressed={mode === "serial"}
+            onClick={() => setMode("serial")}
+          >
+            Serial
+          </Button>
+        </div>
+        {!running ? (
+          <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
+            Start the server to attach a console.
+          </div>
+        ) : mode === "vnc" ? (
+          vncError ? (
+            <div
+              role="alert"
+              className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-destructive"
+            >
+              {vncError}
+            </div>
+          ) : (
+            <div
+              ref={host}
+              data-testid="vnc-console"
+              className="h-64 overflow-hidden rounded-lg border bg-black"
+            />
+          )
+        ) : (
+          <div
+            ref={host}
+            data-testid="console"
+            className="h-64 overflow-hidden rounded-lg border bg-black p-1"
+          />
+        )}
+      </div>
     )
   }
 
   if (!running) {
     return (
       <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        {t("servers.console.startToAttach")}
+        Start the server to attach a console.
       </div>
     )
   }
@@ -319,11 +347,11 @@ export function Console({
       {socketError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-card px-3 py-2 text-sm text-destructive"
         >
           <span>{socketError}</span>
           <a href="/settings/activity" className="underline">
-            {t("servers.console.troubleshooting")}
+            Troubleshooting
           </a>
         </div>
       ) : null}
@@ -334,8 +362,8 @@ export function Console({
       />
       <form onSubmit={submitCommand} className="flex gap-2">
         <Input
-          aria-label={t("servers.console.command")}
-          placeholder={t("servers.console.placeholder")}
+          aria-label="Command"
+          placeholder="Send a command to the console"
           value={command}
           disabled={sending}
           onChange={(event) => {
@@ -345,14 +373,10 @@ export function Console({
           onKeyDown={handleHistoryKey}
         />
         <Button type="submit" disabled={sending || command.trim().length === 0}>
-          {t("servers.console.send")}
+          Send
         </Button>
       </form>
-      {commandError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {commandError}
-        </p>
-      ) : null}
+      {commandError ? <ErrorText>{commandError}</ErrorText> : null}
     </div>
   )
 }

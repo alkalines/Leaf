@@ -23,6 +23,7 @@
   "include": [
     "vite.config.ts",
     "playwright.config.ts",
-    "playwright.capture.config.ts"
+    "playwright.capture.config.ts",
+    "scripts"
   ]
 }

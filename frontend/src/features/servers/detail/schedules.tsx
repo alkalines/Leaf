@@ -1,5 +1,15 @@
-import { useState } from "react"
-import type { ServerView } from "@/client"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import {
+  CalendarClock,
+  Download,
+  Pause,
+  Play,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react"
+import { useMemo, useState } from "react"
 import {
   createServerSchedule,
   createServerScheduleTask,
@@ -8,75 +18,81 @@ import {
   executeServerSchedule,
   exportServerSchedule,
   importServerSchedule,
-  listServerSchedules,
-  listTaskTypes,
+  type ScheduleTaskView,
+  type ScheduleView,
+  type TaskTypeView,
   updateServerSchedule,
 } from "@/client"
-import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+
 import {
-  DataTable,
+  ErrorAlert,
+  PageHeader,
+  Surface,
+} from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { Badge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
+import {
   Field,
-  FormRow,
-  Section,
   SelectInput,
   SelectOption,
-  useAction,
-  useList,
-  useText,
+  useQueryData,
 } from "@/features/admin/kit"
+import { clientPage, fetchAllPages } from "@/features/admin/query"
+import {
+  ResourceTable,
+  type ResourceTableAction,
+  type RowAction,
+} from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { type MessageKey, useTranslation } from "@/lib/i18n"
-
-const TASK_ACTION_LABELS: Record<string, MessageKey> = {
-  power: "servers.schedules.action.power",
-  command: "servers.schedules.action.command",
-  delete_files: "servers.schedules.action.deleteFiles",
-  backup: "servers.schedules.action.backup",
-}
-
-function taskActionLabel(
-  t: (key: MessageKey) => string,
-  action: string,
-): string {
-  const key = TASK_ACTION_LABELS[action]
-
-  return key ? t(key) : action
-}
 
 /// Per-server cron schedules and their tasks.
-export function SchedulesTab({ server }: { server: ServerView }) {
+export function SchedulesPage({ serverId }: { serverId: string }) {
   const access = useServerAccess()
-  const { t } = useTranslation()
-  const schedules = useList(["server", server.id, "schedules"], async () => {
-    const { data } = await listServerSchedules({
-      path: { id: server.id },
-      throwOnError: true,
-    })
-
-    return data?.data ?? []
-  })
-  const taskTypes = useList(["task-types"], async () => {
-    const { data } = await listTaskTypes({ throwOnError: true })
-
-    return data?.data ?? []
-  })
+  const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selected = (schedules.data ?? []).find(
-    (schedule) => schedule.id === selectedId,
+  const [deletingSchedule, setDeletingSchedule] = useState<ScheduleView | null>(
+    null,
+  )
+  const [deletingTask, setDeletingTask] = useState<ScheduleTaskView | null>(
+    null,
+  )
+  const [exported, setExported] = useState("")
+  const [creating, setCreating] = useState(false)
+  const [name, setName] = useState("")
+  const [minute, setMinute] = useState("0")
+  const [hour, setHour] = useState("0")
+  const [dayOfMonth, setDayOfMonth] = useState("*")
+  const [month, setMonth] = useState("*")
+  const [dayOfWeek, setDayOfWeek] = useState("*")
+  const [timezone, setTimezone] = useState("UTC")
+  const [importing, setImporting] = useState(false)
+  const [importUrl, setImportUrl] = useState("")
+  const [addingTask, setAddingTask] = useState(false)
+  const [taskAction, setTaskAction] = useState("power")
+  const [taskPayload, setTaskPayload] = useState("")
+  const [taskOffset, setTaskOffset] = useState("0")
+
+  const schedules = useQueryData(
+    ["server", serverId, "schedules"],
+    async () => {
+      return await fetchAllPages<ScheduleView>(
+        `/api/v1/servers/${serverId}/schedules`,
+        { perPage: 200 },
+      )
+    },
   )
 
-  const [name, setName] = useText()
-  const [minute, setMinute] = useText("0")
-  const [hour, setHour] = useText("0")
-  const [dayOfMonth, setDayOfMonth] = useText("*")
-  const [month, setMonth] = useText("*")
-  const [dayOfWeek, setDayOfWeek] = useText("*")
-  const [timezone, setTimezone] = useText("UTC")
-  const [taskAction, setTaskAction] = useText("power")
-  const [taskPayload, setTaskPayload] = useText()
-  const [taskOffset, setTaskOffset] = useText("0")
-  const [importUrl, setImportUrl] = useText()
-  const [exported, setExported] = useState("")
+  const taskTypes = useQueryData(["task-types"], async () => {
+    return await fetchAllPages<TaskTypeView>("/api/v1/task-types", {
+      perPage: 200,
+    })
+  })
+
+  const scheduleRows = schedules.data ?? []
+  const selected = scheduleRows.find((schedule) => schedule.id === selectedId)
   const registeredTaskTypes = taskTypes.data ?? []
   const selectedTaskAction = registeredTaskTypes.some(
     (type) => type.action === taskAction,
@@ -84,84 +100,214 @@ export function SchedulesTab({ server }: { server: ServerView }) {
     ? taskAction
     : (registeredTaskTypes[0]?.action ?? taskAction)
 
-  const invalidate = [["server", server.id, "schedules"]]
-  const create = useAction(async () => {
-    await createServerSchedule({
-      path: { id: server.id },
-      body: {
-        name,
-        minute,
-        hour,
-        day_of_month: dayOfMonth,
-        month,
-        day_of_week: dayOfWeek,
-        timezone,
-      },
-      throwOnError: true,
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["server", serverId, "schedules"],
     })
-  }, invalidate)
-  const remove = useAction(
-    (schedule: string) =>
-      deleteServerSchedule({
-        path: { id: server.id, schedule },
+  }
+
+  const resetCreateForm = () => {
+    setName("")
+    setMinute("0")
+    setHour("0")
+    setDayOfMonth("*")
+    setMonth("*")
+    setDayOfWeek("*")
+    setTimezone("UTC")
+  }
+
+  const create = useMutation({
+    mutationFn: async () => {
+      await createServerSchedule({
+        path: { id: serverId },
+        body: {
+          name,
+          minute,
+          hour,
+          day_of_month: dayOfMonth,
+          month,
+          day_of_week: dayOfWeek,
+          timezone,
+        },
         throwOnError: true,
-      }),
-    invalidate,
-  )
-  const execute = useAction(
-    (schedule: string) =>
-      executeServerSchedule({
-        path: { id: server.id, schedule },
+      })
+    },
+    onSuccess: () => {
+      setCreating(false)
+      resetCreateForm()
+      invalidate()
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: async (schedule: string) => {
+      await deleteServerSchedule({
+        path: { id: serverId, schedule },
         throwOnError: true,
-      }),
-    invalidate,
-  )
-  const toggleActive = useAction(
-    (input: { schedule: string; active: boolean }) =>
-      updateServerSchedule({
-        path: { id: server.id, schedule: input.schedule },
+      })
+    },
+    onSuccess: () => {
+      setDeletingSchedule(null)
+      invalidate()
+    },
+  })
+
+  const execute = useMutation({
+    mutationFn: async (schedule: string) => {
+      await executeServerSchedule({
+        path: { id: serverId, schedule },
+        throwOnError: true,
+      })
+    },
+    onSuccess: invalidate,
+  })
+
+  const toggleActive = useMutation({
+    mutationFn: async (input: { schedule: string; active: boolean }) => {
+      await updateServerSchedule({
+        path: { id: serverId, schedule: input.schedule },
         body: { active: !input.active },
         throwOnError: true,
-      }),
-    invalidate,
+      })
+    },
+    onSuccess: invalidate,
+  })
+
+  const exportSchedule = useMutation({
+    mutationFn: async (schedule: string) => {
+      const { data } = await exportServerSchedule({
+        path: { id: serverId, schedule },
+        throwOnError: true,
+      })
+
+      return data
+    },
+    onSuccess: (data) => {
+      setExported(JSON.stringify(data ?? {}, null, 2))
+    },
+  })
+
+  const importSchedule = useMutation({
+    mutationFn: async () => {
+      await importServerSchedule({
+        path: { id: serverId },
+        body: { url: importUrl },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setImporting(false)
+      setImportUrl("")
+      invalidate()
+    },
+  })
+
+  const createTask = useMutation({
+    mutationFn: async () => {
+      if (selectedId === null) {
+        return
+      }
+      await createServerScheduleTask({
+        path: { id: serverId, schedule: selectedId },
+        body: {
+          action: selectedTaskAction,
+          payload: taskPayload,
+          offset: Number(taskOffset),
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setAddingTask(false)
+      setTaskPayload("")
+      setTaskOffset("0")
+      invalidate()
+    },
+  })
+
+  const removeTask = useMutation({
+    mutationFn: async (task: string) => {
+      if (selectedId === null) {
+        return
+      }
+      await deleteServerScheduleTask({
+        path: { id: serverId, schedule: selectedId, task },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setDeletingTask(null)
+      invalidate()
+    },
+  })
+
+  const scheduleColumns = useMemo<ColumnDef<DataGridFeatures, ScheduleView>[]>(
+    () =>
+      tableColumns<ScheduleView>([
+        {
+          id: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+          minSize: 140,
+        },
+        {
+          id: "cron",
+          title: "Cron",
+          cell: (row) =>
+            `${row.minute} ${row.hour} ${row.day_of_month} ${row.month} ${row.day_of_week}`,
+        },
+        {
+          id: "timezone",
+          title: "Timezone",
+          cell: (row) => row.timezone,
+        },
+        {
+          id: "next_run_at",
+          title: "Next run",
+          cell: (row) => row.next_run_at,
+        },
+        {
+          id: "active",
+          title: "State",
+          cell: (row) => (
+            <Badge variant="outline">
+              {row.active ? "Active" : "Inactive"}
+            </Badge>
+          ),
+        },
+      ]),
+    [],
   )
-  const exportSchedule = useAction(async (schedule: string) => {
-    const { data } = await exportServerSchedule({
-      path: { id: server.id, schedule },
-      throwOnError: true,
-    })
-    setExported(JSON.stringify(data ?? {}, null, 2))
-  }, invalidate)
-  const importSchedule = useAction(async () => {
-    await importServerSchedule({
-      path: { id: server.id },
-      body: { url: importUrl },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const createTask = useAction(async () => {
-    if (selectedId === null) {
-      return
-    }
-    await createServerScheduleTask({
-      path: { id: server.id, schedule: selectedId },
-      body: {
-        action: selectedTaskAction,
-        payload: taskPayload,
-        offset: Number(taskOffset),
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const removeTask = useAction((task: string) => {
-    if (selectedId === null) {
-      return Promise.resolve()
-    }
-    return deleteServerScheduleTask({
-      path: { id: server.id, schedule: selectedId, task },
-      throwOnError: true,
-    })
-  }, invalidate)
+
+  const taskColumns = useMemo<ColumnDef<DataGridFeatures, ScheduleTaskView>[]>(
+    () =>
+      tableColumns<ScheduleTaskView>([
+        {
+          id: "sequence",
+          title: "Sequence",
+          cell: (row) => row.sequence,
+          primary: true,
+          minSize: 80,
+        },
+        {
+          id: "action",
+          title: "Action",
+          cell: (row) => row.action,
+        },
+        {
+          id: "payload",
+          title: "Payload",
+          cell: (row) => row.payload,
+        },
+        {
+          id: "offset",
+          title: "Offset",
+          cell: (row) => row.offset,
+        },
+      ]),
+    [],
+  )
 
   const failure =
     schedules.error ??
@@ -175,253 +321,342 @@ export function SchedulesTab({ server }: { server: ServerView }) {
     createTask.error ??
     removeTask.error
 
+  const scheduleActions: ResourceTableAction[] = []
+  if (access.can("schedule.create")) {
+    scheduleActions.push({
+      label: "Create schedule",
+      icon: Plus,
+      onClick: () => {
+        resetCreateForm()
+        setCreating(true)
+      },
+    })
+    scheduleActions.push({
+      label: "Import from URL",
+      icon: Upload,
+      onClick: () => {
+        setImportUrl("")
+        setImporting(true)
+      },
+    })
+  }
+
+  const tasks = selected?.tasks ?? []
+
   return (
     <div className="flex flex-col gap-4">
-      <Section title={t("servers.schedules.title")} error={failure}>
-        {access.can("schedule.create") ? (
-          <FormRow
-            submit={t("servers.schedules.create")}
-            pending={create.isPending}
-            onSubmit={() => create.mutate(undefined)}
-          >
-            <Field
-              id="schedule-name"
-              label={t("common.name")}
-              value={name}
-              onChange={setName}
-              required
-            />
-            <Field
-              id="schedule-minute"
-              label={t("servers.schedules.minute")}
-              value={minute}
-              onChange={setMinute}
-              required
-            />
-            <Field
-              id="schedule-hour"
-              label={t("servers.schedules.hour")}
-              value={hour}
-              onChange={setHour}
-              required
-            />
-            <Field
-              id="schedule-day"
-              label={t("servers.schedules.dayOfMonth")}
-              value={dayOfMonth}
-              onChange={setDayOfMonth}
-              required
-            />
-            <Field
-              id="schedule-month"
-              label={t("servers.schedules.month")}
-              value={month}
-              onChange={setMonth}
-              required
-            />
-            <Field
-              id="schedule-weekday"
-              label={t("servers.schedules.dayOfWeek")}
-              value={dayOfWeek}
-              onChange={setDayOfWeek}
-              required
-            />
-            <Field
-              id="schedule-timezone"
-              label={t("servers.schedules.timezone")}
-              value={timezone}
-              onChange={setTimezone}
-              required
-            />
-          </FormRow>
-        ) : null}
-        <DataTable
-          rows={schedules.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
+      <PageHeader
+        title="Schedules"
+        description="Cron schedules and the tasks they run for this server."
+      />
+      <ErrorAlert error={failure} />
+      <ResourceTable
+        title="Schedules"
+        description="Scheduled actions for this server."
+        columns={scheduleColumns}
+        getRowId={(schedule) => schedule.id}
+        getRowLabel={(schedule) => schedule.name}
+        queryKey={[
+          "server",
+          serverId,
+          "schedules",
+          "table",
+          scheduleRows
+            .map(
+              (schedule) =>
+                `${schedule.id}:${schedule.active}:${schedule.tasks.length}`,
+            )
+            .join(","),
+        ]}
+        query={async (request) =>
+          clientPage(
+            scheduleRows,
+            request,
+            (schedule) =>
+              `${schedule.name} ${schedule.timezone} ${schedule.next_run_at}`,
+          )
+        }
+        searchPlaceholder="Search schedules…"
+        filters={[
+          { key: "name", label: "Name", type: "text" },
+          { key: "active", label: "Active", type: "boolean" },
+          { key: "timezone", label: "Timezone", type: "text" },
+          { key: "next_run_at", label: "Next run", type: "text" },
+        ]}
+        empty="No schedules yet."
+        actions={scheduleActions.length > 0 ? scheduleActions : undefined}
+        rowActions={(schedule) => {
+          const actions: RowAction[] = [
             {
-              header: t("servers.schedules.cron"),
-              render: (row) =>
-                `${row.minute} ${row.hour} ${row.day_of_month} ${row.month} ${row.day_of_week}`,
+              label: "Tasks",
+              icon: CalendarClock,
+              onSelect: () => setSelectedId(schedule.id),
             },
+          ]
+          if (access.can("schedule.update")) {
+            actions.push({
+              label: "Run now",
+              icon: Play,
+              disabled: execute.isPending,
+              onSelect: () => execute.mutate(schedule.id),
+            })
+            actions.push({
+              label: schedule.active ? "Disable" : "Enable",
+              icon: schedule.active ? Pause : Play,
+              disabled: toggleActive.isPending,
+              onSelect: () =>
+                toggleActive.mutate({
+                  schedule: schedule.id,
+                  active: schedule.active,
+                }),
+            })
+          }
+          actions.push({
+            label: "Export",
+            icon: Download,
+            disabled: exportSchedule.isPending,
+            onSelect: () => exportSchedule.mutate(schedule.id),
+          })
+          if (access.can("schedule.delete")) {
+            actions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              disabled: remove.isPending,
+              onSelect: () => setDeletingSchedule(schedule),
+            })
+          }
+          return actions
+        }}
+      />
+
+      {exported ? (
+        <Surface className="p-3">
+          <pre className="max-h-64 overflow-auto text-xs">{exported}</pre>
+        </Surface>
+      ) : null}
+
+      {selected ? (
+        <ResourceTable
+          title={`Tasks for ${selected.name}`}
+          description="Tasks run in sequence when the schedule fires."
+          columns={taskColumns}
+          getRowId={(task) => task.id}
+          getRowLabel={(task) => `${task.action} ${task.sequence}`}
+          queryKey={[
+            "server",
+            serverId,
+            "schedules",
+            "tasks",
+            selected.id,
+            tasks
+              .map((task) => `${task.id}:${task.action}:${task.payload}`)
+              .join(","),
+          ]}
+          query={async (request) =>
+            clientPage(
+              tasks,
+              request,
+              (task) => `${task.action} ${task.payload}`,
+            )
+          }
+          searchPlaceholder="Search tasks…"
+          filters={[
+            { key: "sequence", label: "Sequence", type: "number" },
+            { key: "action", label: "Action", type: "text" },
+            { key: "payload", label: "Payload", type: "text" },
+            { key: "offset", label: "Offset", type: "number" },
+          ]}
+          empty="No tasks."
+          showRowActions={access.can("schedule.update")}
+          actions={
+            access.can("schedule.update")
+              ? [
+                  {
+                    label: "Add task",
+                    icon: Plus,
+                    onClick: () => {
+                      setTaskAction(registeredTaskTypes[0]?.action ?? "power")
+                      setTaskPayload("")
+                      setTaskOffset("0")
+                      setAddingTask(true)
+                    },
+                  },
+                ]
+              : undefined
+          }
+          rowActions={(task) => [
             {
-              header: t("servers.schedules.timezone"),
-              render: (row) => row.timezone,
-            },
-            {
-              header: t("servers.schedules.nextRun"),
-              render: (row) => row.next_run_at,
-            },
-            {
-              header: t("common.state"),
-              render: (row) =>
-                row.active ? t("common.active") : t("common.inactive"),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <span className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedId(row.id)}
-                  >
-                    {t("servers.schedules.tasks")}
-                  </Button>
-                  {access.can("schedule.update") ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={execute.isPending}
-                        onClick={() => execute.mutate(row.id)}
-                      >
-                        {t("servers.schedules.runNow")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={toggleActive.isPending}
-                        onClick={() =>
-                          toggleActive.mutate({
-                            schedule: row.id,
-                            active: row.active,
-                          })
-                        }
-                      >
-                        {row.active ? t("common.disable") : t("common.enable")}
-                      </Button>
-                    </>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={exportSchedule.isPending}
-                    onClick={() => exportSchedule.mutate(row.id)}
-                  >
-                    {t("common.export")}
-                  </Button>
-                  {access.can("schedule.delete") ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(row.id)}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  ) : null}
-                </span>
-              ),
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              disabled: removeTask.isPending,
+              onSelect: () => setDeletingTask(task),
             },
           ]}
         />
-        {access.can("schedule.create") ? (
-          <FormRow
-            submit={t("servers.schedules.importFromUrl")}
-            pending={importSchedule.isPending}
-            onSubmit={() => importSchedule.mutate(undefined)}
-          >
-            <Field
-              id="schedule-import-url"
-              label={t("servers.schedules.documentUrl")}
-              value={importUrl}
-              onChange={setImportUrl}
-              required
-            />
-          </FormRow>
-        ) : null}
-        {exported ? (
-          <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs">
-            {exported}
-          </pre>
-        ) : null}
-      </Section>
-
-      {selected ? (
-        <Section
-          title={t("servers.schedules.tasksFor", { name: selected.name })}
-          error={createTask.error ?? removeTask.error}
-        >
-          {access.can("schedule.update") ? (
-            <FormRow
-              submit={t("servers.schedules.addTask")}
-              pending={createTask.isPending}
-              onSubmit={() => createTask.mutate(undefined)}
-            >
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="schedule-task-action"
-                  className="text-sm font-medium"
-                >
-                  {t("common.action")}
-                </label>
-                <SelectInput
-                  id="schedule-task-action"
-                  value={selectedTaskAction}
-                  onChange={setTaskAction}
-                  className="w-44"
-                >
-                  {registeredTaskTypes.map((type) => (
-                    <SelectOption key={type.action} value={type.action}>
-                      {taskActionLabel(t, type.action)}
-                      {type.extension ? ` (${type.extension})` : null}
-                    </SelectOption>
-                  ))}
-                </SelectInput>
-              </div>
-              <Field
-                id="schedule-task-payload"
-                label={t("servers.schedules.payload")}
-                value={taskPayload}
-                onChange={setTaskPayload}
-              />
-              <Field
-                id="schedule-task-offset"
-                label={t("servers.schedules.offsetSeconds")}
-                type="number"
-                value={taskOffset}
-                onChange={setTaskOffset}
-              />
-            </FormRow>
-          ) : null}
-          <DataTable
-            rows={selected.tasks}
-            rowKey={(row) => row.id}
-            empty={t("servers.schedules.noTasks")}
-            columns={[
-              {
-                header: t("servers.schedules.sequence"),
-                render: (row) => row.sequence,
-              },
-              { header: t("common.action"), render: (row) => row.action },
-              {
-                header: t("servers.schedules.payload"),
-                render: (row) => row.payload,
-              },
-              {
-                header: t("servers.schedules.offset"),
-                render: (row) => row.offset,
-              },
-              {
-                header: "",
-                render: (row) =>
-                  access.can("schedule.update") ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={removeTask.isPending}
-                      onClick={() => removeTask.mutate(row.id)}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  ) : null,
-              },
-            ]}
-          />
-        </Section>
       ) : null}
+
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Create schedule"
+        description="Schedule a cron job for this server."
+        submitLabel="Create schedule"
+        pending={create.isPending}
+        error={create.error}
+        onSubmit={() => create.mutate()}
+      >
+        <Field
+          id="schedule-name"
+          label="Name"
+          value={name}
+          onChange={setName}
+          required
+        />
+        <Field
+          id="schedule-minute"
+          label="Minute"
+          value={minute}
+          onChange={setMinute}
+          required
+        />
+        <Field
+          id="schedule-hour"
+          label="Hour"
+          value={hour}
+          onChange={setHour}
+          required
+        />
+        <Field
+          id="schedule-day"
+          label="Day of month"
+          value={dayOfMonth}
+          onChange={setDayOfMonth}
+          required
+        />
+        <Field
+          id="schedule-month"
+          label="Month"
+          value={month}
+          onChange={setMonth}
+          required
+        />
+        <Field
+          id="schedule-weekday"
+          label="Day of week"
+          value={dayOfWeek}
+          onChange={setDayOfWeek}
+          required
+        />
+        <Field
+          id="schedule-timezone"
+          label="Timezone"
+          value={timezone}
+          onChange={setTimezone}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={importing}
+        onOpenChange={setImporting}
+        title="Import schedule"
+        description="Import a portable schedule document from a URL."
+        submitLabel="Import from URL"
+        pending={importSchedule.isPending}
+        error={importSchedule.error}
+        onSubmit={() => importSchedule.mutate()}
+      >
+        <Field
+          id="schedule-import-url"
+          label="Schedule document URL"
+          value={importUrl}
+          onChange={setImportUrl}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={addingTask}
+        onOpenChange={setAddingTask}
+        title={`Add task to ${selected?.name ?? "schedule"}`}
+        description="Choose an action and its payload."
+        submitLabel="Add task"
+        pending={createTask.isPending}
+        error={createTask.error}
+        onSubmit={() => createTask.mutate()}
+      >
+        <Field id="schedule-task-action" label="Action">
+          <SelectInput
+            id="schedule-task-action"
+            value={selectedTaskAction}
+            onChange={setTaskAction}
+          >
+            {registeredTaskTypes.map((type) => (
+              <SelectOption key={type.action} value={type.action}>
+                {type.action}
+                {type.extension ? ` (${type.extension})` : null}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </Field>
+        <Field
+          id="schedule-task-payload"
+          label="Payload"
+          value={taskPayload}
+          onChange={setTaskPayload}
+        />
+        <Field
+          id="schedule-task-offset"
+          label="Offset (seconds)"
+          type="number"
+          value={taskOffset}
+          onChange={setTaskOffset}
+        />
+      </FormSheet>
+
+      <ConfirmDialog
+        open={deletingSchedule !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingSchedule(null)
+          }
+        }}
+        title="Delete schedule"
+        description={
+          <>Delete {deletingSchedule?.name}? Its tasks are removed too.</>
+        }
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deletingSchedule) {
+            remove.mutate(deletingSchedule.id)
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={deletingTask !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingTask(null)
+          }
+        }}
+        title="Delete task"
+        description={
+          <>
+            Delete task {deletingTask?.action}? The remaining tasks shift down.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removeTask.isPending}
+        onConfirm={() => {
+          if (deletingTask) {
+            removeTask.mutate(deletingTask.id)
+          }
+        }}
+      />
     </div>
   )
 }

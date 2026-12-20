@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { BriefcaseBusiness } from "lucide-react"
 import { acceptInvitation, listMyInvitations, rejectInvitation } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -13,8 +14,6 @@ import {
 } from "@/components/ui/card"
 import { FieldDescription } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
 
 export type AcceptInvitationPanelProps = {
   className?: string
@@ -29,7 +28,6 @@ export function AcceptInvitationPanel({
   redirectTo,
 }: AcceptInvitationPanelProps) {
   const navigate = useNavigate()
-  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const invitations = useQuery({
     queryKey: ["invitations"],
@@ -75,15 +73,15 @@ export function AcceptInvitationPanel({
             {invitations.isPending ? (
               <Skeleton className="h-6 w-48" />
             ) : invitation ? (
-              t("auth.accept.title")
+              "Organization invitation"
             ) : (
-              t("auth.accept.unavailableTitle")
+              "Invitation unavailable"
             )}
           </CardTitle>
           <CardDescription>
             {invitation
-              ? t("auth.accept.invitedAs", { role: invitation.role })
-              : t("auth.accept.unavailable")}
+              ? `You have been invited to join as ${invitation.role}.`
+              : "This invitation may have expired or already been used."}
           </CardDescription>
         </div>
       </CardHeader>
@@ -95,39 +93,31 @@ export function AcceptInvitationPanel({
           ) : invitation ? (
             <>
               <FieldDescription>
-                {invitation.email} · {t("auth.accept.expires")}{" "}
+                {invitation.email} · expires{" "}
                 {new Date(invitation.expires_at).toLocaleString()}
               </FieldDescription>
-              {failure ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(failure)}
-                </p>
-              ) : null}
+              {failure ? <ErrorAlert error={failure} /> : null}
               <div className="flex flex-col gap-3 sm:flex-row">
                 <Button
                   disabled={pending}
                   onClick={() => accept.mutate(invitation.id)}
                 >
-                  {t("auth.accept.accept")}
+                  Accept invitation
                 </Button>
                 <Button
                   disabled={pending}
                   onClick={() => reject.mutate(invitation.id)}
                   variant="outline"
                 >
-                  {t("auth.accept.decline")}
+                  Decline
                 </Button>
               </div>
             </>
           ) : (
             <>
-              {failure ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {errorMessage(failure)}
-                </p>
-              ) : null}
+              {failure ? <ErrorAlert error={failure} /> : null}
               <Button asChild variant="outline">
-                <Link to="/auth/sign-in">{t("auth.backToSignIn")}</Link>
+                <Link to="/auth/sign-in">Back to sign in</Link>
               </Button>
             </>
           )}

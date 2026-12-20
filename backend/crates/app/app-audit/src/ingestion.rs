@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use domain_audit::{
-    ActivityDraft, ActivityEntry, Actor, AuditDraft, AuditEvent, AuditOutcome, AuditSink,
-    AuditSource, AuditSubject, AuthMethod, DaemonActivityRecord,
+    ActivityDraft, ActivityEntry, Actor, AuditEvent, AuditSink, AuditSource, AuditSubject,
+    AuthMethod, DaemonActivityRecord,
 };
 use domain_servers::{ServerOwner, ServerRepository};
 use leaf_kernel::clock::Clock;
@@ -124,25 +124,6 @@ impl ActivityIngestionService {
         let mut draft = ActivityDraft::new(event, actor, occurred_at)
             .with_ip(Some(ip))
             .with_server(server_id)
-            .with_subject(AuditSubject::server(
-                server_id,
-                Some(server.name().to_owned()),
-            ))
-            .with_source(AuditSource::Agent)
-            .with_properties(properties.clone());
-        if let ServerOwner::Organization(organization_id) = server.owner() {
-            draft = draft.with_organization(organization_id);
-        }
-
-        let stored = ActivityEntry::new(draft.clone());
-        if is_audit_worthy(event) {
-            let mut audit = AuditDraft::new(
-                event,
-                Actor::agent(node_id, node_id.to_string()),
-                occurred_at,
-            )
-            .with_outcome(AuditOutcome::Success)
-            .with_server(server_id)
             .with_node(node_id)
             .with_subject(AuditSubject::server(
                 server_id,
@@ -150,26 +131,11 @@ impl ActivityIngestionService {
             ))
             .with_source(AuditSource::Agent)
             .with_properties(properties);
-            if let ServerOwner::Organization(organization_id) = server.owner() {
-                audit = audit.with_organization(organization_id);
-            }
-            self.sink.append_with_activity(&audit, Some(&draft)).await?;
-        } else {
-            self.sink.append_activity(&draft).await?;
+        if let ServerOwner::Organization(organization_id) = server.owner() {
+            draft = draft.with_organization(organization_id);
         }
 
+        let stored = self.sink.append_activity(&draft).await?;
         Ok(Some(stored))
     }
-}
-
-fn is_audit_worthy(event: AuditEvent) -> bool {
-    matches!(
-        event,
-        AuditEvent::ServerCrashed
-            | AuditEvent::ServerSftpDenied
-            | AuditEvent::ServerPowerStart
-            | AuditEvent::ServerPowerStop
-            | AuditEvent::ServerPowerRestart
-            | AuditEvent::ServerPowerKill
-    )
 }

@@ -30,7 +30,8 @@ use domain_access::{Permission, PermissionSet, ServerAccess};
 use domain_servers::{Server, ServerOwner};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
 
@@ -186,23 +187,18 @@ impl AppState {
             .subuser_permissions(server.id(), user_id)
             .await
             .map_err(ApiError::from)?;
-        let owner_id = match server.owner() {
-            ServerOwner::User(owner) => Some(owner),
-            ServerOwner::Organization(organization) => {
-                let memberships = self
-                    .organizations
-                    .memberships_of_user(user_id)
-                    .await
-                    .map_err(ApiError::from)?;
-                if memberships
-                    .iter()
-                    .any(|membership| membership.organization_id() == organization)
-                {
-                    Some(user_id)
-                } else {
-                    None
-                }
-            }
+        let memberships = self
+            .organizations
+            .memberships_of_user(user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let actor_organizations: std::collections::BTreeSet<_> = memberships
+            .iter()
+            .map(domain_organizations::Membership::organization_id)
+            .collect();
+        let (owner_id, owner_organization) = match server.owner() {
+            ServerOwner::User(owner) => (Some(owner), None),
+            ServerOwner::Organization(organization) => (None, Some(organization)),
         };
         let access = ServerAccess::new(
             user_id,
@@ -212,6 +208,7 @@ impl AppState {
             server.node_id(),
             subuser_permissions,
         )
+        .with_organization_owner(owner_organization, actor_organizations)
         .with_read_only(self.settings.demo_mode());
         if !access.is_visible() {
             return Err(ApiError::from(DomainError::not_found("server")));
@@ -570,7 +567,7 @@ pub struct PageMeta {
 }
 
 /// The largest page a caller may ask for.
-pub const MAX_PER_PAGE: u64 = 100;
+pub const MAX_PER_PAGE: u64 = 200;
 
 /// `?page=1&per_page=25`, with the documented defaults and cap.
 #[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
@@ -578,7 +575,7 @@ pub const MAX_PER_PAGE: u64 = 100;
 pub struct PageQuery {
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
 }
 
@@ -693,6 +690,323 @@ pub fn text_filter(text: Option<&str>) -> Option<String> {
 #[must_use]
 pub fn text_matches(value: &str, filter: Option<&str>) -> bool {
     filter.is_none_or(|needle| value.to_lowercase().contains(needle))
+}
+
+/// The largest number of rules one request may carry.
+pub const MAX_FILTER_RULES: usize = 10;
+
+/// The longest filter value one request may carry.
+pub const MAX_FILTER_VALUE_LEN: usize = 200;
+
+/// One structured advanced-search operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOperator {
+    /// Equal, ignoring case for text values.
+    Eq,
+    /// Not equal, ignoring case for text values.
+    Ne,
+    /// Contains the value, ignoring case.
+    Contains,
+    /// Starts with the value, ignoring case.
+    StartsWith,
+    /// Greater than the value.
+    Gt,
+    /// Greater than or equal to the value.
+    Gte,
+    /// Less than the value.
+    Lt,
+    /// Less than or equal to the value.
+    Lte,
+}
+
+/// How a group's rules combine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterCombinator {
+    /// Every rule must match.
+    And,
+    /// At least one rule must match.
+    Or,
+}
+
+/// One rule in a structured advanced-search filter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+pub struct FilterRule {
+    /// The endpoint's allowlisted field key.
+    pub field: String,
+    /// The operator the endpoint allows for that field.
+    pub op: FilterOperator,
+    /// The value the rule compares against.
+    pub value: String,
+}
+
+/// A group of structured advanced-search rules.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+pub struct FilterGroup {
+    /// Whether every rule or any rule must match.
+    pub combinator: FilterCombinator,
+    /// The rules to apply.
+    pub rules: Vec<FilterRule>,
+}
+
+impl FilterRule {
+    /// Whether this rule matches a text value, ignoring case.
+    #[must_use]
+    pub fn matches_text(&self, actual: &str) -> bool {
+        let actual = actual.to_lowercase();
+        let expected = self.value.to_lowercase();
+
+        match self.op {
+            FilterOperator::Eq => actual == expected,
+            FilterOperator::Ne => actual != expected,
+            FilterOperator::Contains => actual.contains(&expected),
+            FilterOperator::StartsWith => actual.starts_with(&expected),
+            FilterOperator::Gt => actual > expected,
+            FilterOperator::Gte => actual >= expected,
+            FilterOperator::Lt => actual < expected,
+            FilterOperator::Lte => actual <= expected,
+        }
+    }
+
+    /// Whether this rule matches a serialized JSON value.
+    #[must_use]
+    pub fn matches_json(&self, value: &Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::String(text) => self.matches_text(text),
+            Value::Bool(flag) => self.matches_text(if *flag { "true" } else { "false" }),
+            Value::Number(number) => self.matches_text(&number.to_string()),
+            Value::Array(items) => items.iter().any(|item| self.matches_json(item)),
+            Value::Object(map) => map.values().any(|item| self.matches_json(item)),
+        }
+    }
+}
+
+impl FilterGroup {
+    /// Reject rules outside the endpoint's field and operator allowlist.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error for an unknown field, a disallowed operator,
+    /// an empty value, or a value that is too long.
+    pub fn validate(&self, fields: &[(&str, &[FilterOperator])]) -> Result<(), ApiError> {
+        if self.rules.len() > MAX_FILTER_RULES {
+            return Err(ApiError::from(DomainError::validation(
+                "filter",
+                format!("at most {MAX_FILTER_RULES} rules are allowed"),
+            )));
+        }
+
+        for rule in &self.rules {
+            let Some((_, operators)) = fields.iter().find(|(field, _)| *field == rule.field) else {
+                return Err(ApiError::from(DomainError::validation(
+                    "filter",
+                    format!("unknown field {}", rule.field),
+                )));
+            };
+
+            if !operators.contains(&rule.op) {
+                return Err(ApiError::from(DomainError::validation(
+                    "filter",
+                    format!("unsupported operator for {}", rule.field),
+                )));
+            }
+
+            if rule.value.trim().is_empty() || rule.value.len() > MAX_FILTER_VALUE_LEN {
+                return Err(ApiError::from(DomainError::validation(
+                    "filter",
+                    format!("invalid value for {}", rule.field),
+                )));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Whether the extracted field values satisfy the group.
+    #[must_use]
+    pub fn matches(&self, value: impl Fn(&FilterRule) -> Option<String>) -> bool {
+        let matches =
+            |rule: &FilterRule| value(rule).is_some_and(|actual| rule.matches_text(&actual));
+
+        match self.combinator {
+            FilterCombinator::And => self.rules.iter().all(matches),
+            FilterCombinator::Or => self.rules.iter().any(matches),
+        }
+    }
+
+    /// Whether a serialized view satisfies the group.
+    ///
+    /// Field keys are dotted paths into the serialized view, so nested values
+    /// such as `resources.cores` can be filtered without exposing SQL.
+    #[must_use]
+    pub fn matches_value(&self, value: &Value) -> bool {
+        let matches = |rule: &FilterRule| {
+            let actual = rule
+                .field
+                .split('.')
+                .try_fold(value, |current, part| current.get(part));
+            actual.is_some_and(|actual| rule.matches_json(actual))
+        };
+
+        match self.combinator {
+            FilterCombinator::And => self.rules.iter().all(matches),
+            FilterCombinator::Or => self.rules.iter().any(matches),
+        }
+    }
+}
+
+/// Deserialize an optional query number, treating a blank value as absent.
+///
+/// # Errors
+///
+/// Returns a serde error when the value is present and not a `u64`.
+fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => text
+            .parse::<u64>()
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
+}
+
+/// `?page=1&per_page=25&search=text&filter=...`: a page request with an optional
+/// search term and structured advanced-search rules.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchPageQuery {
+    /// The 1-based page number.
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
+    pub page: Option<u64>,
+    /// Items per page, at most 200.
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
+    pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the resource's label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a [`FilterGroup`].
+    pub filter: Option<String>,
+}
+
+impl SearchPageQuery {
+    /// The page request on its own.
+    #[must_use]
+    pub fn page_query(&self) -> PageQuery {
+        PageQuery {
+            page: self.page,
+            per_page: self.per_page,
+        }
+    }
+
+    /// Assemble the shared search and page view from an endpoint's own query
+    /// fields.
+    #[must_use]
+    pub fn from_parts(
+        page: Option<u64>,
+        per_page: Option<u64>,
+        search: Option<&str>,
+        filter: Option<&str>,
+    ) -> Self {
+        Self {
+            page,
+            per_page,
+            search: search.map(str::to_owned),
+            filter: filter.map(str::to_owned),
+        }
+    }
+
+    /// The parsed advanced-search group, when one was sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error when the document is malformed, carries too
+    /// many rules, or contains an empty or oversized value.
+    pub fn filter_group(&self) -> Result<Option<FilterGroup>, ApiError> {
+        let Some(raw) = self
+            .filter
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        else {
+            return Ok(None);
+        };
+        let group: FilterGroup = serde_json::from_str(raw).map_err(|_| {
+            ApiError::from(DomainError::validation(
+                "filter",
+                "malformed filter document",
+            ))
+        })?;
+
+        if group.rules.len() > MAX_FILTER_RULES {
+            return Err(ApiError::from(DomainError::validation(
+                "filter",
+                format!("at most {MAX_FILTER_RULES} rules are allowed"),
+            )));
+        }
+        for rule in &group.rules {
+            if rule.value.trim().is_empty() || rule.value.len() > MAX_FILTER_VALUE_LEN {
+                return Err(ApiError::from(DomainError::validation(
+                    "filter",
+                    format!("invalid value for {}", rule.field),
+                )));
+            }
+        }
+
+        Ok(Some(group))
+    }
+
+    /// The trimmed lowercase search term, absent when empty.
+    #[must_use]
+    pub fn term(&self) -> Option<String> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+            .map(str::to_lowercase)
+    }
+
+    /// Keep the items whose label contains the search term, ignoring case.
+    #[must_use]
+    pub fn matching<T>(&self, items: Vec<T>, label: impl Fn(&T) -> String) -> Vec<T> {
+        let Some(term) = self.term() else {
+            return items;
+        };
+
+        items
+            .into_iter()
+            .filter(|item| label(item).to_lowercase().contains(&term))
+            .collect()
+    }
+
+    /// Keep the matching items and cut the result down to this page.
+    ///
+    /// A structured filter is matched against each serialized view, so the
+    /// filter can only narrow the rows the endpoint already authorized.
+    #[must_use]
+    pub fn filter_and_paginate<T: Serialize>(
+        &self,
+        items: Vec<T>,
+        label: impl Fn(&T) -> String,
+    ) -> Page<T> {
+        let matching = self.matching(items, label);
+        let filtered = match self.filter_group() {
+            Ok(Some(group)) => matching
+                .into_iter()
+                .filter(|item| {
+                    serde_json::to_value(item).is_ok_and(|value| group.matches_value(&value))
+                })
+                .collect(),
+            Ok(None) => matching,
+            Err(_) => Vec::new(),
+        };
+
+        self.page_query().paginate(filtered)
+    }
 }
 
 /// Parse `?page=&per_page=` from the request.
@@ -1253,6 +1567,58 @@ pub async fn record_server_activity(
     Ok(())
 }
 
+/// Build the server service actor for an authenticated request.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor_for(
+    state: &AppState,
+    user_id: UserId,
+    is_admin: bool,
+    access_token: Option<leaf_kernel::id::ApiKeyId>,
+) -> Result<app_servers::service::Actor, ApiError> {
+    let memberships = state
+        .organizations
+        .memberships_of_user(user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let audit = match access_token {
+        Some(token) => domain_audit::AuditContext::from_actor(
+            domain_audit::Actor::user_with_token(user_id, user_id.to_string(), None, token),
+        ),
+        None => domain_audit::AuditContext::user(user_id),
+    };
+    Ok(app_servers::service::Actor {
+        user_id,
+        is_admin,
+        organizations: memberships
+            .into_iter()
+            .map(|membership| (membership.organization_id(), membership.role()))
+            .collect(),
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?,
+        server_access: None,
+        access_token,
+        audit,
+    })
+}
+
+/// Build the server service actor for a request actor.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor(
+    state: &AppState,
+    actor: &Actor,
+) -> Result<app_servers::service::Actor, ApiError> {
+    server_actor_for(state, actor.user_id, actor.is_admin(), actor.token_id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1339,5 +1705,179 @@ mod tests {
 
         assert!(page.data.is_empty(), "{:?}", page.data);
         assert_eq!(page.meta.total, 3);
+    }
+
+    #[test]
+    fn a_search_term_filters_before_paging_and_counts_matches() {
+        let query = SearchPageQuery {
+            page: Some(1),
+            per_page: Some(1),
+            search: Some("  WEB  ".to_owned()),
+            filter: None,
+        };
+
+        let page = query.filter_and_paginate(
+            vec!["web-1".to_owned(), "db-1".to_owned(), "web-2".to_owned()],
+            std::clone::Clone::clone,
+        );
+
+        assert_eq!(page.data, ["web-1"]);
+        assert_eq!(page.meta.total, 2);
+    }
+
+    #[test]
+    fn a_blank_search_term_keeps_every_item() {
+        let query = SearchPageQuery {
+            search: Some("   ".to_owned()),
+            ..SearchPageQuery::default()
+        };
+
+        let matching = query.matching(vec![1, 2, 3], std::string::ToString::to_string);
+
+        assert_eq!(matching, [1, 2, 3]);
+    }
+    #[test]
+    fn a_structured_filter_validates_its_fields_and_operators() {
+        let query = SearchPageQuery {
+            filter: Some(
+                r#"{"combinator":"and","rules":[{"field":"state","op":"eq","value":"running"}]}"#
+                    .to_owned(),
+            ),
+            ..SearchPageQuery::default()
+        };
+        let group = query
+            .filter_group()
+            .expect("a valid document")
+            .expect("a group");
+        let fields: &[(&str, &[FilterOperator])] = &[("state", &[FilterOperator::Eq])];
+
+        group
+            .validate(fields)
+            .expect("the allowlisted field is accepted");
+
+        let unknown = FilterGroup {
+            combinator: FilterCombinator::And,
+            rules: vec![FilterRule {
+                field: "password".to_owned(),
+                op: FilterOperator::Eq,
+                value: "secret".to_owned(),
+            }],
+        };
+        assert_eq!(
+            unknown
+                .validate(fields)
+                .expect_err("unknown fields fail")
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let wrong_operator = FilterGroup {
+            combinator: FilterCombinator::And,
+            rules: vec![FilterRule {
+                field: "state".to_owned(),
+                op: FilterOperator::Contains,
+                value: "run".to_owned(),
+            }],
+        };
+        assert_eq!(
+            wrong_operator
+                .validate(fields)
+                .expect_err("disallowed operators fail")
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[test]
+    fn a_structured_filter_matches_values_and_combines_rules() {
+        let group = FilterGroup {
+            combinator: FilterCombinator::Or,
+            rules: vec![
+                FilterRule {
+                    field: "state".to_owned(),
+                    op: FilterOperator::Eq,
+                    value: "RUNNING".to_owned(),
+                },
+                FilterRule {
+                    field: "state".to_owned(),
+                    op: FilterOperator::Eq,
+                    value: "stopped".to_owned(),
+                },
+            ],
+        };
+
+        assert!(group.matches(|rule| { (rule.field == "state").then(|| "running".to_owned()) }));
+        assert!(
+            !group.matches(|rule| { (rule.field == "state").then(|| "provisioning".to_owned()) })
+        );
+    }
+
+    #[test]
+    fn a_malformed_filter_document_is_rejected() {
+        let query = SearchPageQuery {
+            filter: Some("not json".to_owned()),
+            ..SearchPageQuery::default()
+        };
+
+        assert_eq!(
+            query
+                .filter_group()
+                .expect_err("malformed JSON fails")
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    #[test]
+    fn a_structured_filter_matches_serialized_views() {
+        let group = FilterGroup {
+            combinator: FilterCombinator::And,
+            rules: vec![
+                FilterRule {
+                    field: "resources.cores".to_owned(),
+                    op: FilterOperator::Eq,
+                    value: "4".to_owned(),
+                },
+                FilterRule {
+                    field: "roles".to_owned(),
+                    op: FilterOperator::Contains,
+                    value: "admin".to_owned(),
+                },
+            ],
+        };
+        let value = serde_json::json!({
+            "name": "plan",
+            "resources": { "cores": 4 },
+            "roles": ["user", "admin"],
+        });
+
+        assert!(group.matches_value(&value));
+        assert!(!group.matches_value(&serde_json::json!({
+            "name": "plan",
+            "resources": { "cores": 2 },
+            "roles": ["user"],
+        })));
+    }
+
+    #[test]
+    fn a_structured_filter_pages_serialized_items() {
+        let query = SearchPageQuery {
+            page: Some(1),
+            per_page: Some(10),
+            filter: Some(
+                r#"{"combinator":"and","rules":[{"field":"status","op":"eq","value":"running"}]}"#
+                    .to_owned(),
+            ),
+            ..SearchPageQuery::default()
+        };
+        let page = query.filter_and_paginate(
+            vec![
+                serde_json::json!({"name": "one", "status": "running"}),
+                serde_json::json!({"name": "two", "status": "stopped"}),
+            ],
+            |item| item["name"].as_str().unwrap_or_default().to_owned(),
+        );
+
+        assert_eq!(page.meta.total, 1);
+        assert_eq!(page.data[0]["name"], "one");
     }
 }

@@ -1,15 +1,15 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { UserView } from "@/client"
-import { installPanel, json, type Panel, problem } from "@/test/panel"
+import type { PanelSettingsResponse, UserView } from "@/client"
+import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The admin panel screen: update entry visibility and update progress.
+/// Panel Settings saves together, and Limits & Security owns maintenance.
 let panel: Panel
 const SLOW = { timeout: 30_000 }
 
-const rootAdmin = {
+const admin = {
   id: "6a1c1f1e-0000-4000-8000-000000000001",
   email: "admin@example.com",
   is_admin: true,
@@ -18,12 +18,6 @@ const rootAdmin = {
   permissions: ["root admin"],
   email_verified: true,
   externally_managed: false,
-} satisfies UserView
-
-const panelAdmin = {
-  ...rootAdmin,
-  roles: [],
-  permissions: ["panel view"],
 } satisfies UserView
 
 const page = <T,>(items: T[]) => ({
@@ -44,191 +38,206 @@ const branding = {
   attribution: { text: "Leaf", url: "https://example.com", visible: true },
 }
 
-const info = {
-  os: "Linux",
-  cpu_model: "x86_64",
-  cpu_count: 2,
-  memory_total_mb: 2048,
-  disk_total_gb: 20,
-  panel_version: "0.1.0",
-  agent_version: "0.1.0",
-  node_version: "0.1.0",
-  services: [],
+const settingsBranding = {
+  site_name: "Leaf",
+  logo: null,
+  favicon: null,
+  primary_color: "#0f172a",
+  accent_color: "#2563eb",
+  default_theme: "system",
+  light_enabled: true,
+  dark_enabled: true,
+  forced_theme: null,
+  attribution_visible: true,
+  avatar_provider: "initials",
 }
 
-function updateStatus(overrides: Record<string, unknown> = {}) {
-  return {
-    current_version: "0.1.0",
-    state: null,
-    target_version: null,
-    steps: [],
-    failed_step: null,
-    reason: null,
-    started_at: null,
-    finished_at: null,
-    dashboard_entry_enabled: true,
-    maintenance_bypass: null,
-    ...overrides,
-  }
-}
+const runtimeSettings = {
+  general: {
+    display_units: "binary",
+    display_width: "normal",
+    navigation_layout: "side",
+    default_language: "en-US",
+    client_allocations_enabled: true,
+    client_databases_enabled: true,
+    client_databases_allow_random: true,
+    allocation_creation_enabled: false,
+    allocation_port_range: { start: 20000, end: 30000 },
+    editable_server_descriptions: true,
+    file_edit_limit_bytes: 1048576,
+    transfer_batch_timeout_minutes: 60,
+  },
+  mail: {
+    enabled: true,
+    account_created: true,
+    subuser_added: true,
+    subuser_removed: true,
+    install_completed: true,
+    reinstall_completed: true,
+    backup_completed: true,
+    restore_completed: true,
+    restore_failed: true,
+  },
+  backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
+  miscellaneous: {
+    avatar_provider: "initials",
+    avatar_uploads_enabled: false,
+    captcha_enabled: false,
+    captcha_provider: "none",
+    avatar_providers: ["initials"],
+    captcha_providers: ["none"],
+  },
+  operations: {
+    activity_retention_days: 30,
+    activity_hide_admin: false,
+    webhook_retention_days: 7,
+    webhook_timeout_seconds: 10,
+    rate_limits: {},
+    dashboard_update_entry: true,
+  },
+  extensions: {
+    safe_mode: false,
+    development_mode: false,
+    import_size_limit_bytes: 1048576,
+    hub_url: "",
+    hub_username: "",
+    hub_token_set: false,
+  },
+  locks: { read_only: false, demo_mode: false, locked_fields: [] },
+} satisfies PanelSettingsResponse
 
-function mockPanelReads({
-  account = rootAdmin,
-  operations = {},
-  status = updateStatus(),
-}: {
-  account?: UserView
-  operations?: Record<string, unknown>
-  status?: Record<string, unknown>
-} = {}) {
+function mockLayoutReads() {
   panel.on("GET /api/v1/branding", () => json(branding))
   panel.on("GET /api/v1/organizations", () => json(page([])))
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
   )
-  panel.on("GET /api/v1/users/me", () => json(account))
-  panel.on("GET /api/v1/panel/hostname", () =>
-    json({ hostname: "panel.example.com" }),
-  )
-  panel.on("GET /api/v1/panel/info", () => json(info))
-  panel.on("GET /api/v1/panel/operations", () =>
-    json({
-      maintenance: false,
-      update_running: false,
-      update_entry_enabled: true,
-      ...operations,
-    }),
-  )
-  panel.on("GET /api/v1/panel/certificate", () => problem(404, "not found"))
-  panel.on("GET /api/v1/panel/license", () =>
-    json({ valid: true, expires_at: null, limits: {}, warning: null }),
-  )
-  panel.on("GET /api/v1/panel/cloud-setup", () => problem(404, "not found"))
-  panel.on("GET /api/v1/panel/update/status", () => json(status))
+  panel.on("GET /api/v1/users/me", () => json(admin))
 }
 
 beforeEach(() => {
   panel = installPanel()
 })
 
-describe("the admin panel screen", () => {
-  it("hides update controls when the dashboard update entry is disabled", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({
-      operations: { update_entry_enabled: false },
-      status: updateStatus({ dashboard_entry_enabled: false }),
-    })
+describe("the panel settings screen", () => {
+  it(
+    "saves branding and display settings together without LDAP or update controls",
+    { timeout: 60_000 },
+    async () => {
+      let brandingBody: Record<string, unknown> | undefined
+      let settingsBody: Record<string, unknown> | undefined
 
-    renderApp("/admin/panel")
+      mockLayoutReads()
+      panel.on("GET /api/v1/settings/branding", () => json(settingsBranding))
+      panel.on("GET /api/v1/settings", () => json(runtimeSettings))
+      panel.on("GET /api/v1/notices", () => json(page([])))
+      panel.on("PATCH /api/v1/settings/branding", async (request) => {
+        brandingBody = (await request.json()) as Record<string, unknown>
 
-    expect(
-      await screen.findByRole("heading", { name: "Panel" }, SLOW),
-    ).toBeInTheDocument()
-    await waitFor(() => {
-      expect(
-        panel.calls.some((call) =>
-          call.url.includes("/api/v1/panel/update/status"),
-        ),
-      ).toBe(true)
-    }, SLOW)
-    expect(
-      screen.queryByRole("button", { name: "Check update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Apply update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Start update" }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Enable maintenance" }),
-    ).toBeInTheDocument()
-  })
-
-  it("shows update progress while an update is running", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({
-      operations: { update_running: true },
-      status: updateStatus({
-        state: "running",
-        target_version: "0.2.0",
-        started_at: "2026-12-18T10:00:00Z",
-        steps: [
-          { step: "download", state: "succeeded", reason: null },
-          { step: "replace", state: "running", reason: null },
-        ],
-      }),
-    })
-
-    renderApp("/admin/panel")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel" }, SLOW),
-    ).toBeInTheDocument()
-    expect(
-      await screen.findByText("download", undefined, SLOW),
-    ).toBeInTheDocument()
-    expect(screen.getByText("replace")).toBeInTheDocument()
-    expect(screen.getByText(/0\.2\.0/)).toBeInTheDocument()
-    expect(screen.getAllByText("running").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("succeeded").length).toBeGreaterThan(0)
-  })
-
-  it("does not request the root-only update status for a panel administrator", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads({ account: panelAdmin })
-
-    renderApp("/admin/panel")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel" }, SLOW),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Check update" }),
-    ).toBeInTheDocument()
-    expect(
-      panel.calls.some((call) =>
-        call.url.includes("/api/v1/panel/update/status"),
-      ),
-    ).toBe(false)
-  })
-
-  it("asks for confirmation before restoring the panel database", {
-    timeout: 60_000,
-  }, async () => {
-    mockPanelReads()
-    let restored: unknown
-    panel.on("POST /api/v1/panel/database/restore", async (request) => {
-      restored = await request.json()
-      return new Response(null, { status: 204 })
-    })
-
-    renderApp("/admin/panel")
-
-    expect(
-      await screen.findByRole("heading", { name: "Panel" }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText("Backup content"), "ZHVtcA==")
-    await userEvent.click(
-      screen.getByRole("button", { name: "Restore database" }),
-    )
-    const confirm = await screen.findByRole("alertdialog")
-    expect(
-      panel.calls.some((call) =>
-        call.url.includes("/api/v1/panel/database/restore"),
-      ),
-    ).toBe(false)
-    await userEvent.click(
-      within(confirm).getByRole("button", { name: "Restore database" }),
-    )
-    await waitFor(() => {
-      expect(restored).toEqual({
-        content_base64: "ZHVtcA==",
-        confirm: true,
+        return json({ ...settingsBranding, ...brandingBody })
       })
-    }, SLOW)
-  })
+      panel.on("PUT /api/v1/settings", async (request) => {
+        settingsBody = (await request.json()) as Record<string, unknown>
+
+        return json({ ...runtimeSettings, ...settingsBody })
+      })
+
+      renderApp("/admin/settings")
+
+      expect(
+        await screen.findByRole("heading", { name: "Panel Settings" }, SLOW),
+      ).toBeInTheDocument()
+      const siteName = await screen.findByLabelText("Site name")
+      await userEvent.clear(siteName)
+      await userEvent.type(siteName, "Leaf 2")
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save panel settings" }),
+      )
+
+      await waitFor(() => {
+        expect(brandingBody).toBeDefined()
+        expect(settingsBody).toBeDefined()
+      }, SLOW)
+      expect(brandingBody).toMatchObject({ site_name: "Leaf 2" })
+      expect(settingsBody).toMatchObject({
+        display_units: "binary",
+        display_width: "normal",
+        navigation_layout: "side",
+        default_language: "en-US",
+      })
+      expect(
+        screen.queryByRole("heading", { name: "LDAP directory" }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("heading", { name: "Operations" }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: /update/i }),
+      ).not.toBeInTheDocument()
+      expect(
+        panel.calls.some((call) => {
+          const path = new URL(call.url).pathname
+          return (
+            path === "/api/v1/security/ldap" ||
+            path.startsWith("/api/v1/panel/")
+          )
+        }),
+      ).toBe(false)
+    },
+  )
+})
+
+describe("the limits and security maintenance toggle", () => {
+  it(
+    "toggles maintenance without update controls or update requests",
+    { timeout: 60_000 },
+    async () => {
+      let maintenanceBody: Record<string, unknown> | undefined
+
+      mockLayoutReads()
+      panel.on("GET /api/v1/settings", () => json(runtimeSettings))
+      panel.on("GET /api/v1/security/throttle", () =>
+        json({ max_attempts: 5, ban_seconds: 900 }),
+      )
+      panel.on("GET /api/v1/panel/operations", () =>
+        json({
+          maintenance: false,
+          update_running: false,
+          update_entry_enabled: true,
+        }),
+      )
+      panel.on("PUT /api/v1/panel/maintenance", async (request) => {
+        maintenanceBody = (await request.json()) as Record<string, unknown>
+
+        return json({
+          maintenance: true,
+          update_running: false,
+          update_entry_enabled: true,
+        })
+      })
+
+      renderApp("/admin/settings/limits")
+
+      expect(
+        await screen.findByRole("heading", { name: "Limits & Security" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: /update/i }),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText("Update running")).not.toBeInTheDocument()
+      await userEvent.click(
+        await screen.findByLabelText("Maintenance mode", {}, SLOW),
+      )
+
+      await waitFor(() => {
+        expect(maintenanceBody).toEqual({ enabled: true })
+      }, SLOW)
+      expect(
+        panel.calls.some((call) => {
+          const path = new URL(call.url).pathname
+          return path.startsWith("/api/v1/panel/update")
+        }),
+      ).toBe(false)
+    },
+  )
 })

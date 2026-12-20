@@ -53,6 +53,8 @@ pub struct NewIso {
     pub architecture: Architecture,
     /// The owner for a personal ISO, or `None` for the library.
     pub owner: Option<UserId>,
+    /// The optional media group.
+    pub media_group: Option<MediaGroupId>,
 }
 
 pub struct MediaService {
@@ -242,6 +244,26 @@ impl MediaService {
         Ok(template)
     }
 
+    /// Assign or clear a template's media group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown template.
+    pub async fn set_template_media_group(
+        &self,
+        id: TemplateId,
+        group: Option<MediaGroupId>,
+    ) -> Result<Template, DomainError> {
+        let mut template = self
+            .templates
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("template"))?;
+        template.set_media_group(group);
+        self.templates.update(&template).await?;
+        Ok(template)
+    }
+
     /// Delete a template, refusing one in use unless `force` is set.
     ///
     /// # Errors
@@ -315,6 +337,7 @@ impl MediaService {
         if let Some(owner) = new.owner {
             iso.assign_owner(owner);
         }
+        iso.set_media_group(new.media_group);
         self.isos.create(&iso).await?;
         Ok(iso)
     }
@@ -364,9 +387,37 @@ impl MediaService {
     /// # Errors
     ///
     /// Returns [`DomainError::Validation`] when the name is blank.
-    pub async fn create_group(&self, name: String) -> Result<MediaGroup, DomainError> {
-        let group = MediaGroup::new(MediaGroupId::new(), name)?;
+    pub async fn create_group(
+        &self,
+        name: String,
+        artwork: Option<String>,
+    ) -> Result<MediaGroup, DomainError> {
+        let mut group = MediaGroup::new(MediaGroupId::new(), name)?;
+        group.set_artwork(artwork);
         self.groups.create(&group).await?;
+        Ok(group)
+    }
+
+    /// Edit a media group's name and artwork.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown group and
+    /// [`DomainError::Validation`] when the name is blank.
+    pub async fn update_group(
+        &self,
+        id: MediaGroupId,
+        name: String,
+        artwork: Option<String>,
+    ) -> Result<MediaGroup, DomainError> {
+        let mut group = self
+            .groups
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("media group"))?;
+        group.rename(name)?;
+        group.set_artwork(artwork);
+        self.groups.update(&group).await?;
         Ok(group)
     }
 

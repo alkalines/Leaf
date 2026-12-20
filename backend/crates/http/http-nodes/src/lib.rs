@@ -14,7 +14,7 @@ use domain_nodes::{NodeScheme, NodeStatus};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{
-    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    Actor, ApiError, AppState, Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings,
     text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
@@ -361,18 +361,12 @@ pub struct NodeListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
-}
-
-impl NodeListQuery {
-    /// The page to cut from the matching nodes.
-    fn pagination(&self) -> PageQuery {
-        PageQuery {
-            page: self.page,
-            per_page: self.per_page,
-        }
-    }
+    /// Case-insensitive text matched against the node label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The sort key of `GET /nodes`.
@@ -417,7 +411,9 @@ impl NodeSortKey {
         ("sort" = Option<String>, Query, description = "Sort key: `name`, `status`, `location`, or `last_seen`; defaults to `name`"),
         ("direction" = Option<String>, Query, description = "Sort direction: `asc` or `desc`; defaults to `asc`"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100")
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the node label fields"),
+        ("filter" = Option<String>, Query, description = "URL-encoded JSON describing a `FilterGroup`")
     ),
     responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
@@ -492,7 +488,15 @@ pub async fn list(
         views.push(view_with_details(&state, node).await?);
     }
 
-    Ok(Json(query.pagination().paginate(views)))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.hostname, view.location)
+    })))
 }
 
 /// `POST /nodes`: register a node.
@@ -962,8 +966,12 @@ pub struct PlacementQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the node name.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /nodes/placement`: the nodes a server may be created on.
@@ -1015,13 +1023,15 @@ pub async fn placement(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.status)
+    })))
 }
 
 /// `GET /nodes/{id}/allocations`: the ports of a node.
@@ -1034,7 +1044,8 @@ pub async fn placement(
     path = "/api/v1/nodes/{id}/allocations",
     operation_id = "listAllocations",
     params(
-        ("id" = String, description = "The resource id")
+        ("id" = String, description = "The resource id"),
+        SearchPageQuery
     ),
     responses((status = 200, body = http_core::PageOf<AllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
@@ -1042,7 +1053,7 @@ pub async fn list_allocations(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<AllocationView>>, ApiError> {
     actor.require(Permission::AllocationList)?;
     let node = parse_node(&id)?;
@@ -1059,7 +1070,9 @@ pub async fn list_allocations(
         .map(allocation_view)
         .collect();
 
-    Ok(Json(query.0.paginate(allocations)))
+    Ok(Json(query.0.filter_and_paginate(allocations, |view| {
+        format!("{} {}", view.address, view.port)
+    })))
 }
 
 /// `POST /nodes/{id}/allocations`: add a port to a node.
@@ -1595,8 +1608,12 @@ pub struct DeployableQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the node label fields.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /nodes/deployable`: nodes that can host the requested resources.
@@ -1660,13 +1677,15 @@ pub async fn deployable(
         "id" => view.id.clone(),
         _ => view.name.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.status, view.location)
+    })))
 }
 
 /// A node connectivity probe result.

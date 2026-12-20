@@ -18,11 +18,15 @@ Error responses SHALL use `application/problem+json` carrying type, title, statu
 - **THEN** the response is problem+json with status 404
 
 ### Requirement: Paged lists
-Collection endpoints SHALL page with `page` and `per_page` (max 100), filter by field, and sort, returning `{ "data": [...], "meta": { page, per_page, total } }`.
+Collection endpoints SHALL page with `page` and `per_page` (max 200), filter by field, support `search` and a URL-encoded JSON `filter` structured search (allowlisted fields and operators, 422 on unknown), and sort, returning `{ "data": [...], "meta": { page, per_page, total } }`.
 
 #### Scenario: Paged and filtered list
 - **WHEN** a collection is requested with `per_page=1` and a status filter
 - **THEN** the response holds one item, the filter applies, and meta reports the true total
+
+#### Scenario: Structured filter narrows within scope
+- **WHEN** a collection is requested with a `filter` rule for an allowed field
+- **THEN** only matching rows within the caller's authorized scope are returned and the metadata reflects the narrowed total
 
 ### Requirement: Every request is authorized
 Each endpoint SHALL derive the caller from the verified session or API key and SHALL NOT accept a client-supplied user or owner id in place of it. Admin-only endpoints refuse callers lacking the required permission with 403. Endpoints that act on a server SHALL allow the owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the matching server permission.

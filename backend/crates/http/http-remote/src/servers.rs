@@ -519,6 +519,7 @@ pub(crate) async fn post_activity(
         };
         let draft = domain_audit::ActivityDraft::new(event, actor, occurred_at)
             .with_server(server_id)
+            .with_node(node)
             .with_source(domain_audit::AuditSource::Agent)
             .with_ip(item.ip)
             .with_description(item.description)

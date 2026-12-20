@@ -86,11 +86,11 @@ The settings SHALL include display units, display width, default navigation layo
 - **THEN** a batch item waiting longer is marked failed
 
 ### Requirement: Operations settings
-The settings SHALL include activity retention and hide-administrator flag, webhook retention and timeout, per-action rate limits and periods, mail notification toggles, the dashboard update entry, and extension safe mode, development mode, import size, hub URL, and hub credentials.
+The settings SHALL include the hide-administrator client details flag, webhook retention and timeout, per-action rate limits and periods, mail notification toggles, the dashboard update entry, and extension safe mode, development mode, import size, hub URL, and hub credentials. Activity retention SHALL NOT be configurable and audit entries SHALL NOT be pruned by settings.
 
 #### Scenario: Activity retention configured
-- **WHEN** an administrator sets activity retention to 14 days
-- **THEN** records older than 14 days are pruned
+- **WHEN** an administrator looks for activity retention or changes the hide-administrator client details flag
+- **THEN** no activity retention control or pruning exists and the hide-administrator flag is saved
 
 #### Scenario: Rate limit configured
 - **WHEN** an administrator sets the file pull limit and period

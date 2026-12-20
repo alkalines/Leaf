@@ -5,23 +5,25 @@ pub mod dns;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use app_networking::NewIpPool;
+use app_networking::{
+    NewIpPool, NewIpv6Subnet, UpdateIpPool as UpdatePoolSettings, UpdateIpv6Subnet,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_networking::{
-    BandwidthRecord, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId, NatGateway,
-    Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup, SecurityGroupId, SecurityRule,
-    ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
+    BandwidthRecord, IpAddressId, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId,
+    NatGateway, NodeGroupId, Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup,
+    SecurityGroupId, SecurityRule, ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
 };
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::ServerId;
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -42,6 +44,8 @@ pub struct IpPoolView {
     pub dns_servers: Vec<String>,
     /// Associated node ids.
     pub nodes: Vec<String>,
+    /// Associated node group ids.
+    pub node_groups: Vec<String>,
     /// Whether reverse DNS is enabled.
     pub reverse_dns: bool,
     /// Number of addresses in the pool.
@@ -74,6 +78,34 @@ pub struct CreateIpPool {
     pub cidr: String,
     /// The gateway address inside the subnet.
     pub gateway: String,
+    /// DNS servers handed to servers in the pool; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the pool serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the pool serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
+    /// Initial addresses added to the pool as free.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+}
+
+/// What an administrator posts to update an IP pool's editable settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateIpPool {
+    /// The pool name.
+    pub name: String,
+    /// DNS servers handed to servers in the pool; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the pool serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the pool serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
 }
 
 /// What an administrator posts to add an address to a pool.
@@ -81,6 +113,15 @@ pub struct CreateIpPool {
 pub struct AddAddress {
     /// The IPv4 address.
     pub address: String,
+}
+
+/// What an administrator posts to add a contiguous address range to a pool.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct AddAddressRange {
+    /// First IPv4 address in the range.
+    pub first: String,
+    /// Last IPv4 address in the range.
+    pub last: String,
 }
 
 /// What a caller posts to allocate an address.
@@ -104,23 +145,61 @@ pub struct SetPtr {
 pub struct Ipv6SubnetView {
     /// The subnet id.
     pub id: String,
+    /// The subnet name.
+    pub name: String,
     /// The subnet CIDR.
     pub cidr: String,
     /// The gateway.
     pub gateway: String,
+    /// The netmask derived from the prefix.
+    pub netmask: String,
+    /// DNS servers.
+    pub dns_servers: Vec<String>,
+    /// Associated node ids.
+    pub nodes: Vec<String>,
+    /// Associated node group ids.
+    pub node_groups: Vec<String>,
     /// Allocated address count.
     pub allocated: usize,
+    /// Allocated addresses.
+    pub addresses: Vec<String>,
 }
 
 /// What an administrator posts to create an IPv6 subnet.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateIpv6 {
+    /// The subnet name.
+    pub name: String,
     /// The subnet CIDR.
     pub cidr: String,
     /// The gateway address.
     pub gateway: String,
+    /// DNS servers handed to servers in the subnet; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the subnet serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the subnet serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
 }
 
+/// What an administrator posts to update an IPv6 subnet's editable settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateIpv6 {
+    /// The subnet name.
+    pub name: String,
+    /// DNS servers handed to servers in the subnet; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the subnet serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Node group ids whose member nodes the subnet serves.
+    #[serde(default)]
+    pub node_groups: Vec<String>,
+}
 /// One VPC as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct VpcView {
@@ -358,8 +437,12 @@ pub struct PoolAddressQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the pool address.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of IP log lists.
@@ -376,8 +459,12 @@ pub struct IpLogListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the IP log entry.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// The filters, sort, and page of bandwidth record lists.
@@ -392,8 +479,12 @@ pub struct BandwidthListQuery {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the bandwidth record.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 /// `GET /ip-pools`: every IPv4 pool.
@@ -405,12 +496,13 @@ pub struct BandwidthListQuery {
     get,
     path = "/api/v1/ip-pools",
     operation_id = "listIpPools",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IpPoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_pools(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IpPoolView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let pools = state
@@ -418,9 +510,10 @@ pub async fn list_pools(
         .list_pools()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(pools.iter().map(pool_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        pools.iter().map(pool_view).collect(),
+        |view| format!("{} {}", view.name, view.cidr),
+    )))
 }
 
 /// `POST /ip-pools`: create an IPv4 pool.
@@ -451,10 +544,81 @@ pub async fn create_pool(
             name: request.name,
             cidr: request.cidr,
             gateway,
+            dns_servers: parse_dns_servers(request.dns_servers)?,
+            nodes: parse_nodes(request.nodes)?,
+            node_groups: parse_node_groups(request.node_groups)?,
+            addresses: parse_addresses(request.addresses)?,
         })
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(pool_view(&pool))))
+}
+
+/// `PUT /ip-pools/{id}`: update an IP pool's editable settings.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    put,
+    path = "/api/v1/ip-pools/{id}",
+    operation_id = "updateIpPool",
+    request_body = UpdateIpPool,
+    params(("id" = String, description = "The pool id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_pool(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateIpPool>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let pool = state
+        .networking
+        .update_pool(
+            id,
+            UpdatePoolSettings {
+                name: request.name,
+                dns_servers: parse_dns_servers(request.dns_servers)?,
+                nodes: parse_nodes(request.nodes)?,
+                node_groups: parse_node_groups(request.node_groups)?,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
+}
+
+/// `DELETE /ip-pools/{id}/addresses/{address_id}`: remove a free address.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool or
+/// address, and `409` when the address is assigned to a server.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/ip-pools/{id}/addresses/{address_id}",
+    operation_id = "removePoolAddress",
+    params(("id" = String, description = "The pool id"), ("address_id" = String, description = "The address id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+)]
+pub async fn remove_address(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, address_id)): Path<(String, String)>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let address: IpAddressId = address_id.parse().map_err(ApiError::from)?;
+    let pool = state
+        .networking
+        .remove_address(id, address)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
 }
 
 /// `POST /ip-pools/{id}/addresses`: add an address to a pool.
@@ -486,6 +650,44 @@ pub async fn add_address(
     let pool = state
         .networking
         .add_address(id, address)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
+}
+
+/// `POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool, and `422`
+/// for a malformed, inverted, out-of-subnet, or oversized range.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ip-pools/{id}/addresses/range",
+    operation_id = "addPoolAddressRange",
+    request_body = AddAddressRange,
+    params(("id" = String, description = "The pool id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn add_address_range(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<AddAddressRange>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let first: Ipv4Addr = request
+        .first
+        .parse()
+        .map_err(|_| ApiError::from(DomainError::validation("first", "not an ipv4 address")))?;
+    let last: Ipv4Addr = request
+        .last
+        .parse()
+        .map_err(|_| ApiError::from(DomainError::validation("last", "not an ipv4 address")))?;
+    let pool = state
+        .networking
+        .add_address_range(id, first, last)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(pool_view(&pool)))
@@ -540,13 +742,15 @@ pub async fn list_addresses(
         "id" => view.id.clone(),
         _ => view.address.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.address, view.state)
+    })))
 }
 
 /// `POST /ip-pools/{id}/allocate`: allocate an address to a server.
@@ -626,12 +830,13 @@ pub async fn set_ptr(
     get,
     path = "/api/v1/ip-logs",
     operation_id = "listIpLogs",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IpLogView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ip_logs(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IpLogView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let entries = state
@@ -639,9 +844,10 @@ pub async fn list_ip_logs(
         .all_ip_logs()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(entries.iter().map(ip_log_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        entries.iter().map(ip_log_view).collect(),
+        |view| format!("{} {}", view.address, view.action),
+    )))
 }
 
 /// `GET /servers/{id}/ip-log`: a server's IP log entries.
@@ -689,13 +895,15 @@ pub async fn server_ip_log(
         "id" => view.id.clone(),
         _ => view.at.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.address, view.action)
+    })))
 }
 
 /// `GET /ipv6-subnets`: every IPv6 subnet.
@@ -707,18 +915,20 @@ pub async fn server_ip_log(
     get,
     path = "/api/v1/ipv6-subnets",
     operation_id = "listIpv6Subnets",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<Ipv6SubnetView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ipv6(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<Ipv6SubnetView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let subnets = state.networking.list_ipv6().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(subnets.iter().map(ipv6_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        subnets.iter().map(ipv6_view).collect(),
+        |view| format!("{} {}", view.cidr, view.gateway),
+    )))
 }
 
 /// `POST /ipv6-subnets`: create an IPv6 subnet.
@@ -745,10 +955,55 @@ pub async fn create_ipv6(
         .map_err(|_| ApiError::from(DomainError::validation("gateway", "not an ipv6 address")))?;
     let subnet = state
         .networking
-        .create_ipv6(request.cidr, gateway)
+        .create_ipv6(NewIpv6Subnet {
+            name: request.name,
+            cidr: request.cidr,
+            gateway,
+            dns_servers: parse_dns_servers(request.dns_servers)?,
+            nodes: parse_nodes(request.nodes)?,
+            node_groups: parse_node_groups(request.node_groups)?,
+        })
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(ipv6_view(&subnet))))
+}
+
+/// `PUT /ipv6-subnets/{id}`: update an IPv6 subnet's editable settings.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown subnet, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    put,
+    path = "/api/v1/ipv6-subnets/{id}",
+    operation_id = "updateIpv6Subnet",
+    request_body = UpdateIpv6,
+    params(("id" = String, description = "The subnet id")),
+    responses((status = 200, body = Ipv6SubnetView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_ipv6(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateIpv6>,
+) -> Result<Json<Ipv6SubnetView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
+    let subnet = state
+        .networking
+        .update_ipv6(
+            id,
+            UpdateIpv6Subnet {
+                name: request.name,
+                dns_servers: parse_dns_servers(request.dns_servers)?,
+                nodes: parse_nodes(request.nodes)?,
+                node_groups: parse_node_groups(request.node_groups)?,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(ipv6_view(&subnet)))
 }
 
 /// `POST /ipv6-subnets/{id}/allocate`: allocate an address.
@@ -788,19 +1043,23 @@ pub async fn allocate_ipv6(
     get,
     path = "/api/v1/vpcs",
     operation_id = "listVpcs",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<VpcView>), (status = 401, description = "no session"))
 )]
 pub async fn list_vpcs(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<VpcView>>, ApiError> {
     let vpcs = state
         .networking
         .list_vpcs(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(vpcs.iter().map(vpc_view).collect())))
+    Ok(Json(query.0.filter_and_paginate(
+        vpcs.iter().map(vpc_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /vpcs`: create a VPC.
@@ -1053,20 +1312,22 @@ pub async fn accept_peering(
     get,
     path = "/api/v1/security-groups",
     operation_id = "listSecurityGroups",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<SecurityGroupView>), (status = 401, description = "no session"))
 )]
 pub async fn list_security_groups(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<SecurityGroupView>>, ApiError> {
     let groups = state
         .networking
         .list_security_groups(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         groups.iter().map(security_group_view).collect(),
+        |view| view.name.clone(),
     )))
 }
 
@@ -1254,13 +1515,15 @@ pub async fn list_bandwidth(
         "server_id" => view.server_id.clone(),
         _ => view.month.clone(),
     });
-    Ok(Json(
-        PageQuery {
-            page: query.page,
-            per_page: query.per_page,
-        }
-        .paginate(views),
-    ))
+    let search = SearchPageQuery::from_parts(
+        query.page,
+        query.per_page,
+        query.search.as_deref(),
+        query.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.month, view.server_id)
+    })))
 }
 
 /// `POST /servers/{id}/bandwidth/unsuspend`: clear a bandwidth suspension.
@@ -1441,12 +1704,14 @@ pub async fn bandwidth_history(
         "bytes" => format!("{:020}", view.bytes),
         _ => view.at.clone(),
     });
+    let search = SearchPageQuery::from_parts(
+        range.page,
+        range.per_page,
+        range.search.as_deref(),
+        range.filter.as_deref(),
+    );
     Ok(Json(
-        PageQuery {
-            page: range.page,
-            per_page: range.per_page,
-        }
-        .paginate(views),
+        search.filter_and_paginate(views, |view| view.at.clone()),
     ))
 }
 
@@ -1464,13 +1729,64 @@ pub struct BandwidthRange {
     pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the sample timestamp.
+    pub search: Option<String>,
+    /// URL-encoded JSON describing a `FilterGroup`.
+    pub filter: Option<String>,
 }
 
 fn parse_server(id: &str) -> Result<ServerId, ApiError> {
     id.parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))
+}
+
+fn parse_dns_servers(values: Vec<String>) -> Result<Vec<IpAddr>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation("dns_servers", "not an ip address"))
+            })
+        })
+        .collect()
+}
+
+fn parse_nodes(values: Vec<String>) -> Result<Vec<NodeId>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| ApiError::from(DomainError::validation("nodes", "not a node id")))
+        })
+        .collect()
+}
+
+fn parse_node_groups(values: Vec<String>) -> Result<Vec<NodeGroupId>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation(
+                    "node_groups",
+                    "not a node group id",
+                ))
+            })
+        })
+        .collect()
+}
+
+fn parse_addresses(values: Vec<String>) -> Result<Vec<Ipv4Addr>, ApiError> {
+    values
+        .into_iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::from(DomainError::validation("addresses", "not an ipv4 address"))
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn pool_view(pool: &IpPool) -> IpPoolView {
@@ -1482,6 +1798,7 @@ pub(crate) fn pool_view(pool: &IpPool) -> IpPoolView {
         netmask: pool.netmask().to_string(),
         dns_servers: pool.dns_servers().iter().map(ToString::to_string).collect(),
         nodes: pool.nodes().iter().map(ToString::to_string).collect(),
+        node_groups: pool.node_groups().iter().map(ToString::to_string).collect(),
         reverse_dns: pool.reverse_dns_enabled(),
         address_count: pool.addresses().len(),
     }
@@ -1521,9 +1838,23 @@ fn ip_log_view(entry: &IpLogEntry) -> IpLogView {
 fn ipv6_view(subnet: &Ipv6Subnet) -> Ipv6SubnetView {
     Ipv6SubnetView {
         id: subnet.id().to_string(),
+        name: subnet.name().to_owned(),
         cidr: format!("{}/{}", subnet.cidr().network(), subnet.cidr().prefix()),
         gateway: subnet.gateway().to_string(),
+        netmask: subnet.netmask().to_string(),
+        dns_servers: subnet
+            .dns_servers()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        nodes: subnet.nodes().iter().map(ToString::to_string).collect(),
+        node_groups: subnet
+            .node_groups()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         allocated: subnet.allocated().len(),
+        addresses: subnet.allocated().iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -1616,9 +1947,18 @@ const _: fn(IpAddr) = |_| {};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/ip-pools", route_get(list_pools).post(create_pool))
+        .route("/api/v1/ip-pools/{id}", route_put(update_pool))
         .route(
             "/api/v1/ip-pools/{id}/addresses",
             route_get(list_addresses).post(add_address),
+        )
+        .route(
+            "/api/v1/ip-pools/{id}/addresses/{address_id}",
+            axum::routing::delete(remove_address),
+        )
+        .route(
+            "/api/v1/ip-pools/{id}/addresses/range",
+            route_post(add_address_range),
         )
         .route("/api/v1/ip-pools/{id}/allocate", route_post(allocate))
         .route("/api/v1/ip-pools/{id}/ptr", route_post(set_ptr))
@@ -1628,6 +1968,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/ipv6-subnets",
             route_get(list_ipv6).post(create_ipv6),
         )
+        .route("/api/v1/ipv6-subnets/{id}", route_put(update_ipv6))
         .route(
             "/api/v1/ipv6-subnets/{id}/allocate",
             route_post(allocate_ipv6),
@@ -1683,13 +2024,20 @@ pub fn router() -> Router<AppState> {
 
 /// The `OpenAPI` paths this crate owns.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the OpenAPI document enumerates every path and schema this crate owns"
+)]
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
         paths(
             list_pools,
             create_pool,
+            update_pool,
+            remove_address,
             add_address,
+            add_address_range,
             list_addresses,
             allocate,
             set_ptr,
@@ -1697,6 +2045,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             server_ip_log,
             list_ipv6,
             create_ipv6,
+            update_ipv6,
             allocate_ipv6,
             list_vpcs,
             create_vpc,
@@ -1739,10 +2088,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             PoolIpView,
             CreateIpPool,
             AddAddress,
+            AddAddressRange,
             AllocateRequest,
             SetPtr,
             Ipv6SubnetView,
             CreateIpv6,
+            UpdateIpPool,
+            UpdateIpv6,
             VpcView,
             VpcSubnetView,
             CreateVpc,
@@ -1781,8 +2133,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
         ))
     )]
     struct Document;
-
     use utoipa::OpenApi as _;
-
     Document::openapi()
 }

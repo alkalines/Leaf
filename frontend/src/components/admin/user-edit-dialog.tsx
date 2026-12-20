@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
 import { type RoleView, type UserView, updateUser } from "@/client"
+import { ErrorAlert } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -21,9 +22,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Field } from "@/features/admin/kit"
 import { keys } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
-import { ErrorAlert } from "./common"
 import { assignRoleToUser, unassignRoleFromUser } from "./role-sdk"
 
 type EditDraft = {
@@ -41,6 +41,36 @@ export type EditUserDialogProps = {
   onClose: () => void
 }
 
+/// A labelled switch row inside the account settings sheet.
+function SwitchSettingRow({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+}: {
+  id: string
+  label: string
+  description: string
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col">
+        <Label htmlFor={id}>{label}</Label>
+        <span className="text-xs text-muted-foreground">{description}</span>
+      </div>
+      <Switch
+        id={id}
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+      />
+    </div>
+  )
+}
+
 /// Edit a user's profile, roles, administrator capability, and managed state.
 export function EditUserDialog({
   user,
@@ -50,7 +80,6 @@ export function EditUserDialog({
   onClose,
 }: EditUserDialogProps) {
   const queryClient = useQueryClient()
-  const { t } = useTranslation()
   const [draft, setDraft] = useState<EditDraft>(() => ({
     email: user.email,
     username: user.username ?? "",
@@ -75,7 +104,7 @@ export function EditUserDialog({
       return data
     },
     onSuccess: () => {
-      toast.success(t("admin.users.updated"))
+      toast.success("Account updated.")
       onClose()
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
@@ -87,7 +116,7 @@ export function EditUserDialog({
     },
     onSuccess: () => {
       setRoleId("")
-      toast.success(t("admin.users.roleAssigned"))
+      toast.success("Role assigned.")
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
@@ -97,7 +126,7 @@ export function EditUserDialog({
       await unassignRoleFromUser(user.id, roleId)
     },
     onSuccess: () => {
-      toast.success(t("admin.users.roleRemoved"))
+      toast.success("Role removed.")
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
@@ -112,9 +141,9 @@ export function EditUserDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{t("admin.users.editAccount")}</DialogTitle>
+          <DialogTitle>Edit account</DialogTitle>
           <DialogDescription>
-            {t("admin.users.editAccountDesc", { email: user.email })}
+            Update {user.email}'s profile, roles, and access.
           </DialogDescription>
         </DialogHeader>
         <ErrorAlert error={failure} />
@@ -128,8 +157,7 @@ export function EditUserDialog({
         >
           {canUpdate ? (
             <>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-email">{t("common.email")}</Label>
+              <Field id="edit-user-email" label="Email">
                 <Input
                   id="edit-user-email"
                   type="email"
@@ -139,11 +167,8 @@ export function EditUserDialog({
                     setDraft({ ...draft, email: event.target.value })
                   }
                 />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-username">
-                  {t("common.username")}
-                </Label>
+              </Field>
+              <Field id="edit-user-username" label="Username">
                 <Input
                   id="edit-user-username"
                   value={draft.username}
@@ -151,55 +176,37 @@ export function EditUserDialog({
                     setDraft({ ...draft, username: event.target.value })
                   }
                 />
-              </div>
+              </Field>
               <div className="flex flex-col gap-3 rounded-lg border p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex flex-col">
-                    <Label htmlFor="edit-user-admin">
-                      {t("admin.users.administratorLabel")}
-                    </Label>
-                    <span className="text-xs text-muted-foreground">
-                      {t("admin.users.administratorDesc")}
-                    </span>
-                  </div>
-                  <Switch
-                    id="edit-user-admin"
-                    aria-label={t("admin.users.administratorLabel")}
-                    checked={draft.isAdmin}
-                    onCheckedChange={(checked) =>
-                      setDraft({ ...draft, isAdmin: checked })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex flex-col">
-                    <Label htmlFor="edit-user-managed">
-                      {t("admin.users.externallyManaged")}
-                    </Label>
-                    <span className="text-xs text-muted-foreground">
-                      {t("admin.users.externallyManagedDesc")}
-                    </span>
-                  </div>
-                  <Switch
-                    id="edit-user-managed"
-                    aria-label={t("admin.users.externallyManaged")}
-                    checked={draft.externallyManaged}
-                    onCheckedChange={(checked) =>
-                      setDraft({ ...draft, externallyManaged: checked })
-                    }
-                  />
-                </div>
+                <SwitchSettingRow
+                  id="edit-user-admin"
+                  label="Administrator"
+                  description="Can manage this installation."
+                  checked={draft.isAdmin}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, isAdmin: checked })
+                  }
+                />
+                <SwitchSettingRow
+                  id="edit-user-managed"
+                  label="Externally managed"
+                  description="Lock profile changes from the panel."
+                  checked={draft.externallyManaged}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, externallyManaged: checked })
+                  }
+                />
               </div>
             </>
           ) : null}
 
           {canAssign ? (
             <div className="flex flex-col gap-2">
-              <p className="text-sm font-medium">{t("common.roles")}</p>
+              <p className="text-sm font-medium">Roles</p>
               <div className="flex flex-wrap gap-1.5">
                 {user.roles.length === 0 ? (
                   <span className="text-xs text-muted-foreground">
-                    {t("admin.users.noRoles")}
+                    No roles
                   </span>
                 ) : (
                   user.roles.map((role) => {
@@ -216,20 +223,17 @@ export function EditUserDialog({
                           unassign.mutate(resolved.id)
                         }}
                       >
-                        {t("admin.users.removeRole", { role })}
+                        Remove {role}
                       </Button>
                     )
                   })
                 )}
               </div>
               <div className="flex items-end gap-2">
-                <div className="flex flex-1 flex-col gap-1.5">
-                  <Label htmlFor="edit-user-role">
-                    {t("admin.users.addRole")}
-                  </Label>
+                <Field id="edit-user-role" label="Add role" className="flex-1">
                   <Select value={roleId} onValueChange={setRoleId}>
                     <SelectTrigger id="edit-user-role" className="w-full">
-                      <SelectValue placeholder={t("admin.access.pickRole")} />
+                      <SelectValue placeholder="Pick a role" />
                     </SelectTrigger>
                     <SelectContent>
                       {availableRoles.map((role) => (
@@ -239,14 +243,14 @@ export function EditUserDialog({
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </Field>
                 <Button
                   type="button"
                   variant="outline"
                   disabled={roleId === "" || assign.isPending}
                   onClick={() => assign.mutate(roleId)}
                 >
-                  {t("admin.users.assign")}
+                  Assign
                 </Button>
               </div>
             </div>
@@ -254,11 +258,11 @@ export function EditUserDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
-              {t("common.close")}
+              Close
             </Button>
             {canUpdate ? (
               <Button type="submit" disabled={saveAccount.isPending}>
-                {saveAccount.isPending ? t("common.saving") : t("common.save")}
+                {saveAccount.isPending ? "Saving" : "Save"}
               </Button>
             ) : null}
           </DialogFooter>

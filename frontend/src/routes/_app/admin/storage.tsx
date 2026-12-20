@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Link2, Plus, Scaling, Trash2, Unlink } from "lucide-react"
+import { useMemo, useState } from "react"
 import {
   attachVolume,
   createStoragePool,
@@ -8,64 +11,191 @@ import {
   deleteStoragePool,
   deleteVolume,
   detachVolume,
-  listOrphanedDisks,
-  listStoragePools,
-  listStorageServers,
-  listVolumes,
+  type OrphanView,
+  type PoolView,
   removeOrphanedDisk,
   resizeVolume,
+  type StorageServerView,
+  type VolumeView,
 } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { MountsSection } from "@/components/admin/mounts"
+import { hasPermission } from "@/components/admin/permissions"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { Badge } from "@/components/ui/badge"
+import { tableColumns } from "@/features/admin/columns"
+import { FormSheet } from "@/features/admin/form-sheet"
 import {
-  DataTable,
   Field,
-  FormRow,
-  Section,
   SelectInput,
   SelectOption,
   useAction,
-  useList,
-  useText,
 } from "@/features/admin/kit"
-import { useTranslation } from "@/lib/i18n"
+import {
+  clientPage,
+  fetchAllPages,
+  fetchPage,
+  type Page,
+  type PageRequest,
+} from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useDraftSheet } from "@/features/admin/use-draft-sheet"
+import { useSession } from "@/features/sessions/hooks"
+import { toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
     await requireAdminPermission(context.queryClient, [
       "storage list",
       "volume list",
+      "mount list",
+      "mount view",
     ])
   },
   component: StorageScreen,
 })
 
+type PoolDraft = {
+  name: string
+  kind: string
+  path: string
+}
+
+const emptyPoolDraft: PoolDraft = { name: "", kind: "file", path: "" }
+
+type ServerDraft = {
+  name: string
+  kind: string
+  address: string
+}
+
+const emptyServerDraft: ServerDraft = { name: "", kind: "ssh", address: "" }
+
+type VolumeDraft = {
+  name: string
+  pool: string
+  size: string
+  format: string
+}
+
+const emptyVolumeDraft: VolumeDraft = {
+  name: "",
+  pool: "",
+  size: "10",
+  format: "raw",
+}
+
+type StorageKind = "Pool" | "Storage server" | "Volume" | "Orphaned disk"
+
+/// One row of the unified Storages table. Exactly one source view is set, and
+/// the row's kind decides which actions the table offers.
+type StorageRow = {
+  id: string
+  name: string
+  kind: StorageKind
+  location: string
+  size: string
+  format: string
+  pool?: PoolView
+  volume?: VolumeView
+  orphan?: OrphanView
+}
+
+type StorageScope = {
+  storage: boolean
+  volumes: boolean
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  return bytes == null ? "unknown" : `${bytes} bytes`
+}
+
+/// Read the storage resources the caller may see and return them as one
+/// client-paged table. Each source endpoint keeps its own permission check.
+async function fetchStoragesPage(
+  scope: StorageScope,
+  request: PageRequest,
+): Promise<Page<StorageRow>> {
+  try {
+    const [pools, servers, volumes, orphans] = await Promise.all([
+      scope.storage
+        ? fetchAllPages<PoolView>("/api/v1/storage/pools", { perPage: 100 })
+        : Promise.resolve<PoolView[]>([]),
+      scope.storage
+        ? fetchAllPages<StorageServerView>("/api/v1/storage/servers", {
+            perPage: 100,
+          })
+        : Promise.resolve<StorageServerView[]>([]),
+      scope.volumes
+        ? fetchAllPages<VolumeView>("/api/v1/volumes", { perPage: 100 })
+        : Promise.resolve<VolumeView[]>([]),
+      scope.storage
+        ? fetchAllPages<OrphanView>("/api/v1/storage/orphans", {
+            perPage: 100,
+          })
+        : Promise.resolve<OrphanView[]>([]),
+    ])
+    const rows: StorageRow[] = [
+      ...pools.map((pool) => ({
+        id: `pool-${pool.id}`,
+        name: pool.name,
+        kind: "Pool" as const,
+        location: pool.path,
+        size: `${formatBytes(pool.used_bytes)} / ${formatBytes(pool.total_bytes)}`,
+        format: pool.kind,
+        pool,
+      })),
+      ...servers.map((server) => ({
+        id: `storage-server-${server.id}`,
+        name: server.name,
+        kind: "Storage server" as const,
+        location: server.address,
+        size: "—",
+        format: server.kind,
+      })),
+      ...volumes.map((volume) => ({
+        id: `volume-${volume.id}`,
+        name: volume.name,
+        kind: "Volume" as const,
+        location: volume.pool_id,
+        size: `${volume.size_gb} GB`,
+        format: volume.format,
+        volume,
+      })),
+      ...orphans.map((orphan) => ({
+        id: `orphan-${orphan.id}`,
+        name: orphan.name,
+        kind: "Orphaned disk" as const,
+        location: `${orphan.node_id} / ${orphan.pool_id}`,
+        size: `${orphan.size_gb} GB`,
+        format: orphan.format,
+        orphan,
+      })),
+    ]
+    return clientPage(rows, request, (row) =>
+      [row.name, row.kind, row.location, row.size, row.format].join(" "),
+    )
+  } catch (error) {
+    throw toApiError(error)
+  }
+}
+
 function StorageScreen() {
-  const { t } = useTranslation()
-  const pools = useList(["storage", "pools"], async () => {
-    const { data } = await listStoragePools({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const servers = useList(["storage", "servers"], async () => {
-    const { data } = await listStorageServers({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const volumes = useList(["storage", "volumes"], async () => {
-    const { data } = await listVolumes({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const orphans = useList(["storage", "orphans"], async () => {
-    const { data } = await listOrphanedDisks({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-
+  const account = useSession().data
+  const canStorage = account ? hasPermission(account, "storage list") : false
+  const canVolumes = account
+    ? hasPermission(account, "volume list") || canStorage
+    : false
+  const canMounts = account
+    ? hasPermission(account, "mount list") ||
+      hasPermission(account, "mount view")
+    : false
+  const scope: StorageScope = { storage: canStorage, volumes: canVolumes }
   const invalidate = [
+    ["storage", "storages"],
     ["storage", "pools"],
     ["storage", "servers"],
     ["storage", "volumes"],
@@ -117,359 +247,521 @@ function StorageScreen() {
     invalidate,
   )
 
-  const [poolName, setPoolName] = useText()
-  const [poolKind, setPoolKind] = useText("file")
-  const [poolPath, setPoolPath] = useText()
+  const {
+    open: creatingPool,
+    setOpen: setCreatingPool,
+    draft: poolDraft,
+    setDraft: setPoolDraft,
+    openSheet: openPoolSheet,
+    closeSheet: closePoolSheet,
+  } = useDraftSheet(emptyPoolDraft)
+  const [deletingPool, setDeletingPool] = useState<PoolView | null>(null)
+
   const createPool = useAction(async () => {
     await createStoragePool({
-      body: { name: poolName, kind: poolKind, path: poolPath },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [serverName, setServerName] = useText()
-  const [serverKind, setServerKind] = useText("ssh")
-  const [serverAddress, setServerAddress] = useText()
-  const createServer = useAction(async () => {
-    await createStorageServer({
-      body: { name: serverName, kind: serverKind, address: serverAddress },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [volumeName, setVolumeName] = useText()
-  const [volumePool, setVolumePool] = useText()
-  const [volumeSize, setVolumeSize] = useText("10")
-  const [volumeFormat, setVolumeFormat] = useText("raw")
-  const createVolumeAction = useAction(async () => {
-    await createVolume({
       body: {
-        name: volumeName,
-        pool_id: volumePool,
-        size_gb: Number(volumeSize),
-        format: volumeFormat,
+        name: poolDraft.name,
+        kind: poolDraft.kind,
+        path: poolDraft.path,
       },
       throwOnError: true,
     })
   }, invalidate)
 
-  const [attachTarget, setAttachTarget] = useState<Record<string, string>>({})
-  const [resizeTarget, setResizeTarget] = useState<Record<string, string>>({})
+  const {
+    open: creatingServer,
+    setOpen: setCreatingServer,
+    draft: serverDraft,
+    setDraft: setServerDraft,
+    openSheet: openServerSheet,
+    closeSheet: closeServerSheet,
+  } = useDraftSheet(emptyServerDraft)
+  const createServer = useAction(async () => {
+    await createStorageServer({
+      body: {
+        name: serverDraft.name,
+        kind: serverDraft.kind,
+        address: serverDraft.address,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const {
+    open: creatingVolume,
+    setOpen: setCreatingVolume,
+    draft: volumeDraft,
+    setDraft: setVolumeDraft,
+    openSheet: openVolumeSheet,
+    closeSheet: closeVolumeSheet,
+  } = useDraftSheet(emptyVolumeDraft)
+  const createVolumeAction = useAction(async () => {
+    await createVolume({
+      body: {
+        name: volumeDraft.name,
+        pool_id: volumeDraft.pool,
+        size_gb: Number(volumeDraft.size),
+        format: volumeDraft.format,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const [attaching, setAttaching] = useState<VolumeView | null>(null)
+  const [attachServer, setAttachServer] = useState("")
+  const [resizing, setResizing] = useState<VolumeView | null>(null)
+  const [resizeSize, setResizeSize] = useState("")
+  const [deletingVolume, setDeletingVolume] = useState<VolumeView | null>(null)
+  const [removingOrphan, setRemovingOrphan] = useState<OrphanView | null>(null)
+
+  const poolOptions = useQuery({
+    queryKey: ["storage", "pools", "options"],
+    queryFn: () =>
+      fetchPage<PoolView>("/api/v1/storage/pools", { page: 1, perPage: 100 }),
+    enabled: creatingVolume,
+  })
+  const pools = poolOptions.data?.data ?? []
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, StorageRow>[]>(
+    () =>
+      tableColumns<StorageRow>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Name",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          primary: true,
+          sorting: true,
+        },
+        {
+          id: "kind",
+          title: "Type",
+          cell: (row) => <Badge variant="outline">{row.kind}</Badge>,
+        },
+        {
+          id: "location",
+          title: "Location",
+          cell: (row) => row.location,
+        },
+        {
+          id: "size",
+          title: "Size",
+          cell: (row) => row.size,
+        },
+        {
+          id: "format",
+          title: "Format",
+          cell: (row) => row.format,
+        },
+      ]),
+    [],
+  )
+
+  const storageActions = (row: StorageRow): RowAction[] => {
+    if (row.pool) {
+      const pool = row.pool
+
+      return [
+        {
+          label: "Delete",
+          icon: Trash2,
+          destructive: true,
+          onSelect: () => setDeletingPool(pool),
+        },
+      ]
+    }
+
+    if (row.orphan) {
+      const orphan = row.orphan
+
+      return [
+        {
+          label: "Remove",
+          icon: Trash2,
+          destructive: true,
+          onSelect: () => setRemovingOrphan(orphan),
+        },
+      ]
+    }
+
+    const volume = row.volume
+    if (!volume) {
+      return []
+    }
+
+    const actions: RowAction[] = []
+    if (volume.server_id) {
+      actions.push({
+        label: "Detach",
+        icon: Unlink,
+        disabled: detach.isPending,
+        onSelect: () => detach.mutate(volume.id),
+      })
+    } else {
+      actions.push({
+        label: "Attach",
+        icon: Link2,
+        disabled: attach.isPending,
+        onSelect: () => {
+          setAttachServer("")
+          setAttaching(volume)
+        },
+      })
+    }
+    actions.push({
+      label: "Resize",
+      icon: Scaling,
+      disabled: resize.isPending,
+      onSelect: () => {
+        setResizeSize("")
+        setResizing(volume)
+      },
+    })
+    actions.push({
+      label: "Delete",
+      icon: Trash2,
+      destructive: true,
+      onSelect: () => setDeletingVolume(volume),
+    })
+
+    return actions
+  }
+
+  const failure =
+    createPool.error ??
+    removePool.error ??
+    createServer.error ??
+    createVolumeAction.error ??
+    removeVolume.error ??
+    attach.error ??
+    detach.error ??
+    resize.error ??
+    removeOrphan.error
+
+  const headerActions = [
+    ...(canStorage
+      ? [
+          {
+            label: "Add pool",
+            icon: Plus,
+            onClick: () => {
+              openPoolSheet()
+            },
+          },
+          {
+            label: "Add storage server",
+            icon: Plus,
+            onClick: () => {
+              openServerSheet()
+            },
+          },
+        ]
+      : []),
+    ...(canVolumes
+      ? [
+          {
+            label: "Add volume",
+            icon: Plus,
+            onClick: () => {
+              openVolumeSheet()
+            },
+          },
+        ]
+      : []),
+  ]
 
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title={t("admin.storage.title")}
-        description={t("admin.storage.description")}
+        title="Storage"
+        description="Storage pools, servers, volumes, orphaned disks, and mounts."
       />
+      <ErrorAlert error={failure} />
 
-      <Section
-        title={t("admin.storage.pools")}
-        error={pools.error ?? createPool.error ?? removePool.error}
-      >
-        <FormRow
-          submit={t("admin.storage.createPool")}
-          pending={createPool.isPending}
-          onSubmit={() => createPool.mutate(undefined)}
-        >
-          <Field
-            id="pool-name"
-            label={t("common.name")}
-            value={poolName}
-            onChange={setPoolName}
-            required
-          />
-          <Field
-            id="pool-kind"
-            label={t("common.kind")}
-            value={poolKind}
-            onChange={setPoolKind}
-            required
-          />
-          <Field
-            id="pool-path"
-            label={t("common.path")}
-            value={poolPath}
-            onChange={setPoolPath}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={pools.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
-            { header: t("common.kind"), render: (row) => row.kind },
-            { header: t("common.path"), render: (row) => row.path },
+      {canStorage || canVolumes ? (
+        <ResourceTable
+          title="Storages"
+          description="Storage pools, storage servers, volumes, and orphaned disks."
+          columns={columns}
+          getRowId={(row) => row.id}
+          getRowLabel={(row) => row.name}
+          queryKey={["storage", "storages", scope.storage, scope.volumes]}
+          query={(request) => fetchStoragesPage(scope, request)}
+          searchPlaceholder="Search storage…"
+          filters={[
+            { key: "name", label: "Name", type: "text" },
             {
-              header: t("admin.storage.used"),
-              render: (row) =>
-                row.used_bytes == null ? t("common.unknown") : row.used_bytes,
+              key: "kind",
+              label: "Type",
+              type: "select",
+              options: [
+                { value: "Pool", label: "Pool" },
+                { value: "Storage server", label: "Storage server" },
+                { value: "Volume", label: "Volume" },
+                { value: "Orphaned disk", label: "Orphaned disk" },
+              ],
             },
-            {
-              header: t("admin.storage.total"),
-              render: (row) =>
-                row.total_bytes == null ? t("common.unknown") : row.total_bytes,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removePool.isPending}
-                  onClick={() => removePool.mutate(row.id)}
-                >
-                  {t("common.delete")}
-                </Button>
-              ),
-            },
+            { key: "location", label: "Location", type: "text" },
+            { key: "format", label: "Format", type: "text" },
           ]}
+          rowActions={storageActions}
+          actions={headerActions}
         />
-      </Section>
+      ) : null}
 
-      <Section
-        title={t("admin.storage.servers")}
-        error={servers.error ?? createServer.error}
-      >
-        <FormRow
-          submit={t("admin.storage.addServer")}
-          pending={createServer.isPending}
-          onSubmit={() => createServer.mutate(undefined)}
-        >
-          <Field
-            id="storage-server-name"
-            label={t("common.name")}
-            value={serverName}
-            onChange={setServerName}
-            required
-          />
-          <Field
-            id="storage-server-kind"
-            label={t("common.kind")}
-            value={serverKind}
-            onChange={setServerKind}
-            required
-          />
-          <Field
-            id="storage-server-address"
-            label={t("common.address")}
-            value={serverAddress}
-            onChange={setServerAddress}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={servers.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
-            { header: t("common.kind"), render: (row) => row.kind },
-            { header: t("common.address"), render: (row) => row.address },
-            {
-              header: t("admin.storage.credentials"),
-              render: (row) =>
-                row.has_credentials
-                  ? t("admin.storage.stored")
-                  : t("common.none"),
+      {canMounts ? <MountsSection /> : null}
+
+      <FormSheet
+        open={creatingPool}
+        onOpenChange={setCreatingPool}
+        title="Add pool"
+        description="Register a storage pool."
+        submitLabel="Create pool"
+        pending={createPool.isPending}
+        error={createPool.error}
+        onSubmit={() =>
+          createPool.mutate(undefined, {
+            onSuccess: () => {
+              closePoolSheet()
             },
-          ]}
-        />
-      </Section>
-
-      <Section
-        title={t("admin.storage.volumes")}
-        error={
-          volumes.error ??
-          createVolumeAction.error ??
-          removeVolume.error ??
-          attach.error ??
-          detach.error ??
-          resize.error
+          })
         }
       >
-        <FormRow
-          submit={t("admin.storage.createVolume")}
-          pending={createVolumeAction.isPending}
-          onSubmit={() => createVolumeAction.mutate(undefined)}
-        >
-          <Field
-            id="volume-name"
-            label={t("common.name")}
-            value={volumeName}
-            onChange={setVolumeName}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="volume-pool"
-              value={volumePool}
-              onChange={setVolumePool}
-            >
-              <SelectOption value="">
-                {t("admin.storage.pickPool")}
-              </SelectOption>
-              {(pools.data ?? []).map((pool) => (
-                <SelectOption key={pool.id} value={pool.id}>
-                  {pool.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="volume-size"
-            label={t("admin.storage.sizeGb")}
-            type="number"
-            value={volumeSize}
-            onChange={setVolumeSize}
-            required
-          />
-          <Field
-            id="volume-format"
-            label={t("common.format")}
-            value={volumeFormat}
-            onChange={setVolumeFormat}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={volumes.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
-            { header: t("admin.storage.pool"), render: (row) => row.pool_id },
-            { header: t("admin.storage.sizeGb"), render: (row) => row.size_gb },
-            { header: t("common.format"), render: (row) => row.format },
-            {
-              header: t("admin.storage.server"),
-              render: (row) =>
-                row.server_id ? (
-                  <span className="flex items-center gap-2">
-                    {row.server_id}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={detach.isPending}
-                      onClick={() => detach.mutate(row.id)}
-                    >
-                      {t("admin.storage.detach")}
-                    </Button>
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-2">
-                    <Input
-                      aria-label={t("admin.storage.serverFor", {
-                        name: row.name,
-                      })}
-                      placeholder={t("admin.storage.serverId")}
-                      value={attachTarget[row.id] ?? ""}
-                      onChange={(event) =>
-                        setAttachTarget((previous) => ({
-                          ...previous,
-                          [row.id]: event.target.value,
-                        }))
-                      }
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        attach.isPending || (attachTarget[row.id] ?? "") === ""
-                      }
-                      onClick={() =>
-                        attach.mutate({
-                          id: row.id,
-                          serverId: attachTarget[row.id] ?? "",
-                        })
-                      }
-                    >
-                      {t("admin.storage.attach")}
-                    </Button>
-                  </span>
-                ),
-            },
-            {
-              header: t("admin.storage.resize"),
-              render: (row) => (
-                <span className="flex items-center gap-2">
-                  <Input
-                    aria-label={t("admin.storage.newSizeFor", {
-                      name: row.name,
-                    })}
-                    type="number"
-                    placeholder="GB"
-                    value={resizeTarget[row.id] ?? ""}
-                    onChange={(event) =>
-                      setResizeTarget((previous) => ({
-                        ...previous,
-                        [row.id]: event.target.value,
-                      }))
-                    }
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={
-                      resize.isPending || (resizeTarget[row.id] ?? "") === ""
-                    }
-                    onClick={() =>
-                      resize.mutate({
-                        id: row.id,
-                        sizeGb: Number(resizeTarget[row.id] ?? "0"),
-                      })
-                    }
-                  >
-                    {t("admin.storage.resize")}
-                  </Button>
-                </span>
-              ),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeVolume.isPending}
-                  onClick={() => removeVolume.mutate(row.id)}
-                >
-                  {t("common.delete")}
-                </Button>
-              ),
-            },
-          ]}
+        <Field
+          id="pool-name"
+          label="Name"
+          value={poolDraft.name}
+          onChange={(name) => setPoolDraft({ ...poolDraft, name })}
+          required
         />
-      </Section>
+        <Field
+          id="pool-kind"
+          label="Kind"
+          value={poolDraft.kind}
+          onChange={(kind) => setPoolDraft({ ...poolDraft, kind })}
+          required
+        />
+        <Field
+          id="pool-path"
+          label="Path"
+          value={poolDraft.path}
+          onChange={(path) => setPoolDraft({ ...poolDraft, path })}
+          required
+        />
+      </FormSheet>
 
-      <Section
-        title={t("admin.storage.orphanedDisks")}
-        error={orphans.error ?? removeOrphan.error}
-      >
-        <DataTable
-          rows={orphans.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("common.name"), render: (row) => row.name },
-            { header: t("common.node"), render: (row) => row.node_id },
-            { header: t("admin.storage.pool"), render: (row) => row.pool_id },
-            { header: t("admin.storage.sizeGb"), render: (row) => row.size_gb },
-            { header: t("common.format"), render: (row) => row.format },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeOrphan.isPending}
-                  onClick={() => removeOrphan.mutate(row.id)}
-                >
-                  {t("common.remove")}
-                </Button>
-              ),
+      <FormSheet
+        open={creatingServer}
+        onOpenChange={setCreatingServer}
+        title="Add storage server"
+        description="Register a remote storage server."
+        submitLabel="Add storage server"
+        pending={createServer.isPending}
+        error={createServer.error}
+        onSubmit={() =>
+          createServer.mutate(undefined, {
+            onSuccess: () => {
+              closeServerSheet()
             },
-          ]}
+          })
+        }
+      >
+        <Field
+          id="storage-server-name"
+          label="Name"
+          value={serverDraft.name}
+          onChange={(name) => setServerDraft({ ...serverDraft, name })}
+          required
         />
-      </Section>
+        <Field
+          id="storage-server-kind"
+          label="Kind"
+          value={serverDraft.kind}
+          onChange={(kind) => setServerDraft({ ...serverDraft, kind })}
+          required
+        />
+        <Field
+          id="storage-server-address"
+          label="Address"
+          value={serverDraft.address}
+          onChange={(address) => setServerDraft({ ...serverDraft, address })}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={creatingVolume}
+        onOpenChange={setCreatingVolume}
+        title="Add volume"
+        description="Create a volume in a storage pool."
+        submitLabel="Create volume"
+        pending={createVolumeAction.isPending}
+        error={createVolumeAction.error}
+        onSubmit={() =>
+          createVolumeAction.mutate(undefined, {
+            onSuccess: () => {
+              closeVolumeSheet()
+            },
+          })
+        }
+      >
+        <Field
+          id="volume-name"
+          label="Name"
+          value={volumeDraft.name}
+          onChange={(name) => setVolumeDraft({ ...volumeDraft, name })}
+          required
+        />
+        <div className="flex flex-col gap-1.5">
+          <SelectInput
+            id="volume-pool"
+            value={volumeDraft.pool}
+            onChange={(pool) => setVolumeDraft({ ...volumeDraft, pool })}
+          >
+            <SelectOption value="">Pick a pool</SelectOption>
+            {pools.map((pool) => (
+              <SelectOption key={pool.id} value={pool.id}>
+                {pool.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </div>
+        <Field
+          id="volume-size"
+          label="Size GB"
+          type="number"
+          value={volumeDraft.size}
+          onChange={(size) => setVolumeDraft({ ...volumeDraft, size })}
+          required
+        />
+        <Field
+          id="volume-format"
+          label="Format"
+          value={volumeDraft.format}
+          onChange={(format) => setVolumeDraft({ ...volumeDraft, format })}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={attaching !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAttaching(null)
+          }
+        }}
+        title="Attach volume"
+        description={
+          attaching ? `Attach ${attaching.name} to a server.` : undefined
+        }
+        submitLabel="Attach"
+        pending={attach.isPending}
+        error={attach.error}
+        onSubmit={() => {
+          if (attaching && attachServer !== "") {
+            attach.mutate(
+              { id: attaching.id, serverId: attachServer },
+              { onSuccess: () => setAttaching(null) },
+            )
+          }
+        }}
+      >
+        <Field
+          id="volume-attach-server"
+          label="Server id"
+          placeholder="Server id"
+          value={attachServer}
+          onChange={setAttachServer}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={resizing !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setResizing(null)
+          }
+        }}
+        title="Resize volume"
+        description={
+          resizing ? `Change the size of ${resizing.name}.` : undefined
+        }
+        submitLabel="Resize"
+        pending={resize.isPending}
+        error={resize.error}
+        onSubmit={() => {
+          if (resizing && resizeSize !== "") {
+            resize.mutate(
+              { id: resizing.id, sizeGb: Number(resizeSize) },
+              { onSuccess: () => setResizing(null) },
+            )
+          }
+        }}
+      >
+        <Field
+          id="volume-resize-size"
+          label="New size (GB)"
+          type="number"
+          placeholder="GB"
+          value={resizeSize}
+          onChange={setResizeSize}
+          required
+        />
+      </FormSheet>
+
+      <ConfirmDialog
+        open={deletingPool !== null}
+        onOpenChange={(open) => !open && setDeletingPool(null)}
+        title="Delete pool"
+        description={
+          <>
+            Delete {deletingPool?.name}? Volumes stored in it may become
+            unreachable.
+          </>
+        }
+        confirmLabel="Delete"
+        pending={removePool.isPending}
+        onConfirm={() => {
+          if (deletingPool) {
+            removePool.mutate(deletingPool.id, {
+              onSuccess: () => setDeletingPool(null),
+            })
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={deletingVolume !== null}
+        onOpenChange={(open) => !open && setDeletingVolume(null)}
+        title="Delete volume"
+        description={<>Delete {deletingVolume?.name}? This cannot be undone.</>}
+        confirmLabel="Delete"
+        pending={removeVolume.isPending}
+        onConfirm={() => {
+          if (deletingVolume) {
+            removeVolume.mutate(deletingVolume.id, {
+              onSuccess: () => setDeletingVolume(null),
+            })
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={removingOrphan !== null}
+        onOpenChange={(open) => !open && setRemovingOrphan(null)}
+        title="Remove orphaned disk"
+        description={<>Remove {removingOrphan?.name}? This cannot be undone.</>}
+        confirmLabel="Remove"
+        pending={removeOrphan.isPending}
+        onConfirm={() => {
+          if (removingOrphan) {
+            removeOrphan.mutate(removingOrphan.id, {
+              onSuccess: () => setRemovingOrphan(null),
+            })
+          }
+        }}
+      />
     </div>
   )
 }

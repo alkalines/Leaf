@@ -32,10 +32,7 @@ export function OrganizationSettings({
         organizationId={organizationId}
         organizationSlug={organizationSlug}
       />
-      <OrganizationApiKeys
-        organizationId={organizationId}
-        organizationSlug={organizationSlug}
-      />
+      <OrganizationApiKeys />
       {canManageSso ? (
         <OrganizationSsoProviders
           organizationId={organizationId}

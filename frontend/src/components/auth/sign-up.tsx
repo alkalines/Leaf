@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { checkUsername } from "@/client"
+import { ErrorAlert, ErrorText } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
@@ -14,18 +14,12 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import {
-  errorMessage,
   isChallengeView,
   useLogin,
   useRegister,
 } from "@/features/sessions/hooks"
-import { useTranslation } from "@/lib/i18n"
+
+import { PasswordInput } from "./password-input"
 import { PasswordStrengthMeter } from "./password-strength-meter"
 import { storeChallengeToken } from "./two-factor/challenge-storage"
 
@@ -41,7 +35,6 @@ export function SignUp({
   redirectTo,
   onSignUpSuccess,
 }: SignUpProps) {
-  const { t } = useTranslation()
   const navigate = useNavigate()
   const register = useRegister()
   const login = useLogin()
@@ -49,7 +42,6 @@ export function SignUp({
   const [username, setUsername] = useState("")
   const [displayName, setDisplayName] = useState("")
   const [password, setPassword] = useState("")
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false)
   const [submitted, setSubmitted] = useState(false)
 
   const target = redirectTo ?? "/"
@@ -119,15 +111,17 @@ export function SignUp({
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">{t("auth.signUp.title")}</h1>
-        <FieldDescription>{t("auth.signUp.firstAccount")}</FieldDescription>
+        <h1 className="text-xl font-semibold">Create account</h1>
+        <FieldDescription>
+          The first account of a fresh panel administers it.
+        </FieldDescription>
       </CardHeader>
 
       <CardContent>
         <form onSubmit={submit} noValidate>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="email">{t("common.email")}</FieldLabel>
+              <FieldLabel htmlFor="email">Email</FieldLabel>
               <Input
                 id="email"
                 name="email"
@@ -141,13 +135,13 @@ export function SignUp({
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="username">{t("common.username")}</FieldLabel>
+              <FieldLabel htmlFor="username">Username</FieldLabel>
               <Input
                 id="username"
                 name="username"
                 type="text"
                 autoComplete="username"
-                placeholder={t("auth.signUp.optional")}
+                placeholder="Optional"
                 disabled={pending}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
@@ -155,27 +149,25 @@ export function SignUp({
               {submitted &&
               normalizedUsername !== "" &&
               !usernameFormatValid ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {t("auth.signUp.usernameFormat")}
-                </p>
+                <ErrorText>
+                  Use 3–32 lowercase letters, digits, hyphens, or underscores.
+                </ErrorText>
               ) : null}
               {availability.data && !availability.data.available ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {t("auth.signUp.usernameTaken")}
-                </p>
+                <ErrorText>
+                  Username is already taken. Please try another.
+                </ErrorText>
               ) : null}
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="displayName">
-                {t("settings.profile.displayName")}
-              </FieldLabel>
+              <FieldLabel htmlFor="displayName">Display name</FieldLabel>
               <Input
                 id="displayName"
                 name="displayName"
                 type="text"
                 autoComplete="name"
-                placeholder={t("auth.signUp.optional")}
+                placeholder="Optional"
                 disabled={pending}
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
@@ -183,57 +175,32 @@ export function SignUp({
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="password">{t("common.password")}</FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="password"
-                  name="password"
-                  type={isPasswordVisible ? "text" : "password"}
-                  autoComplete="new-password"
-                  required
-                  disabled={pending}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={
-                      isPasswordVisible
-                        ? t("auth.signIn.hidePassword")
-                        : t("auth.signIn.showPassword")
-                    }
-                    title={
-                      isPasswordVisible
-                        ? t("auth.signIn.hidePassword")
-                        : t("auth.signIn.showPassword")
-                    }
-                    onClick={() => setIsPasswordVisible((visible) => !visible)}
-                  >
-                    {isPasswordVisible ? <EyeOff /> : <Eye />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+              <FieldLabel htmlFor="password">Password</FieldLabel>
+              <PasswordInput
+                id="password"
+                name="password"
+                autoComplete="new-password"
+                required
+                disabled={pending}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
               <PasswordStrengthMeter password={password} />
             </Field>
 
-            {failure ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(failure)}
-              </p>
-            ) : null}
+            {failure ? <ErrorAlert error={failure} /> : null}
 
             <Button type="submit" disabled={pending}>
-              {pending ? t("auth.signUp.creating") : t("auth.signUp.submit")}
+              {pending ? "Creating" : "Create account"}
             </Button>
           </FieldGroup>
         </form>
 
         <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            {t("auth.signUp.haveAccount")}{" "}
+            Already have an account?{" "}
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              {t("auth.signIn.submit")}
+              Sign in
             </Link>
           </FieldDescription>
         </div>

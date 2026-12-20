@@ -3772,6 +3772,7 @@ dependencies = [
  "domain-api-keys",
  "domain-audit",
  "domain-organizations",
+ "domain-servers",
  "hex",
  "http-core",
  "http-sessions",
@@ -4281,6 +4282,7 @@ version = "0.1.0"
 dependencies = [
  "app-access",
  "app-clustering",
+ "app-networking",
  "app-operations",
  "app-platform",
  "app-servers",

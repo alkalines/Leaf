@@ -11,7 +11,7 @@ use domain_firewall::{
     BulkApplyReport, FirewallPlan, FirewallPlanId, FirewallRule, NodeFirewall, PlanScope,
     PortRange, Protocol, RuleAction, ServerFirewall,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -141,17 +141,19 @@ pub struct SetNodeEnabled {
     get,
     path = "/api/v1/firewall/plans",
     operation_id = "listFirewallPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<FirewallPlanView>), (status = 401, description = "no session"))
 )]
 pub async fn list_plans(
     _user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<FirewallPlanView>>, ApiError> {
     let plans = state.firewall.list_plans().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /firewall/plans`: create a firewall plan.

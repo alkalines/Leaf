@@ -13,7 +13,7 @@ use domain_networking::{
     DnsRecord, DnsServer, DnsZone, DomainForwarding, ForwardProtocol, RecordType,
 };
 use domain_platform::DnsPlan;
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -289,18 +289,20 @@ fn forwarding_view(entry: &DomainForwarding) -> ForwardingView {
     get,
     path = "/api/v1/dns-servers",
     operation_id = "listDnsServers",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DnsServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_dns_servers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DnsServerView>>, ApiError> {
     actor.require(Permission::DnsList)?;
     let servers = state.dns.list_servers().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(servers.iter().map(server_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        servers.iter().map(server_view).collect(),
+        |view| format!("{} {}", view.name, view.address),
+    )))
 }
 
 /// `POST /dns-servers`: register a `PowerDNS` server.
@@ -395,21 +397,23 @@ pub async fn test_dns_server(
     get,
     path = "/api/v1/dns-zones",
     operation_id = "listDnsZones",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DnsZoneView>), (status = 401, description = "no session"))
 )]
 pub async fn list_dns_zones(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DnsZoneView>>, ApiError> {
     let zones = state
         .dns
         .list_zones(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(zones.iter().map(zone_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        zones.iter().map(zone_view).collect(),
+        |view| view.domain.clone(),
+    )))
 }
 
 /// `POST /dns-zones`: create a zone.
@@ -603,18 +607,20 @@ pub async fn set_dns_ptr(
     get,
     path = "/api/v1/dns-plans",
     operation_id = "listDnsPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DnsPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_dns_plans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DnsPlanView>>, ApiError> {
     actor.require(Permission::DnsList)?;
     let plans = state.dns.list_plans().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /dns-plans`: create a DNS plan.
@@ -658,23 +664,23 @@ pub async fn create_dns_plan(
     get,
     path = "/api/v1/domain-forwardings",
     operation_id = "listDomainForwardings",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<ForwardingView>), (status = 401, description = "no session"))
 )]
 pub async fn list_domain_forwardings(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<ForwardingView>>, ApiError> {
     let entries = state
         .dns
         .list_forwardings(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query
-            .0
-            .paginate(entries.iter().map(forwarding_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        entries.iter().map(forwarding_view).collect(),
+        |view| format!("{} {}", view.domain, view.target),
+    )))
 }
 
 /// `POST /domain-forwardings`: add a forwarding entry.

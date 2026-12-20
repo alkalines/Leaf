@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
@@ -15,8 +15,6 @@ const page = <T,>(items: T[]) => ({
   meta: { page: 1, per_page: 25, total: items.length },
 })
 
-/// The server detail files tab: the file browser lives on its own tab while
-/// the tools tab keeps the terminal, SFTP, and installers.
 let panel: Panel
 
 const SLOW = { timeout: 60_000 }
@@ -30,6 +28,15 @@ const admin = {
   permissions: ["root admin"],
   email_verified: true,
   externally_managed: false,
+} satisfies UserView
+
+const subuser = {
+  ...admin,
+  id: "6a1c1f1e-0000-4000-8000-000000000002",
+  email: "reader@example.com",
+  is_admin: false,
+  roles: [],
+  permissions: [],
 } satisfies UserView
 
 const branding = {
@@ -109,6 +116,12 @@ const file = {
   editable: true,
 } satisfies FileEntryView
 
+function openFiles(viewer: UserView, access: unknown) {
+  panel.on("GET /api/v1/users/me", () => json(viewer))
+  panel.on(`GET /api/v1/servers/${server.id}/access`, () => json(access))
+  renderApp(`/servers/${server.id}/files`)
+}
+
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/branding", () => json(branding))
@@ -118,34 +131,134 @@ beforeEach(() => {
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
   )
-  panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
   panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () =>
     json(page([])),
   )
-  panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
-    json({ full_access: true, permissions: [] }),
-  )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
 })
 
-describe("the server detail files tab", () => {
-  it("lists the server files on the files tab and keeps the tools tab", {
-    timeout: 180_000,
-  }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/files`, () => json(page([file])))
+describe("the server Files page", () => {
+  it(
+    "lists files and uploads one from a FormSheet",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      let uploaded: unknown
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/files`, async (request) => {
+        uploaded = await request.json()
 
-    renderApp(`/servers/${server.id}`)
+        return json(file, 201)
+      })
+      openFiles(admin, { full_access: true, permissions: [] })
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
+      expect(
+        await screen.findByRole("heading", { name: "Files", level: 1 }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("/server.properties")).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Upload file" }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Search files" }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole("tab", { name: "Files" }))
-    expect(await screen.findByText("/server.properties")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Upload file" }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Tools" })).toBeInTheDocument()
-  })
+      await userEvent.click(screen.getByRole("button", { name: "Upload file" }))
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Path"), "/motd.txt")
+      await userEvent.type(within(sheet).getByLabelText("Content"), "Welcome")
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Upload" }),
+      )
+      await waitFor(() => {
+        expect(uploaded).toMatchObject({
+          path: "/motd.txt",
+          content: "Welcome",
+          permissions: "0644",
+        })
+      })
+    },
+  )
+
+  it(
+    "downloads and deletes a file with confirmation",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      let deleted = false
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/files/download`, () =>
+        json({ path: file.path, content: "motd=hi", content_base64: "" }),
+      )
+      panel.on(`DELETE /api/v1/servers/${server.id}/files`, () => {
+        deleted = true
+
+        return new Response(null, { status: 204 })
+      })
+      openFiles(admin, { full_access: true, permissions: [] })
+
+      expect(
+        await screen.findByText("/server.properties", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for /server.properties" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Download" }))
+      expect(
+        await screen.findByText("Downloaded /server.properties"),
+      ).toBeInTheDocument()
+      expect(screen.getByText("motd=hi")).toBeInTheDocument()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for /server.properties" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
+      const dialog = await screen.findByRole("alertdialog")
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Delete" }),
+      )
+      await waitFor(() => {
+        expect(deleted).toBe(true)
+      })
+    },
+  )
+
+  it(
+    "hides file mutations from a read-only subuser",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      openFiles(subuser, { full_access: false, permissions: ["file.read"] })
+
+      expect(
+        await screen.findByText("/server.properties", {}, SLOW),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Upload file" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Rename" })).toBeNull()
+      expect(
+        screen.queryByRole("button", { name: "Create directory" }),
+      ).toBeNull()
+      expect(screen.queryByRole("button", { name: "Compress" })).toBeNull()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for /server.properties" }),
+      )
+      expect(
+        screen.getByRole("menuitem", { name: "Download" }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull()
+    },
+  )
 })

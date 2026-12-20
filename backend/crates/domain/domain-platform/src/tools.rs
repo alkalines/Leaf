@@ -600,7 +600,7 @@ impl SftpCredential {
         &self.password_ciphertext
     }
 
-    /// The credential fingerprint, which is what reads return.
+    /// The credential fingerprint.
     #[must_use]
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint

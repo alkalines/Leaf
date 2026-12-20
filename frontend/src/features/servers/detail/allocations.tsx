@@ -1,128 +1,194 @@
-import type { ServerView } from "@/client"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { Check, Plus, Trash2 } from "lucide-react"
+import { useMemo, useState } from "react"
 import {
+  type AllocationView,
   addServerAllocation,
-  listServerAllocations,
   releaseServerAllocation,
   updateServerAllocation,
 } from "@/client"
-import { Button } from "@/components/ui/button"
-import { DataTable, Section, useAction, useList } from "@/features/admin/kit"
+import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { ErrorAlert } from "@/components/interface/primitives"
+
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { tableColumns } from "@/features/admin/columns"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
-import { useTranslation } from "@/lib/i18n"
+import { useServer } from "./server"
+
+function addressLabel(allocation: AllocationView): string {
+  const address =
+    allocation.show_port === false
+      ? allocation.ip
+      : `${allocation.ip}:${allocation.port}`
+
+  return allocation.alias ? `${allocation.alias} (${address})` : address
+}
 
 /// The network allocations bound to one server.
-export function AllocationsTab({ server }: { server: ServerView }) {
+export function AllocationsSection({ serverId }: { serverId: string }) {
   const access = useServerAccess()
-  const { t } = useTranslation()
-  const allocations = useList(
-    ["server", server.id, "allocations"],
-    async () => {
-      const { data } = await listServerAllocations({
-        path: { id: server.id },
+  const queryClient = useQueryClient()
+  const server = useServer(serverId)
+  const [releasing, setReleasing] = useState<AllocationView | null>(null)
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["server", serverId, "allocations"],
+    })
+  }
+
+  const add = useMutation({
+    mutationFn: async () => {
+      await addServerAllocation({
+        path: { id: serverId },
         throwOnError: true,
       })
-
-      return data?.data ?? []
     },
-  )
-  const invalidate = [["server", server.id, "allocations"]]
-  const add = useAction(
-    () =>
-      addServerAllocation({
-        path: { id: server.id },
-        throwOnError: true,
-      }),
-    invalidate,
-  )
-  const makePrimary = useAction(
-    (allocation: string) =>
-      updateServerAllocation({
-        path: { id: server.id, allocation },
+    onSuccess: invalidate,
+  })
+
+  const makePrimary = useMutation({
+    mutationFn: async (allocation: string) => {
+      await updateServerAllocation({
+        path: { id: serverId, allocation },
         body: { primary: true },
         throwOnError: true,
-      }),
-    invalidate,
-  )
-  const release = useAction(
-    (allocation: string) =>
-      releaseServerAllocation({
-        path: { id: server.id, allocation },
+      })
+    },
+    onSuccess: invalidate,
+  })
+
+  const release = useMutation({
+    mutationFn: async (allocation: string) => {
+      await releaseServerAllocation({
+        path: { id: serverId, allocation },
         throwOnError: true,
-      }),
-    invalidate,
+      })
+    },
+    onSuccess: () => {
+      setReleasing(null)
+      invalidate()
+    },
+  })
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, AllocationView>[]>(
+    () =>
+      tableColumns<AllocationView>([
+        {
+          id: "address",
+          title: "Address",
+          cell: (row) => (
+            <span className="font-medium">{addressLabel(row)}</span>
+          ),
+          primary: true,
+          minSize: 160,
+        },
+        {
+          id: "ip",
+          title: "IP",
+          cell: (row) => row.ip,
+        },
+        {
+          id: "port",
+          title: "Port",
+          cell: (row) => row.port,
+        },
+      ]),
+    [],
   )
 
-  const held = allocations.data ?? []
-  const limit =
-    server.allocation_limit === 0
-      ? t("servers.allocations.noAllowed")
-      : t("servers.allocations.used", {
-          used: held.length,
-          limit: server.allocation_limit,
-        })
+  const limit = server.data?.allocation_limit ?? 0
+  const description = server.data
+    ? limit === 0
+      ? "No allocations allowed."
+      : `Addresses bound to this server (${limit} allowed).`
+    : "Addresses bound to this server."
 
   return (
-    <Section
-      title={t("servers.allocations.title")}
-      description={t("servers.allocations.description", { limit })}
-      error={
-        allocations.error ?? add.error ?? makePrimary.error ?? release.error
-      }
-      actions={
-        access.can("allocation.create") ? (
-          <Button
-            size="sm"
-            disabled={add.isPending}
-            onClick={() => add.mutate(undefined)}
-          >
-            {t("servers.allocations.add")}
-          </Button>
-        ) : null
-      }
-    >
-      <DataTable
-        rows={held}
-        rowKey={(row) => row.id}
-        empty={t("servers.allocations.empty")}
-        columns={[
-          {
-            header: t("common.address"),
-            render: (row) => {
-              const address =
-                row.show_port === false ? row.ip : `${row.ip}:${row.port}`
-
-              return row.alias ? `${row.alias} (${address})` : address
-            },
-          },
-          {
-            header: "",
-            render: (row) => (
-              <div className="flex flex-nowrap gap-2">
-                {access.can("allocation.update") ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={makePrimary.isPending}
-                    onClick={() => makePrimary.mutate(row.id)}
-                  >
-                    {t("servers.allocations.makePrimary")}
-                  </Button>
-                ) : null}
-                {access.can("allocation.delete") ? (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={release.isPending}
-                    onClick={() => release.mutate(row.id)}
-                  >
-                    {t("servers.allocations.release")}
-                  </Button>
-                ) : null}
-              </div>
-            ),
-          },
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={add.error ?? makePrimary.error ?? release.error} />
+      <ResourceTable
+        title="Allocations"
+        description={description}
+        columns={columns}
+        getRowId={(allocation) => allocation.id}
+        getRowLabel={addressLabel}
+        queryKey={["server", serverId, "allocations"]}
+        query={(request) =>
+          fetchPage<AllocationView>(
+            `/api/v1/servers/${serverId}/allocations`,
+            request,
+          )
+        }
+        searchPlaceholder="Search allocations…"
+        filters={[
+          { key: "address", label: "Address", type: "text" },
+          { key: "ip", label: "IP", type: "text" },
+          { key: "port", label: "Port", type: "number" },
+          { key: "alias", label: "Alias", type: "text" },
+          { key: "show_port", label: "Show port", type: "boolean" },
         ]}
+        empty="No allocations bound."
+        actions={
+          access.can("allocation.create")
+            ? [
+                {
+                  label: "Add allocation",
+                  icon: Plus,
+                  disabled: add.isPending,
+                  onClick: () => add.mutate(),
+                },
+              ]
+            : undefined
+        }
+        rowActions={(allocation) => {
+          const actions: RowAction[] = []
+          if (access.can("allocation.update")) {
+            actions.push({
+              label: "Make primary",
+              icon: Check,
+              disabled: makePrimary.isPending,
+              onSelect: () => makePrimary.mutate(allocation.id),
+            })
+          }
+          if (access.can("allocation.delete")) {
+            actions.push({
+              label: "Release",
+              icon: Trash2,
+              destructive: true,
+              disabled: release.isPending,
+              onSelect: () => setReleasing(allocation),
+            })
+          }
+          return actions
+        }}
       />
-    </Section>
+
+      <ConfirmDialog
+        open={releasing !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReleasing(null)
+          }
+        }}
+        title="Release allocation"
+        description={
+          <>
+            Release {releasing ? addressLabel(releasing) : "this allocation"}{" "}
+            from this server?
+          </>
+        }
+        confirmLabel="Release"
+        pending={release.isPending}
+        onConfirm={() => {
+          if (releasing) {
+            release.mutate(releasing.id)
+          }
+        }}
+      />
+    </div>
   )
 }

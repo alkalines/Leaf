@@ -1,41 +1,31 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { getPanelHealth, refreshPanelHealth } from "@/client"
-import { Badge, type BadgeVariant } from "@/components/ui/badge"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { RefreshCw } from "lucide-react"
+import { useMemo } from "react"
+import {
+  getPanelHealth,
+  type HealthReportView,
+  refreshPanelHealth,
+} from "@/client"
+import { ErrorAlert, StatCard } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { healthTone, StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { DataTable, Section } from "@/features/admin/kit"
-import { errorMessage } from "@/features/sessions/hooks"
-import { toApiError } from "@/lib/api"
-import { useTranslation } from "@/lib/i18n"
+import { tableColumns } from "@/features/admin/columns"
+import { useQueryData } from "@/features/admin/kit"
+import { clientPage } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
+
 import { AdminPageHeader } from "./common"
 
-function healthTone(status: string): BadgeVariant {
-  switch (status) {
-    case "ok":
-      return "default"
-    case "warning":
-      return "outline"
-    case "failed":
-      return "destructive"
-    default:
-      return "secondary"
-  }
-}
+type HealthCheck = HealthReportView["checks"][number]
 
 /// The panel health checks and a refresh action.
 export function HealthScreen() {
   const queryClient = useQueryClient()
-  const { t } = useTranslation()
-  const health = useQuery({
-    queryKey: ["admin", "health"],
-    queryFn: async () => {
-      try {
-        const { data } = await getPanelHealth({ throwOnError: true })
-
-        return data
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const health = useQueryData(["admin", "health"], async () => {
+    const { data } = await getPanelHealth({ throwOnError: true })
+    return data
   })
   const refresh = useMutation({
     mutationFn: async () => {
@@ -49,74 +39,108 @@ export function HealthScreen() {
   })
 
   const report = health.data
+  const failed = report
+    ? report.checks.filter((check) => check.status === "failed").length
+    : 0
+  const warnings = report
+    ? report.checks.filter((check) => check.status === "warning").length
+    : 0
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, HealthCheck>[]>(
+    () =>
+      tableColumns<HealthCheck>([
+        {
+          id: "title",
+          accessorKey: "title",
+          title: "Check",
+          cell: (row) => <span className="font-medium">{row.title}</span>,
+          hideable: false,
+        },
+        {
+          id: "status",
+          accessorKey: "status",
+          title: "Status",
+          cell: (row) => (
+            <StatusBadge tone={healthTone(row.status)}>
+              {row.status}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "message",
+          accessorKey: "message",
+          title: "Message",
+          cell: (row) => row.message,
+        },
+      ]),
+    [],
+  )
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title={t("admin.health.title")}
-        description={t("admin.health.description")}
+        title="Health"
+        description="Panel and node health checks."
         actions={
           <Button
             variant="outline"
             disabled={refresh.isPending}
             onClick={() => refresh.mutate(undefined)}
           >
-            {refresh.isPending
-              ? t("common.refreshing")
-              : t("admin.health.refresh")}
+            <RefreshCw className="size-4" />
+            {refresh.isPending ? "Refreshing..." : "Refresh checks"}
           </Button>
         }
       />
 
-      {(health.error ?? refresh.error) ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMessage(health.error ?? refresh.error)}
-        </p>
-      ) : null}
+      <ErrorAlert error={health.error ?? refresh.error} />
 
-      <Section
-        title={t("admin.health.overall")}
-        description={
-          report
-            ? t("admin.health.checkedAt", { time: report.checked_at })
-            : t("admin.health.loadingChecks")
-        }
-      >
-        {report ? (
-          <div className="flex items-center gap-3">
-            <Badge variant={healthTone(report.status)}>{report.status}</Badge>
-            <span className="text-sm text-muted-foreground">
-              {t("admin.health.summary", {
-                failed: report.checks.filter(
-                  (check) => check.status === "failed",
-                ).length,
-                warnings: report.checks.filter(
-                  (check) => check.status === "warning",
-                ).length,
-              })}
-            </span>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-        )}
-      </Section>
-
-      <Section title={t("admin.health.checks")} error={health.error}>
-        <DataTable
-          rows={report?.checks ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: t("admin.health.check"), render: (row) => row.title },
-            {
-              header: t("common.status"),
-              render: (row) => (
-                <Badge variant={healthTone(row.status)}>{row.status}</Badge>
-              ),
-            },
-            { header: t("common.message"), render: (row) => row.message },
-          ]}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <StatCard
+          label="Overall status"
+          value={
+            report ? (
+              <StatusBadge tone={healthTone(report.status)}>
+                {report.status}
+              </StatusBadge>
+            ) : (
+              "Loading"
+            )
+          }
+          hint={report ? `Checked at ${report.checked_at}` : "Loading checks."}
         />
-      </Section>
+        <StatCard label="Failed checks" value={failed} />
+        <StatCard label="Warnings" value={warnings} />
+      </div>
+
+      <ResourceTable
+        title="Checks"
+        columns={columns}
+        getRowId={(check) => check.id}
+        getRowLabel={(check) => check.title}
+        queryKey={["admin", "health", "checks", report]}
+        query={async (request) =>
+          clientPage(report?.checks ?? [], request, (check) =>
+            [check.title, check.status, check.message].join(" "),
+          )
+        }
+        searchPlaceholder="Search checks…"
+        filters={[
+          { key: "title", label: "Check", type: "text" },
+          {
+            key: "status",
+            label: "Status",
+            type: "select",
+            options: [
+              { value: "ok", label: "ok" },
+              { value: "warning", label: "warning" },
+              { value: "failed", label: "failed" },
+            ],
+          },
+          { key: "message", label: "Message", type: "text" },
+        ]}
+        showRowActions={false}
+      />
     </div>
   )
 }

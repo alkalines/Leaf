@@ -1,7 +1,6 @@
 import { cn } from "cn"
 import type { ReactNode } from "react"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
-import { RenderHook } from "@/lib/render-hooks"
 
 /// Search parameters the auth screens understand.
 export type AuthSearch = {
@@ -42,10 +41,7 @@ export function AuthLayout({ children, className }: AuthLayoutProps) {
       <main className={cn("flex w-full justify-center", className)}>
         {children}
       </main>
-
-      <RenderHook position="footer-start" />
       <BrandingFooter />
-      <RenderHook position="footer-end" />
     </div>
   )
 }

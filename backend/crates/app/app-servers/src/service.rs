@@ -694,19 +694,6 @@ impl ServerService {
             return Err(error);
         }
         self.enqueue_provision(&server, &actor).await?;
-        let activity = actor
-            .audit
-            .activity(AuditEvent::ServerCreate, self.clock.now())
-            .with_server(server.id())
-            .with_subject(AuditSubject::server(
-                server.id(),
-                Some(server.name().to_owned()),
-            ))
-            .with_properties(json!({
-                "name": server.name(),
-                "kind": server.kind().as_str(),
-                "node": server.node_id().to_string(),
-            }));
         let context = actor.audit.clone();
         let draft = server_audit_draft(
             &context,
@@ -731,9 +718,7 @@ impl ServerService {
             "reinstall_limit": server.reinstall_limit(),
             "bandwidth_gb": server.bandwidth_limit().as_gb(),
         }));
-        self.audit
-            .append_with_activity(&draft, Some(&activity))
-            .await?;
+        self.audit.append(&draft).await?;
 
         placement.release().await?;
         self.send_server_template(&server, EmailTemplateKind::ServerCreated)
@@ -970,18 +955,6 @@ impl ServerService {
                 action,
             })
             .await?;
-        let activity_event = match action {
-            PowerAction::Start => AuditEvent::ServerPowerStart,
-            PowerAction::Stop => AuditEvent::ServerPowerStop,
-            PowerAction::Restart => AuditEvent::ServerPowerRestart,
-            PowerAction::Kill => AuditEvent::ServerPowerKill,
-        };
-        let activity = actor
-            .audit
-            .activity(activity_event, self.clock.now())
-            .with_server(id)
-            .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
-            .with_properties(json!({ "action": action.as_str() }));
         let context = actor.audit.clone();
         let draft = server_audit_draft(
             &context,
@@ -991,9 +964,7 @@ impl ServerService {
             AuditOutcome::Success,
         )
         .with_properties(json!({ "action": action.as_str() }));
-        self.audit
-            .append_with_activity(&draft, Some(&activity))
-            .await?;
+        self.audit.append(&draft).await?;
 
         Ok(record)
     }
@@ -1038,12 +1009,6 @@ impl ServerService {
             }
         }
         self.jobs.enqueue(Job::Delete { server_id: id }).await?;
-        let activity = actor
-            .audit
-            .activity(AuditEvent::ServerDelete, self.clock.now())
-            .with_server(id)
-            .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
-            .with_properties(json!({}));
         let requested = server_audit_draft(
             &context,
             AuditEvent::ServerDeletionRequested,
@@ -1051,9 +1016,7 @@ impl ServerService {
             &server,
             AuditOutcome::Success,
         );
-        self.audit
-            .append_with_activity(&requested, Some(&activity))
-            .await?;
+        self.audit.append(&requested).await?;
         let status = status_change_draft(&context, at, &server, previous, "delete_requested");
         self.audit.append(&status).await?;
         Ok(())
@@ -1379,12 +1342,9 @@ impl ServerService {
                     }
                 }
                 ServerStatus::RestoringBackup => {
-                    if server
+                    changed = server
                         .fail_restore("the node restarted during the restore")
-                        .is_ok()
-                    {
-                        changed = true;
-                    }
+                        .is_ok();
                 }
                 _ => {}
             }

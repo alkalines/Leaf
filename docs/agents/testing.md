@@ -16,7 +16,7 @@ Does a unit test need the database? The test is in the wrong layer: move it up t
 
 ## Database (`just test-db`)
 
-Only the `persistence` crate, in `persistence/tests/`, with `required-features = ["db-tests"]`. It uses the Postgres already running (`just dev-db`) via `DATABASE_URL`, and each test runs in a transaction with rollback, which keeps tests independent and parallel. Test containers (testcontainers and the like) stay out of the project: the real database always comes from `just dev-db`.
+Only the `persistence` crate, in `persistence/tests/`, with `required-features = ["db-tests"]`, plus the `jobs` queue suite. It uses the Postgres already running (`just dev-db`) through a dedicated `leaf_test` database that `just test-db` creates and migrates, so it can run while the dev stack owns `leaf`; the suites share `leaf_test` and serialize with an advisory lock, clearing their tables per test. Test containers (testcontainers and the like) stay out of the project: the real database always comes from `just dev-db`.
 
 ## E2E (`just e2e`)
 

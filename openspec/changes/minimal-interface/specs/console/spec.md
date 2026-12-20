@@ -1,0 +1,34 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: In-browser terminal
+The server detail SHALL present the console on the Console page at the server index, with a terminal attached to the console WebSocket and noVNC for VMs with a VNC/Serial switch. The page SHALL support command submission with in-page history, apply console row and font preferences, and show an error banner on socket failure.
+
+#### Scenario: Typing reaches the instance
+- **WHEN** the user types in the Console page of a running server
+- **THEN** the instance's echo of that input is rendered in the terminal
+
+#### Scenario: VM console renders video
+- **WHEN** the user opens the Console page of a running VM
+- **THEN** the VM's graphical console renders through noVNC and input reaches it
+
+#### Scenario: VM serial console switch
+- **WHEN** the user switches a VM's Console page from VNC to Serial
+- **THEN** the terminal attaches to the console WebSocket and typed input reaches it
+
+#### Scenario: VM placeholder
+- **WHEN** the user opens the Console page of a VM whose console cannot be attached (not running or unsupported)
+- **THEN** the page shows a placeholder stating the VM console is not available
+
+#### Scenario: Container console at the server index
+- **WHEN** the user opens a container's server index
+- **THEN** the terminal is attached to the console WebSocket
+
+#### Scenario: Command history and preferences
+- **WHEN** the user submits a command and opens the Console page with configured rows
+- **THEN** the command appears in the console, history recalls it, and the terminal opens with the configured rows
+
+#### Scenario: Console socket failure shown
+- **WHEN** the console WebSocket closes unexpectedly
+- **THEN** an error banner explains the failure with a troubleshooting link

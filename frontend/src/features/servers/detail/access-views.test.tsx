@@ -1,9 +1,12 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { AllocationView, ServerView, UserView } from "@/client"
-import { buildServerAccess } from "@/features/servers/access"
-import { visibleServerTabs } from "@/features/servers/detail/tabs"
+import type {
+  AllocationView,
+  AuditEntryView,
+  ServerView,
+  UserView,
+} from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
@@ -102,10 +105,46 @@ const allocation = {
   show_port: true,
 } satisfies AllocationView
 
-function openServer(viewer: UserView, access: unknown) {
+const activity = {
+  id: "audit-1",
+  event_id: "audit-event-1",
+  sequence: 1,
+  occurred_at: "2026-12-18T10:00:00Z",
+  recorded_at: "2026-12-18T10:00:01Z",
+  category: "server",
+  event: "server:power.start",
+  outcome: "success",
+  actor: {
+    kind: "user",
+    id: admin.id,
+    label: admin.email,
+    role: null,
+    auth_method: "session",
+    token_id: null,
+  },
+  organization_id: null,
+  server_id: server.id,
+  node_id: null,
+  subjects: [{ kind: "server", id: server.id, label: "web-1" }],
+  changes: [],
+  properties: {},
+  ip: "127.0.0.1",
+  user_agent: null,
+  correlation_id: "c1",
+  intent_id: null,
+  source: "panel",
+  prev_hash: null,
+  hash: "abc123",
+} satisfies AuditEntryView
+
+function openServer(
+  viewer: UserView,
+  access: unknown,
+  path = `/servers/${server.id}`,
+) {
   panel.on("GET /api/v1/users/me", () => json(viewer))
   panel.on(`GET /api/v1/servers/${server.id}/access`, () => json(access))
-  renderApp(`/servers/${server.id}`)
+  renderApp(path)
 }
 
 beforeEach(() => {
@@ -135,212 +174,315 @@ beforeEach(() => {
     json(page([])),
   )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/sftp/credentials`, () =>
+    json(null),
+  )
+  panel.on("GET /api/v1/webhooks", () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/firewall`, () =>
+    json({ rules: [] }),
+  )
   panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
     json(page([allocation])),
   )
 })
 
-describe("which server tabs a caller may open", () => {
-  const noAdmin = {
-    canAdmin: false,
-    canUpdateServers: false,
-    canManageBackups: false,
-    canWebhooks: false,
-  }
+describe("the server detail pages for each kind of caller", () => {
+  it(
+    "shows the owner the server pages and no administrator-only links",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(owner, { full_access: true, permissions: [] })
 
-  it("lists a tab only when the caller holds a permission its reads need", () => {
-    const tabs = visibleServerTabs(
-      buildServerAccess(false, ["websocket.connect", "backup.read"]),
-      noAdmin,
-    )
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of [
+        "Files",
+        "Schedules",
+        "Databases",
+        "Network",
+        "Startup",
+        "Volumes & Disks",
+        "Activity Log",
+      ]) {
+        expect(
+          within(nav).getByRole("link", { name: label }),
+        ).toBeInTheDocument()
+      }
+      for (const label of [
+        "Firewall",
+        "Allocations",
+        "Mounts",
+        "Notifications",
+        "Transfers",
+        "Webhooks",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+    },
+  )
 
-    expect(tabs.has("backups")).toBe(true)
-    expect(tabs.has("console")).toBe(true)
-    expect(tabs.has("schedules")).toBe(false)
-    expect(tabs.has("settings")).toBe(false)
-    expect(tabs.has("lifecycle")).toBe(false)
-  })
+  it(
+    "opens allocations from the sidebar and lets the owner manage them",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let added = false
+      let madePrimary = false
+      let released = false
+      panel.on(`POST /api/v1/servers/${server.id}/allocations`, () => {
+        added = true
 
-  it("gives the owner every server tab but keeps administrator-only tabs closed", () => {
-    const tabs = visibleServerTabs(buildServerAccess(true, []), noAdmin)
+        return json(allocation, 201)
+      })
+      panel.on(
+        `PATCH /api/v1/servers/${server.id}/allocations/${allocation.id}`,
+        async (request) => {
+          const body = (await request.json()) as { primary?: boolean }
+          madePrimary = body.primary === true
 
-    expect(tabs.has("lifecycle")).toBe(true)
-    expect(tabs.has("allocations")).toBe(true)
-    expect(tabs.has("settings")).toBe(true)
-    expect(tabs.has("transfers")).toBe(false)
-    expect(tabs.has("webhooks")).toBe(false)
-  })
+          return json(allocation)
+        },
+      )
+      panel.on(
+        `DELETE /api/v1/servers/${server.id}/allocations/${allocation.id}`,
+        () => {
+          released = true
 
-  it("opens transfers and webhooks for an administrator", () => {
-    const tabs = visibleServerTabs(buildServerAccess(true, []), {
-      canAdmin: true,
-      canUpdateServers: true,
-      canManageBackups: true,
-      canWebhooks: true,
-    })
+          return new Response(null, { status: 204 })
+        },
+      )
+      openServer(owner, { full_access: true, permissions: [] })
 
-    expect(tabs.has("transfers")).toBe(true)
-    expect(tabs.has("webhooks")).toBe(true)
-  })
-})
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        within(
+          await screen.findByRole("navigation", { name: "Server" }),
+        ).getByRole("link", { name: "Network" }),
+      )
 
-describe("the server detail for each kind of caller", () => {
-  it("shows the owner every control, and no administrator-only tab", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(owner, { full_access: true, permissions: [] })
+      expect(
+        await screen.findByRole("heading", { name: "Firewall", level: 2 }),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Add allocation" }),
+      ).toBeInTheDocument()
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    for (const action of ["start", "stop", "restart", "kill", "Delete"]) {
-      expect(screen.getByRole("button", { name: action })).toBeInTheDocument()
-    }
-    expect(screen.getByRole("tab", { name: "Lifecycle" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Allocations" })).toBeInTheDocument()
-    expect(screen.queryByRole("tab", { name: "Transfers" })).toBeNull()
-    expect(screen.queryByRole("tab", { name: "Webhooks" })).toBeNull()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add allocation" }),
+      )
+      await waitFor(() => {
+        expect(added).toBe(true)
+      })
 
-    await userEvent.click(screen.getByRole("tab", { name: "Allocations" }))
-    expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Add allocation" }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Release" })).toBeInTheDocument()
-  })
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      )
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Make primary" }),
+      )
+      await waitFor(() => {
+        expect(madePrimary).toBe(true)
+      })
 
-  it("hides what a subuser was not granted", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(subuser, {
-      full_access: false,
-      permissions: [
-        "websocket.connect",
-        "control.start",
-        "allocation.read",
-        "file.read",
-      ],
-    })
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Release" }))
+      const dialog = await screen.findByRole("alertdialog")
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Release" }),
+      )
+      await waitFor(() => {
+        expect(released).toBe(true)
+      })
+    },
+  )
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "start" })).toBeInTheDocument()
-    for (const action of ["stop", "restart", "kill", "Delete"]) {
-      expect(screen.queryByRole("button", { name: action })).toBeNull()
-    }
-    for (const tab of [
-      "Backups",
-      "Lifecycle",
-      "Volumes",
-      "Subusers",
-      "Schedules",
-      "Databases",
-      "Settings",
-      "Transfers",
-      "Webhooks",
-    ]) {
-      expect(screen.queryByRole("tab", { name: tab })).toBeNull()
-    }
-    expect(screen.getByRole("tab", { name: "Allocations" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Tools" })).toBeInTheDocument()
+  it(
+    "hides what a subuser was not granted",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(subuser, {
+        full_access: false,
+        permissions: [
+          "websocket.connect",
+          "control.start",
+          "allocation.read",
+          "file.read",
+        ],
+      })
 
-    await userEvent.click(screen.getByRole("tab", { name: "Allocations" }))
-    expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add allocation" })).toBeNull()
-    expect(screen.queryByRole("button", { name: "Release" })).toBeNull()
-    expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull()
-  })
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      expect(
+        screen.getAllByRole("button", { name: "Start" }).length,
+      ).toBeGreaterThan(0)
+      for (const action of ["Stop", "Restart", "Kill", "Delete"]) {
+        expect(screen.queryByRole("button", { name: action })).toBeNull()
+      }
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of [
+        "Schedules",
+        "Databases",
+        "Volumes & Disks",
+        "Startup",
+        "Access Control",
+        "Server settings",
+        "Firewall",
+        "Allocations",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
+      expect(
+        within(nav).getByRole("link", { name: "Network" }),
+      ).toBeInTheDocument()
+      expect(
+        within(nav).getByRole("link", { name: "Files" }),
+      ).toBeInTheDocument()
 
-  it("gives an administrator the transfers, settings, and webhooks tabs", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(admin, { full_access: true, permissions: [] })
+      await userEvent.click(within(nav).getByRole("link", { name: "Network" }))
+      expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Add allocation" }),
+      ).toBeNull()
+      expect(
+        screen.queryByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      ).toBeNull()
+      expect(screen.queryByRole("group", { name: "Firewall mode" })).toBeNull()
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/firewall`,
+        ),
+      ).toBe(false)
+    },
+  )
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    for (const tab of ["Transfers", "Settings", "Webhooks", "Allocations"]) {
-      expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument()
-    }
+  it(
+    "shows the webhooks card in Server Settings for an administrator",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      openServer(admin, { full_access: true, permissions: [] })
 
-    await userEvent.click(screen.getByRole("tab", { name: "Settings" }))
-    expect(
-      await screen.findByRole("button", { name: "Save limits" }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Show install logs" }),
-    ).toBeInTheDocument()
-  })
+      expect(
+        await screen.findByRole("heading", { name: "game-server" }, SLOW),
+      ).toBeInTheDocument()
+      const nav = await screen.findByRole("navigation", { name: "Server" })
+      for (const label of ["Volumes & Disks", "Network"]) {
+        expect(
+          within(nav).getByRole("link", { name: label }),
+        ).toBeInTheDocument()
+      }
+      for (const label of [
+        "Firewall",
+        "Allocations",
+        "Transfers",
+        "Webhooks",
+        "Notifications",
+        "Mounts",
+      ]) {
+        expect(
+          within(nav).queryByRole("link", { name: label }),
+        ).not.toBeInTheDocument()
+      }
 
-  it("shows the owner's settings without the administrator-only limits", {
-    timeout: 60_000,
-  }, async () => {
-    openServer(owner, { full_access: true, permissions: [] })
+      await userEvent.click(
+        within(nav).getByRole("link", { name: "Server settings" }),
+      )
+      expect(
+        await screen.findByRole("heading", { name: "Notifications" }),
+      ).toBeInTheDocument()
+      expect(screen.getByText("To be constructed")).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Create webhook" }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
-    await userEvent.click(
-      await screen.findByRole("tab", { name: "Settings" }, SLOW),
-    )
-    expect(
-      await screen.findByRole("button", { name: "Rename" }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Save limits" })).toBeNull()
-    expect(
-      screen.queryByRole("button", { name: "Show install logs" }),
-    ).toBeNull()
-  })
+  it(
+    "omits the port from an allocation whose port display is disabled",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
+        json(page([{ ...allocation, show_port: false }])),
+      )
+      openServer(
+        owner,
+        { full_access: true, permissions: [] },
+        `/servers/${server.id}/network`,
+      )
 
-  it("omits the port from an allocation whose port display is disabled", {
-    timeout: 60_000,
-  }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
-      json(page([{ ...allocation, show_port: false }])),
-    )
-    openServer(owner, { full_access: true, permissions: [] })
+      expect(
+        (await screen.findAllByText("203.0.113.10")).length,
+      ).toBeGreaterThan(0)
+      expect(screen.queryByText("203.0.113.10:25565")).toBeNull()
+    },
+  )
 
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("tab", { name: "Allocations" }))
+  it(
+    "reads the server audit feed on the Activity Log page",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/audit-logs`, () =>
+        json({ data: [activity], meta: { next_cursor: null } }),
+      )
+      openServer(
+        owner,
+        { full_access: true, permissions: [] },
+        `/servers/${server.id}/activity`,
+      )
 
-    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
-    expect(screen.queryByText("203.0.113.10:25565")).toBeNull()
-  })
-
-  it("reinstalls a game server without a template or root password", {
-    timeout: 90_000,
-  }, async () => {
-    let reinstalled = false
-    panel.on(`POST /api/v1/servers/${server.id}/reinstall`, () => {
-      reinstalled = true
-
-      return json({ ...server, status: "installing" }, 202)
-    })
-    panel.on("GET /api/v1/templates", () =>
-      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
-    )
-    panel.on("GET /api/v1/vps-plans", () =>
-      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
-    )
-    panel.on("GET /api/v1/nodes/placement", () => json(page([])))
-    openServer(owner, { full_access: true, permissions: [] })
-
-    expect(
-      await screen.findByRole("heading", { name: "game-server" }, SLOW),
-    ).toBeInTheDocument()
-    await userEvent.click(
-      await screen.findByRole("tab", { name: "Lifecycle" }, SLOW),
-    )
-
-    expect(
-      await screen.findByRole("button", { name: "Reinstall" }),
-    ).toBeInTheDocument()
-    expect(document.getElementById("rebuild-password")).toBeNull()
-    expect(screen.queryByText("Pick a template")).toBeNull()
-    await userEvent.click(screen.getByRole("button", { name: "Reinstall" }))
-
-    await waitFor(() => {
-      expect(reinstalled).toBe(true)
-    })
-  })
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: "Activity Log", level: 1 },
+          SLOW,
+        ),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("server:power.start")).toBeInTheDocument()
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/audit-logs`,
+        ),
+      ).toBe(true)
+      expect(
+        panel.calls.some(
+          (call) =>
+            new URL(call.url).pathname ===
+            `/api/v1/servers/${server.id}/activity`,
+        ),
+      ).toBe(false)
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+    },
+  )
 })

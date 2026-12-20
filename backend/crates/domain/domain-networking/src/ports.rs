@@ -203,6 +203,7 @@ pub async fn run_ip_pool_contract(build: impl Fn() -> Arc<dyn IpPoolRepository>)
     .expect("valid pool");
     let node = NodeId::new();
     pool.add_node(node);
+    pool.add_node_group(crate::ids::NodeGroupId::new());
     pool.add_address(crate::pool::PoolIp::new(
         crate::ids::IpAddressId::new(),
         "10.0.0.10".parse().expect("valid"),
@@ -239,12 +240,14 @@ pub async fn run_ipv6_subnet_contract(build: impl Fn() -> Arc<dyn Ipv6SubnetRepo
     let repository = build();
     let mut subnet = Ipv6Subnet::new(
         Ipv6SubnetId::new(),
+        "public-v6".to_owned(),
         crate::ids::Ipv6Cidr::parse("2001:db8:1::/64").expect("valid"),
         "2001:db8:1::1".parse().expect("valid"),
     )
     .expect("valid subnet");
     let node = NodeId::new();
     subnet.add_node(node);
+    subnet.add_node_group(crate::ids::NodeGroupId::new());
     repository.create(&subnet).await.expect("create succeeds");
     assert_eq!(
         repository.find_by_id(subnet.id()).await.expect("lookup"),

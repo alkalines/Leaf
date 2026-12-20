@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { Appearance } from "./appearance"
 
@@ -23,9 +22,7 @@ function renderAppearance() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <LanguageProvider>
-        <Appearance />
-      </LanguageProvider>
+      <Appearance />
     </QueryClientProvider>,
   )
 }
