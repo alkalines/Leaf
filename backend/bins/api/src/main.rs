@@ -91,8 +91,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
-use tower_sessions::SessionManagerLayer;
-use tower_sessions::SessionStore;
+use tower_sessions::{Expiry, SessionManagerLayer, SessionStore};
 use tower_sessions_sqlx_store::PostgresStore;
 
 mod installer;
@@ -1422,7 +1421,11 @@ fn app(
             state.clone(),
             http_core::maintenance_guard,
         ))
-        .layer(session_layer(store, config.session_cookie_secure));
+        .layer(session_layer(
+            store,
+            config.session_cookie_secure,
+            config.session_remember_me_seconds,
+        ));
 
     Router::new()
         .route(
@@ -1471,9 +1474,17 @@ fn app(
         .with_state(state)
 }
 
-/// Build the session layer with the panel's cookie policy.
-fn session_layer<Store: SessionStore>(store: Store, secure: bool) -> SessionManagerLayer<Store> {
-    SessionManagerLayer::new(store).with_secure(secure)
+/// Build the session layer with the panel's persistent cookie policy.
+fn session_layer<Store: SessionStore>(
+    store: Store,
+    secure: bool,
+    remember_me_seconds: i64,
+) -> SessionManagerLayer<Store> {
+    SessionManagerLayer::new(store)
+        .with_secure(secure)
+        .with_expiry(Expiry::OnInactivity(
+            tower_sessions::cookie::time::Duration::seconds(remember_me_seconds),
+        ))
 }
 
 fn openapi_router() -> Router<http_core::AppState> {
@@ -1607,7 +1618,11 @@ mod tests {
     async fn cookie_header(secure: bool) -> String {
         let router = Router::new()
             .route("/", get(set_value))
-            .layer(session_layer(MemoryStore::default(), secure));
+            .layer(session_layer(
+                MemoryStore::default(),
+                secure,
+                leaf_kernel::policy::SessionPolicy::default().remember_me_seconds,
+            ));
         let response = router
             .oneshot(
                 Request::builder()
@@ -1628,13 +1643,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_cookie_honours_the_configured_secure_flag() {
+    async fn the_session_cookie_is_persistent_and_honours_the_configured_secure_flag() {
         let insecure = cookie_header(false).await;
         assert!(insecure.contains("SameSite=Strict"), "{insecure}");
+        assert!(insecure.contains("Max-Age=2592000"), "{insecure}");
         assert!(!insecure.contains("Secure"), "{insecure}");
 
         let secure = cookie_header(true).await;
         assert!(secure.contains("Secure"), "{secure}");
+        assert!(secure.contains("Max-Age=2592000"), "{secure}");
     }
 
     #[test]

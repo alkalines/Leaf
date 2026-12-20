@@ -99,7 +99,7 @@ describe("auth layout", () => {
 })
 
 describe("login", () => {
-  it("lands on the dashboard with the right credentials", async () => {
+  it("lands on the dashboard with the right credentials and remembers the session", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
     panel.on("POST /api/v1/sessions", () => json(account))
     panel.on("GET /api/v1/servers", () =>
@@ -112,7 +112,6 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
     await userEvent.type(
       await screen.findByLabelText("Password"),
       "correct horse",
@@ -126,6 +125,22 @@ describe("login", () => {
     expect(
       await screen.findByRole("heading", { name: "Dashboard" }),
     ).toBeInTheDocument()
+    const loginCall = panel.calls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/v1/sessions"),
+    )
+    expect(loginCall).toBeDefined()
+    const body = await loginCall?.json()
+    expect(body).toMatchObject({
+      identifier: account.email,
+      password: "correct horse",
+      remember_me: true,
+    })
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "POST" && call.url.endsWith("/api/v1/sso/discovery"),
+      ),
+    ).toBe(false)
   })
 
   it("accepts a username as the identifier", async () => {
@@ -141,7 +156,6 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       "owner",
     )
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
     await userEvent.type(
       await screen.findByLabelText("Password"),
       "correct horse",
@@ -172,7 +186,6 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
     await userEvent.type(await screen.findByLabelText("Password"), "wrong")
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
@@ -200,7 +213,6 @@ describe("login", () => {
       await screen.findByLabelText("Email or username"),
       account.email,
     )
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
     await userEvent.type(
       await screen.findByLabelText("Password"),
       "correct horse",
@@ -226,7 +238,7 @@ describe("login", () => {
     ).toBe(true)
   })
 
-  it("discovers organization SSO from the email before asking for a password", async () => {
+  it("discovers organization SSO only after choosing Sign in with SSO", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
     panel.on("POST /api/v1/sso/discovery", async (request) => {
       const body = (await request.json()) as { email: string }
@@ -241,8 +253,11 @@ describe("login", () => {
 
     renderApp("/auth/sign-in")
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Sign in with SSO" }),
+    )
     await userEvent.type(
-      await screen.findByLabelText("Email or username"),
+      await screen.findByLabelText("Email"),
       "member@acme.example.com",
     )
     await userEvent.click(screen.getByRole("button", { name: "Continue" }))
@@ -257,6 +272,28 @@ describe("login", () => {
       ).toBe(true)
     })
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument()
+  })
+
+  it("reports when no organization SSO applies and returns to the password form", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+
+    renderApp("/auth/sign-in")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Sign in with SSO" }),
+    )
+    await userEvent.type(await screen.findByLabelText("Email"), account.email)
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(
+      await screen.findByText("No SSO provider is configured for this email."),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Back to sign in" }),
+    )
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument()
   })
 })
 
@@ -296,7 +333,7 @@ describe("the authenticated area", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: "Continue" }),
+        screen.getByRole("button", { name: "Sign in" }),
       ).toBeInTheDocument()
     })
   })

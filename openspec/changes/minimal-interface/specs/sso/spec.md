@@ -18,19 +18,19 @@ Panel-wide social OAuth and OIDC providers SHALL be configured from Settings > S
 - **THEN** panel-wide social and OIDC providers appear and organization-scoped SSO providers do not
 
 ### Requirement: Organization SSO discovery
-The sign-in view SHALL accept an email or username first. For an email it SHALL discover whether the email's organization has an SSO provider configured and redirect to the identity provider when one exists; otherwise it SHALL show the password field and the available other sign-in methods. A username SHALL go straight to the password step.
+The sign-in view SHALL keep the standard email-or-username and password form as its default path and SHALL offer a dedicated "Sign in with SSO" action. Choosing that action SHALL ask for an email, discover whether the email's organization has an SSO provider, and redirect when one exists; otherwise it SHALL report that no SSO provider applies. The standard form SHALL NOT call SSO discovery.
 
 #### Scenario: Email with SSO redirects
-- **WHEN** a user submits an email whose organization has SSO configured
-- **THEN** the interface redirects to the identity provider without showing the password field
+- **WHEN** a user chooses "Sign in with SSO" and submits an email whose organization has SSO configured
+- **THEN** the interface calls SSO discovery and redirects to the identity provider
 
 #### Scenario: Email without SSO falls back
-- **WHEN** a user submits an email with no organization SSO
-- **THEN** the password field and other sign-in methods are shown
+- **WHEN** a user chooses "Sign in with SSO" and submits an email with no organization SSO
+- **THEN** the interface stays on the SSO step and reports that no SSO provider applies
 
-#### Scenario: Username skips discovery
-- **WHEN** a user submits a username without an email domain
-- **THEN** the interface goes straight to the password step without calling SSO discovery
+#### Scenario: Standard sign-in does not call discovery
+- **WHEN** a user submits an email and password on the standard sign-in form
+- **THEN** the panel logs in with the password and does not call SSO discovery
 
 ### Requirement: SSO administration
 Organization-scoped OIDC providers SHALL be configured in organization settings and SHALL NOT appear in Panel Settings or Social Logins. Panel Settings SHALL NOT expose authentication provider configuration. Provider forms SHALL carry provider id, issuer, client id, client secret, callback URL, scopes, and enabled state.

@@ -1149,7 +1149,7 @@ async fn start_session(
             name,
             ip,
             user_agent,
-            remember_me: false,
+            remember_me: true,
         })
         .await
         .map_err(ApiError::from)?;

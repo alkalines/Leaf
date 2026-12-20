@@ -16,7 +16,6 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 }) => {
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByRole("button", { name: "Continue" }).click()
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(
@@ -161,7 +160,6 @@ test("a non-root administrator without a grant sees only the permitted sections"
 
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByRole("button", { name: "Continue" }).click()
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(
@@ -189,7 +187,6 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await page.getByRole("menuitem", { name: "Logout" }).click()
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(email)
-  await page.getByRole("button", { name: "Continue" }).click()
   await page.getByLabel("Password", { exact: true }).fill(password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(

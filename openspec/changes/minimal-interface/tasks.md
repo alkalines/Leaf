@@ -252,3 +252,11 @@
 - [x] 37.5 Add `frontend/scripts/check-component-duplication.ts` with unit tests for JSX-block detection, ignored shared-primitive roots, nested-block suppression, and the escape comment; wire it into `bun run lint`, typecheck scripts through `tsconfig.node.json`, and document the rule in `docs/agents/interface-design.md` and `docs/agents/frontend.md`.
 - [x] 37.6 Extract the components the new guard reported: `HostPortFields` in the installer, `AssociationSection` in mounts, `SwitchSettingRow` in the user edit dialog, `LogPanelHeader` in panel logs, `InvitationSummary` shared by the invitation list and row, and drop the redundant SelectInput wrappers in VirtAI.
 - [x] 37.7 Verify the duplication guard fails on a seeded repeated block, then run `bun run lint`, `bun run test`, `bun run build`, and `just verify`.
+
+## 38. Explicit SSO action and remembered sessions
+
+- [x] 38.1 Write red frontend tests for the standard email-or-username and password form, the explicit "Sign in with SSO" discovery step, the no-provider message, and `remember_me: true` on login; verify they fail first.
+- [x] 38.2 Restore the standard sign-in form, add the explicit SSO step, drop the remember-me checkbox, and send remembered logins from the session hook; verify the focused tests pass.
+- [x] 38.3 Set the session cookie `Max-Age` to the configured remembered-session lifetime and make two-factor verification and SSO logins remembered; add the backend regression tests.
+- [ ] 38.4 Run the focused backend tests and `just verify`; blocked because the Docker socket is not accessible in this environment.
+- [x] 38.5 Update the sso and sessions delta specs, design, and frontend agent doc; run the focused frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

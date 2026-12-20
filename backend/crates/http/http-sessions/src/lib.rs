@@ -247,7 +247,7 @@ pub async fn verify_login(
         .await
         .map_err(|_| ApiError::invalid_code())?;
 
-    let view = start_session(&state, &session, &headers, &user, false).await?;
+    let view = start_session(&state, &session, &headers, &user, true).await?;
 
     Ok(Json(view))
 }

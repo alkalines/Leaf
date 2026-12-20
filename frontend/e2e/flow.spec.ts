@@ -28,7 +28,6 @@ test("an administrator brings a node online and a user runs a server on it", asy
 
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByRole("button", { name: "Continue" }).click()
   await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(
