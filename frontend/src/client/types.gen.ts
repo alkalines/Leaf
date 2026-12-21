@@ -2356,28 +2356,6 @@ export type CreateDestination = {
 };
 
 /**
- * What an administrator posts to create a distribution.
- */
-export type CreateDistribution = {
-    /**
-     * The architecture.
-     */
-    architecture: string;
-    /**
-     * The OS family.
-     */
-    family: string;
-    /**
-     * The display name.
-     */
-    name: string;
-    /**
-     * The version.
-     */
-    version: string;
-};
-
-/**
  * What an administrator posts to create a DNS plan.
  */
 export type CreateDnsPlan = {
@@ -2709,7 +2687,8 @@ export type CreateIso = {
      */
     source: string;
     /**
-     * Whether the source is a URL (`url`) or a file (`file`).
+     * Whether the source is a URL (`url`), a file (`file`), or an Incus
+     * image (`incus`).
      */
     source_kind: string;
 };
@@ -2744,10 +2723,6 @@ export type CreateLoadBalancer = {
  * What an administrator posts to create a media group.
  */
 export type CreateMediaGroup = {
-    /**
-     * The artwork override URL or asset id.
-     */
-    artwork?: string | null;
     /**
      * The group name.
      */
@@ -3124,6 +3099,11 @@ export type CreateTemplate = {
      */
     distribution: string;
     /**
+     * How the image is made available to nodes: `all_nodes` (default) or
+     * `dynamic`.
+     */
+    download_mode?: string | null;
+    /**
      * The image format.
      */
     format: string;
@@ -3144,9 +3124,14 @@ export type CreateTemplate = {
      */
     source: string;
     /**
-     * Whether the source is a URL (`url`) or a file (`file`).
+     * Whether the source is a URL (`url`), a file (`file`), or an Incus
+     * image (`incus`).
      */
     source_kind: string;
+    /**
+     * The image variant.
+     */
+    variant?: string;
     /**
      * The version.
      */
@@ -3715,32 +3700,6 @@ export type DiscoveryView = {
      * The provider id, when the organization has SSO.
      */
     provider_id?: string | null;
-};
-
-/**
- * One distribution as the API renders it.
- */
-export type DistributionView = {
-    /**
-     * The architecture.
-     */
-    architecture: string;
-    /**
-     * The OS family.
-     */
-    family: string;
-    /**
-     * The distribution id.
-     */
-    id: string;
-    /**
-     * The display name.
-     */
-    name: string;
-    /**
-     * The version.
-     */
-    version: string;
 };
 
 /**
@@ -5943,10 +5902,6 @@ export type MailSentView = {
  */
 export type MediaGroupView = {
     /**
-     * The artwork override URL or asset id, when set.
-     */
-    artwork?: string | null;
-    /**
      * The group id.
      */
     id: string;
@@ -6929,6 +6884,40 @@ export type OrphanView = {
      * Size in gigabytes.
      */
     size_gb: number;
+};
+
+/**
+ * One operating system image as the API renders it.
+ */
+export type OsImageView = {
+    /**
+     * The canonical catalog alias.
+     */
+    alias: string;
+    /**
+     * The target architecture.
+     */
+    architecture: string;
+    /**
+     * Whether the image runs a container.
+     */
+    container: boolean;
+    /**
+     * The distribution name.
+     */
+    distribution: string;
+    /**
+     * The release name.
+     */
+    release: string;
+    /**
+     * The image variant.
+     */
+    variant: string;
+    /**
+     * Whether the image boots a virtual machine.
+     */
+    vm: boolean;
 };
 
 /**
@@ -8016,45 +8005,6 @@ export type PageOfDeviceSessionView = {
          * The client user agent, when known.
          */
         user_agent?: string | null;
-    }>;
-    /**
-     * Where this page sits in the whole.
-     */
-    meta: PageMeta;
-};
-
-/**
- * A page of `T`, as `utoipa` needs it named for a response body.
- *
- * The generic [`Page`] is what the handlers build; this is the schema a
- * resource crate names in `#[utoipa::path]`, which is why the item type is a
- * parameter rather than a field.
- */
-export type PageOfDistributionView = {
-    /**
-     * The items on this page.
-     */
-    data: Array<{
-        /**
-         * The architecture.
-         */
-        architecture: string;
-        /**
-         * The OS family.
-         */
-        family: string;
-        /**
-         * The distribution id.
-         */
-        id: string;
-        /**
-         * The display name.
-         */
-        name: string;
-        /**
-         * The version.
-         */
-        version: string;
     }>;
     /**
      * Where this page sits in the whole.
@@ -9163,10 +9113,6 @@ export type PageOfMediaGroupView = {
      */
     data: Array<{
         /**
-         * The artwork override URL or asset id, when set.
-         */
-        artwork?: string | null;
-        /**
          * The group id.
          */
         id: string;
@@ -9585,6 +9531,53 @@ export type PageOfOrphanView = {
          * Size in gigabytes.
          */
         size_gb: number;
+    }>;
+    /**
+     * Where this page sits in the whole.
+     */
+    meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfOsImageView = {
+    /**
+     * The items on this page.
+     */
+    data: Array<{
+        /**
+         * The canonical catalog alias.
+         */
+        alias: string;
+        /**
+         * The target architecture.
+         */
+        architecture: string;
+        /**
+         * Whether the image runs a container.
+         */
+        container: boolean;
+        /**
+         * The distribution name.
+         */
+        distribution: string;
+        /**
+         * The release name.
+         */
+        release: string;
+        /**
+         * The image variant.
+         */
+        variant: string;
+        /**
+         * Whether the image boots a virtual machine.
+         */
+        vm: boolean;
     }>;
     /**
      * Where this page sits in the whole.
@@ -10861,6 +10854,10 @@ export type PageOfTemplateView = {
      */
     data: Array<{
         /**
+         * The Incus image alias when the source is an Incus image.
+         */
+        alias?: string | null;
+        /**
          * The target architecture.
          */
         architecture: string;
@@ -10876,6 +10873,10 @@ export type PageOfTemplateView = {
          * The distribution name.
          */
         distribution: string;
+        /**
+         * How the image is made available to nodes: `all_nodes` or `dynamic`.
+         */
+        download_mode: string;
         /**
          * Whether the template is enabled.
          */
@@ -10904,6 +10905,10 @@ export type PageOfTemplateView = {
          * The status.
          */
         status: string;
+        /**
+         * The image variant.
+         */
+        variant: string;
         /**
          * The version.
          */
@@ -14588,6 +14593,10 @@ export type TaskView = {
  */
 export type TemplateView = {
     /**
+     * The Incus image alias when the source is an Incus image.
+     */
+    alias?: string | null;
+    /**
      * The target architecture.
      */
     architecture: string;
@@ -14603,6 +14612,10 @@ export type TemplateView = {
      * The distribution name.
      */
     distribution: string;
+    /**
+     * How the image is made available to nodes: `all_nodes` or `dynamic`.
+     */
+    download_mode: string;
     /**
      * Whether the template is enabled.
      */
@@ -14631,6 +14644,10 @@ export type TemplateView = {
      * The status.
      */
     status: string;
+    /**
+     * The image variant.
+     */
+    variant: string;
     /**
      * The version.
      */
@@ -15065,10 +15082,6 @@ export type UpdateIpv6 = {
  * What an administrator changes about a media group.
  */
 export type UpdateMediaGroup = {
-    /**
-     * The artwork override URL or asset id, or `null` to clear it.
-     */
-    artwork?: string | null;
     /**
      * The group name.
      */
@@ -15616,6 +15629,10 @@ export type UpdateTemplate = {
      * A new name.
      */
     name?: string | null;
+    /**
+     * A new image variant.
+     */
+    variant?: string | null;
     /**
      * A new version.
      */
@@ -18710,111 +18727,6 @@ export type UpdateDatabaseHostResponses = {
 };
 
 export type UpdateDatabaseHostResponse = UpdateDatabaseHostResponses[keyof UpdateDatabaseHostResponses];
-
-export type ListDistributionsData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * The 1-based page number.
-         */
-        page?: number;
-        /**
-         * Items per page, at most 200.
-         */
-        per_page?: number;
-        /**
-         * Case-insensitive text matched against the resource's label fields.
-         */
-        search?: string;
-        /**
-         * URL-encoded JSON describing a [`FilterGroup`].
-         */
-        filter?: string;
-    };
-    url: '/api/v1/distributions';
-};
-
-export type ListDistributionsErrors = {
-    /**
-     * no session
-     */
-    401: unknown;
-    /**
-     * refused
-     */
-    403: unknown;
-};
-
-export type ListDistributionsResponses = {
-    200: PageOfDistributionView;
-};
-
-export type ListDistributionsResponse = ListDistributionsResponses[keyof ListDistributionsResponses];
-
-export type CreateDistributionData = {
-    body: CreateDistribution;
-    path?: never;
-    query?: never;
-    url: '/api/v1/distributions';
-};
-
-export type CreateDistributionErrors = {
-    /**
-     * no session
-     */
-    401: unknown;
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * validation
-     */
-    422: unknown;
-};
-
-export type CreateDistributionResponses = {
-    201: DistributionView;
-};
-
-export type CreateDistributionResponse = CreateDistributionResponses[keyof CreateDistributionResponses];
-
-export type DeleteDistributionData = {
-    body?: never;
-    path: {
-        /**
-         * The distribution id
-         */
-        id: string;
-    };
-    query?: never;
-    url: '/api/v1/distributions/{id}';
-};
-
-export type DeleteDistributionErrors = {
-    /**
-     * no session
-     */
-    401: unknown;
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * in use
-     */
-    409: unknown;
-};
-
-export type DeleteDistributionResponses = {
-    /**
-     * deleted
-     */
-    204: void;
-};
-
-export type DeleteDistributionResponse = DeleteDistributionResponses[keyof DeleteDistributionResponses];
 
 export type ListDnsPlansData = {
     body?: never;
@@ -24687,6 +24599,56 @@ export type RefreshNodeMediaResponses = {
 
 export type RefreshNodeMediaResponse = RefreshNodeMediaResponses[keyof RefreshNodeMediaResponses];
 
+export type ListNodeOsImagesData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * The 1-based page number.
+         */
+        page?: number;
+        /**
+         * Items per page, at most 200.
+         */
+        per_page?: number;
+        /**
+         * Case-insensitive text matched against the resource's label fields.
+         */
+        search?: string;
+        /**
+         * URL-encoded JSON describing a [`FilterGroup`].
+         */
+        filter?: string;
+    };
+    url: '/api/v1/nodes/{id}/os-images';
+};
+
+export type ListNodeOsImagesErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+};
+
+export type ListNodeOsImagesResponses = {
+    200: PageOfOsImageView;
+};
+
+export type ListNodeOsImagesResponse = ListNodeOsImagesResponses[keyof ListNodeOsImagesResponses];
+
 export type GetNodeOverviewData = {
     body?: never;
     path: {
@@ -28139,7 +28101,16 @@ export type RemoveServerData = {
          */
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Remove the panel record even when the node is unreachable; the response then carries any `node_error`
+         */
+        force?: boolean;
+        /**
+         * Keep successful backups when removing the record
+         */
+        keep_backups?: boolean;
+    };
     url: '/api/v1/servers/{id}';
 };
 

@@ -345,7 +345,7 @@ pub(crate) async fn post_transfer(
             let _ = state
                 .servers
                 .gateway()
-                .delete_instance(transfer.source_node(), provider_id)
+                .delete_instance(transfer.source_node(), provider_id, server.kind().as_str())
                 .await;
         }
     } else {

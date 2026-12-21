@@ -1,7 +1,6 @@
-//! Media: OS templates, ISOs, media groups, and distributions.
+//! Media: OS templates, ISOs, and media groups.
 
 pub mod architecture;
-pub mod distribution;
 pub mod group;
 pub mod ids;
 pub mod iso;
@@ -12,12 +11,23 @@ pub mod template;
 pub mod fakes;
 
 pub use architecture::{Architecture, MediaSource, MediaStatus, TemplateFormat};
-pub use distribution::Distribution;
 pub use group::MediaGroup;
-pub use ids::{DistributionId, IsoId, MediaGroupId, TemplateId};
+pub use ids::{IsoId, MediaGroupId, TemplateId};
 pub use iso::Iso;
-pub use ports::{DistributionRepository, IsoRepository, MediaGroupRepository, TemplateRepository};
-pub use template::{Template, TemplateKind, TemplateSummary};
+pub use ports::{IsoRepository, MediaGroupRepository, TemplateRepository};
+pub use template::{Template, TemplateDownloadMode, TemplateKind, TemplateSummary};
+
+/// Shared non-blank check for media fields.
+pub(crate) fn require_non_blank(
+    field: &'static str,
+    value: &str,
+) -> Result<(), leaf_kernel::error::DomainError> {
+    if value.trim().is_empty() {
+        return Err(leaf_kernel::error::DomainError::validation(field, "blank"));
+    }
+
+    Ok(())
+}
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]
@@ -25,13 +35,11 @@ mod contract_tests {
     use std::sync::Arc;
 
     use super::fakes::{
-        InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
-        InMemoryTemplateRepository,
+        InMemoryIsoRepository, InMemoryMediaGroupRepository, InMemoryTemplateRepository,
     };
     use super::ports::{
-        DistributionRepository, IsoRepository, MediaGroupRepository, TemplateRepository,
-        run_distribution_contract, run_iso_contract, run_media_group_contract,
-        run_template_contract,
+        IsoRepository, MediaGroupRepository, TemplateRepository, run_iso_contract,
+        run_media_group_contract, run_template_contract,
     };
 
     #[tokio::test]
@@ -52,14 +60,6 @@ mod contract_tests {
     async fn in_memory_media_group_repository_honours_the_contract() {
         run_media_group_contract(|| {
             Arc::new(InMemoryMediaGroupRepository::default()) as Arc<dyn MediaGroupRepository>
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn in_memory_distribution_repository_honours_the_contract() {
-        run_distribution_contract(|| {
-            Arc::new(InMemoryDistributionRepository::default()) as Arc<dyn DistributionRepository>
         })
         .await;
     }

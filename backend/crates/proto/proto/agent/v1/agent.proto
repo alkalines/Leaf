@@ -32,7 +32,8 @@ service NodeAgent {
   // with failure and the error text.
   rpc CreateInstance(CreateInstanceRequest) returns (stream ProvisionProgress);
 
-  // Remove an instance from the node.
+  // Remove an instance from the node. `kind` is the instance kind ("vm",
+  // "container", or "game"); empty keeps the provider-probe behavior.
   rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
 
   // Start, stop or restart an instance.
@@ -46,6 +47,8 @@ service NodeAgent {
 
   // --- Media ---------------------------------------------------------------
   rpc ListMedia(ListMediaRequest) returns (ListMediaResponse);
+  // The curated OS image catalog for this node's architecture.
+  rpc ListOsImages(ListOsImagesRequest) returns (ListOsImagesResponse);
   rpc DownloadMedia(DownloadMediaRequest) returns (stream ProvisionProgress);
   rpc DeleteMedia(DeleteMediaRequest) returns (DeleteMediaResponse);
   rpc CreateTemplate(CreateTemplateRequest) returns (stream ProvisionProgress);
@@ -317,6 +320,9 @@ message ProvisionProgress {
 
 message DeleteInstanceRequest {
   string provider_id = 1;
+  // The instance kind ("vm", "container", or "game"); empty keeps the
+  // provider-probe behavior.
+  string kind = 2;
 }
 
 message DeleteInstanceResponse {}
@@ -386,11 +392,29 @@ message ListMediaResponse {
   repeated MediaEntry entries = 1;
 }
 
+message ListOsImagesRequest {}
+
+message OsImage {
+  string alias = 1;
+  string distribution = 2;
+  string release = 3;
+  string variant = 4;
+  string architecture = 5;
+  bool vm = 6;
+  bool container = 7;
+}
+
+message ListOsImagesResponse {
+  repeated OsImage images = 1;
+}
+
 message DownloadMediaRequest {
   MediaKind kind = 1;
   string id = 2;
   string name = 3;
   string source = 4;
+  // Where the source comes from: `url`, `file`, or `incus`.
+  string source_kind = 5;
 }
 
 message DeleteMediaRequest {

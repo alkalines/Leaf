@@ -271,7 +271,15 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     ) -> Result<String, DomainError>;
 
     /// Remove an instance from the node.
-    async fn delete_instance(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError>;
+    ///
+    /// `kind` names the instance kind (`vm`, `container`, or `game`) so the
+    /// agent can pick the provider without probing.
+    async fn delete_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        kind: &str,
+    ) -> Result<(), DomainError>;
 
     /// Apply a power action to an instance.
     async fn power_instance(
@@ -340,6 +348,25 @@ pub struct MediaEntry {
     pub available: bool,
     /// Size in bytes.
     pub size_bytes: u64,
+}
+
+/// An operating system image a node can install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OsImage {
+    /// The canonical image alias.
+    pub alias: String,
+    /// The distribution name.
+    pub distribution: String,
+    /// The release name.
+    pub release: String,
+    /// The image variant, empty when the distribution has only one.
+    pub variant: String,
+    /// The architecture the image targets.
+    pub architecture: String,
+    /// Whether the image can boot a virtual machine.
+    pub vm: bool,
+    /// Whether the image can run as a container.
+    pub container: bool,
 }
 
 /// A pool the node reports.
@@ -541,6 +568,16 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("media list"))
     }
 
+    /// List the operating system images a node can install.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not report
+    /// operating system images.
+    async fn list_os_images(&self, _node: NodeId) -> Result<Vec<OsImage>, DomainError> {
+        Err(DomainError::unsupported("os images"))
+    }
+
     /// Delete a template or ISO.
     ///
     /// # Errors
@@ -550,7 +587,10 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("media delete"))
     }
 
-    /// Download a template or ISO from a URL onto the node.
+    /// Download a template or ISO from a URL, a local file, or an Incus image
+    /// alias onto the node.
+    ///
+    /// `source_kind` names where the source lives: `url`, `file`, or `incus`.
     ///
     /// # Errors
     ///
@@ -563,6 +603,7 @@ pub trait NodeGatewayParity: Send + Sync {
         _id: &str,
         _name: &str,
         _source: &str,
+        _source_kind: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("media download"))
     }
@@ -1591,5 +1632,30 @@ mod tests {
     #[tokio::test]
     async fn fake_gateway_honours_the_contract() {
         run_contract(|id| Arc::new(FakeNodeGateway::answering_for(id))).await;
+    }
+
+    #[tokio::test]
+    async fn fake_gateway_lists_stored_os_images() {
+        let node = NodeId::new();
+        let gateway = FakeNodeGateway::answering_for(node);
+        let images = vec![OsImage {
+            alias: "debian/12".to_owned(),
+            distribution: "debian".to_owned(),
+            release: "bookworm".to_owned(),
+            variant: "default".to_owned(),
+            architecture: "amd64".to_owned(),
+            vm: true,
+            container: true,
+        }];
+        gateway.set_os_images(images.clone());
+
+        assert_eq!(
+            gateway.list_os_images(node).await.expect("known node"),
+            images
+        );
+        assert!(matches!(
+            gateway.list_os_images(NodeId::new()).await,
+            Err(DomainError::NotFound { .. })
+        ));
     }
 }

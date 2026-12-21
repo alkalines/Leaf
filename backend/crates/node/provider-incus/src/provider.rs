@@ -267,7 +267,8 @@ impl InstanceProvider for IncusProvider {
         let name = Self::name_of(id);
 
         // Incus refuses to delete a running instance, and a caller that asks for
-        // a deletion means it: stop first, then remove.
+        // a deletion means it: stop first, then remove. An instance that is
+        // already gone is reconciled rather than treated as a failure.
         match self.api.get(&name).await {
             Ok(instance) if instance.status == IncusStatus::Running => {
                 // A graceful stop waits for the guest to answer ACPI, which a
@@ -277,14 +278,14 @@ impl InstanceProvider for IncusProvider {
                     .await
                     .map_err(|error| domain_error(&error))?;
             }
-            Ok(_) => {}
+            Ok(_) | Err(IncusError::Refused { status: 404, .. }) => {}
             Err(error) => return Err(domain_error(&error)),
         }
 
-        self.api
-            .delete(&name)
-            .await
-            .map_err(|error| domain_error(&error))?;
+        match self.api.delete(&name).await {
+            Ok(()) | Err(IncusError::Refused { status: 404, .. }) => {}
+            Err(error) => return Err(domain_error(&error)),
+        }
         let network = instance_network_name(id.as_str())?;
         match self.api.delete_network(&network).await {
             Ok(()) | Err(IncusError::Refused { status: 404, .. }) => Ok(()),

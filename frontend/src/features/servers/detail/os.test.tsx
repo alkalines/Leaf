@@ -47,6 +47,7 @@ const template = {
   format: "qcow2",
   status: "ready",
   media_group: null,
+  download_mode: "dynamic",
 }
 
 const server = (status: string, kind = "vm"): ServerFixture => ({

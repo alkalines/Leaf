@@ -4070,6 +4070,7 @@ dependencies = [
  "axum",
  "domain-access",
  "domain-media",
+ "domain-nodes",
  "domain-platform",
  "domain-servers",
  "futures",

@@ -37,13 +37,6 @@ macro_rules! parity_entity {
 }
 
 parity_entity!(
-    /// `distributions`.
-    distribution,
-    "distributions",
-    {}
-);
-
-parity_entity!(
     /// `media_groups`.
     media_group,
     "media_groups",

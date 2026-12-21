@@ -803,7 +803,7 @@ pub async fn create(
             let plan = resolve_plan(&state, actor.clone(), text).await?;
             let resources = plan.resources();
             let image = if let Some(template) = &template {
-                template.name().to_owned()
+                template.image_reference()
             } else if !request.image.trim().is_empty() {
                 request.image.clone()
             } else if let Some(egg) = &egg {
@@ -826,7 +826,7 @@ pub async fn create(
             )
         } else {
             let image = if let Some(template) = &template {
-                template.name().to_owned()
+                template.image_reference()
             } else if !request.image.trim().is_empty() {
                 request.image.clone()
             } else if let Some(egg) = &egg {
@@ -1255,7 +1255,9 @@ pub async fn update(
     path = "/api/v1/servers/{id}",
     operation_id = "removeServer",
     params(
-        ("id" = String, description = "The resource id")
+        ("id" = String, description = "The resource id"),
+        ("force" = Option<bool>, Query, description = "Remove the panel record even when the node is unreachable; the response then carries any `node_error`"),
+        ("keep_backups" = Option<bool>, Query, description = "Keep successful backups when removing the record")
     ),
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]

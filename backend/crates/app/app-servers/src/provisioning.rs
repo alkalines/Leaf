@@ -657,7 +657,7 @@ impl ProvisioningService {
         if let Some(provider_id) = stored.provider_id() {
             match self
                 .gateway
-                .delete_instance(stored.node_id(), provider_id)
+                .delete_instance(stored.node_id(), provider_id, stored.kind().as_str())
                 .await
             {
                 Ok(()) | Err(DomainError::NotFound { .. }) => {}

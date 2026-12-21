@@ -3460,142 +3460,6 @@
         }
       }
     },
-    "/api/v1/distributions": {
-      "get": {
-        "tags": [],
-        "summary": "`GET /distributions`: every OS distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator.",
-        "operationId": "listDistributions",
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "description": "The 1-based page number.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "per_page",
-            "in": "query",
-            "description": "Items per page, at most 200.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Case-insensitive text matched against the resource's label fields.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "description": "URL-encoded JSON describing a [`FilterGroup`].",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOf_DistributionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          }
-        }
-      },
-      "post": {
-        "tags": [],
-        "summary": "`POST /distributions`: create an OS distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator and `422` for invalid fields.",
-        "operationId": "createDistribution",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateDistribution"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DistributionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "422": {
-            "description": "validation"
-          }
-        }
-      }
-    },
-    "/api/v1/distributions/{id}": {
-      "delete": {
-        "tags": [],
-        "summary": "`DELETE /distributions/{id}`: delete a distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown distribution,\nand `409` when a template references it.",
-        "operationId": "deleteDistribution",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The distribution id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "deleted"
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "409": {
-            "description": "in use"
-          }
-        }
-      }
-    },
     "/api/v1/dns-plans": {
       "get": {
         "tags": [
@@ -11918,6 +11782,85 @@
         }
       }
     },
+    "/api/v1/nodes/{id}/os-images": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/os-images`: the curated Incus images for a node.",
+        "description": "# Errors\n\nReturns `403` for a caller without media list, `404` for an unknown or\ninvisible node, and propagates the node's failure when the catalog cannot\nbe read.",
+        "operationId": "listNodeOsImages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_OsImageView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}/overview": {
       "get": {
         "tags": [],
@@ -16753,6 +16696,24 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Remove the panel record even when the node is unreachable; the response then carries any `node_error`",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "keep_backups",
+            "in": "query",
+            "description": "Keep successful backups when removing the record",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -33164,34 +33125,6 @@
           }
         }
       },
-      "CreateDistribution": {
-        "type": "object",
-        "description": "What an administrator posts to create a distribution.",
-        "required": [
-          "name",
-          "version",
-          "family",
-          "architecture"
-        ],
-        "properties": {
-          "architecture": {
-            "type": "string",
-            "description": "The architecture."
-          },
-          "family": {
-            "type": "string",
-            "description": "The OS family."
-          },
-          "name": {
-            "type": "string",
-            "description": "The display name."
-          },
-          "version": {
-            "type": "string",
-            "description": "The version."
-          }
-        }
-      },
       "CreateDnsPlan": {
         "type": "object",
         "description": "What an administrator posts to create a DNS plan.",
@@ -33693,7 +33626,7 @@
           },
           "source_kind": {
             "type": "string",
-            "description": "Whether the source is a URL (`url`) or a file (`file`)."
+            "description": "Whether the source is a URL (`url`), a file (`file`), or an Incus\nimage (`incus`)."
           }
         }
       },
@@ -33739,13 +33672,6 @@
           "name"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id."
-          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -34288,6 +34214,13 @@
             "type": "string",
             "description": "The distribution name."
           },
+          "download_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the image is made available to nodes: `all_nodes` (default) or\n`dynamic`."
+          },
           "format": {
             "type": "string",
             "description": "The image format."
@@ -34313,7 +34246,11 @@
           },
           "source_kind": {
             "type": "string",
-            "description": "Whether the source is a URL (`url`) or a file (`file`)."
+            "description": "Whether the source is a URL (`url`), a file (`file`), or an Incus\nimage (`incus`)."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
           },
           "version": {
             "type": "string",
@@ -35081,39 +35018,6 @@
               "null"
             ],
             "description": "The provider id, when the organization has SSO."
-          }
-        }
-      },
-      "DistributionView": {
-        "type": "object",
-        "description": "One distribution as the API renders it.",
-        "required": [
-          "id",
-          "name",
-          "version",
-          "family",
-          "architecture"
-        ],
-        "properties": {
-          "architecture": {
-            "type": "string",
-            "description": "The architecture."
-          },
-          "family": {
-            "type": "string",
-            "description": "The OS family."
-          },
-          "id": {
-            "type": "string",
-            "description": "The distribution id."
-          },
-          "name": {
-            "type": "string",
-            "description": "The display name."
-          },
-          "version": {
-            "type": "string",
-            "description": "The version."
           }
         }
       },
@@ -38296,13 +38200,6 @@
           "member_count"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id, when set."
-          },
           "id": {
             "type": "string",
             "description": "The group id."
@@ -39725,6 +39622,49 @@
             "format": "int64",
             "description": "Size in gigabytes.",
             "minimum": 0
+          }
+        }
+      },
+      "OsImageView": {
+        "type": "object",
+        "description": "One operating system image as the API renders it.",
+        "required": [
+          "alias",
+          "distribution",
+          "release",
+          "variant",
+          "architecture",
+          "vm",
+          "container"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "The canonical catalog alias."
+          },
+          "architecture": {
+            "type": "string",
+            "description": "The target architecture."
+          },
+          "container": {
+            "type": "boolean",
+            "description": "Whether the image runs a container."
+          },
+          "distribution": {
+            "type": "string",
+            "description": "The distribution name."
+          },
+          "release": {
+            "type": "string",
+            "description": "The release name."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
+          },
+          "vm": {
+            "type": "boolean",
+            "description": "Whether the image boots a virtual machine."
           }
         }
       },
@@ -41282,57 +41222,6 @@
                     "null"
                   ],
                   "description": "The client user agent, when known."
-                }
-              }
-            },
-            "description": "The items on this page."
-          },
-          "meta": {
-            "$ref": "#/components/schemas/PageMeta",
-            "description": "Where this page sits in the whole."
-          }
-        }
-      },
-      "PageOf_DistributionView": {
-        "type": "object",
-        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
-        "required": [
-          "data",
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "One distribution as the API renders it.",
-              "required": [
-                "id",
-                "name",
-                "version",
-                "family",
-                "architecture"
-              ],
-              "properties": {
-                "architecture": {
-                  "type": "string",
-                  "description": "The architecture."
-                },
-                "family": {
-                  "type": "string",
-                  "description": "The OS family."
-                },
-                "id": {
-                  "type": "string",
-                  "description": "The distribution id."
-                },
-                "name": {
-                  "type": "string",
-                  "description": "The display name."
-                },
-                "version": {
-                  "type": "string",
-                  "description": "The version."
                 }
               }
             },
@@ -42945,13 +42834,6 @@
                 "member_count"
               ],
               "properties": {
-                "artwork": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The artwork override URL or asset id, when set."
-                },
                 "id": {
                   "type": "string",
                   "description": "The group id."
@@ -43562,6 +43444,67 @@
                   "format": "int64",
                   "description": "Size in gigabytes.",
                   "minimum": 0
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_OsImageView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One operating system image as the API renders it.",
+              "required": [
+                "alias",
+                "distribution",
+                "release",
+                "variant",
+                "architecture",
+                "vm",
+                "container"
+              ],
+              "properties": {
+                "alias": {
+                  "type": "string",
+                  "description": "The canonical catalog alias."
+                },
+                "architecture": {
+                  "type": "string",
+                  "description": "The target architecture."
+                },
+                "container": {
+                  "type": "boolean",
+                  "description": "Whether the image runs a container."
+                },
+                "distribution": {
+                  "type": "string",
+                  "description": "The distribution name."
+                },
+                "release": {
+                  "type": "string",
+                  "description": "The release name."
+                },
+                "variant": {
+                  "type": "string",
+                  "description": "The image variant."
+                },
+                "vm": {
+                  "type": "boolean",
+                  "description": "Whether the image boots a virtual machine."
                 }
               }
             },
@@ -45395,6 +45338,8 @@
                 "description",
                 "distribution",
                 "version",
+                "variant",
+                "download_mode",
                 "architecture",
                 "format",
                 "kind",
@@ -45403,6 +45348,13 @@
                 "available"
               ],
               "properties": {
+                "alias": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The Incus image alias when the source is an Incus image."
+                },
                 "architecture": {
                   "type": "string",
                   "description": "The target architecture."
@@ -45418,6 +45370,10 @@
                 "distribution": {
                   "type": "string",
                   "description": "The distribution name."
+                },
+                "download_mode": {
+                  "type": "string",
+                  "description": "How the image is made available to nodes: `all_nodes` or `dynamic`."
                 },
                 "enabled": {
                   "type": "boolean",
@@ -45449,6 +45405,10 @@
                 "status": {
                   "type": "string",
                   "description": "The status."
+                },
+                "variant": {
+                  "type": "string",
+                  "description": "The image variant."
                 },
                 "version": {
                   "type": "string",
@@ -50765,6 +50725,8 @@
           "description",
           "distribution",
           "version",
+          "variant",
+          "download_mode",
           "architecture",
           "format",
           "kind",
@@ -50773,6 +50735,13 @@
           "available"
         ],
         "properties": {
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Incus image alias when the source is an Incus image."
+          },
           "architecture": {
             "type": "string",
             "description": "The target architecture."
@@ -50788,6 +50757,10 @@
           "distribution": {
             "type": "string",
             "description": "The distribution name."
+          },
+          "download_mode": {
+            "type": "string",
+            "description": "How the image is made available to nodes: `all_nodes` or `dynamic`."
           },
           "enabled": {
             "type": "boolean",
@@ -50819,6 +50792,10 @@
           "status": {
             "type": "string",
             "description": "The status."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
           },
           "version": {
             "type": "string",
@@ -51529,13 +51506,6 @@
           "name"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id, or `null` to clear it."
-          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -52481,6 +52451,13 @@
               "null"
             ],
             "description": "A new name."
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new image variant."
           },
           "version": {
             "type": [

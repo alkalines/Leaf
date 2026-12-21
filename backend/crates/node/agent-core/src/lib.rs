@@ -63,7 +63,7 @@ pub use lifecycle::{
     CloneRequest, InstanceAllocation, InstanceConfiguration, InstanceMount, LifecycleProvider,
     MigrateDiskRequest, MigrateRequest, RebuildRequest, ResizeRequest,
 };
-pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider, OsImage};
 pub use transfer::{ExportRequest, ImportRequest, TransferProvider};
 
 #[cfg(any(test, feature = "mock"))]

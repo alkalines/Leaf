@@ -164,7 +164,7 @@ pub(crate) fn image_source(image: &str) -> Value {
             "type": "image",
             "alias": alias,
             "protocol": "simplestreams",
-            "server": "https://images.linuxcontainers.org",
+            "server": crate::catalog::IMAGES_SERVER,
         }),
         "ubuntu" => json!({
             "type": "image",
@@ -1021,5 +1021,15 @@ mod tests {
         let instance = api.get("leaf-b1").await.expect("read");
 
         assert_eq!(instance.status, IncusStatus::Running);
+    }
+
+    #[test]
+    fn an_images_alias_becomes_a_simplestreams_source() {
+        let source = image_source("images:debian/12");
+
+        assert_eq!(source["type"], "image");
+        assert_eq!(source["alias"], "debian/12");
+        assert_eq!(source["protocol"], "simplestreams");
+        assert_eq!(source["server"], crate::catalog::IMAGES_SERVER);
     }
 }

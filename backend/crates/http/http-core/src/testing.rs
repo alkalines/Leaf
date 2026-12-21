@@ -60,8 +60,7 @@ use domain_installer::fakes::{
     RecordingEnvironmentWriter,
 };
 use domain_media::fakes::{
-    InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
-    InMemoryTemplateRepository,
+    InMemoryIsoRepository, InMemoryMediaGroupRepository, InMemoryTemplateRepository,
 };
 use domain_networking::fakes::{
     InMemoryDnsServerRepository, InMemoryDnsZoneRepository, InMemoryDomainForwardingRepository,
@@ -620,7 +619,6 @@ impl Harness {
             templates.clone(),
             isos.clone(),
             Arc::new(InMemoryMediaGroupRepository::default()),
-            Arc::new(InMemoryDistributionRepository::default()),
             gateway.clone(),
             nodes.clone(),
             tasks.clone(),

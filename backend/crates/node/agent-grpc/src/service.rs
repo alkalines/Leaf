@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -569,13 +570,40 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::DeleteInstanceRequest>,
     ) -> Result<tonic::Response<v1::DeleteInstanceResponse>, tonic::Status> {
-        let provider_id = request.into_inner().provider_id;
-        let provider = self.provider_for_instance(&provider_id).await?;
+        let request = request.into_inner();
+        let provider_id = request.provider_id;
+        let id = ExternalId::new(&provider_id);
 
-        provider
-            .delete(&ExternalId::new(provider_id))
-            .await
-            .map_err(|error| status_from_error(&error))?;
+        let provider = if request.kind.is_empty() {
+            match self.registry.for_instance(&id).await {
+                Ok(provider) => Some(provider),
+                Err(DomainError::NotFound { .. }) => None,
+                Err(error) => return Err(status_from_error(&error)),
+            }
+        } else {
+            let kind =
+                InstanceKind::from_str(&request.kind).map_err(|error| status_from_error(&error))?;
+            if self.registry.kinds().contains(&kind) {
+                match self.registry.for_kind(kind) {
+                    Ok(provider) => Some(provider),
+                    Err(DomainError::NotFound { .. }) => None,
+                    Err(error) => return Err(status_from_error(&error)),
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some(provider) = provider {
+            match provider.delete(&id).await {
+                Ok(()) | Err(DomainError::NotFound { .. }) => {}
+                Err(error) => return Err(status_from_error(&error)),
+            }
+        }
+
+        if let Some(firewall) = self.firewall_ref() {
+            let _ = firewall.remove_instance(&provider_id).await;
+        }
 
         Ok(tonic::Response::new(v1::DeleteInstanceResponse {}))
     }
@@ -659,6 +687,13 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::ListMediaRequest>,
     ) -> Result<tonic::Response<v1::ListMediaResponse>, tonic::Status> {
         self.parity_list_media(request.into_inner()).await
+    }
+
+    async fn list_os_images(
+        &self,
+        request: tonic::Request<v1::ListOsImagesRequest>,
+    ) -> Result<tonic::Response<v1::ListOsImagesResponse>, tonic::Status> {
+        self.parity_list_os_images(request.into_inner()).await
     }
 
     async fn download_media(

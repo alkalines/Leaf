@@ -12,7 +12,7 @@ use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
     FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceRequest, InstanceState,
     InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway, NodeGatewayParity,
-    NodeInfo, NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
+    NodeInfo, NodeStats, NodeSystemInfo, OsImage, PowerAction, StoragePoolReading,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -91,6 +91,7 @@ pub struct FakeNodeGateway {
     refusal: Arc<Mutex<Option<String>>>,
     unreachable: Arc<Mutex<Option<String>>>,
     media: Arc<Mutex<Vec<MediaEntry>>>,
+    os_images: Arc<Mutex<Vec<OsImage>>>,
     exec_stdout: Arc<Mutex<String>>,
     stats_memory_limit_mb: Arc<Mutex<u64>>,
     backup_archive: Arc<Mutex<Vec<u8>>>,
@@ -162,6 +163,7 @@ impl FakeNodeGateway {
             refusal: Arc::new(Mutex::new(None)),
             unreachable: Arc::new(Mutex::new(None)),
             media: Arc::new(Mutex::new(Vec::new())),
+            os_images: Arc::new(Mutex::new(Vec::new())),
             exec_stdout: Arc::new(Mutex::new(String::new())),
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
             backup_archive: Arc::new(Mutex::new(Vec::new())),
@@ -450,6 +452,18 @@ impl FakeNodeGateway {
             .lock()
             .expect("the exec lock is not poisoned") = exit_code;
     }
+
+    /// Set the operating system images the gateway reports.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the image lock is poisoned.
+    pub fn set_os_images(&self, images: Vec<OsImage>) {
+        *self
+            .os_images
+            .lock()
+            .expect("the image lock is not poisoned") = images;
+    }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
         if node == self.known
             || self
@@ -646,7 +660,12 @@ impl NodeGateway for FakeNodeGateway {
         Ok(format!("fake-{}", request.kind))
     }
 
-    async fn delete_instance(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+    async fn delete_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        _kind: &str,
+    ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
         if let Some(reason) = self.refusal() {
@@ -794,6 +813,15 @@ impl NodeGatewayParity for FakeNodeGateway {
             .filter(|entry| entry.kind == kind)
             .cloned()
             .collect())
+    }
+
+    async fn list_os_images(&self, node: NodeId) -> Result<Vec<OsImage>, DomainError> {
+        self.ensure_known(node)?;
+        Ok(self
+            .os_images
+            .lock()
+            .expect("no test panics while holding it")
+            .clone())
     }
 
     async fn attach_iso(
@@ -1046,6 +1074,7 @@ impl NodeGatewayParity for FakeNodeGateway {
         id: &str,
         name: &str,
         source: &str,
+        _source_kind: &str,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
         self.record(format!("download_media {kind} {id} {name} {source}"));

@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use domain_nodes::gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
     FileContent, FileEntry, FirewallRuleSpec, InstanceConfiguration, InstanceState, MediaEntry,
-    MigrateDiskSpec, MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo,
-    PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    MigrateDiskSpec, MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, OsImage,
+    PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -151,6 +151,15 @@ impl NodeGatewayParity for AgentPool {
             .collect())
     }
 
+    async fn list_os_images(&self, node: NodeId) -> Result<Vec<OsImage>, DomainError> {
+        let response = parity_call!(self, node, v1::ListOsImagesRequest {}, list_os_images)?;
+        Ok(response
+            .images
+            .into_iter()
+            .map(os_image_from_proto)
+            .collect())
+    }
+
     async fn delete_media(&self, node: NodeId, kind: &str, id: &str) -> Result<(), DomainError> {
         let media_kind = media_kind_from_name(kind)?;
         let request = v1::DeleteMediaRequest {
@@ -167,6 +176,7 @@ impl NodeGatewayParity for AgentPool {
         id: &str,
         name: &str,
         source: &str,
+        source_kind: &str,
     ) -> Result<(), DomainError> {
         let media_kind = media_kind_from_name(kind)?;
         let request = v1::DownloadMediaRequest {
@@ -174,6 +184,7 @@ impl NodeGatewayParity for AgentPool {
             id: id.to_owned(),
             name: name.to_owned(),
             source: source.to_owned(),
+            source_kind: source_kind.to_owned(),
         };
         let mut stream = parity_stream!(self, node, request, download_media)?;
         drain_progress(node, &mut stream).await
@@ -1256,6 +1267,18 @@ fn media_kind_from_name(kind: &str) -> Result<i32, DomainError> {
     }
 }
 
+fn os_image_from_proto(image: v1::OsImage) -> OsImage {
+    OsImage {
+        alias: image.alias,
+        distribution: image.distribution,
+        release: image.release,
+        variant: image.variant,
+        architecture: image.architecture,
+        vm: image.vm,
+        container: image.container,
+    }
+}
+
 /// Drain a progress stream, returning the failure text when the node reports one.
 async fn drain_progress(
     node: NodeId,
@@ -1449,5 +1472,31 @@ mod tests {
             backup_error(node, &tonic::Status::unimplemented("backups")),
             DomainError::Unsupported(_)
         ));
+    }
+
+    #[test]
+    fn os_images_map_from_proto() {
+        let image = os_image_from_proto(v1::OsImage {
+            alias: "debian/12".to_owned(),
+            distribution: "debian".to_owned(),
+            release: "bookworm".to_owned(),
+            variant: "default".to_owned(),
+            architecture: "amd64".to_owned(),
+            vm: true,
+            container: true,
+        });
+
+        assert_eq!(
+            image,
+            OsImage {
+                alias: "debian/12".to_owned(),
+                distribution: "debian".to_owned(),
+                release: "bookworm".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            }
+        );
     }
 }

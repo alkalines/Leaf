@@ -428,15 +428,22 @@ impl NodeGateway for AgentPool {
         })
     }
 
-    async fn delete_instance(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+    async fn delete_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        kind: &str,
+    ) -> Result<(), DomainError> {
         let provider_id = provider_id.to_owned();
+        let kind = kind.to_owned();
 
         self.call(node, |mut client| {
             let provider_id = provider_id.clone();
+            let kind = kind.clone();
 
             async move {
                 client
-                    .delete_instance(v1::DeleteInstanceRequest { provider_id })
+                    .delete_instance(v1::DeleteInstanceRequest { provider_id, kind })
                     .await
                     .map(tonic::Response::into_inner)
             }

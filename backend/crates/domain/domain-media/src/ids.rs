@@ -78,8 +78,6 @@ identifier! {
     IsoId,
     /// Identifier of a media group.
     MediaGroupId,
-    /// Identifier of an OS distribution.
-    DistributionId,
 }
 
 #[cfg(test)]

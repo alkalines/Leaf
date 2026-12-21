@@ -22,24 +22,15 @@ function artworkDataUri(distribution: string): { src: string; alt: string } {
   }
 }
 
-/// Operating-system artwork for a media row: a media group override wins,
-/// otherwise the distribution selects artwork automatically, falling back to
-/// the generic image.
-export function OsArtwork({
-  distribution,
-  mediaGroupArtwork,
-}: {
-  distribution?: string | null
-  mediaGroupArtwork?: string | null
-}) {
-  const override = mediaGroupArtwork?.trim()
-  const automatic = artworkDataUri(distribution ?? "")
-  const overridden = override !== undefined && override !== ""
+/// Operating-system artwork for a media row: the distribution selects artwork
+/// automatically, falling back to the generic image.
+export function OsArtwork({ distribution }: { distribution?: string | null }) {
+  const artwork = artworkDataUri(distribution ?? "")
 
   return (
     <img
-      src={overridden ? override : automatic.src}
-      alt={overridden ? "Media group artwork" : automatic.alt}
+      src={artwork.src}
+      alt={artwork.alt}
       data-slot="os-artwork"
       className="size-8 shrink-0 rounded-sm border object-cover"
     />

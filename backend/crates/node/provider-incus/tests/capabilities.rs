@@ -13,11 +13,12 @@ use agent_core::backups::{
     run_backup_contract,
 };
 use agent_core::console::{ConsoleProvider, run_console_contract};
+use agent_core::firewall::instance_network_name;
 use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
     LifecycleProvider, MigrateDiskRequest, MigrateRequest, run_lifecycle_contract,
 };
-use agent_core::media::run_media_contract;
+use agent_core::media::{MediaProvider, OsImage, run_media_contract};
 use agent_core::network::run_network_contract;
 use agent_core::passthrough::run_passthrough_contract;
 use agent_core::provider::{ExternalId, InstanceProvider, RecordingSink};
@@ -27,7 +28,7 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use provider_incus::{
     IncusApi, IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
-    IncusProvider, IncusStatus, IncusTransport,
+    IncusProvider, IncusStatus, IncusTransport, UrlFetcher,
 };
 /// One request the fake recorded: method, path, and optional JSON body.
 type Recorded = (String, String, Option<serde_json::Value>);
@@ -84,16 +85,20 @@ impl FakeIncus {
         self.requests.lock().expect("not poisoned").clone()
     }
 
+    fn missing(&self, name: &str) -> bool {
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .any(|missing| missing == name)
+    }
+
     fn instance_missing(&self, path: &str) -> bool {
         let Some(rest) = path.strip_prefix("/instances/") else {
             return false;
         };
         let instance = rest.split(['/', '?']).next().unwrap_or_default();
-        self.missing_instances
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .any(|missing| missing == instance)
+        self.missing(instance)
     }
 
     fn has_backup(&self, instance: &str, backup: &str) -> bool {
@@ -217,6 +222,12 @@ impl IncusTransport for FakeIncus {
     }
 
     async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
+        if self.missing(name) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
         Ok(IncusInstance {
             name: name.to_owned(),
             status: IncusStatus::Running,
@@ -229,7 +240,13 @@ impl IncusTransport for FakeIncus {
         })
     }
 
-    async fn delete(&self, _name: &str) -> Result<IncusOperation, IncusError> {
+    async fn delete(&self, name: &str) -> Result<IncusOperation, IncusError> {
+        if self.missing(name) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
         Ok(IncusOperation {
             id: "op-delete".to_owned(),
         })
@@ -273,6 +290,9 @@ impl IncusTransport for FakeIncus {
             return Ok(serde_json::json!({ "metadata": {} }));
         }
         match (method, path) {
+            ("GET", "") => Ok(serde_json::json!({
+                "metadata": { "environment": { "architectures": ["x86_64"], "kernel_architecture": "x86_64" } },
+            })),
             ("POST", "/networks") => Ok(serde_json::json!({ "metadata": {} })),
             ("DELETE", path) if path.starts_with("/networks/") => {
                 Ok(serde_json::json!({ "metadata": {} }))
@@ -419,6 +439,161 @@ async fn the_media_contract_holds_over_the_fake_transport() {
     .await;
 }
 
+struct FakeFetcher {
+    body: Result<Vec<u8>, String>,
+}
+
+#[async_trait]
+impl UrlFetcher for FakeFetcher {
+    async fn fetch(&self, _url: &str, _header: &str) -> Result<Vec<u8>, String> {
+        self.body.clone()
+    }
+}
+
+fn catalog_body() -> Vec<u8> {
+    serde_json::json!({
+        "products": {
+            "debian:12:amd64:default": {
+                "arch": "amd64",
+                "os": "debian",
+                "release": "12",
+                "release_title": "Bookworm",
+                "variant": "default",
+                "aliases": "debian/bookworm,debian/12",
+                "versions": {
+                    "20240101": {
+                        "items": {
+                            "disk-kvm.img": { "ftype": "disk-kvm.img" },
+                            "root.tar.xz": { "ftype": "root.tar.xz" }
+                        }
+                    }
+                }
+            },
+            "debian:12:arm64:default": {
+                "arch": "arm64",
+                "os": "debian",
+                "release": "12",
+                "release_title": "Bookworm",
+                "variant": "default",
+                "aliases": "debian/12",
+                "versions": {
+                    "20240101": {
+                        "items": {
+                            "disk-kvm.img": { "ftype": "disk-kvm.img" }
+                        }
+                    }
+                }
+            },
+            "alpine:3.22:amd64:default": {
+                "arch": "amd64",
+                "os": "alpine",
+                "release": "3.22",
+                "release_title": "",
+                "variant": "default",
+                "aliases": "alpine/3.22",
+                "versions": {
+                    "20240701": {
+                        "items": {
+                            "squashfs": { "ftype": "squashfs" }
+                        }
+                    }
+                }
+            }
+        }
+    })
+    .to_string()
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn list_os_images_filters_the_catalog_to_the_node_architecture() {
+    let fake = FakeIncus::default();
+    let transport: Arc<dyn IncusTransport> = Arc::new(fake.clone());
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(transport))).with_url_fetcher(
+        Arc::new(FakeFetcher {
+            body: Ok(catalog_body()),
+        }),
+    );
+
+    assert!(provider.supports_os_images());
+    let images = provider.list_os_images().await.expect("the catalog lists");
+
+    assert_eq!(
+        images,
+        vec![
+            OsImage {
+                alias: "alpine/3.22".to_owned(),
+                distribution: "alpine".to_owned(),
+                release: "3.22".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: false,
+                container: true,
+            },
+            OsImage {
+                alias: "debian/12".to_owned(),
+                distribution: "debian".to_owned(),
+                release: "Bookworm".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            },
+        ]
+    );
+    let recorded = fake.recorded();
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "GET" && path.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn list_os_images_maps_a_fetch_failure_to_unavailable() {
+    let provider = provider().with_url_fetcher(Arc::new(FakeFetcher {
+        body: Err("the catalog host is offline".to_owned()),
+    }));
+
+    let error = provider
+        .list_os_images()
+        .await
+        .expect_err("the catalog cannot be fetched");
+
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn list_os_images_maps_a_parse_failure_to_unavailable() {
+    let provider = provider().with_url_fetcher(Arc::new(FakeFetcher {
+        body: Ok(b"not json".to_vec()),
+    }));
+
+    let error = provider
+        .list_os_images()
+        .await
+        .expect_err("the catalog cannot be parsed");
+
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn deleting_a_missing_instance_still_removes_its_network() {
+    let fake = FakeIncus::default().with_missing_instance("leaf-gone");
+    let provider = provider_with(fake.clone());
+
+    provider
+        .delete(&ExternalId::new("gone"))
+        .await
+        .expect("deleting an already-missing instance succeeds");
+
+    let network = instance_network_name("gone").expect("the instance network name");
+    let recorded = fake.recorded();
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == &format!("/networks/{network}")
+    }));
+}
+
 #[tokio::test]
 async fn exec_runs_the_command_and_reads_the_recorded_output() {
     use agent_core::exec::ExecProvider;
@@ -468,6 +643,7 @@ async fn template_download_creates_the_alias_with_the_image() {
                 id: ExternalId::new("ubuntu-24.qcow2"),
                 name: "ubuntu-24.qcow2".to_owned(),
                 source: "https://example.invalid/ubuntu.qcow2".to_owned(),
+                source_kind: "url".to_owned(),
             },
             Box::new(RecordingSink::default()),
         )
@@ -484,6 +660,49 @@ async fn template_download_creates_the_alias_with_the_image() {
     assert_eq!(
         body["source"]["url"],
         "https://example.invalid/ubuntu.qcow2"
+    );
+    assert_eq!(body["source"]["type"], "url");
+}
+
+#[tokio::test]
+async fn template_download_pulls_an_incus_image_alias() {
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("debian-12"),
+                name: "debian-12".to_owned(),
+                source: "debian/12".to_owned(),
+                source_kind: "incus".to_owned(),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(
+        body,
+        &serde_json::json!({
+            "aliases": [{ "name": "debian-12" }],
+            "source": {
+                "type": "image",
+                "mode": "pull",
+                "protocol": "simplestreams",
+                "server": "https://images.linuxcontainers.org",
+                "alias": "debian/12",
+            },
+        })
     );
 }
 

@@ -88,6 +88,7 @@ const vmTemplate = {
   format: "qcow2",
   status: "ready",
   media_group: null,
+  download_mode: "dynamic",
 }
 
 beforeEach(() => {
@@ -331,6 +332,7 @@ describe("the server list", () => {
         format: "qcow2",
         status: "ready",
         media_group: null,
+        download_mode: "all_nodes",
       },
       {
         id: "t-ct",
@@ -345,6 +347,7 @@ describe("the server list", () => {
         format: "tar",
         status: "ready",
         media_group: null,
+        download_mode: "dynamic",
       },
     ]
     panel.on("GET /api/v1/users/me", () => json(admin))

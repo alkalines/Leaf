@@ -16,7 +16,7 @@ use agent_core::lifecycle::{
     CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
     RebuildRequest, ResizeRequest,
 };
-use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider, OsImage};
 use agent_core::network::{
     BandwidthUsage, FirewallRuleSpec, NetworkProvider, VpcSubnetConfig, VpcTunnelConfig,
 };
@@ -37,6 +37,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::api::{IncusError, image_source};
+use crate::catalog::{IMAGES_SERVER, simplestreams_arch};
 use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
 
 /// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
@@ -185,6 +186,28 @@ impl MediaProvider for IncusProvider {
         true
     }
 
+    fn supports_os_images(&self) -> bool {
+        true
+    }
+
+    async fn list_os_images(&self) -> Result<Vec<OsImage>, DomainError> {
+        let info = self.api().request("GET", "", None).await.map_err(|error| {
+            DomainError::unavailable(format!("cannot read the incus environment: {error}"))
+        })?;
+        let architecture =
+            crate::catalog::node_architecture(&info).unwrap_or(std::env::consts::ARCH);
+        let architecture = simplestreams_arch(architecture);
+        let body = self
+            .fetcher()
+            .fetch(&format!("{IMAGES_SERVER}/streams/v1/images.json"), "")
+            .await
+            .map_err(|reason| {
+                DomainError::unavailable(format!("cannot fetch the incus image catalog: {reason}"))
+            })?;
+
+        crate::catalog::parse_images(&body, architecture).map_err(DomainError::unavailable)
+    }
+
     async fn list_media(&self, kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
         let (path, media_kind) = match kind {
             MediaKind::Template => ("/images?recursion=1", MediaKind::Template),
@@ -222,8 +245,22 @@ impl MediaProvider for IncusProvider {
         request: MediaDownload,
         mut progress: Box<dyn ProgressSink>,
     ) -> Result<ExternalId, DomainError> {
+        let incus_image = request.source_kind == "incus";
         progress.step("requesting the image", Some(10)).await;
         let (path, body) = match request.kind {
+            MediaKind::Template if incus_image => (
+                "/images",
+                json!({
+                    "aliases": [{ "name": request.name }],
+                    "source": {
+                        "type": "image",
+                        "mode": "pull",
+                        "protocol": "simplestreams",
+                        "server": IMAGES_SERVER,
+                        "alias": request.source,
+                    },
+                }),
+            ),
             MediaKind::Template => (
                 "/images",
                 json!({

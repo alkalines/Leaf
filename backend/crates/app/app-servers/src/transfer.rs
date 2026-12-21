@@ -407,7 +407,10 @@ impl TransferService {
         }
         self.settle_backups(&transfer, id, old_node).await?;
         if let Some(provider_id) = server.provider_id() {
-            let _ = self.gateway.delete_instance(old_node, provider_id).await;
+            let _ = self
+                .gateway
+                .delete_instance(old_node, provider_id, server.kind().as_str())
+                .await;
         }
         transfer.succeed(self.clock.now());
         self.transfers.update(&transfer).await?;

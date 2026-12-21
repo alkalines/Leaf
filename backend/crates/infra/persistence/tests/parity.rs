@@ -85,7 +85,6 @@ async fn clear(connection: &DatabaseConnection) {
         "isos",
         "templates",
         "media_groups",
-        "distributions",
     ] {
         connection
             .execute_unprepared(&format!("DELETE FROM {table}"))
@@ -96,9 +95,7 @@ async fn clear(connection: &DatabaseConnection) {
 
 #[tokio::test]
 async fn pg_media_repositories_honour_the_contract() {
-    use persistence::{
-        PgDistributionRepository, PgIsoRepository, PgMediaGroupRepository, PgTemplateRepository,
-    };
+    use persistence::{PgIsoRepository, PgMediaGroupRepository, PgTemplateRepository};
 
     let connection = connect_locked().await;
 
@@ -120,14 +117,6 @@ async fn pg_media_repositories_honour_the_contract() {
         Arc::new(PgMediaGroupRepository::new(connection))
             as Arc<dyn domain_media::MediaGroupRepository>
     })
-    .await;
-    clear(&connection).await;
-    domain_media::ports::run_distribution_contract(|| {
-        let connection = connection.clone();
-        Arc::new(PgDistributionRepository::new(connection))
-            as Arc<dyn domain_media::DistributionRepository>
-    })
-    .await;
 }
 
 #[tokio::test]

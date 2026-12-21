@@ -5,6 +5,7 @@
 //! this crate sees only [`IncusApi`], so swapping the client is a local change.
 
 mod api;
+mod catalog;
 mod files;
 mod stats;
 mod vnc;

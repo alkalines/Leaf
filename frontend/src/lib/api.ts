@@ -53,6 +53,31 @@ export class ApiError extends Error {
   }
 }
 
+/// Read a human message from an arbitrary thrown value.
+///
+/// The generated client normally throws the parsed problem document, but a
+/// transport or proxy failure can deliver another object shape. Never render
+/// `String(object)` because that hides the real message behind `[object Object]`.
+function describeError(error: unknown): string {
+  if (error instanceof Error && error.message.trim() !== "") {
+    return error.message.trim()
+  }
+  if (typeof error === "string" && error.trim() !== "") {
+    return error.trim()
+  }
+  if (error !== null && typeof error === "object") {
+    const record = error as Record<string, unknown>
+    for (const key of ["detail", "message", "title", "error"]) {
+      const value = record[key]
+      if (typeof value === "string" && value.trim() !== "") {
+        return value.trim()
+      }
+    }
+  }
+
+  return "request failed"
+}
+
 /// Turn whatever the generated client threw into an [`ApiError`].
 ///
 /// With `throwOnError` the client throws the parsed body itself, not an `Error`
@@ -65,10 +90,13 @@ export function toApiError(error: unknown): ApiError {
   }
 
   const parsed = problemSchema.safeParse(error)
+  const detail = parsed.success
+    ? parsed.data.detail?.trim() || parsed.data.title?.trim()
+    : undefined
 
   return new ApiError(parsed.success ? (parsed.data.status ?? 0) : 0, {
     ...(parsed.success ? parsed.data : {}),
-    detail: parsed.success ? parsed.data.detail : String(error),
+    detail: detail || describeError(error),
   })
 }
 
@@ -83,10 +111,13 @@ export function errorMessage(error: unknown): string {
 // wrote, so a 401 stays a 401 after it leaves the transport.
 client.interceptors.error.use((error, response) => {
   const parsed = problemSchema.safeParse(error)
+  const detail = parsed.success
+    ? parsed.data.detail?.trim() || parsed.data.title?.trim()
+    : undefined
 
   return new ApiError(response?.status ?? 0, {
     ...(parsed.success ? parsed.data : {}),
-    detail: parsed.success ? parsed.data.detail : String(error),
+    detail: detail || describeError(error),
   })
 })
 

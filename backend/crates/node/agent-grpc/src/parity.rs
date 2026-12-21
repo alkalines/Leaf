@@ -181,6 +181,45 @@ impl NodeAgentService {
         Ok(tonic::Response::new(v1::ListMediaResponse { entries }))
     }
 
+    /// List the curated OS images the node's media providers publish.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UNIMPLEMENTED` when no provider serves OS images, or the
+    /// provider's failure mapped to a gRPC status.
+    pub async fn parity_list_os_images(
+        &self,
+        _request: v1::ListOsImagesRequest,
+    ) -> Result<tonic::Response<v1::ListOsImagesResponse>, tonic::Status> {
+        let mut providers = Vec::new();
+        for provider in self.registry_ref().media_providers() {
+            if provider.supports_os_images() {
+                providers.push(provider);
+            }
+        }
+        if providers.is_empty() {
+            return Err(status_from_error(&DomainError::unsupported("os images")));
+        }
+
+        let mut images = Vec::new();
+        for provider in providers {
+            let listed = provider
+                .list_os_images()
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            images.extend(listed.into_iter().map(|image| v1::OsImage {
+                alias: image.alias,
+                distribution: image.distribution,
+                release: image.release,
+                variant: image.variant,
+                architecture: image.architecture,
+                vm: image.vm,
+                container: image.container,
+            }));
+        }
+        Ok(tonic::Response::new(v1::ListOsImagesResponse { images }))
+    }
+
     /// Download a template or ISO, streaming progress.
     ///
     /// # Errors
@@ -201,6 +240,7 @@ impl NodeAgentService {
             id: ExternalId::new(request.id),
             name: request.name,
             source: request.source,
+            source_kind: request.source_kind,
         };
         let stream = Self::spawn_progress(move |progress| async move {
             provider.download_media(download, progress).await.map(Some)

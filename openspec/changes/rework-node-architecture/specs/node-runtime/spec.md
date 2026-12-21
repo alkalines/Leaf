@@ -125,3 +125,79 @@ The node runtime SHALL provide the `nft` binary and the capabilities needed to m
 
 - **WHEN** the host has no usable `nft`
 - **THEN** the agent reports the instance firewall unavailable with the reason and other node operations still work
+
+### Requirement: Incus idempotent instance deletion
+
+Deleting an Incus instance on the node SHALL treat an already-absent instance as deleted and still remove its per-instance network and firewall state. A running instance SHALL be force-stopped before deletion. Genuine Incus transport or refusal errors SHALL still fail.
+
+#### Scenario: Missing instance still removes the network
+
+- **WHEN** the panel deletes an Incus instance whose instance record is already gone from Incus
+- **THEN** the node treats the instance as deleted and still removes its per-instance network when present
+
+#### Scenario: Running instance is force-stopped
+
+- **WHEN** the panel deletes a running Incus instance
+- **THEN** the node force-stops it before deleting it
+
+#### Scenario: Firewall state cleared
+
+- **WHEN** the panel deletes an Incus instance that has firewall state on the node
+- **THEN** the node removes that instance's firewall state even when the instance was already absent
+
+### Requirement: Incus curated OS image catalog
+
+The node SHALL expose the Linux Containers curated OS image catalog filtered to the node architecture, fetching `https://images.linuxcontainers.org/streams/v1/images.json`. Each entry SHALL carry the shortest canonical alias, distribution, release, variant, architecture, and VM and container support; entries SHALL be sorted by distribution, release, variant, and alias and deduplicated by alias.
+
+#### Scenario: Catalog filtered to node architecture
+
+- **WHEN** the node builds the catalog for its Incus-reported architecture
+- **THEN** only entries for that architecture appear
+
+#### Scenario: Host architecture fallback
+
+- **WHEN** Incus does not report an architecture
+- **THEN** the node filters the catalog to the host architecture
+
+#### Scenario: Canonical alias and support flags
+
+- **WHEN** a catalog product lists several aliases and latest-version image types
+- **THEN** the entry carries the shortest trimmed alias and marks VM support when a disk VM image exists and container support when a rootfs or squashfs image exists
+
+#### Scenario: Catalog unavailable
+
+- **WHEN** the node cannot fetch or parse the curated catalog
+- **THEN** the catalog request fails as unavailable with the reason
+
+### Requirement: Incus image pulls for local templates
+
+The node SHALL honor the media download `source_kind` (`url`, `file`, or `incus`). For an `all_nodes` Incus-sourced template, the Incus provider SHALL pull the image alias through an Incus image-source request instead of an HTTP download, creating the image under the template name and reporting progress and completion; `dynamic` templates SHALL NOT be downloaded to nodes. `url` and `file` sources SHALL keep the existing download path.
+
+#### Scenario: Incus image alias pulled through the image source
+
+- **WHEN** the panel requests a media download with `source_kind` `incus`, the template name, and an image alias
+- **THEN** the Incus provider submits an image-source pull for that alias and reports progress and completion
+
+#### Scenario: URL download keeps working
+
+- **WHEN** the panel requests a media download with `source_kind` `url` and a URL
+- **THEN** the node fetches the URL and reports progress and completion
+
+#### Scenario: Dynamic template skips the node download
+
+- **WHEN** an administrator creates a dynamic Incus template
+- **THEN** no media download request reaches the node
+
+### Requirement: Incus instances from dynamic templates
+
+The node SHALL create an Incus instance from a dynamic template by resolving the server image `images:<alias>` through the Incus simplestreams image source so Incus pulls the image on demand, without requiring a prior template download on the node. When the image source cannot be reached or the pull fails, instance creation SHALL fail with the Incus error.
+
+#### Scenario: Dynamic template instance pulls from images remote
+
+- **WHEN** the panel asks the node to create an Incus instance with image `images:<alias>`
+- **THEN** the Incus create request uses the simplestreams image source for that alias and no local template download is required
+
+#### Scenario: Dynamic pull failure surfaces the node error
+
+- **WHEN** the image source is unreachable or the image pull fails during instance creation
+- **THEN** the create fails and the node returns the Incus error

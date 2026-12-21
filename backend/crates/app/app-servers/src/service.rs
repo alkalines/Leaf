@@ -1043,7 +1043,10 @@ impl ServerService {
         let mut node_error = None;
         if let (Some(provider_id), node_id) =
             (server.provider_id().map(str::to_owned), server.node_id())
-            && let Err(error) = self.gateway.delete_instance(node_id, &provider_id).await
+            && let Err(error) = self
+                .gateway
+                .delete_instance(node_id, &provider_id, server.kind().as_str())
+                .await
         {
             node_error = Some(error.to_string());
         }
