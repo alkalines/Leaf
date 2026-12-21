@@ -103,7 +103,6 @@ export function EmailTemplatesSettings() {
 
       <ResourceTable
         title="Email templates"
-        description="Templates used for outgoing mail."
         columns={columns}
         getRowId={(template) => template.id}
         getRowLabel={(template) => template.kind}

@@ -30,7 +30,6 @@ export function AuditLogsSection() {
     <AuditLogView
       scope={GLOBAL_SCOPE}
       title="Audit Logs"
-      description="Administrative, organization, system, security, and task actions, newest first."
       detailLoader={canViewDetail ? loadEntry : undefined}
     />
   )

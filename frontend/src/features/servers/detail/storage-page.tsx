@@ -221,7 +221,6 @@ export function StoragePage({ serverId }: { serverId: string }) {
       />
       <ResourceTable
         title="Volumes & Disks"
-        description="Volumes, disks, and mounts attached to this server."
         columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.name}

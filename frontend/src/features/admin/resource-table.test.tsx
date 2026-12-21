@@ -47,7 +47,6 @@ function renderTable(overrides: Partial<ResourceTableProps<Row>> = {}) {
     <QueryClientProvider client={queryClient}>
       <ResourceTable
         title="Things"
-        description="A paged list."
         columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.name}
@@ -262,7 +261,31 @@ describe("the resource table", () => {
     expect(document.querySelector('th[data-col-id="status"]')).toBeNull()
   })
 
-  it("renders header actions in one button group", async () => {
+  it("renders the toolbar controls as icon-only buttons in their own group", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({
+      actions: [{ label: "Add thing", icon: Plus, onClick: () => {} }],
+    })
+    await screen.findByText("Alpha")
+
+    const controls = screen.getByRole("group", { name: "Table controls" })
+    for (const name of ["Search", "Advanced search", "Columns"]) {
+      const button = within(controls).getByRole("button", { name })
+      expect(button.textContent?.trim()).toBe("")
+      expect(button.querySelector("svg")).not.toBeNull()
+    }
+    expect(
+      within(controls).queryByRole("button", { name: "Add thing" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("renders header actions in their own group with the first create action primary", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
         data: [{ id: "1", name: "Alpha", status: "active" }],
@@ -272,45 +295,75 @@ describe("the resource table", () => {
 
     renderTable({
       actions: [
+        { label: "Export", icon: Download, onClick: () => {} },
         { label: "Add thing", icon: Plus, onClick: () => {} },
-        {
-          label: "Export",
-          icon: Download,
-          onClick: () => {},
-          variant: "outline",
-        },
+        { label: "Create other", icon: Plus, onClick: () => {} },
       ],
     })
     await screen.findByText("Alpha")
 
     const group = screen.getByRole("group", { name: "Table actions" })
     expect(
-      within(group).getByRole("button", { name: "Search" }),
-    ).toBeInTheDocument()
-    expect(
-      within(group).getByRole("button", { name: "Advanced search" }),
-    ).toBeInTheDocument()
-    expect(
-      within(group).getByRole("button", { name: "Add thing" }),
-    ).toBeInTheDocument()
-    expect(
-      within(group)
-        .getByRole("button", { name: "Add thing" })
-        .getAttribute("data-variant"),
-    ).toBe("outline")
-    expect(
-      within(group)
-        .getByRole("button", { name: "Add thing" })
-        .querySelector("svg"),
-    ).not.toBeNull()
+      within(group).queryByRole("button", { name: "Search" }),
+    ).not.toBeInTheDocument()
+    const variants = ["Export", "Add thing", "Create other"].map((name) =>
+      within(group).getByRole("button", { name }).getAttribute("data-variant"),
+    )
+    expect(variants).toEqual(["outline", "default", "outline"])
     expect(
       within(group)
         .getByRole("button", { name: "Export" })
         .querySelector("svg"),
     ).not.toBeNull()
-    expect(
-      within(group).getByRole("button", { name: "Export" }),
-    ).toBeInTheDocument()
+  })
+
+  it("lets an explicit primary action win and renders only one primary", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({
+      actions: [
+        { label: "Add rule", icon: Plus, onClick: () => {} },
+        {
+          label: "Save",
+          icon: Download,
+          onClick: () => {},
+          variant: "default",
+        },
+        {
+          label: "Apply",
+          icon: Download,
+          onClick: () => {},
+          variant: "default",
+        },
+      ],
+    })
+    await screen.findByText("Alpha")
+
+    const group = screen.getByRole("group", { name: "Table actions" })
+    const variants = ["Add rule", "Save", "Apply"].map((name) =>
+      within(group).getByRole("button", { name }).getAttribute("data-variant"),
+    )
+    expect(variants).toEqual(["outline", "default", "outline"])
+  })
+
+  it("keeps a hidden title as the accessible heading only", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({ hideTitle: true })
+    await screen.findByText("Alpha")
+
+    const heading = screen.getByRole("heading", { name: "Things" })
+    expect(heading).toHaveClass("sr-only")
   })
 
   it("sends advanced search rules as a structured filter and resets the page", async () => {

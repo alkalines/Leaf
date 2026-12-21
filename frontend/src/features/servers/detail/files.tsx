@@ -462,7 +462,6 @@ export function ServerFileTools({
       {results.length > 0 ? (
         <ResourceTable
           title="Search results"
-          description="Files matching the search pattern."
           columns={resultColumns}
           getRowId={(entry) => entry.path}
           getRowLabel={(entry) => entry.path}
@@ -849,7 +848,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
       />
       <ResourceTable
         title="Files"
-        description="Files and directories inside the server root."
+        hideTitle
         columns={columns}
         getRowId={(entry) => entry.path}
         getRowLabel={(entry) => entry.path}

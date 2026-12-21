@@ -121,7 +121,7 @@ export function AdminServersScreen() {
 
       <ResourceTable
         title="VM inventory"
-        description="Filter by owner or organization."
+        hideTitle
         columns={columns}
         getRowId={serverId}
         getRowLabel={(server) => server.name}

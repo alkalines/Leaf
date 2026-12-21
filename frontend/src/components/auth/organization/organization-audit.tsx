@@ -16,11 +16,7 @@ export function OrganizationAudit({
 
   return (
     <div className={className}>
-      <AuditLogView
-        scope={scope}
-        title="Audit Log"
-        description="Activity recorded for this organization. The API scopes entries to your membership role."
-      />
+      <AuditLogView scope={scope} title="Audit Log" />
     </div>
   )
 }

@@ -241,7 +241,6 @@ export function StartupPage({ serverId }: { serverId: string }) {
 
       <ResourceTable
         title="Variables"
-        description="User-viewable startup variables."
         columns={columns}
         getRowId={(variable) => variable.env_variable}
         getRowLabel={(variable) => variable.name}

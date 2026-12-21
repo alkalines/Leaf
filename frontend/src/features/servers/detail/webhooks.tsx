@@ -112,7 +112,6 @@ export function ServerWebhooksCard({
       <ErrorAlert error={create.error ?? remove.error ?? test.error} />
       <ResourceTable
         title="Notifications"
-        description="Deliver notifications for this server through webhooks."
         placeholder={placeholder}
         columns={columns}
         getRowId={(webhook) => webhook.id}

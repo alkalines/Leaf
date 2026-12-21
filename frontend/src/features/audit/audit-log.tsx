@@ -333,12 +333,12 @@ export function AuditEntryDialog({
 export function AuditLogView({
   scope,
   title,
-  description,
+  hideTitle,
   detailLoader,
 }: {
   scope: AuditScope
   title: string
-  description?: string
+  hideTitle?: boolean
   detailLoader?: (entry: AuditEntryView) => Promise<AuditEntryView>
 }) {
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS)
@@ -431,7 +431,7 @@ export function AuditLogView({
 
       <ResourceTable
         title={title}
-        description={description}
+        hideTitle={hideTitle}
         columns={columns}
         getRowId={(entry) => entry.id}
         getRowLabel={(entry) => entry.event}

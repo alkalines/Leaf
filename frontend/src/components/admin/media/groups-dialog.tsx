@@ -168,6 +168,7 @@ function MediaGroupsSheetBody({
         ) : (
           <ResourceTable
             title="Groups"
+            hideTitle
             columns={columns}
             getRowId={(group) => group.id}
             getRowLabel={(group) => group.name}

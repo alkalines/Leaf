@@ -98,7 +98,6 @@ export function RecipesSettings() {
 
       <ResourceTable
         title="Recipes"
-        description="Post-install scripts available to servers."
         columns={columns}
         getRowId={(recipe) => recipe.id}
         getRowLabel={(recipe) => recipe.name}

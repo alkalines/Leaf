@@ -56,6 +56,7 @@ export function WebhooksScreen() {
       />
       <ResourceTable
         title="Global webhooks"
+        hideTitle
         placeholder={
           <EmptyState
             icon={Construction}

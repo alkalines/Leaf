@@ -136,7 +136,6 @@ function SmtpPlaceholder() {
   return (
     <ResourceTable
       title="SMTP configuration"
-      description="Outgoing mail transport for the panel."
       placeholder={
         <EmptyState
           icon={Construction}

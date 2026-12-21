@@ -447,7 +447,6 @@ export function EggsScreen() {
       {selectedEgg ? (
         <ResourceTable
           title={`Variables — ${selectedEgg.name}`}
-          description="Variables exposed to servers using the selected egg."
           columns={variableColumns}
           getRowId={(variable) => variable.id}
           getRowLabel={(variable) => variable.name}
@@ -494,10 +493,17 @@ export function EggsScreen() {
 
       <ResourceTable
         title="Egg catalog"
-        description={
-          catalogSource.data?.url
-            ? `Search the cached catalog from ${catalogSource.data.url}, refresh it, or import an egg by identifier or URL.`
-            : "Search the cached catalog, refresh it, or import an egg by identifier or URL."
+        headerActions={
+          catalogSource.data?.url ? (
+            <a
+              href={catalogSource.data.url}
+              target="_blank"
+              rel="noreferrer"
+              className="max-w-64 truncate text-xs text-muted-foreground hover:text-foreground"
+            >
+              {catalogSource.data.url.replace(/^https?:\/\//, "")}
+            </a>
+          ) : null
         }
         columns={catalogColumns}
         getRowId={(entry) => entry.identifier}

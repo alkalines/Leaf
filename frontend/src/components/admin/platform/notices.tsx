@@ -154,7 +154,6 @@ export function NoticesSettings() {
 
       <ResourceTable
         title="Notices"
-        description="Notices shown in the panel."
         columns={columns}
         getRowId={(notice) => notice.id}
         getRowLabel={(notice) => notice.title}

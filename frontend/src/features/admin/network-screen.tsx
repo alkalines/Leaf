@@ -213,7 +213,6 @@ export function NetworkScreen() {
 
       <ResourceTable
         title="IP Groups"
-        description="IPv4 groups with gateway, netmask, nameservers, node scope, and addresses."
         columns={poolColumns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.name}
@@ -248,7 +247,6 @@ export function NetworkScreen() {
 
       <ResourceTable
         title="IPv6 subnets"
-        description="IPv6 subnets with gateway, netmask, nameservers, node scope, and allocations."
         columns={subnetColumns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.name}

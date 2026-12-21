@@ -12,11 +12,7 @@ export function ActivityLogPage({ serverId }: { serverId: string }) {
         title="Activity Log"
         description="Audit entries recorded for this server."
       />
-      <AuditLogView
-        scope={scope}
-        title="Activity Log"
-        description="Events recorded for this server."
-      />
+      <AuditLogView scope={scope} title="Activity Log" hideTitle />
     </div>
   )
 }
