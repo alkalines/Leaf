@@ -178,14 +178,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
       </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="truncate text-sm text-muted-foreground">
-              Administration
-            </span>
-          </div>
-        </header>
-
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <div
             className={cn(

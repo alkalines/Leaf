@@ -387,6 +387,22 @@ describe("the normal application shell", () => {
 })
 
 describe("the administration shell", () => {
+  it("starts the administration content with the page header, without a top bar", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const heading = await screen.findByRole(
+      "heading",
+      { name: "Nodes", level: 1 },
+      { timeout: 30_000 },
+    )
+    expect(screen.queryByText("Administration")).not.toBeInTheDocument()
+    const main = screen.getByRole("main")
+    expect(main.querySelector("header")).toBe(heading.closest("header"))
+  })
+
   it("replaces the normal sidebar and organization switcher with admin categories", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes", () => json(page([node])))
