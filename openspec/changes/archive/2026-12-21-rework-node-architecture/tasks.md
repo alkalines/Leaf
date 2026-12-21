@@ -77,4 +77,4 @@
 
 - [x] 12.1 Run `openspec validate rework-node-architecture --strict` and fix every validation issue.
 - [x] 12.2 Run the affected crate tests, frontend tests, and `just verify` where the environment allows; report any command blocked by unreachable Docker or missing host sockets.
-- [ ] 12.3 Sync the delta specs and archive the change once every task above is complete.
+- [x] 12.3 Sync the delta specs and archive the change once every task above is complete.
