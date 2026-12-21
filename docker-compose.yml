@@ -107,6 +107,7 @@ services:
       AGENT_BIND: 0.0.0.0:7171
       AGENT_NODE_ID: node-1
       AGENT_PKI_DIR: /data/pki
+      AGENT_WINGS_URL: http://127.0.0.1:8082
       AGENT_FIREWALL_UPLINK: ${LEAF_FIREWALL_UPLINK:-eth0}
       AGENT_FIREWALL_STATE_PATH: /data/firewall-state.json
       AGENT_UPNP_ENABLED: ${LEAF_UPNP_ENABLED:-true}

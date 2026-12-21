@@ -88,7 +88,7 @@ pub struct FakeNodeGateway {
     addresses: Vec<String>,
     diagnostics: NodeDiagnostics,
     calls: Arc<Mutex<Vec<String>>>,
-    refusal: Arc<Mutex<Option<String>>>,
+    refusal: Arc<Mutex<Option<DomainError>>>,
     unreachable: Arc<Mutex<Option<String>>>,
     media: Arc<Mutex<Vec<MediaEntry>>>,
     os_images: Arc<Mutex<Vec<OsImage>>>,
@@ -191,7 +191,7 @@ impl FakeNodeGateway {
         self.refusal
             .lock()
             .expect("no test panics while holding it")
-            .replace(reason.to_owned());
+            .replace(DomainError::unavailable(reason));
     }
 
     /// Stop refusing instance calls.
@@ -204,6 +204,18 @@ impl FakeNodeGateway {
             .lock()
             .expect("no test panics while holding it")
             .take();
+    }
+
+    /// Make every instance call fail with `error`, preserving its kind.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn refuse_with(&self, error: DomainError) {
+        self.refusal
+            .lock()
+            .expect("no test panics while holding it")
+            .replace(error);
     }
 
     /// Make the install script fail with `reason`, or succeed when `None`.
@@ -344,12 +356,12 @@ impl FakeNodeGateway {
             .refusal
             .lock()
             .expect("no test panics while holding it")
-            .replace(reason.to_owned());
+            .replace(DomainError::unavailable(reason));
         gateway
     }
 
     /// The reason every instance call fails with, when this gateway refuses.
-    fn refusal(&self) -> Option<String> {
+    fn refusal(&self) -> Option<DomainError> {
         self.refusal
             .lock()
             .expect("no test panics while holding it")
@@ -609,8 +621,8 @@ impl NodeGateway for FakeNodeGateway {
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("config:{}", config.node_id));
@@ -647,8 +659,8 @@ impl NodeGateway for FakeNodeGateway {
     ) -> Result<String, DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("create:{}", request.kind));
@@ -668,8 +680,8 @@ impl NodeGateway for FakeNodeGateway {
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("delete:{provider_id}"));
@@ -685,8 +697,8 @@ impl NodeGateway for FakeNodeGateway {
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("power:{provider_id}:{action:?}"));
@@ -701,8 +713,8 @@ impl NodeGateway for FakeNodeGateway {
     ) -> Result<InstanceStats, DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("stats:{provider_id}"));
@@ -732,8 +744,8 @@ impl NodeGateway for FakeNodeGateway {
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("console:{provider_id}"));
@@ -763,8 +775,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         rules: &[FirewallRuleSpec],
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.firewall_calls.lock().expect("not poisoned").push((
             provider_id.to_owned(),
@@ -776,8 +788,8 @@ impl NodeGatewayParity for FakeNodeGateway {
 
     async fn remove_firewall(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.firewall_removals
             .lock()
@@ -792,8 +804,8 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<InstanceState, DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("state:{provider_id}"));
@@ -938,8 +950,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         live: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "resize {provider_id} {cores} {memory_mb} {disk_gb} live={live}"
@@ -965,8 +977,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         config: &InstanceConfiguration,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "update_instance_config {provider_id} {}",
@@ -981,8 +993,8 @@ impl NodeGatewayParity for FakeNodeGateway {
 
     async fn run_install_script(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!("run_install_script {provider_id}"));
         if let Some(reason) = self
@@ -999,8 +1011,8 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn rebuild_dhcp(&self, node: NodeId, network: &str) -> Result<(), DomainError> {
         self.ensure_known(node)?;
 
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
 
         self.record(format!("rebuild_dhcp {network}"));
@@ -1015,8 +1027,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         suspended: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!("set_suspended {provider_id} {suspended}"));
         Ok(())
@@ -1024,8 +1036,8 @@ impl NodeGatewayParity for FakeNodeGateway {
 
     async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!("install_logs {provider_id}"));
         Ok(format!("install output for {provider_id}"))
@@ -1682,8 +1694,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         spec: &CreateBackupSpec,
     ) -> Result<BackupArchive, DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "create_backup {provider_id} {} {}",
@@ -1731,8 +1743,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         truncate: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "restore_backup_from_store {provider_id} {backup_id} {} {} truncate={truncate}",
@@ -1749,8 +1761,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         truncate: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "restore_backup_from_key {provider_id} {} {} truncate={truncate}",
@@ -1767,8 +1779,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         truncate: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "restore_backup_from_url {provider_id} {url} truncate={truncate}"
@@ -1784,8 +1796,8 @@ impl NodeGatewayParity for FakeNodeGateway {
         store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
         self.ensure_known(node)?;
-        if let Some(reason) = self.refusal() {
-            return Err(DomainError::unavailable(reason));
+        if let Some(error) = self.refusal() {
+            return Err(error);
         }
         self.record(format!(
             "download_backup {provider_id} {backup_id} {} {}",

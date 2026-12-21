@@ -55,7 +55,7 @@ Dynamic mappings are temporary DNAT/forward entries with a protocol, public port
 
 ## Wings (`provider-wings` + `wings-shim`)
 
-- Wings runs in the node container against the host Docker socket. Its API listens on `127.0.0.1:8082`; `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config.
+- Wings runs in the node container against the host Docker socket. Its API listens on `127.0.0.1:8082`; `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config (the default `wings_url` is `http://127.0.0.1:8082`).
 - Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
 - The provider persists each server's spec and shim record in `.leaf-servers.json` under the data directory and reloads it when the agent starts, publishing every record to the shim before Wings fetches its list. Without this file an agent restart leaves Wings unable to sync a server it still knows, and a node reboot leaves Wings with no servers to load.
 - Configuration updates carry the same provider extras as creation (`name`, install script, invocation, environment, process configuration, primary address) and restore an unknown game server from the update, so a server whose state file was lost can be recovered by the panel's next configuration push. The worker pushes a game server's configuration before every power action.

@@ -200,8 +200,11 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
             tonic::Status::failed_precondition(error.to_string())
         }
         DomainError::Forbidden => tonic::Status::permission_denied(error.to_string()),
-        DomainError::Unavailable(_) => tonic::Status::unavailable(error.to_string()),
-        DomainError::Unsupported(_) => tonic::Status::unimplemented(error.to_string()),
+        // The panel re-wraps an unavailable reason with the same suffix, so the
+        // wire carries only the dependency detail.
+        DomainError::Unavailable(detail) => tonic::Status::unavailable(detail.clone()),
+        // The panel rebuilds "unsupported operation: <name>" from the code.
+        DomainError::Unsupported(operation) => tonic::Status::unimplemented(operation.clone()),
         DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => {
             tonic::Status::resource_exhausted(error.to_string())
         }
@@ -361,6 +364,22 @@ mod tests {
         unique.dedup();
 
         assert_eq!(unique.len(), codes.len(), "{codes:?}");
+    }
+
+    #[test]
+    fn an_unavailable_status_carries_only_the_detail() {
+        let status = status_from_error(&DomainError::unavailable("incus socket"));
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert_eq!(status.message(), "incus socket");
+    }
+
+    #[test]
+    fn an_unsupported_status_carries_only_the_operation() {
+        let status = status_from_error(&DomainError::unsupported("live migrate"));
+
+        assert_eq!(status.code(), tonic::Code::Unimplemented);
+        assert_eq!(status.message(), "live migrate");
     }
 
     #[test]

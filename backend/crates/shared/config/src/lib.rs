@@ -60,7 +60,7 @@ impl Default for AgentConfig {
             node_id: "node-1".to_owned(),
             panel_url: "http://127.0.0.1:8080".to_owned(),
             credential: String::new(),
-            wings_url: "http://127.0.0.1:8080".to_owned(),
+            wings_url: "http://127.0.0.1:8082".to_owned(),
             shim_bind: "127.0.0.1:8081".to_owned(),
             wings_token_id: "leaf-dev-node".to_owned(),
             wings_token: "leaf-dev-token".to_owned(),
@@ -105,5 +105,13 @@ mod tests {
         assert!(config.pki_dir.contains("pki"));
         assert!(!config.upnp_enabled);
         assert_eq!(config.upnp_max_ttl_seconds, 3600);
+    }
+
+    #[test]
+    fn the_wings_endpoint_is_the_fork_port_not_the_panel() {
+        let config = AgentConfig::default();
+
+        assert_eq!(config.wings_url, "http://127.0.0.1:8082");
+        assert_ne!(config.wings_url, config.panel_url);
     }
 }

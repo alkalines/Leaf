@@ -220,6 +220,24 @@ pub(crate) fn unavailable(_node: NodeId, status: &tonic::Status) -> DomainError 
     DomainError::unavailable(status.message().to_owned())
 }
 
+/// The failure an instance call reported, as the domain error its status code
+/// names: a missing instance stays not found instead of becoming unavailable.
+pub(crate) fn instance_error(node: NodeId, status: &tonic::Status) -> DomainError {
+    match status.code() {
+        tonic::Code::NotFound => DomainError::not_found("instance"),
+        tonic::Code::InvalidArgument => {
+            DomainError::validation("request", status.message().to_owned())
+        }
+        tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition => {
+            DomainError::conflict(status.message().to_owned())
+        }
+        tonic::Code::PermissionDenied => DomainError::Forbidden,
+        tonic::Code::Unimplemented => DomainError::unsupported(status.message().to_owned()),
+        tonic::Code::ResourceExhausted => DomainError::TooManyRequests(status.message().to_owned()),
+        _ => unavailable(node, status),
+    }
+}
+
 /// The failure a node reported, as the domain error the panel records: the
 /// node's own message is the reason, without the node id (the server record
 /// already names its node).
@@ -393,26 +411,30 @@ impl NodeGateway for AgentPool {
         };
 
         let mut stream = self
-            .call(node, |mut client| {
-                let spec = spec.clone();
+            .call_mapped(
+                node,
+                |mut client| {
+                    let spec = spec.clone();
 
-                async move {
-                    client
-                        .create_instance(v1::CreateInstanceRequest {
-                            server_id: String::new(),
-                            spec: Some(spec),
-                        })
-                        .await
-                        .map(tonic::Response::into_inner)
-                }
-            })
+                    async move {
+                        client
+                            .create_instance(v1::CreateInstanceRequest {
+                                server_id: String::new(),
+                                spec: Some(spec),
+                            })
+                            .await
+                            .map(tonic::Response::into_inner)
+                    }
+                },
+                instance_error,
+            )
             .await?;
 
         let mut provider_id = None;
         while let Some(message) = stream
             .message()
             .await
-            .map_err(|status| unavailable(node, &status))?
+            .map_err(|status| instance_error(node, &status))?
         {
             match message.event {
                 Some(v1::provision_progress::Event::Success(success)) => {
@@ -439,17 +461,21 @@ impl NodeGateway for AgentPool {
         let provider_id = provider_id.to_owned();
         let kind = kind.to_owned();
 
-        self.call(node, |mut client| {
-            let provider_id = provider_id.clone();
-            let kind = kind.clone();
+        self.call_mapped(
+            node,
+            |mut client| {
+                let provider_id = provider_id.clone();
+                let kind = kind.clone();
 
-            async move {
-                client
-                    .delete_instance(v1::DeleteInstanceRequest { provider_id, kind })
-                    .await
-                    .map(tonic::Response::into_inner)
-            }
-        })
+                async move {
+                    client
+                        .delete_instance(v1::DeleteInstanceRequest { provider_id, kind })
+                        .await
+                        .map(tonic::Response::into_inner)
+                }
+            },
+            instance_error,
+        )
         .await
         .map(|_response| ())
     }
@@ -463,19 +489,23 @@ impl NodeGateway for AgentPool {
         let provider_id = provider_id.to_owned();
         let action = power_to_proto(action) as i32;
 
-        self.call(node, |mut client| {
-            let provider_id = provider_id.clone();
+        self.call_mapped(
+            node,
+            |mut client| {
+                let provider_id = provider_id.clone();
 
-            async move {
-                client
-                    .power_instance(v1::PowerInstanceRequest {
-                        provider_id,
-                        action,
-                    })
-                    .await
-                    .map(tonic::Response::into_inner)
-            }
-        })
+                async move {
+                    client
+                        .power_instance(v1::PowerInstanceRequest {
+                            provider_id,
+                            action,
+                        })
+                        .await
+                        .map(tonic::Response::into_inner)
+                }
+            },
+            instance_error,
+        )
         .await
         .map(|_response| ())
     }
@@ -542,7 +572,7 @@ impl NodeGateway for AgentPool {
             .await
             .map_err(|status| {
                 feeder.abort();
-                unavailable(node, &status)
+                instance_error(node, &status)
             })?
             .into_inner();
 
@@ -556,7 +586,7 @@ impl NodeGateway for AgentPool {
                 Ok(None) => break,
                 Err(status) => {
                     feeder.abort();
-                    return Err(unavailable(node, &status));
+                    return Err(instance_error(node, &status));
                 }
             }
         }
@@ -605,22 +635,26 @@ impl AgentPool {
         };
 
         let mut stream = self
-            .call(node, |mut client| {
-                let request = request.clone();
+            .call_mapped(
+                node,
+                |mut client| {
+                    let request = request.clone();
 
-                async move {
-                    client
-                        .stream_instance_stats(request)
-                        .await
-                        .map(tonic::Response::into_inner)
-                }
-            })
+                    async move {
+                        client
+                            .stream_instance_stats(request)
+                            .await
+                            .map(tonic::Response::into_inner)
+                    }
+                },
+                instance_error,
+            )
             .await?;
 
         let reading = stream
             .message()
             .await
-            .map_err(|status| unavailable(node, &status))?
+            .map_err(|status| instance_error(node, &status))?
             .ok_or_else(|| DomainError::unavailable("no reading".to_owned()))?;
 
         Ok(InstanceStats {

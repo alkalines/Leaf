@@ -1336,6 +1336,63 @@ async fn stopping_and_starting_a_server_follows_the_node() {
 }
 
 #[tokio::test]
+async fn starting_an_instance_missing_from_the_node_reports_not_found() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    fixture
+        .service
+        .power(actor.clone(), server.id(), PowerAction::Stop)
+        .await
+        .expect("a running server stops");
+    fixture
+        .provisioning
+        .run(Job::Power {
+            server_id: server.id(),
+            action: PowerAction::Stop,
+        })
+        .await
+        .expect("the handler runs");
+    fixture
+        .gateway
+        .refuse_with(DomainError::not_found("instance"));
+
+    fixture
+        .service
+        .power(actor.clone(), server.id(), PowerAction::Start)
+        .await
+        .expect("a stopped server starts");
+    fixture
+        .provisioning
+        .run(Job::Power {
+            server_id: server.id(),
+            action: PowerAction::Start,
+        })
+        .await
+        .expect("the handler records the failure");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("the lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Error);
+    assert_eq!(stored.error_reason(), Some("instance not found"));
+
+    let history = fixture
+        .service
+        .power_history(actor, server.id())
+        .await
+        .expect("the owner reads the history");
+    let failed = history.last().expect("the start record");
+    assert_eq!(failed.status(), PowerActionStatus::Failed);
+    assert_eq!(failed.error(), Some("instance not found"));
+}
+
+#[tokio::test]
 async fn restarting_a_running_server_keeps_it_running() {
     let fixture = fixture(NodeStatus::Online).await;
     let node = fixture.nodes.list().await.expect("lists")[0].id();
