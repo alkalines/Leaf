@@ -7,17 +7,31 @@ publish.workspace = true
 
 [dependencies]
 agent-core = { workspace = true, features = ["mock"] }
+node-protocol.workspace = true
+node-config.workspace = true
+ipnet.workspace = true
+node-transport.workspace = true
+pq-envelope.workspace = true
 leaf-proto.workspace = true
 leaf-kernel.workspace = true
 jiff.workspace = true
+prost.workspace = true
 tonic.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
 thiserror.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+leaf-kernel = { workspace = true, features = ["fakes"] }
+tempfile.workspace = true
+tonic-prost.workspace = true
+ed25519-dalek.workspace = true
 
 [lints]
 workspace = true

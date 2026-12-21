@@ -43,9 +43,10 @@ pub struct ApiConfig {
     pub session_cookie_secure: bool,
     /// The secret key used to sign handoff tokens.
     pub handoff_secret: String,
-    /// The secret key used to sign file transfer URLs.
+    /// The secret key used to sign legacy instance transfer and backup
+    /// credentials. File transfers use panel-signed asymmetric grants.
     pub signed_url_secret: String,
-    /// How long a signed file transfer URL stays valid, in seconds.
+    /// How long a panel-signed file grant stays valid, in seconds.
     pub signed_url_ttl_seconds: i64,
     /// Whether owners may edit server descriptions.
     pub editable_descriptions: bool,
@@ -240,7 +241,7 @@ pub struct WorkerConfig {
     pub retention_prune_seconds: u64,
     /// Secret used to decrypt stored credentials, shared with the panel.
     pub secret_key: String,
-    /// Secret key used to sign instance transfer credentials.
+    /// Secret key used to sign legacy instance transfer credentials.
     pub signed_url_secret: String,
     /// How long an instance transfer credential stays valid, in seconds.
     pub signed_url_ttl_seconds: i64,

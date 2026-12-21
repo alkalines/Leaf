@@ -16,17 +16,23 @@ leaf-kernel.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 tokio.workspace = true
+node-protocol.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+jiff.workspace = true
 hmac.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 url.workspace = true
+uuid.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 leaf-kernel = { workspace = true, features = ["fakes"] }
+tempfile.workspace = true
+ed25519-dalek.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 
 [lints]

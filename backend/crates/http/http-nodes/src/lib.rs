@@ -10,7 +10,11 @@ use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_nodes::{NodeScheme, NodeStatus};
+use domain_nodes::gateway::{InstanceRef, NodeResourceGateway};
+use domain_nodes::{
+    CapabilityState, FirewallEnforcement, NodeCapabilities, NodeConfigRevision, NodeHealth,
+    NodeScheme, NodeStatus, ObservedAppliedConfig, ObservedDataRoot, ObservedInstance,
+};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{
@@ -85,6 +89,14 @@ pub struct NodeView {
     pub status: String,
     /// When the node last reported, RFC 3339, or `null`.
     pub last_seen: Option<String>,
+    /// When the node's latest observation was recorded, RFC 3339, or `null`.
+    pub observed_at: Option<String>,
+    /// How long ago the node's latest observation was recorded, in seconds, or
+    /// `null`.
+    pub age_seconds: Option<u64>,
+    /// Whether the node has no observation or its observation is older than
+    /// the liveness window.
+    pub stale: bool,
     /// The instance kinds the node serves.
     pub kinds: Vec<String>,
     /// Total memory, in megabytes; zero means unknown.
@@ -129,6 +141,11 @@ pub struct NodeView {
     pub description: Option<String>,
     /// Tags used to match deployment requests.
     pub tags: Vec<String>,
+    /// Each capability's readiness state and reason.
+    pub capabilities: Vec<NodeCapabilityView>,
+    /// The latest desired configuration revision summary, or `null` when none
+    /// is stored.
+    pub config: Option<NodeConfigSummaryView>,
     /// The result of pushing the update to the agent, on update responses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub push: Option<NodePushView>,
@@ -141,6 +158,178 @@ pub struct NodePushView {
     pub pushed: bool,
     /// Why the push failed, when it did.
     pub error: Option<String>,
+}
+
+/// One capability entry as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeCapabilityView {
+    /// The capability scope: `node`, `vm`, `container`, or `game`.
+    pub scope: String,
+    /// The operation name in `snake_case`.
+    pub operation: String,
+    /// Readiness: `ready`, `unavailable`, or `unsupported`.
+    pub state: String,
+    /// Why the operation is unavailable, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The node's health as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedHealthView {
+    /// `healthy`, `degraded`, or `unhealthy`.
+    pub state: String,
+    /// Why the node is degraded or unhealthy, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One data root's observed health.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedDataRootView {
+    /// The configured root name.
+    pub name: String,
+    /// Whether the root can accept new placement.
+    pub available: bool,
+    /// Whether the filesystem accepted a write probe.
+    pub writable: bool,
+    /// Total filesystem capacity in bytes.
+    pub capacity_bytes: u64,
+    /// Free filesystem space in bytes.
+    pub free_bytes: u64,
+    /// Why the root is unavailable, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The firewall enforcement status a node reports.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedFirewallView {
+    /// `enforced` or `unavailable`.
+    pub state: String,
+    /// Why enforcement is unavailable, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The configuration revision the node reports as applied.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedAppliedConfigView {
+    /// The applied revision.
+    pub revision: u64,
+    /// The digest of the applied revision.
+    pub digest: String,
+    /// `applied`, `degraded`, `failed`, or `restart_required`.
+    pub status: String,
+    /// Why the apply did not fully succeed, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One instance as the node observes it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedInstanceStateView {
+    /// The provider-assigned instance identifier.
+    pub provider_id: String,
+    /// The instance kind: `vm`, `container`, or `game`.
+    pub kind: String,
+    /// The observed lifecycle.
+    pub lifecycle: String,
+    /// The in-flight operation id, when known.
+    pub operation_id: Option<String>,
+    /// The operation progress percentage, when known.
+    pub progress: Option<u8>,
+    /// The operation step, when known.
+    pub step: Option<String>,
+    /// When the observed record last changed, RFC 3339.
+    pub updated_at: String,
+}
+
+/// A node's latest observed snapshot with its age and readiness.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedSnapshotView {
+    /// The node boot the snapshot belongs to.
+    pub boot_id: String,
+    /// The node's monotonic state revision.
+    pub revision: u64,
+    /// When the snapshot was observed, RFC 3339.
+    pub observed_at: String,
+    /// How long ago the snapshot was observed, in seconds.
+    pub age_seconds: u64,
+    /// Whether the observation is older than the liveness window.
+    pub stale: bool,
+    /// The node's health.
+    pub health: ObservedHealthView,
+    /// Software the node reports, keyed by name.
+    pub software_versions: BTreeMap<String, String>,
+    /// Each capability's readiness state and reason.
+    pub capabilities: Vec<NodeCapabilityView>,
+    /// The health of each configured data root.
+    pub data_roots: Vec<ObservedDataRootView>,
+    /// The firewall enforcement status.
+    pub firewall: ObservedFirewallView,
+    /// The configuration revision the node reports as applied, or `null`.
+    pub applied_config: Option<ObservedAppliedConfigView>,
+    /// The observed instance records.
+    pub instances: Vec<ObservedInstanceStateView>,
+}
+
+/// `GET /nodes/{id}/observed-state`: the node's latest observed snapshot.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ObservedStateResponse {
+    /// The latest snapshot, or `null` before the node's first report.
+    pub observed_state: Option<ObservedSnapshotView>,
+}
+
+/// One desired configuration revision and its apply status.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeConfigRevisionView {
+    /// The revision number.
+    pub revision: u64,
+    /// The digest of the desired document.
+    pub digest: String,
+    /// `pending`, `applied`, `degraded`, `restart_required`, or `failed`.
+    pub status: String,
+    /// Why the revision did not apply cleanly, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// When the revision was first stored, RFC 3339.
+    pub created_at: String,
+    /// The node's applied revision as last reported for this revision.
+    pub applied_revision: Option<u64>,
+}
+
+/// A node's configuration apply status and revision history.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeConfigStatusView {
+    /// The latest revision number, or `null` when none is stored.
+    pub latest_revision: Option<u64>,
+    /// The digest of the latest revision, or `null`.
+    pub latest_digest: Option<String>,
+    /// The latest revision's apply status, or `null`.
+    pub status: Option<String>,
+    /// Why the latest revision did not apply cleanly, when it did not.
+    pub reason: Option<String>,
+    /// The highest applied revision the panel has observed, or `null`.
+    pub applied_revision: Option<u64>,
+    /// The last push or apply error recorded for the latest revision, or
+    /// `null`.
+    pub last_error: Option<String>,
+    /// Every stored revision, oldest first.
+    pub revisions: Vec<NodeConfigRevisionView>,
+}
+
+/// A compact summary of a node's desired configuration and apply state.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeConfigSummaryView {
+    /// The latest revision number.
+    pub latest_revision: u64,
+    /// The highest applied revision the panel has observed, or `null`.
+    pub applied_revision: Option<u64>,
+    /// `pending`, `applied`, `degraded`, `restart_required`, or `failed`.
+    pub apply_status: String,
+    /// Why the latest revision did not apply cleanly, when it did not.
+    pub reason: Option<String>,
 }
 
 /// A node's configuration document.
@@ -602,6 +791,78 @@ pub async fn get(
     let node = state.nodes.get(id).await.map_err(ApiError::from)?;
 
     Ok(Json(view_with_details(&state, &node).await?))
+}
+
+/// `GET /nodes/{id}/observed-state`: the node's latest observed snapshot with
+/// its age and capability readiness.
+///
+/// # Errors
+///
+/// Returns `403` without node view and `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/observed-state",
+    operation_id = "getNodeObservedState",
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 200, body = ObservedStateResponse),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found")
+    )
+)]
+pub async fn observed_state(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ObservedStateResponse>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let reading = state
+        .nodes
+        .observed_state(id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(ObservedStateResponse {
+        observed_state: reading.as_ref().map(observed_snapshot_view),
+    }))
+}
+
+/// `GET /nodes/{id}/config-status`: the node's latest configuration apply
+/// status and revision history.
+///
+/// # Errors
+///
+/// Returns `403` without node view and `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/config-status",
+    operation_id = "getNodeConfigStatus",
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 200, body = NodeConfigStatusView),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found")
+    )
+)]
+pub async fn config_status(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeConfigStatusView>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let revisions = state
+        .nodes
+        .config_revisions(id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(config_status_view(&revisions)))
 }
 
 /// `PATCH /nodes/{id}`: change a node.
@@ -1653,6 +1914,9 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         location: node.location().to_string(),
         status: node.status().as_str().to_owned(),
         last_seen: node.last_seen().map(|seen| seen.to_string()),
+        observed_at: None,
+        age_seconds: None,
+        stale: true,
         kinds: node.kinds().to_vec(),
         memory_total_mb: node.memory_total_mb(),
         disk_total_gb: node.disk_total_gb(),
@@ -1675,6 +1939,8 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         public: node.is_public(),
         description: node.description().map(str::to_owned),
         tags: node.tags().iter().cloned().collect(),
+        capabilities: Vec::new(),
+        config: None,
         push: None,
     }
 }
@@ -1699,7 +1965,159 @@ async fn view_with_details(
         .software_versions(node.id())
         .await
         .map_err(ApiError::from)?;
+    let now = state.clock.now();
+    rendered.observed_at = node
+        .observed_state()
+        .map(|observed| observed.observed_at().to_string());
+    rendered.age_seconds = node.observed_age(now).map(|age| age.as_secs());
+    rendered.stale = node.is_observation_stale(now, app_nodes::NodeService::liveness_window());
+    rendered.capabilities = capability_views(node.capabilities());
+    let revisions = state
+        .nodes
+        .config_revisions(node.id())
+        .await
+        .map_err(ApiError::from)?;
+    rendered.config = config_summary_view(&revisions);
     Ok(rendered)
+}
+
+fn capability_views(capabilities: &NodeCapabilities) -> Vec<NodeCapabilityView> {
+    capabilities
+        .iter()
+        .map(|((scope, operation), state)| {
+            let (state, reason) = match state {
+                CapabilityState::Ready => ("ready", None),
+                CapabilityState::Unavailable { reason } => ("unavailable", Some(reason.clone())),
+                CapabilityState::Unsupported => ("unsupported", None),
+            };
+            NodeCapabilityView {
+                scope: scope.as_str().to_owned(),
+                operation: operation.as_str().to_owned(),
+                state: state.to_owned(),
+                reason,
+            }
+        })
+        .collect()
+}
+
+fn health_view(health: &NodeHealth) -> ObservedHealthView {
+    let state = match health {
+        NodeHealth::Healthy => "healthy",
+        NodeHealth::Degraded { .. } => "degraded",
+        NodeHealth::Unhealthy { .. } => "unhealthy",
+    };
+    ObservedHealthView {
+        state: state.to_owned(),
+        reason: health.reason().map(str::to_owned),
+    }
+}
+
+fn data_root_views(roots: &[ObservedDataRoot]) -> Vec<ObservedDataRootView> {
+    roots
+        .iter()
+        .map(|root| ObservedDataRootView {
+            name: root.name().to_owned(),
+            available: root.available(),
+            writable: root.writable(),
+            capacity_bytes: root.capacity_bytes(),
+            free_bytes: root.free_bytes(),
+            reason: root.reason().map(str::to_owned),
+        })
+        .collect()
+}
+
+fn firewall_view(firewall: &FirewallEnforcement) -> ObservedFirewallView {
+    let state = match firewall {
+        FirewallEnforcement::Enforced => "enforced",
+        FirewallEnforcement::Unavailable { .. } => "unavailable",
+    };
+    ObservedFirewallView {
+        state: state.to_owned(),
+        reason: firewall.reason().map(str::to_owned),
+    }
+}
+
+fn applied_config_view(config: &ObservedAppliedConfig) -> ObservedAppliedConfigView {
+    ObservedAppliedConfigView {
+        revision: config.revision(),
+        digest: config.digest().to_owned(),
+        status: config.status().as_str().to_owned(),
+        reason: config.status().reason().map(str::to_owned),
+    }
+}
+
+fn observed_instance_views(instances: &[ObservedInstance]) -> Vec<ObservedInstanceStateView> {
+    instances
+        .iter()
+        .map(|instance| ObservedInstanceStateView {
+            provider_id: instance.provider_id().to_owned(),
+            kind: instance.kind().as_str().to_owned(),
+            lifecycle: instance.lifecycle().as_str().to_owned(),
+            operation_id: instance.operation_id().map(str::to_owned),
+            progress: instance.progress(),
+            step: instance.step().map(str::to_owned),
+            updated_at: instance.updated_at().to_string(),
+        })
+        .collect()
+}
+
+fn observed_snapshot_view(reading: &app_nodes::ObservedStateReading) -> ObservedSnapshotView {
+    let state = reading.state();
+    ObservedSnapshotView {
+        boot_id: state.boot_id().to_owned(),
+        revision: state.revision(),
+        observed_at: reading.observed_at().to_string(),
+        age_seconds: reading.age().as_secs(),
+        stale: reading.age() > app_nodes::NodeService::liveness_window(),
+        health: health_view(state.health()),
+        software_versions: state.software_versions().clone(),
+        capabilities: capability_views(state.capabilities()),
+        data_roots: data_root_views(state.data_roots()),
+        firewall: firewall_view(state.firewall()),
+        applied_config: state.applied_config().map(applied_config_view),
+        instances: observed_instance_views(state.instances()),
+    }
+}
+
+fn config_revision_view(revision: &NodeConfigRevision) -> NodeConfigRevisionView {
+    NodeConfigRevisionView {
+        revision: revision.revision(),
+        digest: revision.digest().to_owned(),
+        status: revision.status().as_str().to_owned(),
+        reason: revision.status().reason().map(str::to_owned),
+        created_at: revision.created_at().to_string(),
+        applied_revision: revision.applied_revision(),
+    }
+}
+
+fn highest_applied_revision(revisions: &[NodeConfigRevision]) -> Option<u64> {
+    revisions
+        .iter()
+        .filter_map(NodeConfigRevision::applied_revision)
+        .max()
+}
+
+fn config_status_view(revisions: &[NodeConfigRevision]) -> NodeConfigStatusView {
+    let latest = revisions.last();
+    NodeConfigStatusView {
+        latest_revision: latest.map(NodeConfigRevision::revision),
+        latest_digest: latest.map(|revision| revision.digest().to_owned()),
+        status: latest.map(|revision| revision.status().as_str().to_owned()),
+        reason: latest.and_then(|revision| revision.status().reason().map(str::to_owned)),
+        applied_revision: highest_applied_revision(revisions),
+        last_error: latest.and_then(|revision| revision.last_error().map(str::to_owned)),
+        revisions: revisions.iter().map(config_revision_view).collect(),
+    }
+}
+
+fn config_summary_view(revisions: &[NodeConfigRevision]) -> Option<NodeConfigSummaryView> {
+    let latest = revisions.last()?;
+    Some(NodeConfigSummaryView {
+        latest_revision: latest.revision(),
+        applied_revision: highest_applied_revision(revisions),
+        apply_status: latest.status().as_str().to_owned(),
+        reason: latest.status().reason().map(str::to_owned),
+    })
 }
 
 fn configuration_view(document: app_nodes::NodeConfigDocument) -> NodeConfigurationView {
@@ -2310,10 +2728,13 @@ pub async fn terminal_socket(
     require_visible(&state, &actor, node).await?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
     let server = node_terminal_server(&state, node, &query.server).await?;
-    let provider_id = server
-        .provider_id()
-        .map(str::to_owned)
-        .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?;
+    let instance = InstanceRef::parse(
+        server.kind().as_str(),
+        server
+            .provider_id()
+            .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?,
+    )
+    .map_err(ApiError::from)?;
     state.check_rate_limit(
         http_core::RateLimitAction::WebsocketConnect,
         http_core::RateLimitSubject::Server(server.id()),
@@ -2329,7 +2750,7 @@ pub async fn terminal_socket(
             state,
             node,
             server.id(),
-            provider_id,
+            instance,
             actor,
             session,
             started,
@@ -2367,7 +2788,7 @@ async fn bridge_node_terminal(
     state: AppState,
     node: NodeId,
     server_id: ServerId,
-    provider_id: String,
+    instance: InstanceRef,
     actor: Actor,
     session: String,
     started_ms: i64,
@@ -2383,11 +2804,11 @@ async fn bridge_node_terminal(
             continue;
         }
         let gateway = state.servers.gateway();
-        let parity: &dyn domain_nodes::gateway::NodeGatewayParity = gateway.as_ref();
+        let resources: &dyn NodeResourceGateway = gateway.as_ref();
         let program = ["sh".to_owned(), "-c".to_owned(), command];
         let payload = match tokio::time::timeout(
             NODE_TERMINAL_COMMAND_TIMEOUT,
-            parity.exec(node, &provider_id, &program),
+            resources.exec(node, &instance, &program),
         )
         .await
         {
@@ -2546,6 +2967,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/nodes/{id}/configuration", route_get(configuration))
         .route("/api/v1/nodes/{id}/deployment", route_get(deployment))
         .route(
+            "/api/v1/nodes/{id}/observed-state",
+            route_get(observed_state),
+        )
+        .route("/api/v1/nodes/{id}/config-status", route_get(config_status))
+        .route(
             "/api/v1/nodes/{id}/rotate-credential",
             axum::routing::post(rotate_credential),
         )
@@ -2611,6 +3037,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             get_allocation,
             remove_allocation,
             configuration,
+            observed_state,
+            config_status,
             agent_configuration,
             agent_reset,
             deployment,
@@ -2638,6 +3066,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
             RebuildDhcpRequest,
             NodeDeploymentView,
             NodeCredentialView,
+            ObservedStateResponse,
+            ObservedSnapshotView,
+            NodeCapabilityView,
+            ObservedHealthView,
+            ObservedDataRootView,
+            ObservedFirewallView,
+            ObservedAppliedConfigView,
+            ObservedInstanceStateView,
+            NodeConfigStatusView,
+            NodeConfigRevisionView,
+            NodeConfigSummaryView,
             EnrollmentTokenView,
             EnrollNode,
             EnrollmentView,

@@ -34,6 +34,9 @@ tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+async-trait.workspace = true
+app-tunnel.workspace = true
+leaf-kernel = { workspace = true, features = ["fakes"] }
 http-core = { workspace = true, features = ["testing"] }
 http-sessions.workspace = true
 http-users.workspace = true

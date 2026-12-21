@@ -2,8 +2,16 @@
 //! real WebSocket round trip for the stats stream and the console.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use app_servers::transfer::{TransferCallback, TransferEventId};
+use app_tunnel::{
+    OpenRateLimit, TunnelCloseReason, TunnelConfig, TunnelFrame, TunnelKind, TunnelSessionManager,
+    TunnelStream, TunnelTransport, TunnelTransportRequest,
+};
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -13,15 +21,21 @@ use domain_eggs::{
     Egg, EggRepository as _, EggSpec, EggVariable, EggVariableRepository as _, VariableSpec,
 };
 use domain_media::IsoRepository;
+use domain_nodes::NodePqPublicKey;
 use domain_nodes::NodeRepository;
+use domain_nodes::gateway::InstanceRef;
 use domain_servers::{
     NewScheduleTask, ScheduleTask, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
 };
 use futures::{SinkExt, StreamExt};
 use http_core::testing::Harness;
+use leaf_kernel::clock::Clock;
+use leaf_kernel::error::DomainError as KernelError;
+use leaf_kernel::grants::GrantClaims;
 use leaf_kernel::id::{
     EggId, EggVariableId, NodeId, OrganizationId, ScheduleTaskId, ServerId, UserId,
 };
+use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
@@ -213,24 +227,36 @@ async fn serve(harness: &Harness) -> SocketAddr {
     address
 }
 
-async fn connect(
+async fn try_connect(
     address: SocketAddr,
     path: &str,
     cookie: &str,
-) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
-    let request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
-        format!("ws://{address}{path}"),
-    )
-    .expect("a websocket request");
-    let mut request = request;
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    tokio_tungstenite::tungstenite::Error,
+> {
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!(
+            "ws://{address}{path}"
+        ))
+        .expect("a websocket request");
     request
         .headers_mut()
         .insert("cookie", cookie.parse().expect("a valid cookie header"));
 
     tokio_tungstenite::connect_async(request)
         .await
+        .map(|(socket, _)| socket)
+}
+
+async fn connect(
+    address: SocketAddr,
+    path: &str,
+    cookie: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    try_connect(address, path, cookie)
+        .await
         .expect("the upgrade succeeds")
-        .0
 }
 
 #[tokio::test]
@@ -435,7 +461,7 @@ async fn creating_a_game_server_requires_and_stores_egg_variables() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(fixture.harness.jobs.enqueued().is_empty());
+    assert_eq!(fixture.harness.jobs.enqueued().len(), 0);
 
     let provided = format!(
         r#"{{"node_id":"{}","name":"paper-2","kind":"game","cores":1,"memory_mb":512,"disk_gb":5,"image":"ghcr.io/example/java:21","egg_id":"{}","egg_variables":{{"USER_AGENT":"leaf/1.0"}}}}"#,
@@ -1193,17 +1219,213 @@ async fn a_vnc_password_is_stored_encrypted_and_never_returned() {
     assert_eq!(stored.vnc_password_ciphertext(), Some("terc3s"));
 }
 
-#[tokio::test]
-async fn opening_a_vnc_session_on_a_running_vm_records_it() {
+struct RecordingGrantSigner {
+    claims: Mutex<Vec<GrantClaims>>,
+}
+
+#[async_trait]
+impl domain_nodes::NodeGrantSigner for RecordingGrantSigner {
+    async fn sign_grant(&self, claims: &GrantClaims) -> Result<String, KernelError> {
+        self.claims
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(claims.clone());
+        Ok(format!("token:{}", claims.id()))
+    }
+}
+
+struct TestTunnelStream {
+    sent: Mutex<Vec<TunnelFrame>>,
+    incoming: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<TunnelFrame>>,
+    sender: tokio::sync::mpsc::UnboundedSender<TunnelFrame>,
+    closed: AtomicBool,
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl Default for TestTunnelStream {
+    fn default() -> Self {
+        let (sender, incoming) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            sent: Mutex::default(),
+            incoming: tokio::sync::Mutex::new(incoming),
+            sender,
+            closed: AtomicBool::default(),
+            cancelled: AtomicBool::default(),
+            notify: Notify::new(),
+        }
+    }
+}
+
+impl TestTunnelStream {
+    fn push_incoming(&self, frame: TunnelFrame) {
+        let _ = self.sender.send(frame);
+        self.notify.notify_waiters();
+    }
+
+    fn sent(&self) -> Vec<TunnelFrame> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    async fn wait_sent(&self, count: usize) -> Vec<TunnelFrame> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let notified = self.notify.notified();
+                let sent = self.sent();
+                if sent.len() >= count {
+                    return sent;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .expect("the tunnel receives the frame")
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst) || self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl TunnelStream for TestTunnelStream {
+    async fn send_frame(&self, frame: TunnelFrame) -> Result<(), KernelError> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(frame);
+        self.notify.notify_waiters();
+        Ok(())
+    }
+
+    async fn recv(&self) -> Result<Option<TunnelFrame>, KernelError> {
+        loop {
+            let notified = self.notify.notified();
+            {
+                let mut incoming = self.incoming.lock().await;
+                if let Ok(frame) = incoming.try_recv() {
+                    return Ok(Some(frame));
+                }
+                if self.is_closed() {
+                    return Ok(None);
+                }
+            }
+            notified.await;
+        }
+    }
+
+    async fn close(&self) -> Result<(), KernelError> {
+        self.closed.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+        Ok(())
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+}
+
+#[derive(Default)]
+struct TestTunnelTransport {
+    opened: Mutex<Vec<TunnelTransportRequest>>,
+    streams: Mutex<Vec<Arc<TestTunnelStream>>>,
+}
+
+impl TestTunnelTransport {
+    fn opened(&self) -> Vec<TunnelTransportRequest> {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn stream(&self, index: usize) -> Arc<TestTunnelStream> {
+        self.streams
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(index)
+            .cloned()
+            .expect("the tunnel stream opened")
+    }
+}
+
+#[async_trait]
+impl TunnelTransport for TestTunnelTransport {
+    async fn open(
+        &self,
+        request: TunnelTransportRequest,
+    ) -> Result<Arc<dyn TunnelStream>, KernelError> {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request);
+        let stream = Arc::new(TestTunnelStream::default());
+        self.streams
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&stream));
+        Ok(stream)
+    }
+}
+
+struct FixedNodeKeys;
+
+#[async_trait]
+impl app_servers::NodePqKeySource for FixedNodeKeys {
+    async fn public_key(&self, _node: NodeId) -> Result<NodePqPublicKey, KernelError> {
+        NodePqPublicKey::from_bytes(vec![0xAB; 32])
+    }
+}
+
+struct TunnelTest {
+    transport: Arc<TestTunnelTransport>,
+    signer: Arc<RecordingGrantSigner>,
+    manager: Arc<TunnelSessionManager>,
+}
+
+fn install_tunnel(harness: &Harness) -> TunnelTest {
+    let signer = Arc::new(RecordingGrantSigner {
+        claims: Mutex::default(),
+    });
+    let transport = Arc::new(TestTunnelTransport::default());
+    let clock: Arc<dyn Clock> = harness.fixed_clock.clone();
+    let config = TunnelConfig::new(
+        ["https://panel.example.com".to_owned()],
+        60,
+        3600,
+        600,
+        OpenRateLimit::new(100, 60).expect("valid rate limit"),
+    )
+    .expect("valid tunnel config")
+    .with_origin_required(false);
+    let manager = Arc::new(
+        TunnelSessionManager::new(
+            Arc::clone(&transport) as Arc<dyn TunnelTransport>,
+            Arc::clone(&signer) as Arc<dyn domain_nodes::NodeGrantSigner>,
+            clock,
+            config,
+        )
+        .expect("the tunnel manager builds"),
+    );
+    harness
+        .state
+        .servers
+        .install_tunnel(Arc::clone(&manager), Arc::new(FixedNodeKeys));
+    TunnelTest {
+        transport,
+        signer,
+        manager,
+    }
+}
+
+async fn vnc_fixture_with(install: bool) -> (Harness, ServerId, String, Option<TunnelTest>) {
     let node_id = NodeId::new();
     let harness = Harness::new(node_id);
     let app = app(&harness);
-    harness
-        .state
-        .auth
-        .register("admin@example.com", "pw")
-        .await
-        .expect("registers");
     let owner = harness
         .state
         .auth
@@ -1232,26 +1454,91 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     server.set_provider_id(Some("fake-vm".to_owned()));
     server.mark_running().expect("running");
     harness.servers.create(&server).await.expect("stored");
+    let tunnel = install.then(|| install_tunnel(&harness));
     let cookie = login(&app, "owner@example.com", "pw").await;
+    (harness, server.id(), cookie, tunnel)
+}
 
+async fn vnc_fixture() -> (Harness, ServerId, String, TunnelTest) {
+    let (harness, server, cookie, tunnel) = vnc_fixture_with(true).await;
+    (harness, server, cookie, tunnel.expect("tunnel installed"))
+}
+
+async fn open_vnc_session(app: &Router, cookie: &str, server: ServerId) -> serde_json::Value {
     let opened = send(
-        &app,
+        app,
         Request::builder()
             .method("POST")
-            .uri(format!("/api/v1/servers/{}/vnc/sessions", server.id()))
-            .header("cookie", &cookie)
+            .uri(format!("/api/v1/servers/{server}/vnc/sessions"))
+            .header("cookie", cookie)
             .body(Body::empty())
             .expect("a valid request"),
     )
     .await;
     assert_eq!(opened.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(opened.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    serde_json::from_slice(&body).expect("a session document")
+}
+
+#[tokio::test]
+async fn opening_a_vnc_session_returns_an_endpoint_capability_and_hides_the_node_password() {
+    let (harness, server, cookie, tunnel) = vnc_fixture().await;
+    let app = app(&harness);
+
+    let first = open_vnc_session(&app, &cookie, server).await;
+    let second = open_vnc_session(&app, &cookie, server).await;
+
+    assert_eq!(first["endpoint"], "wss://127.0.0.1:5900/", "{first}");
+    let capability = first["capability"].as_str().expect("a capability");
+    assert!(!capability.is_empty(), "{first}");
+    assert_ne!(
+        capability,
+        second["capability"].as_str().expect("a capability")
+    );
+    assert!(
+        first["expires_at"]
+            .as_str()
+            .expect("an expiry")
+            .parse::<jiff::Timestamp>()
+            .is_ok(),
+        "{first}"
+    );
+    assert_eq!(first["keymap"], "en-us", "{first}");
+    for hidden in ["host", "port", "password", "websocket_path", "handle"] {
+        assert!(
+            first.get(hidden).is_none(),
+            "the VNC response must not expose {hidden}: {first}"
+        );
+    }
+    let text = first.to_string();
+    assert!(
+        !text.contains("fake-vnc"),
+        "the node VNC password stays hidden: {text}"
+    );
+
+    let claims = tunnel
+        .signer
+        .claims
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(claims.len(), 2);
+    assert_eq!(claims[0].action(), "tunnel.vnc");
+    assert!(claims[0].is_single_use());
+    assert_eq!(claims[0].instance().expect("instance").id(), "fake-vm");
+    assert_eq!(claims[0].resource(), Some("en-us"));
+    assert!(
+        tunnel.transport.opened().is_empty(),
+        "VNC bytes never use the panel tunnel"
+    );
 
     let listed = send(
         &app,
         Request::builder()
             .uri(format!(
-                "/api/v1/servers/{}/console-sessions?per_page=1&sort=started_at&direction=desc",
-                server.id()
+                "/api/v1/servers/{server}/console-sessions?per_page=1&sort=started_at&direction=desc"
             ))
             .header("cookie", &cookie)
             .body(Body::empty())
@@ -1259,18 +1546,109 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     )
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
-        .await
-        .expect("a readable body");
-    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a page");
-    let items = sessions["data"].as_array().expect("an array");
-    assert_eq!(items.len(), 1, "{sessions}");
-    assert_eq!(items[0]["keymap"], "en-us", "{sessions}");
-    assert_eq!(items[0]["port"], 5900, "{sessions}");
-    assert_eq!(sessions["meta"]["per_page"], 1);
-    assert_eq!(sessions["meta"]["total"], 1);
 }
 
+#[tokio::test]
+async fn a_vnc_session_is_unavailable_without_a_wired_tunnel() {
+    let (harness, server, cookie, _) = vnc_fixture_with(false).await;
+    let app = app(&harness);
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{server}/vnc/sessions"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn the_console_uses_the_panel_tunnel_for_input_output_resize_and_cancellation() {
+    let fixture = fixture().await;
+    let tunnel = install_tunnel(&fixture.harness);
+    let address = serve(&fixture.harness).await;
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+
+    let opened = tunnel.transport.opened();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].kind(), TunnelKind::Console);
+    assert_ne!(opened[0].capability_token(), "");
+    assert_eq!(opened[0].instance().id(), "fake-container");
+    let stream = tunnel.transport.stream(0);
+
+    socket
+        .send(Message::Text("echo me".into()))
+        .await
+        .expect("the frame is sent");
+    let sent = stream.wait_sent(1).await;
+    assert_eq!(
+        app_servers::decode_console_frame(sent[0].data()).expect("a console frame"),
+        domain_nodes::gateway::ConsoleFrame::Input(b"echo me".to_vec())
+    );
+
+    socket
+        .send(Message::Text(
+            r#"{"type":"resize","columns":120,"rows":40}"#.into(),
+        ))
+        .await
+        .expect("the resize is sent");
+    let sent = stream.wait_sent(2).await;
+    assert_eq!(
+        app_servers::decode_console_frame(sent[1].data()).expect("a console frame"),
+        domain_nodes::gateway::ConsoleFrame::Resize {
+            columns: 120,
+            rows: 40,
+        }
+    );
+
+    stream.push_incoming(TunnelFrame::new(
+        0,
+        app_servers::encode_console_frame(&domain_nodes::gateway::ConsoleFrame::Output(
+            b"hello".to_vec(),
+        )),
+        false,
+    ));
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("output arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"hello".to_vec().into()));
+
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if stream.is_closed() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("closing the browser cancels the node stream");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if !tunnel.manager.audit_records().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the closed console is audited");
+    let audit = tunnel.manager.audit_records();
+    assert_eq!(audit[0].reason(), TunnelCloseReason::ClosedByClient);
+    assert_eq!(audit[0].kind(), TunnelKind::Console);
+    assert!(audit[0].bytes_out() > 0);
+}
 async fn lifecycle_call(
     app: &Router,
     method: &str,
@@ -3387,37 +3765,72 @@ async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
     .await;
     assert_eq!(power.status(), StatusCode::CONFLICT);
 
-    let old_success = send(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!(
-                "/api/v1/servers/{}/transfer/report",
-                fixture.server
-            ))
-            .header("cookie", &fixture.admin)
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"from":"old","success":true}"#))
-            .expect("a valid request"),
+    let source_node = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists")
+        .node_id();
+    let active = fixture
+        .harness
+        .state
+        .transfer_repo
+        .active_for_server(fixture.server)
+        .await
+        .expect("reads")
+        .expect("an active transfer");
+    let instance = InstanceRef::parse(
+        "container",
+        fixture
+            .harness
+            .servers
+            .find_by_id(fixture.server)
+            .await
+            .expect("reads")
+            .expect("exists")
+            .provider_id()
+            .expect("a provider id"),
     )
-    .await;
-    assert_eq!(old_success.status(), StatusCode::CONFLICT);
+    .expect("a valid instance");
+    let old_success = fixture
+        .harness
+        .state
+        .transfers
+        .apply_callback(
+            TransferCallback::completed(
+                TransferEventId::new("event-old-success").expect("valid event id"),
+                source_node,
+                active.id(),
+                instance.clone(),
+            )
+            .expect("a valid callback"),
+        )
+        .await;
+    assert!(
+        matches!(
+            old_success,
+            Err(leaf_kernel::error::DomainError::Conflict(_))
+        ),
+        "a success report from the old node is refused: {old_success:?}"
+    );
 
-    let new_success = send(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!(
-                "/api/v1/servers/{}/transfer/report",
-                fixture.server
-            ))
-            .header("cookie", &fixture.admin)
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"from":"new","success":true}"#))
-            .expect("a valid request"),
-    )
-    .await;
-    assert_eq!(new_success.status(), StatusCode::OK);
+    fixture
+        .harness
+        .state
+        .transfers
+        .apply_callback(
+            TransferCallback::completed(
+                TransferEventId::new("event-new-success").expect("valid event id"),
+                target_id,
+                active.id(),
+                instance,
+            )
+            .expect("a valid callback"),
+        )
+        .await
+        .expect("the new node completes the transfer");
     let moved = fixture
         .harness
         .servers

@@ -289,7 +289,7 @@ pub async fn create_pool(
     let kind = PoolKind::from_str(&request.kind).map_err(ApiError::from)?;
     let pool = state
         .storage
-        .create_pool(NewPool {
+        .register_pool(NewPool {
             name: request.name,
             kind,
             path: request.path,

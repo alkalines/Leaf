@@ -225,6 +225,10 @@ The panel SHALL settle a transfer from node results. On success it SHALL move th
 - **WHEN** a failure report arrives after the transfer succeeded
 - **THEN** the completed transfer is not modified
 
+#### Scenario: Replayed transfer grant refused
+- **WHEN** a transfer grant is presented a second time
+- **THEN** the node refuses the second use
+
 ### Requirement: Transfer cancellation
 An authorized caller SHALL cancel an in-progress transfer. Cancellation SHALL ask the node currently running the transfer to stop, release reserved allocations, restore the server to its prior state on the source node, restarting it when it was running, and mark the transfer cancelled; cancelling with no active transfer SHALL fail with 406. A transfer SHALL block power, lifecycle, suspension, and deletion actions with 409 while active.
 

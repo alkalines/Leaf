@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use leaf_kernel::error::DomainError;
 
+use crate::capabilities::CapabilityOperation;
 use crate::kind::InstanceKind;
 use crate::spec::InstanceSpec;
 use crate::state::InstanceState;
@@ -100,6 +101,16 @@ pub enum ConsoleInput {
 pub trait InstanceProvider: Send + Sync {
     /// The kinds this provider serves. The registry dispatches on it.
     fn kinds(&self) -> &[InstanceKind];
+
+    /// The capability operations this provider declares it serves for its
+    /// kinds.
+    ///
+    /// The registry intersects the declaration with the handlers the provider
+    /// implements. Providers that serve capability traits override this; the
+    /// default covers the operations every `InstanceProvider` serves.
+    fn declared_operations(&self) -> Vec<CapabilityOperation> {
+        CapabilityOperation::base_operations().to_vec()
+    }
 
     /// Provision an instance, reporting progress as it goes.
     ///
@@ -242,30 +253,29 @@ async fn echoes_console_input(provider: &dyn InstanceProvider, id: &ExternalId) 
         .await
         .expect("the session is open");
 
-    let output = session
-        .output
-        .next()
-        .await
-        .expect("the provider echoes what was sent");
-
-    // What comes back is terminal-ready: the same text, with the line ending a
-    // terminal renders as a new line.
-    assert_eq_echo(&output, b"hello\r\n");
+    // A provider may replay buffered history before live output, so read the
+    // chunks until the echoed line arrives.
+    let expected = normalise_echo(b"hello\r\n");
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let output = session
+            .output
+            .next()
+            .await
+            .expect("the provider echoes what was sent");
+        if normalise_echo(&output) == expected {
+            return;
+        }
+        seen.push(String::from_utf8_lossy(&output).into_owned());
+    }
+    panic!("the provider did not echo the input; saw {seen:?}");
 }
 
-/// Compare an echoed chunk with what a terminal should receive.
-///
-/// A real provider passes the container's own bytes through, so the newline
-/// may arrive as LF, CR or CRLF; the contract is that the text survives and a
-/// newline arrives in some form the terminal moves down for.
-fn assert_eq_echo(echoed: &[u8], expected: &[u8]) {
-    let normalise = |bytes: &[u8]| -> String {
-        String::from_utf8_lossy(bytes)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-    };
-
-    assert_eq!(normalise(echoed), normalise(expected));
+/// Normalise a terminal chunk's line endings so LF, CR, and CRLF compare equal.
+fn normalise_echo(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
 }
 
 async fn powers_off_and_on(provider: &dyn InstanceProvider, id: &ExternalId) {

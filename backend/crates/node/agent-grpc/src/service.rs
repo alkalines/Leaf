@@ -6,28 +6,49 @@
 //! to the panel's own tests.
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
-use agent_core::provider::ProgressSink;
+use agent_core::observed_state::{
+    BootId, FirewallEnforcement, NodeHealth, ObservedState, ObservedStateTracker,
+};
 use agent_core::{
-    ConsoleInput, ConsoleSession, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId, InstanceFirewallProvider,
-    InstanceKind, InstanceProvider, InstanceStats, NodeDiagnostics, NodeStats, NodeSystemInfo,
-    ProviderRegistry, TransferVerifier,
+    CapabilityOperation, CapabilityScope, CapabilitySnapshot, CapabilityState, ConsoleInput,
+    ConsoleSession, DEFAULT_RESYNC_INTERVAL, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId,
+    FileTunnelAttachment, InstanceFirewallProvider, InstanceKind, InstanceRef, InstanceStats,
+    NodeDiagnostics, NodeEventHub, NodeGrantAuthority, NodeRuntime, NodeStats, NodeSystemInfo,
+    OperationError, OperationLedger, ProviderRegistry, TransferTunnelAttachment, TunnelAttachments,
+    TunnelKind, TunnelLimits, TunnelManager,
 };
 use futures::{Stream, StreamExt};
+use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
+use leaf_kernel::grants::GrantPublicKey;
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_server::NodeAgent;
+use node_config::ApplyEngine;
+use node_transport::ExporterBinding;
+use pq_envelope::{NodePublicKey, NodeStaticKey};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
-    failure_message, kind_to_proto, power_from_proto, spec_from_proto, state_to_proto,
-    status_from_error, status_from_file_error,
+    capability_snapshot_to_proto, instance_ref_from_proto, kind_to_proto, power_from_proto,
+    spec_from_proto, state_to_proto, status_from_error,
 };
+use crate::operations::{
+    Mutation, MutationRecorder, MutationStart, MutationStream, begin_mutation, replay_stream,
+    run_stream, run_unary,
+};
+
+use crate::config::NodeConfigApply;
+pub(crate) use crate::envelope::exporter_from_request;
+use crate::observed::ObservedStateSource;
 
 /// The node identity the agent answers with.
 #[derive(Debug, Clone)]
@@ -81,14 +102,24 @@ pub trait NodeSystemSource: Send + Sync {
 /// The gRPC service the panel calls.
 pub struct NodeAgentService {
     registry: Arc<ProviderRegistry>,
+    runtime: Arc<NodeRuntime>,
     identity: NodeIdentity,
     timing: StreamTiming,
     node_stats: Arc<dyn NodeStatsSource>,
     system: Arc<dyn NodeSystemSource>,
-    transfers: Option<Arc<TransferVerifier>>,
-    firewall: Option<Arc<dyn InstanceFirewallProvider>>,
     node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
     upload_limit_bytes: Arc<AtomicU64>,
+    operations: Arc<OperationLedger>,
+    clock: Arc<dyn Clock>,
+    tunnels: TunnelManager,
+    grant_authority: Option<Arc<NodeGrantAuthority>>,
+    events: Arc<NodeEventHub>,
+    session_control: Arc<agent_core::SessionControlHub>,
+    pq_key: Arc<OnceLock<Arc<NodeStaticKey>>>,
+    vnc_endpoint: Option<(String, u16)>,
+    observed: OnceLock<ObservedStateSource>,
+    config_apply: Option<Arc<dyn NodeConfigApply>>,
+    resync_interval: Duration,
 }
 
 impl NodeAgentService {
@@ -100,30 +131,262 @@ impl NodeAgentService {
         node_stats: Arc<dyn NodeStatsSource>,
         system: Arc<dyn NodeSystemSource>,
     ) -> Self {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         Self {
-            registry,
+            registry: Arc::clone(&registry),
+            runtime: Arc::new(NodeRuntime::new(registry)),
             identity,
             timing: StreamTiming::default(),
             node_stats,
             system,
-            transfers: None,
-            firewall: None,
             node_config: Arc::new(RwLock::new(None)),
             upload_limit_bytes: Arc::new(AtomicU64::new(DEFAULT_UPLOAD_LIMIT_BYTES)),
+            operations: Arc::new(OperationLedger::in_memory()),
+            tunnels: TunnelManager::new(Arc::clone(&clock)),
+            grant_authority: None,
+            events: Arc::new(NodeEventHub::new()),
+            session_control: Arc::new(agent_core::SessionControlHub::new()),
+            clock,
+            pq_key: Arc::new(OnceLock::new()),
+            vnc_endpoint: None,
+            observed: OnceLock::new(),
+            config_apply: None,
+            resync_interval: DEFAULT_RESYNC_INTERVAL,
         }
+    }
+
+    /// Build the service over a prepared runtime.
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Arc<NodeRuntime>) -> Self {
+        self.runtime = runtime;
+        self
     }
 
     /// Attach the node-level instance firewall provider.
     #[must_use]
     pub fn with_firewall(mut self, firewall: Arc<dyn InstanceFirewallProvider>) -> Self {
-        self.firewall = Some(firewall);
+        self.runtime = Arc::new(self.runtime.as_ref().clone().with_firewall(firewall));
         self
     }
 
-    /// The attached instance firewall provider, when any.
+    /// Replace the operation ledger that deduplicates mutating requests.
     #[must_use]
-    pub(crate) fn firewall_ref(&self) -> Option<&Arc<dyn InstanceFirewallProvider>> {
-        self.firewall.as_ref()
+    pub fn with_operation_ledger(mut self, ledger: Arc<OperationLedger>) -> Self {
+        self.operations = ledger;
+        self
+    }
+
+    /// Persist operation outcomes in the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OperationError`] when the file cannot be opened or parsed.
+    pub fn with_operation_store_path(
+        mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, OperationError> {
+        self.operations = Arc::new(OperationLedger::open_file(path.as_ref())?);
+        Ok(self)
+    }
+
+    /// Use `clock` for operation deadlines, record timestamps, and tunnel
+    /// audit times.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.tunnels = self.tunnels.with_clock(Arc::clone(&clock));
+        self.clock = clock;
+        self
+    }
+
+    /// Replace the tunnel manager envelope streams open through.
+    #[must_use]
+    pub fn with_tunnel_manager(mut self, manager: TunnelManager) -> Self {
+        self.tunnels = manager;
+        self
+    }
+
+    /// Open tunnel attachments from `attachments`.
+    #[must_use]
+    pub fn with_tunnel_attachments(mut self, attachments: TunnelAttachments) -> Self {
+        self.tunnels = self.tunnels.with_attachments(attachments);
+        self
+    }
+
+    /// Share the direct-session control hub used by the VNC and SFTP
+    /// endpoints for panel consultation and revocation.
+    #[must_use]
+    pub fn with_session_control(mut self, hub: Arc<agent_core::SessionControlHub>) -> Self {
+        self.session_control = hub;
+        self
+    }
+
+    /// The direct-session control hub this service shares with endpoints.
+    #[must_use]
+    pub fn session_control(&self) -> Arc<agent_core::SessionControlHub> {
+        Arc::clone(&self.session_control)
+    }
+
+    /// Set the node's authenticated VNC endpoint returned to the panel.
+    #[must_use]
+    pub fn with_vnc_endpoint(mut self, host: String, port: u16) -> Self {
+        self.vnc_endpoint = Some((host, port));
+        self
+    }
+
+    pub(crate) fn vnc_endpoint(&self) -> Option<&(String, u16)> {
+        self.vnc_endpoint.as_ref()
+    }
+
+    /// Apply `limits` to every tunnel stream.
+    #[must_use]
+    pub fn with_tunnel_limits(mut self, limits: TunnelLimits) -> Self {
+        self.tunnels = self.tunnels.with_limits(limits);
+        self
+    }
+
+    /// Verify tunnel capabilities with the panel's public grant key for this
+    /// node. Without a key every tunnel open is refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the key is not a valid
+    /// Ed25519 public key.
+    pub fn with_grant_public_key(mut self, key: GrantPublicKey) -> Result<Self, DomainError> {
+        let authority = Arc::new(NodeGrantAuthority::for_node(
+            key,
+            self.identity.node_id.clone(),
+        )?);
+        self.tunnels = self.tunnels.with_authority(Arc::clone(&authority));
+        self.grant_authority = Some(authority);
+        Ok(self)
+    }
+
+    /// Register the node's file tunnel attachment over the provider registry
+    /// and the node's live upload limit.
+    #[must_use]
+    pub fn with_file_tunnel_attachment(mut self) -> Self {
+        let attachment = FileTunnelAttachment::new(
+            Arc::clone(&self.registry),
+            Arc::clone(&self.upload_limit_bytes),
+        );
+        self.tunnels = self
+            .tunnels
+            .with_attachment(TunnelKind::File, Arc::new(attachment));
+        self
+    }
+
+    /// Set the node's static post-quantum key used for envelope handshakes.
+    ///
+    /// Without this, the first envelope handshake generates one lazily.
+    #[must_use]
+    pub fn with_pq_key(self, key: NodeStaticKey) -> Self {
+        let _ = self.pq_key.set(Arc::new(key));
+        self
+    }
+
+    /// The node's static post-quantum public key.
+    #[must_use]
+    pub fn pq_public_key(&self) -> NodePublicKey {
+        self.pq_key().public_key()
+    }
+
+    fn pq_key(&self) -> &NodeStaticKey {
+        self.pq_key
+            .get_or_init(|| Arc::new(NodeStaticKey::generate()))
+    }
+
+    /// Stream observed state from `tracker`.
+    ///
+    /// Without this, the service builds a default tracker at the first
+    /// observed-state request from the runtime's capabilities and the node
+    /// identity.
+    #[must_use]
+    pub fn with_observed_state(self, tracker: Arc<ObservedStateTracker>) -> Self {
+        let _ = self.observed.set(ObservedStateSource::new(tracker));
+        self
+    }
+
+    /// Apply pushed node configuration revisions through `apply`.
+    ///
+    /// Without this, an `ApplyConfig` control is answered with a structured
+    /// failed result instead of being accepted.
+    #[must_use]
+    pub fn with_config_apply(mut self, apply: Arc<dyn NodeConfigApply>) -> Self {
+        self.config_apply = Some(apply);
+        self
+    }
+
+    /// Apply pushed node configuration revisions through the `node-config`
+    /// engine.
+    #[must_use]
+    pub fn with_config_engine(self, engine: Arc<ApplyEngine>) -> Self {
+        self.with_config_apply(engine)
+    }
+
+    /// How often a subscribed panel receives a periodic full snapshot.
+    ///
+    /// Zero keeps the default interval.
+    #[must_use]
+    pub fn with_resync_interval(mut self, interval: Duration) -> Self {
+        if !interval.is_zero() {
+            self.resync_interval = interval;
+        }
+        self
+    }
+
+    /// The observed-state source this service streams from.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn observed_state_source(&self) -> ObservedStateSource {
+        self.observed_source().clone()
+    }
+
+    fn observed_source(&self) -> &ObservedStateSource {
+        self.observed.get_or_init(|| {
+            let tracker = default_observed_tracker(&self.runtime, &self.identity);
+            ObservedStateSource::new(Arc::new(tracker))
+        })
+    }
+
+    /// Serve one envelope stream over `incoming`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`tonic::Status`] when the handshake frame is missing, malformed,
+    /// or fails to verify against the node's static key and TLS exporter.
+    pub(crate) async fn serve_envelope<S>(
+        &self,
+        exporter: &ExporterBinding,
+        incoming: S,
+    ) -> Result<
+        impl Stream<Item = Result<v1::EnvelopeFrame, tonic::Status>> + Send + use<S>,
+        tonic::Status,
+    >
+    where
+        S: Stream<Item = Result<v1::EnvelopeFrame, tonic::Status>> + Send + 'static,
+    {
+        crate::envelope::serve(
+            self.pq_key(),
+            crate::envelope::EnvelopeContext {
+                runtime: &self.runtime,
+                tunnels: &self.tunnels,
+                session_control: Some(&self.session_control),
+                events: Some(&self.events),
+                observed: self.observed_source(),
+                config: self.config_apply.as_ref(),
+                resync_interval: self.resync_interval,
+                clock: &self.clock,
+                exporter,
+            },
+            incoming,
+        )
+        .await
+    }
+
+    /// The node runtime behind this service.
+    #[must_use]
+    pub(crate) fn runtime(&self) -> &NodeRuntime {
+        &self.runtime
     }
     /// Cap regular file uploads at `bytes`; zero keeps the node default.
     #[must_use]
@@ -138,10 +401,29 @@ impl NodeAgentService {
     pub(crate) fn upload_limit_bytes(&self) -> u64 {
         self.upload_limit_bytes.load(Ordering::Relaxed)
     }
-    /// Attach the verifier that guards signed file transfers.
+    /// Register the node's transfer tunnel attachment over the provider
+    /// registry and the node event hub.
     #[must_use]
-    pub fn with_transfer_verifier(mut self, verifier: Arc<TransferVerifier>) -> Self {
-        self.transfers = Some(verifier);
+    pub fn with_transfer_tunnel_attachment(mut self) -> Self {
+        let attachment = TransferTunnelAttachment::new(
+            Arc::clone(&self.registry),
+            Arc::clone(&self.events) as Arc<dyn agent_core::TransferEventSink>,
+        );
+        self.tunnels = self
+            .tunnels
+            .with_attachment(TunnelKind::Transfer, Arc::new(attachment));
+        self
+    }
+    /// The node event hub transfer callbacks publish through.
+    #[must_use]
+    pub fn event_hub(&self) -> Arc<NodeEventHub> {
+        Arc::clone(&self.events)
+    }
+
+    /// Share a durable node event outbox with the shim and transfer sinks.
+    #[must_use]
+    pub fn with_event_hub(mut self, hub: Arc<NodeEventHub>) -> Self {
+        self.events = hub;
         self
     }
     /// Emit readings faster, for tests and for a node under development.
@@ -157,6 +439,37 @@ impl NodeAgentService {
         &self.registry
     }
 
+    /// Run a unary mutation through the deduplication gate.
+    async fn run_mutation<M, R, F, Fut>(
+        &self,
+        request: M,
+        work: F,
+    ) -> Result<tonic::Response<R>, tonic::Status>
+    where
+        M: Mutation,
+        R: prost::Message + Default,
+        F: FnOnce(M) -> Fut,
+        Fut: Future<Output = Result<R, tonic::Status>>,
+    {
+        run_unary(&self.operations, &self.clock, request, work).await
+    }
+
+    /// Run a server-streaming mutation through the deduplication gate.
+    async fn run_stream_mutation<M, R, S, F, Fut>(
+        &self,
+        request: M,
+        work: F,
+    ) -> Result<tonic::Response<MutationStream<R>>, tonic::Status>
+    where
+        M: Mutation,
+        R: prost::Message + Default + 'static,
+        S: Stream<Item = Result<R, tonic::Status>> + Send + 'static,
+        F: FnOnce(M, MutationRecorder) -> Fut,
+        Fut: Future<Output = Result<S, tonic::Status>>,
+    {
+        run_stream(&self.operations, &self.clock, request, work).await
+    }
+
     /// The configuration most recently pushed by the panel, when any.
     ///
     /// # Panics
@@ -169,36 +482,151 @@ impl NodeAgentService {
             .expect("the node config lock is not poisoned")
             .clone()
     }
-    /// The verifier that guards signed file transfers.
+    /// The public-only authority that verifies panel grants.
     ///
     /// # Errors
     ///
-    /// Returns `PERMISSION_DENIED` when the agent has no transfer signing key.
-    pub(crate) fn transfer_verifier(&self) -> Result<&TransferVerifier, tonic::Status> {
-        self.transfers.as_deref().ok_or_else(|| {
-            status_from_file_error(&agent_core::FileError::TransferRefused(
-                "the agent has no file transfer signing key".to_owned(),
-            ))
-        })
+    /// Returns `PERMISSION_DENIED` when the agent has no panel grant key.
+    pub(crate) fn grant_authority(&self) -> Result<&NodeGrantAuthority, tonic::Status> {
+        self.grant_authority
+            .as_deref()
+            .ok_or_else(|| status_from_error(&DomainError::Forbidden))
     }
 
-    fn provider_for_kind(
+    /// The service clock used to check grant expiry.
+    #[must_use]
+    pub(crate) fn now(&self) -> jiff::Timestamp {
+        self.clock.now()
+    }
+
+    /// Refuse an operation whose capability is unavailable or unsupported.
+    fn check_capability(
+        &self,
+        scope: CapabilityScope,
+        operation: CapabilityOperation,
+    ) -> Result<(), tonic::Status> {
+        match self.runtime.capabilities().get(scope, operation) {
+            Some(CapabilityState::Ready) | None => Ok(()),
+            Some(CapabilityState::Unavailable { reason }) => {
+                Err(status_from_error(&DomainError::unavailable(reason.clone())))
+            }
+            Some(CapabilityState::Unsupported) => {
+                let name = match scope {
+                    CapabilityScope::Instance(kind) => {
+                        format!("{} for {kind}", operation.as_str())
+                    }
+                    CapabilityScope::Node => operation.as_str().to_owned(),
+                };
+                Err(status_from_error(&DomainError::unsupported(name)))
+            }
+        }
+    }
+
+    fn check_instance_capability(
         &self,
         kind: InstanceKind,
-    ) -> Result<Arc<dyn InstanceProvider>, tonic::Status> {
-        self.registry
-            .for_kind(kind)
-            .map_err(|error| status_from_error(&error))
+        operation: CapabilityOperation,
+    ) -> Result<(), tonic::Status> {
+        self.check_capability(CapabilityScope::Instance(kind), operation)
     }
 
-    async fn provider_for_instance(
+    /// The instance a request addresses: the typed `instance` field when set,
+    /// otherwise the legacy provider id and optional legacy kind name.
+    async fn request_instance(
         &self,
-        provider_id: &str,
-    ) -> Result<Arc<dyn InstanceProvider>, tonic::Status> {
-        self.registry
-            .for_instance(&ExternalId::new(provider_id))
+        instance: Option<&v1::InstanceRef>,
+        legacy_provider_id: &str,
+        legacy_kind: Option<&str>,
+    ) -> Result<InstanceRef, tonic::Status> {
+        if let Some(instance) = instance {
+            return instance_ref_from_proto(instance).map_err(|error| status_from_error(&error));
+        }
+        let id = ExternalId::new(legacy_provider_id);
+        let kind = match legacy_kind {
+            Some(kind) if !kind.trim().is_empty() => {
+                InstanceKind::from_str(kind).map_err(|error| status_from_error(&error))?
+            }
+            _ => {
+                let provider = self
+                    .registry
+                    .for_instance(&id)
+                    .await
+                    .map_err(|error| status_from_error(&error))?;
+                provider
+                    .kinds()
+                    .first()
+                    .copied()
+                    .ok_or_else(|| status_from_error(&DomainError::not_found("instance")))?
+            }
+        };
+        InstanceRef::new(kind, id).map_err(|error| status_from_error(&error))
+    }
+
+    /// Resolve an instance-addressed request and check its capability.
+    pub(crate) async fn typed_instance(
+        &self,
+        operation: CapabilityOperation,
+        instance: Option<&v1::InstanceRef>,
+        legacy_provider_id: &str,
+    ) -> Result<InstanceRef, tonic::Status> {
+        let reference = self
+            .request_instance(instance, legacy_provider_id, None)
+            .await?;
+        self.check_instance_capability(reference.kind(), operation)?;
+        Ok(reference)
+    }
+
+    /// Resolve an instance-addressed request for a registry-dispatched handler,
+    /// checking its capability and that the kind's provider owns the id.
+    pub(crate) async fn owned_reference(
+        &self,
+        operation: CapabilityOperation,
+        instance: Option<&v1::InstanceRef>,
+        legacy_provider_id: &str,
+    ) -> Result<InstanceRef, tonic::Status> {
+        let reference = self
+            .typed_instance(operation, instance, legacy_provider_id)
+            .await?;
+        if instance.is_some() {
+            self.runtime
+                .instances()
+                .status(reference.clone())
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        }
+        Ok(reference)
+    }
+
+    /// Resolve an instance-addressed request for a registry-dispatched
+    /// handler, checking its capability and that the kind's provider owns the
+    /// id.
+    pub(crate) async fn owned_instance(
+        &self,
+        operation: CapabilityOperation,
+        instance: Option<&v1::InstanceRef>,
+        legacy_provider_id: &str,
+    ) -> Result<ExternalId, tonic::Status> {
+        self.owned_reference(operation, instance, legacy_provider_id)
             .await
-            .map_err(|error| status_from_error(&error))
+            .map(InstanceRef::into_id)
+    }
+
+    /// Verify a typed instance reference's local ownership without a capability
+    /// check, for handlers that dispatch by provider id.
+    pub(crate) async fn verify_instance_if_typed(
+        &self,
+        instance: Option<&v1::InstanceRef>,
+    ) -> Result<(), tonic::Status> {
+        if let Some(instance) = instance {
+            let reference =
+                instance_ref_from_proto(instance).map_err(|error| status_from_error(&error))?;
+            self.runtime
+                .instances()
+                .status(reference)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        }
+        Ok(())
     }
 
     /// Attach a console and bridge the request stream to the provider's session.
@@ -216,9 +644,30 @@ impl NodeAgentService {
     where
         S: Stream<Item = Result<v1::ConsoleInput, tonic::Status>> + Send + Unpin + 'static,
     {
-        let provider = self.provider_for_instance(&provider_id).await?;
-        let ConsoleSession { output, input } = provider
-            .console(&ExternalId::new(&provider_id))
+        let instance = self.request_instance(None, &provider_id, None).await?;
+        self.open_console_ref(instance, inputs).await
+    }
+
+    /// Attach a console to a typed instance reference after checking ownership
+    /// and the console capability.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`tonic::Status`] when the reference's provider does not own the
+    /// instance or does not serve consoles.
+    pub async fn open_console_ref<S>(
+        &self,
+        instance: InstanceRef,
+        inputs: S,
+    ) -> Result<impl Stream<Item = Result<v1::ConsoleOutput, tonic::Status>> + 'static, tonic::Status>
+    where
+        S: Stream<Item = Result<v1::ConsoleInput, tonic::Status>> + Send + Unpin + 'static,
+    {
+        self.check_instance_capability(instance.kind(), CapabilityOperation::Console)?;
+        let ConsoleSession { output, input } = self
+            .runtime
+            .instances()
+            .console(instance)
             .await
             .map_err(|error| status_from_error(&error))?;
 
@@ -276,81 +725,38 @@ impl NodeAgentService {
     pub fn start_create(
         &self,
         request: &v1::CreateInstanceRequest,
-    ) -> Result<
-        impl Stream<Item = Result<v1::ProvisionProgress, tonic::Status>> + 'static,
-        tonic::Status,
-    > {
-        let spec = request
+    ) -> Result<crate::parity::ProgressStream, tonic::Status> {
+        let recorder = match begin_mutation(&self.operations, self.clock.as_ref(), request)? {
+            MutationStart::Replay(outcome) => {
+                return replay_stream::<v1::ProvisionProgress>(outcome);
+            }
+            MutationStart::Proceed(id) => {
+                MutationRecorder::new(Arc::clone(&self.operations), Arc::clone(&self.clock), id)
+            }
+        };
+
+        let prepared = request
             .spec
             .as_ref()
             .ok_or_else(|| tonic::Status::invalid_argument("a create request needs a spec"))
-            .and_then(|spec| spec_from_proto(spec).map_err(|error| status_from_error(&error)))?;
+            .and_then(|spec| spec_from_proto(spec).map_err(|error| status_from_error(&error)))
+            .and_then(|spec| {
+                self.check_instance_capability(spec.kind(), CapabilityOperation::InstanceCreate)?;
+                Ok(spec)
+            });
 
-        let provider = self.provider_for_kind(spec.kind())?;
-        let (tx, rx) = mpsc::channel::<Result<v1::ProvisionProgress, tonic::Status>>(16);
-
-        tokio::spawn(async move {
-            let sink: Box<dyn ProgressSink> = Box::new(ProtoProgressSink { sender: tx.clone() });
-
-            if let Err(error) = provider.create(spec, sink).await {
-                let _ = tx
-                    .send(Ok(v1::ProvisionProgress {
-                        event: Some(v1::provision_progress::Event::Failure(
-                            v1::provision_progress::Failure {
-                                error: failure_message(&error),
-                            },
-                        )),
-                    }))
-                    .await;
+        let spec = match prepared {
+            Ok(spec) => spec,
+            Err(status) => {
+                recorder.fail(&status);
+                return Err(status);
             }
-        });
+        };
 
-        Ok(ReceiverStream::new(rx))
-    }
-}
-
-/// Turns a provider's progress into the protocol's messages.
-struct ProtoProgressSink {
-    sender: mpsc::Sender<Result<v1::ProvisionProgress, tonic::Status>>,
-}
-
-impl ProtoProgressSink {
-    async fn send(&self, event: v1::provision_progress::Event) {
-        let _ = self
-            .sender
-            .send(Ok(v1::ProvisionProgress { event: Some(event) }))
-            .await;
-    }
-}
-
-#[async_trait::async_trait]
-impl ProgressSink for ProtoProgressSink {
-    async fn step(&mut self, message: &str, percent: Option<u32>) {
-        self.send(v1::provision_progress::Event::Step(
-            v1::provision_progress::Step {
-                message: message.to_owned(),
-                percent,
-            },
-        ))
-        .await;
-    }
-
-    async fn succeeded(&mut self, id: &ExternalId) {
-        self.send(v1::provision_progress::Event::Success(
-            v1::provision_progress::Success {
-                provider_id: id.as_str().to_owned(),
-            },
-        ))
-        .await;
-    }
-
-    async fn failed(&mut self, error: &DomainError) {
-        self.send(v1::provision_progress::Event::Failure(
-            v1::provision_progress::Failure {
-                error: failure_message(error),
-            },
-        ))
-        .await;
+        let runtime = self.runtime.clone();
+        Ok(Self::spawn_progress(recorder, move |progress| async move {
+            runtime.instances().create(spec, progress).await.map(Some)
+        }))
     }
 }
 
@@ -388,7 +794,8 @@ impl NodeAgent for NodeAgentService {
         _request: tonic::Request<v1::NodeInfoRequest>,
     ) -> Result<tonic::Response<v1::NodeInfo>, tonic::Status> {
         let kinds: Vec<i32> = self
-            .registry
+            .runtime
+            .system()
             .kinds()
             .iter()
             .map(|kind| kind_to_proto(*kind) as i32)
@@ -409,7 +816,17 @@ impl NodeAgent for NodeAgentService {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            capability_snapshot: Some(capability_snapshot_to_proto(&self.runtime.capabilities())),
         }))
+    }
+
+    async fn get_capabilities(
+        &self,
+        _request: tonic::Request<v1::GetCapabilitiesRequest>,
+    ) -> Result<tonic::Response<v1::CapabilitySnapshot>, tonic::Status> {
+        Ok(tonic::Response::new(capability_snapshot_to_proto(
+            &self.runtime.capabilities(),
+        )))
     }
 
     async fn update_node_config(
@@ -417,20 +834,23 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::UpdateNodeConfigRequest>,
     ) -> Result<tonic::Response<v1::UpdateNodeConfigResponse>, tonic::Status> {
         let config = request.into_inner();
-        if config.node_id.trim().is_empty() {
-            return Err(tonic::Status::invalid_argument("node_id is required"));
-        }
-        if let Ok(bytes) = u64::try_from(config.upload_size_bytes)
-            && bytes > 0
-        {
-            self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
-        }
-        *self
-            .node_config
-            .write()
-            .expect("the node config lock is not poisoned") = Some(config);
+        self.run_mutation(config, |config| async move {
+            if config.node_id.trim().is_empty() {
+                return Err(tonic::Status::invalid_argument("node_id is required"));
+            }
+            if let Ok(bytes) = u64::try_from(config.upload_size_bytes)
+                && bytes > 0
+            {
+                self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
+            }
+            *self
+                .node_config
+                .write()
+                .expect("the node config lock is not poisoned") = Some(config);
 
-        Ok(tonic::Response::new(v1::UpdateNodeConfigResponse {}))
+            Ok(v1::UpdateNodeConfigResponse {})
+        })
+        .await
     }
 
     type StreamNodeStatsStream =
@@ -482,6 +902,7 @@ impl NodeAgent for NodeAgentService {
         &self,
         _request: tonic::Request<v1::NodeSystemInfoRequest>,
     ) -> Result<tonic::Response<v1::NodeSystemInfo>, tonic::Status> {
+        self.check_capability(CapabilityScope::Node, CapabilityOperation::SystemInfo)?;
         let info = self.system.system_info();
 
         Ok(tonic::Response::new(v1::NodeSystemInfo {
@@ -509,6 +930,7 @@ impl NodeAgent for NodeAgentService {
         &self,
         _request: tonic::Request<v1::CollectDiagnosticsRequest>,
     ) -> Result<tonic::Response<v1::CollectDiagnosticsResponse>, tonic::Status> {
+        self.check_capability(CapabilityScope::Node, CapabilityOperation::Diagnostics)?;
         let diagnostics = self.system.diagnostics().redacted();
 
         Ok(tonic::Response::new(v1::CollectDiagnosticsResponse {
@@ -524,17 +946,22 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::InstanceStatsRequest>,
     ) -> Result<tonic::Response<Self::StreamInstanceStatsStream>, tonic::Status> {
-        let provider_id = request.into_inner().provider_id;
-        let provider = self.provider_for_instance(&provider_id).await?;
+        let request = request.into_inner();
+        let instance = self
+            .typed_instance(
+                CapabilityOperation::InstanceStats,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let runtime = self.runtime.clone();
         let interval = self.timing.interval;
 
         let (tx, rx) = mpsc::channel(4);
 
         tokio::spawn(async move {
-            let id = ExternalId::new(provider_id);
-
             loop {
-                match provider.stats(&id).await {
+                match runtime.instances().stats(instance.clone()).await {
                     Ok(stats) => {
                         if tx.send(Ok(instance_stats_to_proto(&stats))).await.is_err() {
                             break;
@@ -563,7 +990,7 @@ impl NodeAgent for NodeAgentService {
         let request = request.into_inner();
         let stream = self.start_create(&request)?;
 
-        Ok(tonic::Response::new(Box::pin(stream)))
+        Ok(tonic::Response::new(stream))
     }
 
     async fn delete_instance(
@@ -571,41 +998,57 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::DeleteInstanceRequest>,
     ) -> Result<tonic::Response<v1::DeleteInstanceResponse>, tonic::Status> {
         let request = request.into_inner();
-        let provider_id = request.provider_id;
-        let id = ExternalId::new(&provider_id);
+        self.run_mutation(request, |request| async move {
+            let provider_id = request.instance.as_ref().map_or_else(
+                || request.provider_id.clone(),
+                |instance| instance.provider_id.clone(),
+            );
 
-        let provider = if request.kind.is_empty() {
-            match self.registry.for_instance(&id).await {
-                Ok(provider) => Some(provider),
-                Err(DomainError::NotFound { .. }) => None,
-                Err(error) => return Err(status_from_error(&error)),
-            }
-        } else {
-            let kind =
-                InstanceKind::from_str(&request.kind).map_err(|error| status_from_error(&error))?;
-            if self.registry.kinds().contains(&kind) {
-                match self.registry.for_kind(kind) {
-                    Ok(provider) => Some(provider),
-                    Err(DomainError::NotFound { .. }) => None,
-                    Err(error) => return Err(status_from_error(&error)),
-                }
+            if let Some(instance) = request.instance.as_ref() {
+                let reference =
+                    instance_ref_from_proto(instance).map_err(|error| status_from_error(&error))?;
+                self.check_instance_capability(
+                    reference.kind(),
+                    CapabilityOperation::InstanceDelete,
+                )?;
+                self.runtime
+                    .instances()
+                    .delete(reference)
+                    .await
+                    .map_err(|error| status_from_error(&error))?;
             } else {
-                None
+                let id = ExternalId::new(&request.provider_id);
+                let kind = if request.kind.is_empty() {
+                    match self.registry.for_instance(&id).await {
+                        Ok(provider) => provider.kinds().first().copied(),
+                        Err(DomainError::NotFound { .. }) => None,
+                        Err(error) => return Err(status_from_error(&error)),
+                    }
+                } else {
+                    let kind = InstanceKind::from_str(&request.kind)
+                        .map_err(|error| status_from_error(&error))?;
+                    self.runtime
+                        .system()
+                        .kinds()
+                        .contains(&kind)
+                        .then_some(kind)
+                };
+
+                if let Some(kind) = kind {
+                    let reference =
+                        InstanceRef::new(kind, id).map_err(|error| status_from_error(&error))?;
+                    match self.runtime.instances().delete(reference).await {
+                        Ok(()) | Err(DomainError::NotFound { .. }) => {}
+                        Err(error) => return Err(status_from_error(&error)),
+                    }
+                }
             }
-        };
 
-        if let Some(provider) = provider {
-            match provider.delete(&id).await {
-                Ok(()) | Err(DomainError::NotFound { .. }) => {}
-                Err(error) => return Err(status_from_error(&error)),
-            }
-        }
+            let _ = self.runtime.firewall().remove(&provider_id).await;
 
-        if let Some(firewall) = self.firewall_ref() {
-            let _ = firewall.remove_instance(&provider_id).await;
-        }
-
-        Ok(tonic::Response::new(v1::DeleteInstanceResponse {}))
+            Ok(v1::DeleteInstanceResponse {})
+        })
+        .await
     }
 
     async fn power_instance(
@@ -613,26 +1056,46 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::PowerInstanceRequest>,
     ) -> Result<tonic::Response<v1::PowerInstanceResponse>, tonic::Status> {
         let request = request.into_inner();
-        let action = power_from_proto(request.action).map_err(|error| status_from_error(&error))?;
-        let provider = self.provider_for_instance(&request.provider_id).await?;
+        self.run_mutation(request, |request| async move {
+            let action =
+                power_from_proto(request.action).map_err(|error| status_from_error(&error))?;
+            let reference = self
+                .typed_instance(
+                    CapabilityOperation::InstancePower,
+                    request.instance.as_ref(),
+                    &request.provider_id,
+                )
+                .await?;
 
-        provider
-            .power(&ExternalId::new(request.provider_id), action)
-            .await
-            .map_err(|error| status_from_error(&error))?;
+            self.runtime
+                .instances()
+                .power(reference, action)
+                .await
+                .map_err(|error| status_from_error(&error))?;
 
-        Ok(tonic::Response::new(v1::PowerInstanceResponse {}))
+            Ok(v1::PowerInstanceResponse {})
+        })
+        .await
     }
 
     async fn get_instance_state(
         &self,
         request: tonic::Request<v1::GetInstanceStateRequest>,
     ) -> Result<tonic::Response<v1::InstanceStateResponse>, tonic::Status> {
-        let provider_id = request.into_inner().provider_id;
-        let provider = self.provider_for_instance(&provider_id).await?;
+        let request = request.into_inner();
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::InstanceStatus,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let provider_id = reference.id().as_str().to_owned();
 
-        let state = provider
-            .status(&ExternalId::new(&provider_id))
+        let state = self
+            .runtime
+            .instances()
+            .status(reference)
             .await
             .map_err(|error| status_from_error(&error))?;
 
@@ -657,16 +1120,16 @@ impl NodeAgent for NodeAgentService {
             tonic::Status::invalid_argument("a console stream needs an instance")
         })??;
 
-        let provider_id = match first.payload {
-            Some(v1::console_input::Payload::Open(open)) => open.provider_id,
-            _ => {
-                return Err(tonic::Status::invalid_argument(
-                    "the first console message must open an instance",
-                ));
-            }
+        let Some(v1::console_input::Payload::Open(open)) = first.payload else {
+            return Err(tonic::Status::invalid_argument(
+                "the first console message must open an instance",
+            ));
         };
+        let reference = self
+            .request_instance(open.instance.as_ref(), &open.provider_id, None)
+            .await?;
 
-        let stream = self.open_console(provider_id, inputs).await?;
+        let stream = self.open_console_ref(reference, inputs).await?;
 
         Ok(tonic::Response::new(Box::pin(stream)))
     }
@@ -700,35 +1163,64 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::DownloadMediaRequest>,
     ) -> Result<tonic::Response<Self::DownloadMediaStream>, tonic::Status> {
-        self.parity_download_media(request.into_inner())
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_download_media(request, recorder)
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn delete_media(
         &self,
         request: tonic::Request<v1::DeleteMediaRequest>,
     ) -> Result<tonic::Response<v1::DeleteMediaResponse>, tonic::Status> {
-        self.parity_delete_media(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_delete_media(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn create_template(
         &self,
         request: tonic::Request<v1::CreateTemplateRequest>,
     ) -> Result<tonic::Response<Self::CreateTemplateStream>, tonic::Status> {
-        self.parity_create_template(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_create_template(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn attach_iso(
         &self,
         request: tonic::Request<v1::AttachIsoRequest>,
     ) -> Result<tonic::Response<v1::AttachIsoResponse>, tonic::Status> {
-        self.parity_attach_iso(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_attach_iso(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn detach_iso(
         &self,
         request: tonic::Request<v1::DetachIsoRequest>,
     ) -> Result<tonic::Response<v1::DetachIsoResponse>, tonic::Status> {
-        self.parity_detach_iso(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_detach_iso(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn list_pools(
@@ -742,28 +1234,52 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::CreateVolumeRequest>,
     ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
-        self.parity_create_volume(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_create_volume(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn delete_volume(
         &self,
         request: tonic::Request<v1::DeleteVolumeRequest>,
     ) -> Result<tonic::Response<v1::DeleteVolumeResponse>, tonic::Status> {
-        self.parity_delete_volume(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_delete_volume(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn resize_volume(
         &self,
         request: tonic::Request<v1::ResizeVolumeRequest>,
     ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
-        self.parity_resize_volume(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_resize_volume(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn resize_disk(
         &self,
         request: tonic::Request<v1::ResizeDiskRequest>,
     ) -> Result<tonic::Response<v1::ResizeDiskResponse>, tonic::Status> {
-        self.parity_resize_disk(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_resize_disk(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn list_orphaned_disks(
@@ -777,7 +1293,13 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::RemoveOrphanedDiskRequest>,
     ) -> Result<tonic::Response<v1::RemoveOrphanedDiskResponse>, tonic::Status> {
-        self.parity_remove_orphaned_disk(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_remove_orphaned_disk(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn list_smart(
@@ -798,107 +1320,195 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::RebuildRequest>,
     ) -> Result<tonic::Response<Self::RebuildStream>, tonic::Status> {
-        self.parity_rebuild(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_rebuild(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn clone(
         &self,
         request: tonic::Request<v1::CloneRequest>,
     ) -> Result<tonic::Response<Self::CloneStream>, tonic::Status> {
-        self.parity_clone(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_clone(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn rescue(
         &self,
         request: tonic::Request<v1::RescueRequest>,
     ) -> Result<tonic::Response<v1::RescueResponse>, tonic::Status> {
-        self.parity_rescue(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_rescue(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn disable_rescue(
         &self,
         request: tonic::Request<v1::DisableRescueRequest>,
     ) -> Result<tonic::Response<v1::DisableRescueResponse>, tonic::Status> {
-        self.parity_disable_rescue(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_disable_rescue(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn resize(
         &self,
         request: tonic::Request<v1::ResizeRequest>,
     ) -> Result<tonic::Response<Self::ResizeStream>, tonic::Status> {
-        self.parity_resize(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_resize(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn migrate(
         &self,
         request: tonic::Request<v1::MigrateRequest>,
     ) -> Result<tonic::Response<Self::MigrateStream>, tonic::Status> {
-        self.parity_migrate(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_migrate(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn migrate_disk(
         &self,
         request: tonic::Request<v1::MigrateDiskRequest>,
     ) -> Result<tonic::Response<v1::MigrateDiskResponse>, tonic::Status> {
-        self.parity_migrate_disk(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_migrate_disk(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn cancel_transfer(
         &self,
         request: tonic::Request<v1::CancelTransferRequest>,
     ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
-        self.parity_cancel_transfer(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_cancel_transfer(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn export_instance(
         &self,
         request: tonic::Request<v1::ExportInstanceRequest>,
     ) -> Result<tonic::Response<Self::ExportInstanceStream>, tonic::Status> {
-        self.parity_export_instance(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_export_instance(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn import_instance(
         &self,
         request: tonic::Request<v1::ImportInstanceRequest>,
     ) -> Result<tonic::Response<Self::ImportInstanceStream>, tonic::Status> {
-        self.parity_import_instance(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_import_instance(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn set_hostname(
         &self,
         request: tonic::Request<v1::SetHostnameRequest>,
     ) -> Result<tonic::Response<v1::SetHostnameResponse>, tonic::Status> {
-        self.parity_set_hostname(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_set_hostname(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn set_root_password(
         &self,
         request: tonic::Request<v1::SetRootPasswordRequest>,
     ) -> Result<tonic::Response<v1::SetRootPasswordResponse>, tonic::Status> {
-        self.parity_set_root_password(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_set_root_password(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn update_instance_config(
         &self,
         request: tonic::Request<v1::UpdateInstanceConfigRequest>,
     ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
-        self.parity_update_instance_config(request.into_inner())
-            .await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_update_instance_config(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn run_install_script(
         &self,
         request: tonic::Request<v1::RunInstallScriptRequest>,
     ) -> Result<tonic::Response<Self::RunInstallScriptStream>, tonic::Status> {
-        self.parity_run_install_script(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_run_install_script(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn set_instance_suspended(
         &self,
         request: tonic::Request<v1::SetInstanceSuspendedRequest>,
     ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
-        self.parity_set_instance_suspended(request.into_inner())
-            .await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_set_instance_suspended(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn get_install_logs(
@@ -912,21 +1522,39 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::RestoreBackupRequest>,
     ) -> Result<tonic::Response<v1::RestoreBackupResponse>, tonic::Status> {
-        self.parity_restore_backup(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_restore_backup(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn apply_firewall(
         &self,
         request: tonic::Request<v1::ApplyFirewallRequest>,
     ) -> Result<tonic::Response<v1::ApplyFirewallResponse>, tonic::Status> {
-        self.parity_apply_firewall(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_apply_firewall(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn remove_firewall(
         &self,
         request: tonic::Request<v1::RemoveFirewallRequest>,
     ) -> Result<tonic::Response<v1::RemoveFirewallResponse>, tonic::Status> {
-        self.parity_remove_firewall(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_remove_firewall(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn get_instance_firewall(
@@ -941,36 +1569,65 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::AddDynamicMappingRequest>,
     ) -> Result<tonic::Response<v1::AddDynamicMappingResponse>, tonic::Status> {
-        self.parity_add_dynamic_mapping(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_add_dynamic_mapping(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn remove_dynamic_mapping(
         &self,
         request: tonic::Request<v1::RemoveDynamicMappingRequest>,
     ) -> Result<tonic::Response<v1::RemoveDynamicMappingResponse>, tonic::Status> {
-        self.parity_remove_dynamic_mapping(request.into_inner())
-            .await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_remove_dynamic_mapping(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn configure_vpc_subnet(
         &self,
         request: tonic::Request<v1::ConfigureVpcSubnetRequest>,
     ) -> Result<tonic::Response<v1::ConfigureVpcSubnetResponse>, tonic::Status> {
-        self.parity_configure_vpc_subnet(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_configure_vpc_subnet(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn configure_vpc_tunnel(
         &self,
         request: tonic::Request<v1::ConfigureVpcTunnelRequest>,
     ) -> Result<tonic::Response<v1::ConfigureVpcTunnelResponse>, tonic::Status> {
-        self.parity_configure_vpc_tunnel(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_configure_vpc_tunnel(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn rebuild_dhcp(
         &self,
         request: tonic::Request<v1::RebuildDhcpRequest>,
     ) -> Result<tonic::Response<v1::RebuildDhcpResponse>, tonic::Status> {
-        self.parity_rebuild_dhcp(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_rebuild_dhcp(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn get_bandwidth_usage(
@@ -984,21 +1641,39 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::ApplySpeedCapsRequest>,
     ) -> Result<tonic::Response<v1::ApplySpeedCapsResponse>, tonic::Status> {
-        self.parity_apply_speed_caps(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_apply_speed_caps(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn open_vnc(
         &self,
         request: tonic::Request<v1::OpenVncRequest>,
     ) -> Result<tonic::Response<v1::VncSessionResponse>, tonic::Status> {
-        self.parity_open_vnc(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_open_vnc(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn set_vnc_password(
         &self,
         request: tonic::Request<v1::SetVncPasswordRequest>,
     ) -> Result<tonic::Response<v1::SetVncPasswordResponse>, tonic::Status> {
-        self.parity_set_vnc_password(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_set_vnc_password(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn list_vnc_keymaps(
@@ -1019,23 +1694,39 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::AttachPassthroughDeviceRequest>,
     ) -> Result<tonic::Response<v1::AttachPassthroughDeviceResponse>, tonic::Status> {
-        self.parity_attach_passthrough_device(request.into_inner())
-            .await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_attach_passthrough_device(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn detach_passthrough_device(
         &self,
         request: tonic::Request<v1::DetachPassthroughDeviceRequest>,
     ) -> Result<tonic::Response<v1::DetachPassthroughDeviceResponse>, tonic::Status> {
-        self.parity_detach_passthrough_device(request.into_inner())
-            .await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_detach_passthrough_device(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn exec_instance(
         &self,
         request: tonic::Request<v1::ExecInstanceRequest>,
     ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
-        self.parity_exec_instance(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_exec_instance(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn list_files(
@@ -1063,63 +1754,117 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::WriteFileRequest>,
     ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
-        self.parity_write_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_write_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn create_directory(
         &self,
         request: tonic::Request<v1::CreateDirectoryRequest>,
     ) -> Result<tonic::Response<v1::CreateDirectoryResponse>, tonic::Status> {
-        self.parity_create_directory(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_create_directory(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn rename_file(
         &self,
         request: tonic::Request<v1::RenameFileRequest>,
     ) -> Result<tonic::Response<v1::RenameFileResponse>, tonic::Status> {
-        self.parity_rename_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_rename_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn copy_file(
         &self,
         request: tonic::Request<v1::CopyFileRequest>,
     ) -> Result<tonic::Response<v1::CopyFileResponse>, tonic::Status> {
-        self.parity_copy_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_copy_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn delete_files(
         &self,
         request: tonic::Request<v1::DeleteFilesRequest>,
     ) -> Result<tonic::Response<v1::DeleteFilesResponse>, tonic::Status> {
-        self.parity_delete_files(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_delete_files(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn chmod_file(
         &self,
         request: tonic::Request<v1::ChmodFileRequest>,
     ) -> Result<tonic::Response<v1::ChmodFileResponse>, tonic::Status> {
-        self.parity_chmod_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_chmod_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn compress_files(
         &self,
         request: tonic::Request<v1::CompressFilesRequest>,
     ) -> Result<tonic::Response<v1::CompressFilesResponse>, tonic::Status> {
-        self.parity_compress_files(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_compress_files(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn decompress_file(
         &self,
         request: tonic::Request<v1::DecompressFileRequest>,
     ) -> Result<tonic::Response<v1::DecompressFileResponse>, tonic::Status> {
-        self.parity_decompress_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_decompress_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn pull_file(
         &self,
         request: tonic::Request<v1::PullFileRequest>,
     ) -> Result<tonic::Response<v1::PullFileResponse>, tonic::Status> {
-        self.parity_pull_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_pull_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn download_file(
@@ -1133,21 +1878,39 @@ impl NodeAgent for NodeAgentService {
         &self,
         request: tonic::Request<v1::UploadFileRequest>,
     ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
-        self.parity_upload_file(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_upload_file(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn create_backup(
         &self,
         request: tonic::Request<v1::CreateBackupRequest>,
     ) -> Result<tonic::Response<Self::CreateBackupStream>, tonic::Status> {
-        self.parity_create_backup(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_stream_mutation(request, |request, recorder| async move {
+            self.parity_create_backup(request, recorder)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn delete_backup(
         &self,
         request: tonic::Request<v1::DeleteBackupRequest>,
     ) -> Result<tonic::Response<v1::DeleteBackupResponse>, tonic::Status> {
-        self.parity_delete_backup(request.into_inner()).await
+        let request = request.into_inner();
+        self.run_mutation(request, |request| async move {
+            self.parity_delete_backup(request)
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
     }
 
     async fn download_backup(
@@ -1175,5 +1938,68 @@ impl NodeAgent for NodeAgentService {
             })
             .collect();
         Ok(tonic::Response::new(v1::DrainActivityResponse { records }))
+    }
+
+    type EnvelopeStream =
+        Pin<Box<dyn Stream<Item = Result<v1::EnvelopeFrame, tonic::Status>> + Send>>;
+
+    async fn envelope(
+        &self,
+        request: tonic::Request<tonic::Streaming<v1::EnvelopeFrame>>,
+    ) -> Result<tonic::Response<Self::EnvelopeStream>, tonic::Status> {
+        let exporter = exporter_from_request(&request)?;
+        let stream = self.serve_envelope(&exporter, request.into_inner()).await?;
+        Ok(tonic::Response::new(Box::pin(stream)))
+    }
+}
+
+/// The tracker a service streams from when none was injected.
+fn default_observed_tracker(
+    runtime: &NodeRuntime,
+    identity: &NodeIdentity,
+) -> ObservedStateTracker {
+    let boot_id = BootId::generate();
+    let capabilities = runtime.capabilities();
+    let firewall = firewall_enforcement(&capabilities);
+    let state = match ObservedState::new(
+        boot_id.clone(),
+        NodeHealth::Healthy,
+        identity.software_versions.clone(),
+        capabilities,
+        Vec::new(),
+        firewall,
+        None,
+        Vec::new(),
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::error!(%error, "building the default observed state failed");
+            ObservedState::healthy(
+                boot_id.clone(),
+                identity.software_versions.clone(),
+                runtime.capabilities(),
+                FirewallEnforcement::Unavailable {
+                    reason: "observed state is unavailable".to_owned(),
+                },
+            )
+        }
+    };
+    ObservedStateTracker::new(boot_id, state)
+}
+
+/// Report firewall enforcement from the node firewall capability.
+fn firewall_enforcement(capabilities: &CapabilitySnapshot) -> FirewallEnforcement {
+    match capabilities.get(CapabilityScope::Node, CapabilityOperation::Firewall) {
+        Some(CapabilityState::Ready) => FirewallEnforcement::Enforced,
+        Some(CapabilityState::Unavailable { reason }) if !reason.trim().is_empty() => {
+            FirewallEnforcement::Unavailable {
+                reason: reason.clone(),
+            }
+        }
+        Some(CapabilityState::Unavailable { .. } | CapabilityState::Unsupported) | None => {
+            FirewallEnforcement::Unavailable {
+                reason: "firewall enforcement is unavailable".to_owned(),
+            }
+        }
     }
 }

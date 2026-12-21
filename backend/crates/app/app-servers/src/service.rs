@@ -7,9 +7,8 @@ use domain_access::{ServerAccess, ServerPermission};
 use domain_audit::{
     AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
 };
-use domain_backups::{
-    BackupId, BackupRepository, RestoreId, RestoreRecord, RestoreRepository, RestoreStatus,
-};
+use domain_backups::{BackupId, BackupRepository, RestoreId, RestoreRecord, RestoreRepository};
+use domain_nodes::gateway::InstanceRef;
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_platform::{EmailTemplateKind, TemplateMailer};
 use domain_servers::job::{Job, JobQueue};
@@ -21,9 +20,6 @@ use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
 use serde_json::json;
-
-/// How long a daemon-reported container status stays authoritative, in seconds.
-pub const REPORTED_STATUS_FRESHNESS_SECS: i64 = 30;
 
 /// The identity acting on a server.
 ///
@@ -238,16 +234,20 @@ pub struct ServerService {
     pub(crate) databases: Arc<app_databases::DatabaseService>,
     pub(crate) clock: Arc<dyn Clock>,
     template_mailer: Option<Arc<dyn TemplateMailer>>,
-    /// The latest container status a node reported, with its arrival instant.
-    reported: std::sync::Mutex<BTreeMap<ServerId, (ServerStatus, jiff::Timestamp)>>,
+    /// Node-reported install, archive, reset, and container status handling.
+    reports: Arc<crate::reports::NodeReportService>,
     /// One admission gate per destination node, so capacity checks and the
     /// reservation write serialize against overlapping migrations.
     migration_gates:
         std::sync::Mutex<std::collections::BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
+    /// The installed node tunnel and node-key source.
+    pub(crate) tunnel: crate::tunnel::TunnelSlot,
+    /// The panel-side direct-session control channel, when wired.
+    pub(crate) session_control:
+        std::sync::RwLock<Option<Arc<dyn crate::tunnel::DirectSessionControl>>>,
     /// Recent console output per server, replayed when a console connects.
     pub(crate) scrollback: std::sync::Mutex<crate::scrollback::ConsoleScrollback>,
 }
-
 impl ServerService {
     /// Build the service over its ports.
     #[expect(
@@ -273,6 +273,13 @@ impl ServerService {
         databases: Arc<app_databases::DatabaseService>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
     ) -> Self {
+        let reports = Arc::new(crate::reports::NodeReportService::new(
+            Arc::clone(&servers),
+            Arc::clone(&restores),
+            Arc::clone(&jobs),
+            Arc::clone(&audit),
+            Arc::new(SystemClock),
+        ));
         Self {
             servers,
             nodes,
@@ -292,8 +299,10 @@ impl ServerService {
             audit,
             clock: Arc::new(SystemClock),
             template_mailer: None,
-            reported: std::sync::Mutex::default(),
+            reports,
             migration_gates: std::sync::Mutex::default(),
+            tunnel: std::sync::RwLock::default(),
+            session_control: std::sync::RwLock::default(),
             scrollback: std::sync::Mutex::default(),
         }
     }
@@ -301,6 +310,13 @@ impl ServerService {
     /// Read time from `clock` instead of the system clock.
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.reports = Arc::new(crate::reports::NodeReportService::new(
+            Arc::clone(&self.servers),
+            Arc::clone(&self.restores),
+            Arc::clone(&self.jobs),
+            Arc::clone(&self.audit),
+            Arc::clone(&clock),
+        ));
         self.clock = clock;
         self
     }
@@ -930,16 +946,21 @@ impl ServerService {
         }
     }
 
-    /// Refuse an operation while the server is in a conflict state or its
-    /// node is in maintenance.
+    /// Refuse an operation while the server is in a conflict state, its
+    /// instance is missing on its node, or its node is in maintenance.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Conflict`] for a conflict state or a maintenance
-    /// node and propagates node lookup failures.
+    /// Returns [`DomainError::Conflict`] for a conflict state, a missing
+    /// instance, or a maintenance node, and propagates node lookup failures.
     pub async fn ensure_operable(&self, server: &Server) -> Result<(), DomainError> {
         if server.is_conflict() {
             return Err(DomainError::conflict("the server is in a conflict state"));
+        }
+        if server.is_missing() {
+            return Err(DomainError::conflict(
+                "the server's instance is missing on its node",
+            ));
         }
         let node = self.nodes.find_by_id(server.node_id()).await?;
         if node.is_some_and(|node| node.status() == NodeStatus::Maintenance) {
@@ -1073,14 +1094,15 @@ impl ServerService {
         let server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         let mut node_error = None;
-        if let (Some(provider_id), node_id) =
-            (server.provider_id().map(str::to_owned), server.node_id())
-            && let Err(error) = self
+        if let Some(provider_id) = server.provider_id() {
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+            if let Err(error) = self
                 .gateway
-                .delete_instance(node_id, &provider_id, server.kind().as_str())
+                .delete_instance(server.node_id(), &instance)
                 .await
-        {
-            node_error = Some(error.to_string());
+            {
+                node_error = Some(error.to_string());
+            }
         }
         self.addresses.release(id, actor.user_id).await?;
         for mut volume in self.volumes.list_by_server(id).await? {
@@ -1235,188 +1257,13 @@ impl ServerService {
     /// over the stored state and a stale one is discarded.
     #[must_use]
     pub fn effective_status(&self, server: &Server) -> ServerStatus {
-        let now = self.clock.now();
-        let reported = self
-            .reported
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((status, at)) = reported.get(&server.id())
-            && *at + jiff::SignedDuration::from_secs(REPORTED_STATUS_FRESHNESS_SECS) >= now
-        {
-            return *status;
-        }
-        server.status()
+        self.reports.effective_status(server)
     }
 
-    /// Record a container status a node reported for one of its servers.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown server.
-    pub async fn remote_report_status(
-        &self,
-        id: ServerId,
-        status: ServerStatus,
-    ) -> Result<(), DomainError> {
-        if self.servers.find_by_id(id).await?.is_none() {
-            return Err(DomainError::not_found("server"));
-        }
-        let now = self.clock.now();
-        self.reported
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, (status, now));
-        Ok(())
-    }
-
-    /// Apply a node's install or reinstall completion report.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown server and propagates
-    /// storage and queue failures.
-    pub async fn remote_report_install(
-        &self,
-        id: ServerId,
-        successful: bool,
-        reinstall: bool,
-    ) -> Result<Server, DomainError> {
-        let mut server = self
-            .servers
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| DomainError::not_found("server"))?;
-        let now = self.clock.now();
-        if successful {
-            if server.status() == ServerStatus::Installing
-                && let Err(error) = server.finish_install()
-            {
-                return Err(error);
-            }
-            server.set_installed(true, now);
-            self.servers.update(&server).await?;
-            let event = if reinstall {
-                AuditEvent::ServerReinstallComplete
-            } else {
-                AuditEvent::ServerInstallComplete
-            };
-            let draft = AuditContext::system("node", None)
-                .activity(event, now)
-                .with_server(id)
-                .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
-                .with_properties(serde_json::json!({ "reinstall": reinstall }));
-            self.audit.append_activity(&draft).await?;
-            self.start_pending_restore(&mut server).await?;
-        } else {
-            if server.status() == ServerStatus::Installing {
-                let _ = server.fail_install_marked(reinstall, "the node reported a failed install");
-                self.servers.update(&server).await?;
-            }
-            let draft = AuditContext::system("node", None)
-                .activity(AuditEvent::ServerInstallFail, now)
-                .with_server(id)
-                .with_subject(AuditSubject::server(id, Some(server.name().to_owned())))
-                .with_properties(serde_json::json!({ "reinstall": reinstall }));
-            self.audit.append_activity(&draft).await?;
-        }
-        Ok(server)
-    }
-
-    /// Start the server's pending restore, if it has one, after an install.
-    async fn start_pending_restore(&self, server: &mut Server) -> Result<(), DomainError> {
-        let Some(mut restore) = self
-            .restores
-            .list_by_server(server.id())
-            .await?
-            .into_iter()
-            .rev()
-            .find(|record| record.status() == RestoreStatus::Pending)
-        else {
-            return Ok(());
-        };
-        let now = self.clock.now();
-        if let Err(error) = server.begin_restore() {
-            let _ = restore.fail(error.to_string(), now);
-            let _ = self.restores.update(&restore).await;
-            return Err(error);
-        }
-        restore.start(now)?;
-        self.restores.update(&restore).await?;
-        self.servers.update(server).await?;
-        let job = Job::Restore {
-            server_id: server.id(),
-            backup_id: restore.backup_id().map(|id| id.as_uuid()),
-            archive: restore.archive().unwrap_or_default().to_owned(),
-        };
-        if let Err(error) = self.jobs.enqueue(job).await {
-            let reason = error.to_string();
-            let _ = server.fail_restore(reason.clone());
-            let _ = self.servers.update(server).await;
-            let _ = restore.fail(reason, now);
-            let _ = self.restores.update(&restore).await;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    /// Clear transient states for a node's servers after the node restarted.
-    ///
-    /// Installing servers return to their prior state, restoring servers fail
-    /// their restore with the node-restart reason and return to their prior
-    /// state, and every in-progress restore record for the node is failed.
-    /// Suspended and failed install states remain.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn remote_reset_node(&self, node: NodeId) -> Result<(), DomainError> {
-        let now = self.clock.now();
-        for mut server in self.servers.list_by_node(node).await? {
-            let mut changed = false;
-            match server.status() {
-                ServerStatus::Installing => {
-                    if server.finish_install().is_ok() {
-                        changed = true;
-                    }
-                }
-                ServerStatus::RestoringBackup => {
-                    changed = server
-                        .fail_restore("the node restarted during the restore")
-                        .is_ok();
-                }
-                _ => {}
-            }
-            if changed {
-                self.servers.update(&server).await?;
-            }
-            for mut restore in self.restores.list_by_server(server.id()).await? {
-                if restore.is_in_progress() {
-                    let _ = restore.fail("the node restarted during the restore", now);
-                    self.restores.update(&restore).await?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Record a node's archive report.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown server.
-    pub async fn remote_report_archive(
-        &self,
-        id: ServerId,
-        successful: bool,
-    ) -> Result<(), DomainError> {
-        if self.servers.find_by_id(id).await?.is_none() {
-            return Err(DomainError::not_found("server"));
-        }
-        let draft = AuditContext::system("node", None)
-            .activity(AuditEvent::ServerArchive, self.clock.now())
-            .with_server(id)
-            .with_properties(serde_json::json!({ "successful": successful }));
-        self.audit.append_activity(&draft).await.map(|_| ())
+    /// The node report service shared with the node event handler.
+    #[must_use]
+    pub fn reports(&self) -> Arc<crate::reports::NodeReportService> {
+        Arc::clone(&self.reports)
     }
 }
 

@@ -22,12 +22,20 @@ use app_platform::{PanelService, PlatformService, ToolsService};
 use app_servers::ServerService;
 use app_storage::StorageService;
 use axum::Json;
+
+pub mod file_tunnel;
+
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use domain_access::{Permission, PermissionSet, ServerAccess};
+pub use domain_nodes::{FileGrantAction, NODE_GRANT_AUDIENCE};
 use domain_servers::{Server, ServerOwner};
+pub use file_tunnel::{
+    DEFAULT_FILE_TRANSFER_LIMIT_BYTES, FILE_FRAME_BYTES, FileTunnelHandle, FileTunnelService,
+    SignedFileUrl,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -122,8 +130,8 @@ pub struct AppState {
     pub features: ClientFeatures,
     /// Per-resource rate limits for resource-consuming actions.
     pub rate_limiter: Arc<app_access::RateLimiter>,
-    /// Signs and verifies direct file transfer grants.
-    pub transfer_signer: Arc<leaf_kernel::transfer::TransferSigner>,
+    /// Panel-signed file grants and bounded file tunnel streams.
+    pub file_tunnels: Arc<FileTunnelService>,
     /// Whether owners may edit server descriptions.
     pub editable_descriptions: bool,
     /// Server node transfer use cases.

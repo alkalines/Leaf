@@ -3,10 +3,10 @@
 //!
 //! Incus' own VGA console is SPICE, not VNC. To give the panel a noVNC
 //! websocket, the VM's QEMU is started with `-vnc ...,websocket=...`: the RFB
-//! display and QMP stay on loopback, and the websocket binds every interface so
-//! the panel on another host can reach the node's advertised address. The
-//! session password is set at connect time through QMP's `set_password`, so
-//! changing the password does not need a restart.
+//! display, the VNC websocket, and QMP all bind loopback only. The panel never
+//! dials the node directly; it reaches the loopback socket through the node
+//! tunnel. The session password is set at connect time through QMP's
+//! `set_password`, so changing the password does not need a restart.
 
 use std::io;
 use std::time::Duration;
@@ -71,12 +71,12 @@ pub fn qemu_keymap(keymap: &str) -> &str {
 }
 
 /// The `raw.qemu` value that starts QEMU with a VNC websocket and a QMP
-/// socket. The RFB display and QMP listen on loopback; the websocket binds
-/// every interface because the panel reaches it through the node's address.
+/// socket. The RFB display, the VNC websocket, and QMP all bind loopback only;
+/// the node reaches them locally and the panel relays VNC through the tunnel.
 #[must_use]
 pub fn raw_qemu(keymap: &str, ports: VncPorts) -> String {
     format!(
-        "-k {keymap} -qmp tcp:127.0.0.1:{qmp},server=on,wait=off -vnc 127.0.0.1:{display},password=on,websocket=0.0.0.0:{websocket}",
+        "-k {keymap} -qmp tcp:127.0.0.1:{qmp},server=on,wait=off -vnc 127.0.0.1:{display},password=on,websocket=127.0.0.1:{websocket}",
         keymap = qemu_keymap(keymap),
         qmp = ports.qmp,
         display = ports.display(),
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_qemu_keeps_rfb_and_qmp_local_and_serves_the_websocket() {
+    fn raw_qemu_keeps_rfb_qmp_and_the_websocket_on_loopback() {
         let ports = VncPorts {
             vnc: 5910,
             websocket: 10_010,
@@ -180,10 +180,10 @@ mod tests {
 
         assert!(raw.contains("-k de "), "{raw}");
         assert!(raw.contains("-vnc 127.0.0.1:10,password=on"), "{raw}");
-        assert!(raw.contains("websocket=0.0.0.0:10010"), "{raw}");
+        assert!(raw.contains("websocket=127.0.0.1:10010"), "{raw}");
         assert!(raw.contains("-qmp tcp:127.0.0.1:10510"), "{raw}");
+        assert!(!raw.contains("0.0.0.0"), "{raw}");
     }
-
     #[test]
     fn a_fresh_password_is_eight_alphanumeric_characters() {
         let password = fresh_password();

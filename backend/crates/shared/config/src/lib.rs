@@ -18,20 +18,27 @@ pub struct AgentConfig {
     pub pki_dir: String,
     /// The node's identity in the panel.
     pub node_id: String,
-    /// The panel base URL the agent reports activity to.
+    /// The panel base URL the node connects to.
     pub panel_url: String,
-    /// The node credential the agent authenticates with; empty disables
-    /// activity reporting.
+    /// The panel node credential, used only to refuse a node-local credential
+    /// that matches it; reports travel over the node channel, not HTTP.
     pub credential: String,
     /// Where the Wings fork listens, for the real provider.
     pub wings_url: String,
     /// Where the shim answers Wings' remote calls.
     pub shim_bind: String,
-    /// The token id Wings authenticates with, from the node's own config.
-    pub wings_token_id: String,
-    /// The token Wings authenticates with.
-    pub wings_token: String,
-    /// The shared secret that signs file transfer tokens, matching the panel.
+    /// Where the node's authenticated VNC endpoint listens.
+    pub vnc_bind: String,
+    /// Host the panel returns as the node's authenticated VNC endpoint.
+    pub vnc_endpoint_host: String,
+    /// Path to the node-local credential file Wings uses to reach the shim.
+    /// Empty derives `<state_dir>/wings-credential`; the composition root
+    /// honours `LEAF_WINGS_CREDENTIAL_FILE` first.
+    pub wings_credential_file: String,
+    /// Legacy shared secret kept for configuration compatibility. The node
+    /// verifies file and transfer grants with the panel's public key only and
+    /// never reads this value; the panel keeps it for the backup archive URL
+    /// signer until the object-store grant migration finishes.
     pub signed_url_secret: String,
     /// The node's upload size limit in bytes.
     pub upload_limit_bytes: u64,
@@ -59,11 +66,12 @@ impl Default for AgentConfig {
             pki_dir: "./data/pki".to_owned(),
             node_id: "node-1".to_owned(),
             panel_url: "http://127.0.0.1:8080".to_owned(),
+            shim_bind: "127.0.0.1:8081".to_owned(),
+            vnc_bind: "127.0.0.1:7180".to_owned(),
+            vnc_endpoint_host: "127.0.0.1".to_owned(),
             credential: String::new(),
             wings_url: "http://127.0.0.1:8082".to_owned(),
-            shim_bind: "127.0.0.1:8081".to_owned(),
-            wings_token_id: "leaf-dev-node".to_owned(),
-            wings_token: "leaf-dev-token".to_owned(),
+            wings_credential_file: String::new(),
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             upload_limit_bytes: 64 * 1024 * 1024,
             firewall_uplink: "eth0".to_owned(),
@@ -113,5 +121,19 @@ mod tests {
 
         assert_eq!(config.wings_url, "http://127.0.0.1:8082");
         assert_ne!(config.wings_url, config.panel_url);
+    }
+
+    #[test]
+    fn the_agent_config_carries_no_hardcoded_wings_token() {
+        let value = serde_json::to_value(AgentConfig::default()).expect("the config serializes");
+
+        assert!(value.get("wings_token").is_none());
+        assert!(value.get("wings_token_id").is_none());
+        assert_eq!(
+            value
+                .get("wings_credential_file")
+                .and_then(serde_json::Value::as_str),
+            Some("")
+        );
     }
 }

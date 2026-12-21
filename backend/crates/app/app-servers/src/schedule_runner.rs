@@ -10,8 +10,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use domain_backups::ScheduledBackup;
 use domain_extensions::{ExtensionExecutor, ExtensionPointRegistry};
-use domain_nodes::gateway::{InstanceState, PowerAction as NodePowerAction};
-use domain_nodes::{NodeGateway, NodeGatewayParity, NodeRepository, NodeStatus};
+use domain_nodes::gateway::{InstanceRef, InstanceState, PowerAction as NodePowerAction};
+use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_servers::{
     PowerAction, Schedule, ScheduleRepository, ScheduleTask, Server, ServerRepository, ServerStatus,
 };
@@ -199,10 +199,13 @@ impl ScheduleRunner {
         let Some(provider_id) = server.provider_id() else {
             return false;
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        let Ok(instance) = InstanceRef::parse(server.kind().as_str(), provider_id) else {
+            return false;
+        };
         matches!(
-            parity.instance_state(server.node_id(), provider_id).await,
+            self.gateway
+                .instance_state(server.node_id(), &instance)
+                .await,
             Ok(InstanceState::Running)
         )
     }
@@ -261,8 +264,10 @@ impl ScheduleRunner {
         let provider_id = server
             .provider_id()
             .ok_or_else(|| "the server has no instance on its node".to_owned())?;
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)
+            .map_err(|error| error.to_string())?;
         self.gateway
-            .power_instance(server.node_id(), provider_id, node_action(action))
+            .power_instance(server.node_id(), &instance, node_action(action))
             .await
             .map_err(|error| error.to_string())?;
 
@@ -295,12 +300,13 @@ impl ScheduleRunner {
         let provider_id = server
             .provider_id()
             .ok_or_else(|| "the server has no instance on its node".to_owned())?;
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        let output = parity
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)
+            .map_err(|error| error.to_string())?;
+        let output = self
+            .gateway
             .exec(
                 server.node_id(),
-                provider_id,
+                &instance,
                 &["sh".to_owned(), "-c".to_owned(), command.to_owned()],
             )
             .await
@@ -320,6 +326,8 @@ impl ScheduleRunner {
         let provider_id = server
             .provider_id()
             .ok_or_else(|| "the server has no instance on its node".to_owned())?;
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)
+            .map_err(|error| error.to_string())?;
         let paths: Vec<String> = payload
             .lines()
             .map(str::trim)
@@ -329,10 +337,8 @@ impl ScheduleRunner {
         if paths.is_empty() {
             return Err("the delete_files payload has no paths".to_owned());
         }
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity
-            .delete_files(server.node_id(), provider_id, &paths)
+        self.gateway
+            .delete_files(server.node_id(), &instance, &paths)
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())

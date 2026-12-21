@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::{Permission, Role, RoleRepository as _};
+use domain_backups::BackupRepository as _;
 use domain_servers::{
     FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec,
 };
@@ -417,6 +418,25 @@ async fn hosted_backup_completes_locks_renames_downloads_restores_and_deletes() 
         .harness
         .gateway
         .set_backup_archive(b"archive-bytes".to_vec());
+    let mut stored = fixture
+        .harness
+        .backup_records
+        .find_by_id(backup_id.parse().expect("a backup id"))
+        .await
+        .expect("lookup")
+        .expect("present");
+    stored.complete_success(
+        stored.archive_path().expect("archive").to_owned(),
+        13,
+        "0c982986710a026635603031674053ca851fc0e3ea760094a34f59b84f7f6da6".to_owned(),
+        "2026-12-15T10:00:00Z".parse().expect("an instant"),
+    );
+    fixture
+        .harness
+        .backup_records
+        .update(&stored)
+        .await
+        .expect("updated");
     let link = call(
         &app,
         "POST",

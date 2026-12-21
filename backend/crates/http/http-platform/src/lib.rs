@@ -3406,7 +3406,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::CompressFiles,
             tools::DecompressFile,
             tools::PullFile,
-            tools::DownloadedFileView,
             tools::UploadFile,
             tools::RenameFile,
             tools::ChmodFile,

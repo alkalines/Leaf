@@ -9,6 +9,9 @@ service NodeAgent {
   // serves, and the versions of the software it runs.
   rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfo);
 
+  // The node's capability snapshot, keyed by scope and operation.
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (CapabilitySnapshot);
+
   // Push the node's configuration to the agent.
   rpc UpdateNodeConfig(UpdateNodeConfigRequest) returns (UpdateNodeConfigResponse);
 
@@ -152,6 +155,12 @@ service NodeAgent {
   // --- Activity ------------------------------------------------------------
   // Drain daemon activity records buffered since the last call.
   rpc DrainActivity(DrainActivityRequest) returns (DrainActivityResponse);
+
+  // --- Envelope ------------------------------------------------------------
+  // The versioned post-quantum body envelope. The first frame is the
+  // handshake, then every control message and binary frame travels as a sealed
+  // record inside the same bidirectional stream.
+  rpc Envelope(stream EnvelopeFrame) returns (stream EnvelopeFrame);
 }
 
 // What kind of instance a node can host.
@@ -196,6 +205,14 @@ message InstanceSpec {
   string iso_id = 8;
 }
 
+// The identity and deadline of one mutating request. The panel mints a fresh
+// id per logical operation and reuses both values on retries so the node can
+// deduplicate the work.
+message OperationContext {
+  string operation_id = 1;
+  int64 deadline_unix_ms = 2;
+}
+
 message NodeInfoRequest {}
 
 message UpdateNodeConfigRequest {
@@ -214,6 +231,7 @@ message UpdateNodeConfigRequest {
   bool public = 13;
   string description = 14;
   repeated string tags = 15;
+  OperationContext operation = 16;
 }
 
 message UpdateNodeConfigResponse {}
@@ -225,6 +243,40 @@ message NodeInfo {
   map<string, string> software_versions = 3;
   // Operations the node's providers serve, by capability name.
   repeated string capabilities = 4;
+  // Structured capabilities, keyed by scope and operation.
+  CapabilitySnapshot capability_snapshot = 5;
+}
+
+message GetCapabilitiesRequest {}
+
+// What a node can do for one scope and operation.
+enum CapabilityState {
+  CAPABILITY_STATE_UNSPECIFIED = 0;
+  CAPABILITY_STATE_READY = 1;
+  CAPABILITY_STATE_UNAVAILABLE = 2;
+  CAPABILITY_STATE_UNSUPPORTED = 3;
+}
+
+// One scope and operation with its readiness state.
+message CapabilityEntry {
+  string scope = 1;
+  string operation = 2;
+  CapabilityState state = 3;
+  // Why the operation is unavailable, when it is.
+  string reason = 4;
+}
+
+// The node's capabilities, keyed by scope and operation.
+message CapabilitySnapshot {
+  repeated CapabilityEntry entries = 1;
+}
+
+// The kind and provider id of one instance on a node. Requests name the
+// instance here; the legacy `provider_id` (and `kind`) fields stay populated
+// for compatibility and are ignored when `instance` is set.
+message InstanceRef {
+  InstanceKind kind = 1;
+  string provider_id = 2;
 }
 
 message NodeStatsRequest {}
@@ -275,6 +327,7 @@ message CollectDiagnosticsResponse {
 
 message InstanceStatsRequest {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message InstanceStats {
@@ -292,6 +345,7 @@ message InstanceStats {
 message CreateInstanceRequest {
   string server_id = 1;
   InstanceSpec spec = 2;
+  OperationContext operation = 3;
 }
 
 // One step of a provisioning run. Exactly one event is set per message; the
@@ -323,6 +377,8 @@ message DeleteInstanceRequest {
   // The instance kind ("vm", "container", or "game"); empty keeps the
   // provider-probe behavior.
   string kind = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message DeleteInstanceResponse {}
@@ -330,12 +386,15 @@ message DeleteInstanceResponse {}
 message PowerInstanceRequest {
   string provider_id = 1;
   PowerAction action = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message PowerInstanceResponse {}
 
 message GetInstanceStateRequest {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message InstanceStateResponse {
@@ -352,6 +411,7 @@ message ConsoleSize {
 
 message ConsoleOpen {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message ConsoleInput {
@@ -417,11 +477,13 @@ message DownloadMediaRequest {
   string source_kind = 5;
   // The instance kind the media must back; unspecified for ISOs.
   InstanceKind instance_kind = 6;
+  OperationContext operation = 7;
 }
 
 message DeleteMediaRequest {
   MediaKind kind = 1;
   string id = 2;
+  OperationContext operation = 3;
 }
 
 message DeleteMediaResponse {}
@@ -430,6 +492,8 @@ message CreateTemplateRequest {
   string provider_id = 1;
   string name = 2;
   string description = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message AttachIsoRequest {
@@ -437,6 +501,8 @@ message AttachIsoRequest {
   string iso_id = 2;
   string slot = 3;
   bool boot = 4;
+  OperationContext operation = 5;
+  InstanceRef instance = 6;
 }
 
 message AttachIsoResponse {}
@@ -444,6 +510,8 @@ message AttachIsoResponse {}
 message DetachIsoRequest {
   string provider_id = 1;
   string slot = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message DetachIsoResponse {}
@@ -474,11 +542,13 @@ message CreateVolumeRequest {
   string pool = 1;
   string name = 2;
   uint64 size_gb = 3;
+  OperationContext operation = 4;
 }
 
 message DeleteVolumeRequest {
   string pool = 1;
   string name = 2;
+  OperationContext operation = 3;
 }
 
 message DeleteVolumeResponse {}
@@ -487,6 +557,7 @@ message ResizeVolumeRequest {
   string pool = 1;
   string name = 2;
   uint64 size_gb = 3;
+  OperationContext operation = 4;
 }
 
 message VolumeResponse {
@@ -498,6 +569,8 @@ message ResizeDiskRequest {
   string disk = 2;
   uint64 size_gb = 3;
   bool resize_filesystem = 4;
+  OperationContext operation = 5;
+  InstanceRef instance = 6;
 }
 
 message ResizeDiskResponse {
@@ -519,6 +592,7 @@ message ListOrphanedDisksResponse {
 
 message RemoveOrphanedDiskRequest {
   string id = 1;
+  OperationContext operation = 2;
 }
 
 message RemoveOrphanedDiskResponse {}
@@ -552,6 +626,8 @@ message RebuildRequest {
   string template = 2;
   string root_password = 3;
   string hostname = 4;
+  OperationContext operation = 5;
+  InstanceRef instance = 6;
 }
 
 message CloneRequest {
@@ -560,17 +636,23 @@ message CloneRequest {
   bool snapshot = 3;
   bool include_disks = 4;
   string target_node = 5;
+  OperationContext operation = 6;
+  InstanceRef instance = 7;
 }
 
 message RescueRequest {
   string provider_id = 1;
   string password = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message RescueResponse {}
 
 message DisableRescueRequest {
   string provider_id = 1;
+  OperationContext operation = 2;
+  InstanceRef instance = 3;
 }
 
 message DisableRescueResponse {}
@@ -581,6 +663,8 @@ message ResizeRequest {
   uint64 memory_mb = 3;
   uint64 disk_gb = 4;
   bool live = 5;
+  OperationContext operation = 6;
+  InstanceRef instance = 7;
 }
 
 message MigrateRequest {
@@ -590,6 +674,8 @@ message MigrateRequest {
   bool disk_only = 4;
   string pool = 5;
   string format = 6;
+  OperationContext operation = 7;
+  InstanceRef instance = 8;
 }
 
 message MigrateDiskRequest {
@@ -597,12 +683,16 @@ message MigrateDiskRequest {
   string from_pool = 2;
   string to_pool = 3;
   string format = 4;
+  OperationContext operation = 5;
+  InstanceRef instance = 6;
 }
 
 message MigrateDiskResponse {}
 
 message CancelTransferRequest {
   string provider_id = 1;
+  OperationContext operation = 2;
+  InstanceRef instance = 3;
 }
 
 message CancelTransferResponse {}
@@ -614,6 +704,8 @@ message ExportInstanceRequest {
   string target_node = 3;
   repeated string allocations = 4;
   string credential = 5;
+  OperationContext operation = 6;
+  InstanceRef instance = 7;
 }
 
 // An exported archive to import and the credential that authorizes it.
@@ -624,6 +716,8 @@ message ImportInstanceRequest {
   repeated string allocations = 4;
   string credential = 5;
   bytes archive = 6;
+  OperationContext operation = 7;
+  InstanceRef instance = 8;
 }
 
 // One step or the final outcome of a transfer run. The stream ends with
@@ -652,6 +746,8 @@ message TransferProgress {
 message SetHostnameRequest {
   string provider_id = 1;
   string hostname = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message SetHostnameResponse {}
@@ -659,6 +755,8 @@ message SetHostnameResponse {}
 message SetRootPasswordRequest {
   string provider_id = 1;
   string password = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message SetRootPasswordResponse {}
@@ -676,6 +774,8 @@ message RestoreBackupRequest {
   BackupStore store = 5;
   // A public archive URL to download and restore; absent otherwise.
   string url = 6;
+  OperationContext operation = 7;
+  InstanceRef instance = 8;
 }
 
 message RestoreBackupResponse {}
@@ -708,23 +808,30 @@ message UpdateInstanceConfigRequest {
   string process_configuration = 10;
   // Provider-specific settings, matching the extras sent at creation.
   map<string, string> extras = 11;
+  OperationContext operation = 12;
+  InstanceRef instance = 13;
 }
 
 message UpdateInstanceConfigResponse {}
 
 message RunInstallScriptRequest {
   string provider_id = 1;
+  OperationContext operation = 2;
+  InstanceRef instance = 3;
 }
 
 message SetInstanceSuspendedRequest {
   string provider_id = 1;
   bool suspended = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message SetInstanceSuspendedResponse {}
 
 message GetInstallLogsRequest {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message GetInstallLogsResponse {
@@ -750,18 +857,23 @@ message ApplyFirewallRequest {
   string public_ipv6 = 5;
   // The server's delegated IPv6 router prefix, when it has one.
   string public_ipv6_prefix = 6;
+  OperationContext operation = 7;
+  InstanceRef instance = 8;
 }
 
 message ApplyFirewallResponse {}
 
 message RemoveFirewallRequest {
   string provider_id = 1;
+  OperationContext operation = 2;
+  InstanceRef instance = 3;
 }
 
 message RemoveFirewallResponse {}
 
 message GetInstanceFirewallRequest {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message DynamicPortMapping {
@@ -794,6 +906,8 @@ message AddDynamicMappingRequest {
   uint32 private_port = 4;
   uint32 ttl_seconds = 5;
   string description = 6;
+  OperationContext operation = 7;
+  InstanceRef instance = 8;
 }
 
 message AddDynamicMappingResponse {
@@ -804,6 +918,8 @@ message RemoveDynamicMappingRequest {
   string provider_id = 1;
   string protocol = 2;
   uint32 public_port = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message RemoveDynamicMappingResponse {}
@@ -813,6 +929,7 @@ message ConfigureVpcSubnetRequest {
   string cidr = 2;
   string gateway = 3;
   bool dhcp = 4;
+  OperationContext operation = 5;
 }
 
 message ConfigureVpcSubnetResponse {}
@@ -822,18 +939,21 @@ message ConfigureVpcTunnelRequest {
   string local_vpc = 2;
   string remote_vpc = 3;
   string endpoint = 4;
+  OperationContext operation = 5;
 }
 
 message ConfigureVpcTunnelResponse {}
 
 message RebuildDhcpRequest {
   string network = 1;
+  OperationContext operation = 2;
 }
 
 message RebuildDhcpResponse {}
 
 message GetBandwidthUsageRequest {
   string provider_id = 1;
+  InstanceRef instance = 2;
 }
 
 message GetBandwidthUsageResponse {
@@ -845,6 +965,8 @@ message ApplySpeedCapsRequest {
   string provider_id = 1;
   uint64 upload_kbps = 2;
   uint64 download_kbps = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message ApplySpeedCapsResponse {}
@@ -854,6 +976,8 @@ message ApplySpeedCapsResponse {}
 message OpenVncRequest {
   string provider_id = 1;
   string keymap = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message VncSessionResponse {
@@ -868,6 +992,8 @@ message VncSessionResponse {
 message SetVncPasswordRequest {
   string provider_id = 1;
   string password = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message SetVncPasswordResponse {}
@@ -899,6 +1025,8 @@ message AttachPassthroughDeviceRequest {
   string provider_id = 1;
   string device_id = 2;
   string kind = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message AttachPassthroughDeviceResponse {}
@@ -906,6 +1034,8 @@ message AttachPassthroughDeviceResponse {}
 message DetachPassthroughDeviceRequest {
   string provider_id = 1;
   string device_id = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message DetachPassthroughDeviceResponse {}
@@ -915,6 +1045,8 @@ message DetachPassthroughDeviceResponse {}
 message ExecInstanceRequest {
   string provider_id = 1;
   repeated string command = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message ExecInstanceResponse {
@@ -949,6 +1081,7 @@ message FileEntry {
 message ListFilesRequest {
   string provider_id = 1;
   string path = 2;
+  InstanceRef instance = 3;
 }
 
 message ListFilesResponse {
@@ -959,6 +1092,7 @@ message SearchFilesRequest {
   string provider_id = 1;
   string path = 2;
   string pattern = 3;
+  InstanceRef instance = 4;
 }
 
 message SearchFilesResponse {
@@ -970,6 +1104,7 @@ message ReadFileRequest {
   string path = 2;
   // The configured edit limit in bytes; zero uses the node's default.
   uint64 max_bytes = 3;
+  InstanceRef instance = 4;
 }
 
 message ReadFileResponse {
@@ -981,6 +1116,8 @@ message WriteFileRequest {
   string provider_id = 1;
   string path = 2;
   bytes content = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message WriteFileResponse {
@@ -990,6 +1127,8 @@ message WriteFileResponse {
 message CreateDirectoryRequest {
   string provider_id = 1;
   string path = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message CreateDirectoryResponse {
@@ -1001,6 +1140,8 @@ message RenameFileRequest {
   string provider_id = 1;
   string source = 2;
   string destination = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message RenameFileResponse {
@@ -1011,6 +1152,8 @@ message CopyFileRequest {
   string provider_id = 1;
   string source = 2;
   string destination = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message CopyFileResponse {
@@ -1021,6 +1164,8 @@ message CopyFileResponse {
 message DeleteFilesRequest {
   string provider_id = 1;
   repeated string paths = 2;
+  OperationContext operation = 3;
+  InstanceRef instance = 4;
 }
 
 message DeleteFilesResponse {
@@ -1032,6 +1177,8 @@ message ChmodFileRequest {
   string path = 2;
   // Octal permission text, for example `644`.
   string permissions = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message ChmodFileResponse {
@@ -1044,6 +1191,8 @@ message CompressFilesRequest {
   repeated string sources = 3;
   // Archive format; empty lets the provider pick from the destination name.
   string format = 4;
+  OperationContext operation = 5;
+  InstanceRef instance = 6;
 }
 
 message CompressFilesResponse {
@@ -1054,6 +1203,8 @@ message DecompressFileRequest {
   string provider_id = 1;
   string source = 2;
   string destination = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message DecompressFileResponse {
@@ -1067,6 +1218,8 @@ message PullFileRequest {
   string filename = 4;
   // An optional HTTP header sent with the pull request.
   string header = 5;
+  OperationContext operation = 6;
+  InstanceRef instance = 7;
 }
 
 message PullFileResponse {
@@ -1079,6 +1232,7 @@ message DownloadFileRequest {
   string provider_id = 1;
   string path = 2;
   string token = 3;
+  InstanceRef instance = 4;
 }
 
 message DownloadFileResponse {
@@ -1093,6 +1247,8 @@ message UploadFileRequest {
   bytes content = 4;
   // The node's upload size limit in bytes; zero uses the node's default.
   uint64 max_bytes = 5;
+  OperationContext operation = 6;
+  InstanceRef instance = 7;
 }
 
 message UploadFileResponse {
@@ -1126,6 +1282,8 @@ message CreateBackupRequest {
   bool include_configuration = 5;
   bytes configuration = 6;
   BackupStore store = 7;
+  OperationContext operation = 8;
+  InstanceRef instance = 9;
 }
 
 // One step or the final outcome of a backup run. The stream ends with
@@ -1161,6 +1319,8 @@ message DeleteBackupRequest {
   string provider_id = 1;
   string backup_id = 2;
   BackupStore store = 3;
+  OperationContext operation = 4;
+  InstanceRef instance = 5;
 }
 
 message DeleteBackupResponse {}
@@ -1169,6 +1329,7 @@ message DownloadBackupRequest {
   string provider_id = 1;
   string backup_id = 2;
   BackupStore store = 3;
+  InstanceRef instance = 4;
 }
 
 message DownloadBackupResponse {
@@ -1190,4 +1351,28 @@ message ActivityRecord {
 
 message DrainActivityResponse {
   repeated ActivityRecord records = 1;
+}
+
+// --- Envelope -----------------------------------------------------------------
+
+// The panel's opening handshake: an ephemeral ML-KEM-768 public key and a
+// ciphertext to the node's static ML-KEM-768 key.
+message EnvelopeHandshakeInit {
+  bytes ephemeral_public = 1;
+  bytes static_ciphertext = 2;
+}
+
+// The node's handshake reply: a ciphertext to the panel's ephemeral key.
+message EnvelopeHandshakeReply {
+  bytes ephemeral_ciphertext = 1;
+}
+
+// One frame of the envelope stream: the handshake frames first, then sealed
+// records carrying typed JSON control messages or bounded binary frames.
+message EnvelopeFrame {
+  oneof payload {
+    EnvelopeHandshakeInit handshake_init = 1;
+    EnvelopeHandshakeReply handshake_reply = 2;
+    bytes record = 3;
+  }
 }

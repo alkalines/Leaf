@@ -23,11 +23,16 @@ import {
   collectNodeDiagnostics,
   createBulkAllocations,
   getNode,
+  getNodeConfigStatus,
   getNodeConfiguration,
   getNodeDeployment,
+  getNodeObservedState,
   getNodeOverview,
   issueNodeEnrollmentToken,
+  type NodeCapabilityView,
   type NodeView,
+  type ObservedDataRootView,
+  type ObservedInstanceStateView,
   probeNode,
   removeAllocation,
   rotateNodeCredential,
@@ -45,11 +50,22 @@ import {
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
+import {
+  capabilityStateTone,
+  configApplyTone,
+  dataRootHealthTone,
+  firewallEnforcementTone,
+  nodeHealthTone,
+  nodeObservationTone,
+  nodeStatusTone,
+  observedLifecycleTone,
+  StatusBadge,
+} from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { tableColumns } from "@/features/admin/columns"
 import { allocationAddressLabel } from "@/lib/allocation"
+import { formatAge, formatAgeSeconds } from "@/lib/time"
 import { FormSheet } from "@/features/admin/form-sheet"
 import {
   Field,
@@ -89,6 +105,18 @@ type EndpointCheck = { name: string; result: string }
 
 const emptyAllocationDraft: AllocationDraft = { ip: "", ports: [], alias: "" }
 const emptyBlockDraft: BlockDraft = { address: "", port: "" }
+
+const CONFIG_APPLY_LABELS: Record<string, string> = {
+  pending: "Pending",
+  applied: "Applied",
+  degraded: "Degraded",
+  restart_required: "Restart required",
+  failed: "Failed",
+}
+
+function configApplyLabel(status: string): string {
+  return CONFIG_APPLY_LABELS[status] ?? status
+}
 
 /// The node detail screen: overview, configuration and deployment, diagnostics,
 /// allocations, bulk server actions, and transfer batches. Every section and
@@ -134,6 +162,7 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
         }
       />
       <NodeOverview node={node.data} />
+      <NodeObservedState nodeId={nodeId} />
       <NodeConfiguration node={node.data} canUpdate={can("node update")} />
       <NodeDiagnostics nodeId={nodeId} />
       {can("allocation list") ? (
@@ -226,6 +255,31 @@ function NodeOverview({ node }: { node: NodeView }) {
           </Button>
         }
       >
+        <SettingsRow
+          title="Observation"
+          description={
+            node.stale
+              ? "The last observation is older than the liveness window."
+              : undefined
+          }
+        >
+          {node.observed_at ? (
+            <>
+              <span className="text-sm text-muted-foreground">
+                {node.age_seconds == null
+                  ? formatAge(node.observed_at)
+                  : formatAgeSeconds(node.age_seconds)}
+              </span>
+              <StatusBadge tone={nodeObservationTone(node.stale)}>
+                {node.stale ? "Stale" : "Fresh"}
+              </StatusBadge>
+            </>
+          ) : (
+            <span className="text-sm text-muted-foreground">
+              Never reported
+            </span>
+          )}
+        </SettingsRow>
         <SettingsRow title="Connectivity">
           <div className="flex flex-wrap gap-2">
             {probe.data ? (
@@ -276,6 +330,316 @@ function NodeOverview({ node }: { node: NodeView }) {
   )
 }
 
+function NodeObservedState({ nodeId }: { nodeId: string }) {
+  const observed = useRead(
+    ["nodes", nodeId, "observed-state"],
+    async () => {
+      const { data } = await getNodeObservedState({
+        path: { id: nodeId },
+        throwOnError: true,
+      })
+
+      return data
+    },
+    true,
+  )
+  const snapshot = observed.data?.observed_state ?? null
+  const capabilities = snapshot?.capabilities ?? []
+  const dataRoots = snapshot?.data_roots ?? []
+  const instances = snapshot?.instances ?? []
+
+  const capabilityColumns = useMemo<
+    ColumnDef<DataGridFeatures, NodeCapabilityView>[]
+  >(
+    () =>
+      tableColumns<NodeCapabilityView>([
+        {
+          id: "scope",
+          accessorKey: "scope",
+          title: "Scope",
+          cell: (capability) => capability.scope,
+          hideable: false,
+        },
+        {
+          id: "operation",
+          accessorKey: "operation",
+          title: "Operation",
+          cell: (capability) => (
+            <span className="font-medium">{capability.operation}</span>
+          ),
+        },
+        {
+          id: "state",
+          title: "Readiness",
+          cell: (capability) => (
+            <StatusBadge tone={capabilityStateTone(capability.state)}>
+              {capability.state}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "reason",
+          title: "Reason",
+          cell: (capability) => capability.reason ?? "—",
+        },
+      ]),
+    [],
+  )
+
+  const rootColumns = useMemo<
+    ColumnDef<DataGridFeatures, ObservedDataRootView>[]
+  >(
+    () =>
+      tableColumns<ObservedDataRootView>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Root",
+          cell: (root) => <span className="font-medium">{root.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "available",
+          title: "Available",
+          cell: (root) => (
+            <StatusBadge tone={dataRootHealthTone(root.available)}>
+              {root.available ? "Available" : "Unavailable"}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "writable",
+          title: "Writable",
+          cell: (root) => (root.writable ? "yes" : "no"),
+        },
+        {
+          id: "capacity",
+          title: "Capacity",
+          cell: (root) =>
+            `${root.free_bytes} free of ${root.capacity_bytes} bytes`,
+        },
+        {
+          id: "reason",
+          title: "Reason",
+          cell: (root) => root.reason ?? "—",
+        },
+      ]),
+    [],
+  )
+
+  const instanceColumns = useMemo<
+    ColumnDef<DataGridFeatures, ObservedInstanceStateView>[]
+  >(
+    () =>
+      tableColumns<ObservedInstanceStateView>([
+        {
+          id: "provider_id",
+          accessorKey: "provider_id",
+          title: "Instance",
+          cell: (instance) => (
+            <span className="font-medium">{instance.provider_id}</span>
+          ),
+          hideable: false,
+        },
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (instance) => instance.kind,
+        },
+        {
+          id: "lifecycle",
+          accessorKey: "lifecycle",
+          title: "Lifecycle",
+          cell: (instance) => (
+            <StatusBadge tone={observedLifecycleTone(instance.lifecycle)}>
+              {instance.lifecycle}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "operation",
+          title: "Operation",
+          cell: (instance) => {
+            if (instance.step) {
+              return instance.progress == null
+                ? instance.step
+                : `${instance.step} (${instance.progress}%)`
+            }
+
+            return instance.operation_id ?? "—"
+          },
+        },
+      ]),
+    [],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={observed.error} />
+      <SettingsGroup
+        title="Observed state"
+        description="The node's latest report: health, firewall enforcement, and applied configuration."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={observed.isFetching}
+            onClick={() => void observed.refetch()}
+          >
+            <RefreshCw className="size-4" />
+            Refresh
+          </Button>
+        }
+      >
+        {snapshot ? (
+          <>
+            <SettingsRow
+              title="Health"
+              description={snapshot.health.reason ?? undefined}
+            >
+              <StatusBadge tone={nodeHealthTone(snapshot.health.state)}>
+                {snapshot.health.state}
+              </StatusBadge>
+            </SettingsRow>
+            <SettingsRow
+              title="Firewall"
+              description={snapshot.firewall.reason ?? undefined}
+            >
+              <StatusBadge
+                tone={firewallEnforcementTone(snapshot.firewall.state)}
+              >
+                {snapshot.firewall.state}
+              </StatusBadge>
+            </SettingsRow>
+            <SettingsRow
+              title="Applied configuration"
+              description={snapshot.applied_config?.reason ?? undefined}
+            >
+              {snapshot.applied_config ? (
+                <StatusBadge
+                  tone={configApplyTone(snapshot.applied_config.status)}
+                >
+                  {configApplyLabel(snapshot.applied_config.status)} · revision{" "}
+                  {snapshot.applied_config.revision}
+                </StatusBadge>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  No applied revision reported
+                </span>
+              )}
+            </SettingsRow>
+          </>
+        ) : (
+          <SettingsRow title="Observation">
+            {observed.isPending ? (
+              <LoadingText />
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                No observation yet.
+              </span>
+            )}
+          </SettingsRow>
+        )}
+      </SettingsGroup>
+      {snapshot ? (
+        <>
+          <ResourceTable
+            title="Capabilities"
+            description="Readiness of each operation the node reports."
+            columns={capabilityColumns}
+            getRowId={(capability) =>
+              `${capability.scope}:${capability.operation}`
+            }
+            getRowLabel={(capability) =>
+              `${capability.scope} ${capability.operation}`
+            }
+            queryKey={[
+              "nodes",
+              nodeId,
+              "observed-capabilities",
+              snapshot.revision,
+            ]}
+            query={async (request) => {
+              // server-paging: allowed — the observed snapshot returns capabilities in one document
+              return clientPage(capabilities, request, (capability) =>
+                [
+                  capability.scope,
+                  capability.operation,
+                  capability.state,
+                  capability.reason ?? "",
+                ].join(" "),
+              )
+            }}
+            searchPlaceholder="Search capabilities…"
+            filters={[
+              { key: "scope", label: "Scope", type: "text" },
+              { key: "state", label: "Readiness", type: "text" },
+            ]}
+            showRowActions={false}
+          />
+          <ResourceTable
+            title="Data roots"
+            description="Health, capacity, and writability of each configured data root."
+            columns={rootColumns}
+            getRowId={(root) => root.name}
+            getRowLabel={(root) => root.name}
+            queryKey={[
+              "nodes",
+              nodeId,
+              "observed-data-roots",
+              snapshot.revision,
+            ]}
+            query={async (request) => {
+              // server-paging: allowed — the observed snapshot returns data roots in one document
+              return clientPage(dataRoots, request, (root) =>
+                [
+                  root.name,
+                  root.available ? "available" : "unavailable",
+                  root.reason ?? "",
+                ].join(" "),
+              )
+            }}
+            searchPlaceholder="Search data roots…"
+            filters={[{ key: "name", label: "Root", type: "text" }]}
+            showRowActions={false}
+          />
+          <ResourceTable
+            title="Observed instances"
+            description="Lifecycles the node reports for its instances."
+            columns={instanceColumns}
+            getRowId={(instance) => `${instance.kind}:${instance.provider_id}`}
+            getRowLabel={(instance) => instance.provider_id}
+            queryKey={[
+              "nodes",
+              nodeId,
+              "observed-instances",
+              snapshot.revision,
+            ]}
+            query={async (request) => {
+              // server-paging: allowed — the observed snapshot returns instances in one document
+              return clientPage(instances, request, (instance) =>
+                [
+                  instance.provider_id,
+                  instance.kind,
+                  instance.lifecycle,
+                  instance.step ?? "",
+                ].join(" "),
+              )
+            }}
+            searchPlaceholder="Search observed instances…"
+            filters={[
+              { key: "kind", label: "Kind", type: "text" },
+              { key: "lifecycle", label: "Lifecycle", type: "text" },
+            ]}
+            showRowActions={false}
+          />
+        </>
+      ) : null}
+    </div>
+  )
+}
+
 function NodeConfiguration({
   node,
   canUpdate,
@@ -289,6 +653,18 @@ function NodeConfiguration({
     ["nodes", node.id, "configuration"],
     async () => {
       const { data } = await getNodeConfiguration({
+        path: { id: node.id },
+        throwOnError: true,
+      })
+
+      return data
+    },
+    true,
+  )
+  const configStatus = useRead(
+    ["nodes", node.id, "config-status"],
+    async () => {
+      const { data } = await getNodeConfigStatus({
         path: { id: node.id },
         throwOnError: true,
       })
@@ -383,10 +759,32 @@ function NodeConfiguration({
         <SettingsRow title="Credential">
           {document ? (document.credential ?? "redacted") : "—"}
         </SettingsRow>
+        <SettingsRow title="Apply status">
+          {configStatus.data?.status ? (
+            <StatusBadge tone={configApplyTone(configStatus.data.status)}>
+              {configApplyLabel(configStatus.data.status)}
+            </StatusBadge>
+          ) : (
+            "—"
+          )}
+        </SettingsRow>
+        <SettingsRow title="Configuration revision">
+          {configStatus.data?.latest_revision == null
+            ? "—"
+            : `${configStatus.data.latest_revision} (applied ${
+                configStatus.data.applied_revision ?? "—"
+              })`}
+        </SettingsRow>
+        <SettingsRow title="Apply reason">
+          {configStatus.data
+            ? (configStatus.data.reason ?? configStatus.data.last_error ?? "—")
+            : "—"}
+        </SettingsRow>
       </SettingsGroup>
       <ErrorAlert
         error={
           configuration.error ??
+          configStatus.error ??
           showDeployment.error ??
           rotate.error ??
           enrollment.error

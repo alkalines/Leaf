@@ -1,15 +1,18 @@
 //! Console operations on an existing server: VNC keymap, VNC password, opening
 //! a VNC session, and the session history.
 
+use app_tunnel::{TunnelAction, TunnelCapabilityRequest, TunnelKind};
 use domain_access::ServerPermission;
 use domain_audit::{AuditEvent, AuditOutcome, FieldChange};
-use domain_nodes::VncSessionInfo;
+use domain_nodes::{InstanceRef, VncSessionInfo};
 use domain_servers::{ConsoleSession, Server, ServerKind, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde_json::json;
 
 use crate::service::{Actor, ServerService, server_audit_draft};
+use crate::tunnel::{parse_origin, tunnel_actor};
+use crate::vnc::{VncSessionTicket, node_vnc_endpoint};
 
 impl ServerService {
     /// Set the server's VNC keymap, validated against the node-supported list.
@@ -78,9 +81,10 @@ impl ServerService {
         let context = actor.audit.clone();
         actor.require_full_access()?;
         let mut server = self.get(actor, id).await?;
-        if let Some(provider_id) = server.provider_id().map(str::to_owned) {
+        if let Some(provider_id) = server.provider_id() {
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
             self.gateway()
-                .set_vnc_password(server.node_id(), &provider_id, &password)
+                .set_vnc_password(server.node_id(), &instance, &password)
                 .await?;
         }
         let ciphertext = self.cipher.encrypt(&password)?;
@@ -99,20 +103,23 @@ impl ServerService {
         Ok(server)
     }
 
-    /// Open a VNC session for a running VM, applying the stored password and
-    /// recording the session.
+    /// Open a VNC session for a running VM, applying the stored password,
+    /// recording the session, and minting a short-lived single-use capability
+    /// for the node's authenticated VNC endpoint.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an invisible server,
-    /// [`DomainError::Validation`] when the server is not a VM,
-    /// [`DomainError::Conflict`] when it is not running or has no provider id,
+    /// [`DomainError::Validation`] when the server is not a VM or the origin is
+    /// malformed, [`DomainError::Conflict`] when it is not running or has no
+    /// provider id, [`DomainError::Unavailable`] when the tunnel is not wired,
     /// and the cipher or gateway failure.
     pub async fn open_vnc_session(
         &self,
         actor: Actor,
         id: ServerId,
-    ) -> Result<VncSessionInfo, DomainError> {
+        origin: Option<String>,
+    ) -> Result<VncSessionTicket, DomainError> {
         let server = self.get(actor.clone(), id).await?;
         actor.require_server_permission(ServerPermission::ControlConsole)?;
         let session = self.attach_vnc_for(&server).await?;
@@ -126,24 +133,28 @@ impl ServerService {
         )?;
         self.console_sessions.create(&record).await?;
 
-        Ok(session)
-    }
-
-    /// Attach to a running VM's VNC session without recording a new session
-    /// record; the websocket proxy calls this after the browser obtained its
-    /// session from [`ServerService::open_vnc_session`].
-    ///
-    /// # Errors
-    ///
-    /// Same as [`ServerService::open_vnc_session`] without the recording.
-    pub async fn attach_vnc(
-        &self,
-        actor: Actor,
-        id: ServerId,
-    ) -> Result<VncSessionInfo, DomainError> {
-        let server = self.get(actor.clone(), id).await?;
-        actor.require_server_permission(ServerPermission::ControlConsole)?;
-        self.attach_vnc_for(&server).await
+        let runtime = self
+            .tunnel_runtime()
+            .ok_or_else(|| DomainError::Unavailable("the node tunnel".to_owned()))?;
+        if let Some(control) = self.direct_session_control() {
+            let public_key = runtime.public_key(server.node_id()).await?;
+            control.ensure(server.node_id(), &public_key).await?;
+        }
+        let request = TunnelCapabilityRequest::new(
+            tunnel_actor(&actor, &server),
+            server.clone(),
+            TunnelKind::Vnc,
+            TunnelAction::Open,
+        )
+        .with_origin(parse_origin(origin.as_deref())?)
+        .with_resource(session.keymap.clone())?;
+        let capability = runtime.manager().issue_capability(request).await?;
+        Ok(VncSessionTicket::new(
+            node_vnc_endpoint(&session),
+            capability.token().to_owned(),
+            capability.expires_at(),
+            session.keymap,
+        ))
     }
 
     async fn attach_vnc_for(&self, server: &Server) -> Result<VncSessionInfo, DomainError> {
@@ -158,29 +169,22 @@ impl ServerService {
         }
         let provider_id = server
             .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?;
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
         let node = server.node_id();
 
         if let Some(ciphertext) = server.vnc_password_ciphertext().map(str::to_owned) {
             let password = self.cipher.decrypt(&ciphertext)?;
             self.gateway()
-                .set_vnc_password(node, &provider_id, &password)
+                .set_vnc_password(node, &instance, &password)
                 .await?;
         }
 
-        let mut session = self
-            .gateway()
-            .open_vnc(node, &provider_id, server.vnc_keymap())
-            .await?;
-        if is_loopback(&session.host)
-            && let Some(record) = self.nodes.find_by_id(node).await?
-            && !is_loopback(record.hostname())
-        {
-            record.hostname().clone_into(&mut session.host);
-        }
-        Ok(session)
+        self.gateway()
+            .open_vnc(node, &instance, server.vnc_keymap())
+            .await
     }
+
     /// The console sessions recorded for a server, oldest first.
     ///
     /// # Errors
@@ -195,13 +199,4 @@ impl ServerService {
         let server = self.get(actor, id).await?;
         self.console_sessions.list_by_server(server.id()).await
     }
-}
-
-/// Whether a host names the local machine.
-fn is_loopback(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }

@@ -2,28 +2,27 @@
 //! installers.
 use app_access::{RateLimitAction, RateLimitSubject};
 use app_platform::{FileEntry, normalize_file_path};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use domain_access::{Permission, ServerPermission};
+use domain_audit::{AuditContext, AuditEvent, AuditSubject};
 use domain_platform::{
     ComposeProject, Container, ContainerStatus, InstalledApplication, Installer, PortMapping,
     RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
 };
 use domain_servers::Server;
+use futures::StreamExt;
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
-    sort_strings, text_filter, text_matches,
+    Actor, ApiError, AppState, CurrentUser, FILE_FRAME_BYTES, FileGrantAction, FileTunnelHandle,
+    Page, SearchPageQuery, SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
-use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use utoipa::{IntoParams, ToSchema};
@@ -1054,18 +1053,108 @@ pub struct SearchFilesQuery {
     pub filter: Option<String>,
 }
 
-/// One downloaded file as the API renders it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct DownloadedFileView {
-    /// The file path.
-    pub path: String,
-    /// The file content, base64-encoded.
-    pub content_base64: String,
-    /// The file content as UTF-8 text, when it is valid UTF-8.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<String>,
+/// `GET /servers/{id}/files/download`.
+///
+/// # Errors
+///
+/// Returns `403` without file read content permission, `404` for an invisible
+/// server or missing file, and `422` when the file exceeds the edit limit or
+/// the path escapes the root.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, description = "The file bytes"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn download_file(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Response, ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileReadContent)?;
+    let path = normalize_file_path(&query.path).map_err(ApiError::from)?;
+    let limit = state
+        .settings
+        .current_panel_settings()
+        .file_edit_limit_bytes()
+        .max(1);
+    let handle = state
+        .file_tunnels
+        .open_download(&server, &path, limit)
+        .await
+        .map_err(ApiError::from)?;
+    record_file_activity(
+        &state,
+        Some((actor.user_id, actor.token_id)),
+        AuditEvent::ServerFileRead,
+        server.id(),
+        serde_json::json!({ "path": path }),
+    )
+    .await?;
+    Ok(streaming_download(handle))
 }
 
+/// `POST /servers/{id}/files`.
+///
+/// # Errors
+///
+/// Returns `403` without file create or update permission, `404` for an
+/// invisible server, and `422` for an invalid path, mode, or traversal.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn upload_file(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UploadFile>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_any_file_permission(
+        &access,
+        &[ServerPermission::FileCreate, ServerPermission::FileUpdate],
+    )?;
+    let path = normalize_file_path(&request.path).map_err(ApiError::from)?;
+    validate_file_permissions(&request.permissions)?;
+    let limit = state
+        .settings
+        .current_panel_settings()
+        .file_edit_limit_bytes();
+    if request.content.len() as u64 > limit {
+        return Err(ApiError::from(DomainError::validation(
+            "file",
+            "exceeds the file edit limit",
+        )));
+    }
+    let max_bytes = u64::try_from(request.content.len())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let handle = state
+        .file_tunnels
+        .open_upload(&server, &path, max_bytes)
+        .await
+        .map_err(ApiError::from)?;
+    send_upload_bytes(&handle, request.content.as_bytes()).await?;
+    let mut entry = await_upload_entry(handle).await?;
+    if entry.permissions != request.permissions {
+        let updated = state
+            .tools
+            .chmod_file(
+                actor.user_id,
+                actor.token_id,
+                server.id(),
+                &path,
+                &request.permissions,
+            )
+            .await
+            .map_err(ApiError::from)?;
+        entry = file_view(&updated);
+    }
+    record_file_activity(
+        &state,
+        Some((actor.user_id, actor.token_id)),
+        AuditEvent::ServerFileWrite,
+        server.id(),
+        serde_json::json!({ "path": path }),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
 /// `GET /servers/{id}/files`.
 ///
 /// # Errors
@@ -1186,90 +1275,6 @@ fn file_page(
         format!("{} {}", view.name, view.path)
     })))
 }
-
-/// `GET /servers/{id}/files/download`.
-///
-/// # Errors
-///
-/// Returns `403` without file read content permission, `404` for an invisible
-/// server or missing file, and `422` when the file exceeds the edit limit or
-/// the path escapes the root.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, body = DownloadedFileView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
-pub async fn download_file(
-    actor: Actor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Query(query): Query<PathQuery>,
-) -> Result<Json<DownloadedFileView>, ApiError> {
-    let (server, access) = file_access(&state, &actor, &id).await?;
-    require_file_permission(&access, ServerPermission::FileReadContent)?;
-    let file = state
-        .tools
-        .read_file(actor.user_id, actor.token_id, server.id(), &query.path)
-        .await
-        .map_err(ApiError::from)?;
-    let limit = state
-        .settings
-        .current_panel_settings()
-        .file_edit_limit_bytes();
-    if file.content.len() as u64 > limit {
-        return Err(ApiError::from(DomainError::validation(
-            "file",
-            "exceeds the file edit limit",
-        )));
-    }
-    let content_base64 = STANDARD.encode(&file.content);
-    let content = String::from_utf8(file.content).ok();
-    Ok(Json(DownloadedFileView {
-        path: file.entry.path,
-        content_base64,
-        content,
-    }))
-}
-
-/// `POST /servers/{id}/files`.
-///
-/// # Errors
-///
-/// Returns `403` without file create or update permission, `404` for an
-/// invisible server, and `422` for an invalid path, mode, or traversal.
-#[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
-pub async fn upload_file(
-    actor: Actor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<UploadFile>,
-) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
-    let (server, access) = file_access(&state, &actor, &id).await?;
-    require_any_file_permission(
-        &access,
-        &[ServerPermission::FileCreate, ServerPermission::FileUpdate],
-    )?;
-    let limit = state
-        .settings
-        .current_panel_settings()
-        .file_edit_limit_bytes();
-    if request.content.len() as u64 > limit {
-        return Err(ApiError::from(DomainError::validation(
-            "file",
-            "exceeds the file edit limit",
-        )));
-    }
-    let entry = state
-        .tools
-        .write_file(
-            actor.user_id,
-            actor.token_id,
-            server.id(),
-            &request.path,
-            request.content.as_bytes(),
-            &request.permissions,
-        )
-        .await
-        .map_err(ApiError::from)?;
-    Ok((StatusCode::CREATED, Json(file_view(&entry))))
-}
-
 /// `POST /servers/{id}/files/directory`.
 ///
 /// # Errors
@@ -1548,8 +1553,8 @@ pub async fn create_signed_url(
 ) -> Result<Json<SignedUrlView>, ApiError> {
     let (server, access) = file_access(&state, &actor, &id).await?;
     let action = match request.action.as_str() {
-        "download" => TransferAction::Download,
-        "upload" => TransferAction::Upload,
+        "download" => FileGrantAction::Download,
+        "upload" => FileGrantAction::Upload,
         other => {
             return Err(
                 DomainError::validation("action", format!("unknown action `{other}`")).into(),
@@ -1557,10 +1562,10 @@ pub async fn create_signed_url(
         }
     };
     match action {
-        TransferAction::Download => {
+        FileGrantAction::Download => {
             require_file_permission(&access, ServerPermission::FileReadContent)?;
         }
-        TransferAction::Upload => {
+        FileGrantAction::Upload => {
             require_any_file_permission(
                 &access,
                 &[ServerPermission::FileCreate, ServerPermission::FileUpdate],
@@ -1568,17 +1573,14 @@ pub async fn create_signed_url(
         }
     }
     let path = normalize_file_path(&request.path).map_err(ApiError::from)?;
-    let instance = server
-        .provider_id()
-        .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-        .to_owned();
-    let (token, expires) = state
-        .transfer_signer
-        .mint(server.id(), instance, path, action)
+    let signed = state
+        .file_tunnels
+        .mint_signed_url(&server, &path, action)
+        .await
         .map_err(ApiError::from)?;
     Ok(Json(SignedUrlView {
-        url: format!("/api/v1/signed/files/{token}"),
-        expires_at: expires.to_string(),
+        url: signed.url,
+        expires_at: signed.expires_at.to_string(),
     }))
 }
 
@@ -1605,24 +1607,33 @@ pub async fn download_signed_file(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Response, ApiError> {
-    let grant = state
-        .transfer_signer
-        .verify(&token)
+    let claims = state
+        .file_tunnels
+        .verify_signed_grant(&token)
         .map_err(ApiError::from)?;
-    if grant.action() != TransferAction::Download {
+    if claims.action() != "file.download" {
         return Err(ApiError::from(DomainError::Forbidden));
     }
-    let server = signed_server(&state, &grant).await?;
-    let bytes = state
-        .tools
-        .download_signed_file(server.id(), grant.path(), &token)
+    let server = state
+        .file_tunnels
+        .server_for_grant(&claims, state.servers.servers())
         .await
         .map_err(ApiError::from)?;
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
-        bytes,
+    let path = signed_grant_path(&claims)?;
+    let handle = state
+        .file_tunnels
+        .open_signed(&server, &token, &claims)
+        .await
+        .map_err(ApiError::from)?;
+    record_file_activity(
+        &state,
+        None,
+        AuditEvent::ServerFileDownload,
+        server.id(),
+        serde_json::json!({ "path": path }),
     )
-        .into_response())
+    .await?;
+    Ok(streaming_download(handle))
 }
 
 /// `PUT /signed/files/{token}`: upload a file through a signed URL.
@@ -1647,36 +1658,265 @@ pub async fn download_signed_file(
 pub async fn upload_signed_file(
     State(state): State<AppState>,
     Path(token): Path<String>,
-    body: Bytes,
+    body: Body,
 ) -> Result<StatusCode, ApiError> {
-    let grant = state
-        .transfer_signer
-        .verify(&token)
+    let claims = state
+        .file_tunnels
+        .verify_signed_grant(&token)
         .map_err(ApiError::from)?;
-    if grant.action() != TransferAction::Upload {
+    if claims.action() != "file.upload" {
         return Err(ApiError::from(DomainError::Forbidden));
     }
-    let server = signed_server(&state, &grant).await?;
-    state
-        .tools
-        .upload_signed_file(server.id(), grant.path(), &body, &token)
+    let server = state
+        .file_tunnels
+        .server_for_grant(&claims, state.servers.servers())
         .await
         .map_err(ApiError::from)?;
+    let path = signed_grant_path(&claims)?;
+    let max_bytes = claims
+        .max_size()
+        .ok_or_else(|| ApiError::from(DomainError::Forbidden))?;
+    let handle = state
+        .file_tunnels
+        .open_signed(&server, &token, &claims)
+        .await
+        .map_err(ApiError::from)?;
+    relay_upload_body(&handle, body, max_bytes).await?;
+    await_upload_status(handle).await?;
+    record_file_activity(
+        &state,
+        None,
+        AuditEvent::ServerFileUploaded,
+        server.id(),
+        serde_json::json!({ "path": path }),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn signed_server(state: &AppState, grant: &TransferGrant) -> Result<Server, ApiError> {
-    let server = state
-        .servers
-        .servers()
-        .find_by_id(grant.server_id())
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
-    if server.provider_id() != Some(grant.instance()) {
+fn signed_grant_path(claims: &leaf_kernel::grants::GrantClaims) -> Result<String, ApiError> {
+    let resource = claims
+        .resource()
+        .ok_or_else(|| ApiError::from(DomainError::Forbidden))?;
+    let normalized = normalize_file_path(resource).map_err(ApiError::from)?;
+    if normalized != resource {
         return Err(ApiError::from(DomainError::Forbidden));
     }
-    Ok(server)
+    Ok(normalized)
+}
+
+#[derive(Deserialize)]
+struct FileUploadStatus {
+    ok: bool,
+    entry: Option<UploadedEntry>,
+    code: Option<String>,
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UploadedEntry {
+    path: String,
+    name: String,
+    kind: String,
+    size_bytes: u64,
+    permissions: String,
+    modified_at_unix_ms: i64,
+    editable: bool,
+}
+
+impl UploadedEntry {
+    fn into_view(self) -> FileEntryView {
+        FileEntryView {
+            is_dir: self.kind == "directory",
+            path: self.path,
+            name: self.name,
+            kind: self.kind,
+            size_bytes: self.size_bytes,
+            permissions: self.permissions,
+            modified_at_unix_ms: self.modified_at_unix_ms,
+            editable: self.editable,
+            content: None,
+        }
+    }
+}
+
+async fn send_upload_bytes(handle: &FileTunnelHandle, content: &[u8]) -> Result<(), ApiError> {
+    for chunk in content.chunks(FILE_FRAME_BYTES) {
+        handle
+            .send_chunk(chunk.to_vec())
+            .await
+            .map_err(ApiError::from)?;
+    }
+    handle.finish_input().await.map_err(ApiError::from)
+}
+
+async fn relay_upload_body(
+    handle: &FileTunnelHandle,
+    body: Body,
+    max_bytes: u64,
+) -> Result<(), ApiError> {
+    let mut stream = body.into_data_stream();
+    let mut sent = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk
+            .map_err(|error| ApiError::from(DomainError::validation("body", error.to_string())))?;
+        sent = sent.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if sent > max_bytes {
+            handle.cancel();
+            return Err(ApiError::from(DomainError::validation(
+                "file",
+                "the upload exceeds the size limit",
+            )));
+        }
+        for part in chunk.chunks(FILE_FRAME_BYTES) {
+            handle
+                .send_chunk(part.to_vec())
+                .await
+                .map_err(ApiError::from)?;
+        }
+    }
+    handle.finish_input().await.map_err(ApiError::from)
+}
+
+async fn await_upload_entry(handle: FileTunnelHandle) -> Result<FileEntryView, ApiError> {
+    await_upload_status(handle)
+        .await?
+        .ok_or_else(|| ApiError::from(DomainError::unavailable("the node returned no file entry")))
+}
+
+async fn await_upload_status(handle: FileTunnelHandle) -> Result<Option<FileEntryView>, ApiError> {
+    let frame = loop {
+        match handle.recv().await {
+            Ok(Some(frame)) if frame.data().is_empty() && !frame.end() => {}
+            Ok(Some(frame)) => break frame,
+            Ok(None) => {
+                let closed_by_limit = handle
+                    .close_reason()
+                    .is_some_and(|reason| reason.as_str() == "limit_exceeded");
+                handle.cancel();
+                return Err(ApiError::from(if closed_by_limit {
+                    DomainError::validation("file", "the upload exceeds the size limit")
+                } else {
+                    DomainError::unavailable("the node closed the file upload")
+                }));
+            }
+            Err(error) => {
+                handle.cancel();
+                return Err(ApiError::from(error));
+            }
+        }
+    };
+    let status: FileUploadStatus = serde_json::from_slice(frame.data()).map_err(|error| {
+        handle.cancel();
+        ApiError::from(DomainError::validation("file", error.to_string()))
+    })?;
+    if !status.ok {
+        let _ = handle.close().await;
+        let code = status.code.as_deref().unwrap_or("file_error");
+        let message = status
+            .message
+            .unwrap_or_else(|| "the file upload failed".to_owned());
+        return Err(ApiError::from(upload_status_error(code, message)));
+    }
+    let _ = handle.close().await;
+    Ok(status.entry.map(UploadedEntry::into_view))
+}
+
+fn upload_status_error(code: &str, message: String) -> DomainError {
+    match code {
+        "too_large" => DomainError::validation("file", message),
+        "file_not_found" => DomainError::not_found("file"),
+        "invalid_path" => DomainError::validation("path", message),
+        "conflict" => DomainError::conflict(message),
+        "file_forbidden" => DomainError::Forbidden,
+        "unsupported" => DomainError::unsupported(message),
+        _ => DomainError::unavailable(message),
+    }
+}
+
+fn streaming_download(handle: FileTunnelHandle) -> Response {
+    let stream = futures::stream::unfold(Some(handle), |state| async move {
+        let handle = state?;
+        loop {
+            match handle.recv().await {
+                Ok(Some(frame)) => {
+                    if frame.end() && frame.data().is_empty() {
+                        let _ = handle.close().await;
+                        return None;
+                    }
+                    if frame.data().is_empty() {
+                        continue;
+                    }
+                    let bytes = Bytes::copy_from_slice(frame.data());
+                    if frame.end() {
+                        let _ = handle.close().await;
+                        return Some((Ok(bytes), None));
+                    }
+                    return Some((Ok(bytes), Some(handle)));
+                }
+                Ok(None) => {
+                    let _ = handle.close().await;
+                    return None;
+                }
+                Err(error) => {
+                    handle.cancel();
+                    return Some((Err(std::io::Error::other(error.to_string())), None));
+                }
+            }
+        }
+    });
+    let body = Body::from_stream(stream);
+    match Response::builder()
+        .status(StatusCode::OK)
+        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+        .body(body)
+    {
+        Ok(response) => response,
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn record_file_activity(
+    state: &AppState,
+    actor: Option<(leaf_kernel::id::UserId, Option<leaf_kernel::id::ApiKeyId>)>,
+    event: AuditEvent,
+    server_id: ServerId,
+    properties: serde_json::Value,
+) -> Result<(), ApiError> {
+    let context = match actor {
+        Some((user, Some(token))) => AuditContext::from_actor(
+            domain_audit::Actor::user_with_token(user, user.to_string(), None, token),
+        ),
+        Some((user, None)) => AuditContext::user(user),
+        None => AuditContext::system("tools", None),
+    };
+    let draft = context
+        .activity(event, state.clock.now())
+        .with_server(server_id)
+        .with_subject(AuditSubject::server(server_id, None))
+        .with_properties(properties);
+    state
+        .audit
+        .record_activity(&draft)
+        .await
+        .map(|_| ())
+        .map_err(ApiError::from)
+}
+
+fn validate_file_permissions(permissions: &str) -> Result<(), ApiError> {
+    if permissions.len() >= 3
+        && permissions.len() <= 4
+        && permissions
+            .chars()
+            .all(|character| ('0'..='7').contains(&character))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::from(DomainError::validation(
+            "permissions",
+            "must be three or four octal digits",
+        )))
+    }
 }
 
 async fn file_access(

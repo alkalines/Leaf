@@ -5,6 +5,7 @@
 //! drives requests through the router with [`Harness::send`].
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 
@@ -44,7 +45,7 @@ use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryPendingUploadRepository, InMemoryRestoreRepository, RecordingBackupArchiveTransport,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository, RecordingBackupStorageAccess,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -67,7 +68,10 @@ use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
-use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::fakes::{
+    FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeConfigRevisionRepository,
+    InMemoryNodeRepository,
+};
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
@@ -321,6 +325,406 @@ impl app_organizations::OrganizationResources for HarnessResources {
     }
 }
 
+struct TestGrantSigner {
+    key: Arc<ed25519_dalek::SigningKey>,
+}
+
+#[async_trait]
+impl domain_nodes::NodeGrantSigner for TestGrantSigner {
+    async fn sign_grant(
+        &self,
+        claims: &leaf_kernel::grants::GrantClaims,
+    ) -> Result<String, DomainError> {
+        claims
+            .sign(&self.key)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+}
+
+struct FixedNodePqKeys;
+
+#[async_trait]
+impl app_servers::NodePqKeySource for FixedNodePqKeys {
+    async fn public_key(
+        &self,
+        _node: leaf_kernel::id::NodeId,
+    ) -> Result<domain_nodes::NodePqPublicKey, DomainError> {
+        domain_nodes::NodePqPublicKey::from_bytes(vec![1u8; 32])
+    }
+}
+
+struct HarnessBackupTunnel {
+    gateway: Arc<FakeNodeGateway>,
+}
+
+#[async_trait]
+impl app_backups::BackupTunnel for HarnessBackupTunnel {
+    async fn open_download(
+        &self,
+        request: app_backups::BackupTunnelRequest,
+    ) -> Result<Box<dyn app_backups::BackupTunnelStream>, DomainError> {
+        let bytes = domain_nodes::gateway::NodeResourceGateway::download_backup(
+            self.gateway.as_ref(),
+            request.node_id(),
+            request.instance(),
+            &request.backup_id().to_string(),
+            request.store(),
+        )
+        .await?;
+        Ok(Box::new(HarnessBackupStream {
+            chunks: bytes
+                .chunks(app_backups::BACKUP_FRAME_BYTES)
+                .map(<[u8]>::to_vec)
+                .collect(),
+        }))
+    }
+
+    async fn open_upload(
+        &self,
+        _request: app_backups::BackupTunnelRequest,
+    ) -> Result<Box<dyn app_backups::BackupTunnelStream>, DomainError> {
+        Err(DomainError::unsupported("backup upload"))
+    }
+}
+
+struct HarnessBackupStream {
+    chunks: std::collections::VecDeque<Vec<u8>>,
+}
+
+#[async_trait]
+impl app_backups::BackupTunnelStream for HarnessBackupStream {
+    async fn recv_chunk(&mut self) -> Result<Option<Vec<u8>>, DomainError> {
+        Ok(self.chunks.pop_front())
+    }
+
+    async fn send_chunk(&mut self, _chunk: Vec<u8>) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup upload"))
+    }
+
+    async fn finish_input(&mut self) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup upload"))
+    }
+
+    fn cancel(&self) {}
+}
+struct FakeFileTunnelTransport {
+    gateway: Arc<FakeNodeGateway>,
+    verifier: domain_nodes::grants::GrantVerifier,
+    clock: Arc<dyn Clock>,
+    replay: leaf_kernel::grants::GrantReplayGuard,
+    upload_limit: Arc<AtomicU64>,
+}
+
+impl FakeFileTunnelTransport {
+    fn new(
+        gateway: Arc<FakeNodeGateway>,
+        public_key: domain_nodes::grants::GrantPublicKey,
+        clock: Arc<dyn Clock>,
+        upload_limit: Arc<AtomicU64>,
+    ) -> Self {
+        Self {
+            gateway,
+            verifier: public_key.verifier().expect("a valid test grant key"),
+            clock,
+            replay: leaf_kernel::grants::GrantReplayGuard::new(),
+            upload_limit,
+        }
+    }
+}
+
+#[async_trait]
+impl app_tunnel::TunnelTransport for FakeFileTunnelTransport {
+    async fn open(
+        &self,
+        request: app_tunnel::TunnelTransportRequest,
+    ) -> Result<Arc<dyn app_tunnel::TunnelStream>, DomainError> {
+        if request.kind() != app_tunnel::TunnelKind::File {
+            return Err(DomainError::unsupported("file tunnel"));
+        }
+        let claims = self
+            .verifier
+            .verify(request.capability_token())
+            .map_err(|_| DomainError::Forbidden)?;
+        let action = claims.action().to_owned();
+        if action != "file.download" && action != "file.upload" {
+            return Err(DomainError::Forbidden);
+        }
+        let mut expected = leaf_kernel::grants::GrantRequest::new(
+            domain_nodes::NODE_GRANT_AUDIENCE,
+            request.node_id().to_string(),
+            &action,
+        )
+        .map_err(|_| DomainError::Forbidden)?
+        .with_instance(request.instance().clone());
+        let resource = request.resource().ok_or(DomainError::Forbidden)?;
+        expected = expected
+            .with_resource(resource)
+            .map_err(|_| DomainError::Forbidden)?;
+        if let Some(size) = request.size() {
+            expected = expected.with_size(size);
+        }
+        let claims = self
+            .replay
+            .authorize(
+                &self.verifier,
+                request.capability_token(),
+                &expected,
+                self.clock.now(),
+            )
+            .map_err(|_| DomainError::Forbidden)?;
+        let cap = claims.max_size().ok_or(DomainError::Forbidden)?;
+        let instance = domain_nodes::gateway::InstanceRef::parse(
+            request.instance().kind(),
+            request.instance().id(),
+        )
+        .map_err(|_| DomainError::Forbidden)?;
+        if action == "file.download" {
+            let content = domain_nodes::gateway::NodeResourceGateway::read_file(
+                self.gateway.as_ref(),
+                request.node_id(),
+                &instance,
+                resource,
+                cap,
+            )
+            .await?;
+            return Ok(Arc::new(FakeFileTunnelStream::download(&content.content)));
+        }
+        let limit = self.upload_limit.load(Ordering::SeqCst).min(cap);
+        Ok(Arc::new(FakeFileTunnelStream::upload(
+            Arc::clone(&self.gateway),
+            request.node_id(),
+            instance,
+            resource.to_owned(),
+            limit,
+        )))
+    }
+}
+
+enum FakeStreamState {
+    Download {
+        chunks: std::collections::VecDeque<Vec<u8>>,
+        sequence: u64,
+    },
+    Upload {
+        gateway: Arc<FakeNodeGateway>,
+        node: leaf_kernel::id::NodeId,
+        instance: domain_nodes::gateway::InstanceRef,
+        path: String,
+        limit: u64,
+        content: Vec<u8>,
+        too_large: bool,
+        output: Option<Vec<u8>>,
+    },
+}
+
+struct FakeFileTunnelStream {
+    state: std::sync::Mutex<FakeStreamState>,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+impl FakeFileTunnelStream {
+    fn download(content: &[u8]) -> Self {
+        let chunks = content
+            .chunks(crate::file_tunnel::FILE_FRAME_BYTES)
+            .map(<[u8]>::to_vec)
+            .collect();
+        Self {
+            state: std::sync::Mutex::new(FakeStreamState::Download {
+                chunks,
+                sequence: 0,
+            }),
+            cancelled: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn upload(
+        gateway: Arc<FakeNodeGateway>,
+        node: leaf_kernel::id::NodeId,
+        instance: domain_nodes::gateway::InstanceRef,
+        path: String,
+        limit: u64,
+    ) -> Self {
+        Self {
+            state: std::sync::Mutex::new(FakeStreamState::Upload {
+                gateway,
+                node,
+                instance,
+                path,
+                limit,
+                content: Vec::new(),
+                too_large: false,
+                output: None,
+            }),
+            cancelled: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+fn fake_upload_success(entry: &domain_nodes::gateway::FileEntry) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "ok": true,
+        "entry": {
+            "path": entry.path,
+            "name": entry.name,
+            "kind": entry.kind,
+            "size_bytes": entry.size_bytes,
+            "permissions": entry.permissions,
+            "modified_at_unix_ms": entry.modified_at_unix_ms,
+            "editable": entry.editable,
+        }
+    }))
+    .unwrap_or_default()
+}
+
+fn fake_upload_failure(code: &str, message: impl Into<String>) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "ok": false,
+        "code": code,
+        "message": message.into(),
+    }))
+    .unwrap_or_default()
+}
+
+#[async_trait]
+impl app_tunnel::TunnelStream for FakeFileTunnelStream {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fake node relays upload chunks, commits, and answers status in one test seam"
+    )]
+    async fn send_frame(&self, frame: app_tunnel::TunnelFrame) -> Result<(), DomainError> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(DomainError::unavailable("the tunnel stream is cancelled"));
+        }
+        if !frame.end() {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let FakeStreamState::Upload {
+                content,
+                limit,
+                too_large,
+                ..
+            } = &mut *state
+            {
+                if *too_large {
+                    return Ok(());
+                }
+                let len = content.len().saturating_add(frame.data().len());
+                if u64::try_from(len).unwrap_or(u64::MAX) > *limit {
+                    *too_large = true;
+                    content.clear();
+                } else {
+                    content.extend_from_slice(frame.data());
+                }
+                return Ok(());
+            }
+            return Err(DomainError::unsupported("download input"));
+        }
+        let pending = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &mut *state {
+                FakeStreamState::Upload {
+                    gateway,
+                    node,
+                    instance,
+                    path,
+                    limit,
+                    content,
+                    too_large,
+                    output,
+                } => {
+                    if *too_large {
+                        *output = Some(fake_upload_failure(
+                            "too_large",
+                            format!("the upload exceeds the {limit} byte limit"),
+                        ));
+                        None
+                    } else {
+                        Some((
+                            Arc::clone(gateway),
+                            *node,
+                            instance.clone(),
+                            path.clone(),
+                            std::mem::take(content),
+                        ))
+                    }
+                }
+                FakeStreamState::Download { .. } => {
+                    return Err(DomainError::unsupported("download end"));
+                }
+            }
+        };
+        if let Some((gateway, node, instance, path, content)) = pending {
+            let result = domain_nodes::gateway::NodeResourceGateway::write_file(
+                gateway.as_ref(),
+                node,
+                &instance,
+                &path,
+                &content,
+            )
+            .await;
+            let output = match result {
+                Ok(entry) => fake_upload_success(&entry),
+                Err(DomainError::Conflict(message)) => fake_upload_failure("conflict", message),
+                Err(DomainError::Validation { field, reason }) => {
+                    let code = if field == "path" {
+                        "invalid_path"
+                    } else {
+                        "too_large"
+                    };
+                    fake_upload_failure(code, reason)
+                }
+                Err(DomainError::NotFound { .. }) => {
+                    fake_upload_failure("file_not_found", "file not found")
+                }
+                Err(DomainError::Forbidden) => fake_upload_failure("file_forbidden", "forbidden"),
+                Err(error) => fake_upload_failure("file_error", error.to_string()),
+            };
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let FakeStreamState::Upload { output: slot, .. } = &mut *state {
+                *slot = Some(output);
+            }
+        }
+        Ok(())
+    }
+
+    async fn recv(&self) -> Result<Option<app_tunnel::TunnelFrame>, DomainError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &mut *state {
+            FakeStreamState::Download { chunks, sequence } => {
+                let Some(chunk) = chunks.pop_front() else {
+                    return Ok(None);
+                };
+                let current = *sequence;
+                *sequence += 1;
+                Ok(Some(app_tunnel::TunnelFrame::new(current, chunk, false)))
+            }
+            FakeStreamState::Upload { output, .. } => Ok(output
+                .take()
+                .map(|data| app_tunnel::TunnelFrame::new(0, data, true))),
+        }
+    }
+
+    async fn close(&self) -> Result<(), DomainError> {
+        self.cancelled.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Services over fakes, plus the pieces a test needs to assert against.
 pub struct Harness {
     /// The state every router is built over.
@@ -337,6 +741,8 @@ pub struct Harness {
     pub sessions: Arc<InMemorySessionRepository>,
     /// The nodes.
     pub nodes: Arc<InMemoryNodeRepository>,
+    /// The desired node configuration revisions.
+    pub config_revisions: Arc<InMemoryNodeConfigRevisionRepository>,
     /// The servers.
     pub servers: Arc<InMemoryServerRepository>,
     /// The jobs the services enqueued.
@@ -410,7 +816,7 @@ pub struct Harness {
     /// The audit contract the services append to.
     pub audit: domain_audit::AuditContract,
     /// The S3 multipart transport fake behind the backup service.
-    pub archive_transport: Arc<RecordingBackupArchiveTransport>,
+    pub archive_transport: Arc<RecordingBackupStorageAccess>,
     /// The backup hosts the service stores.
     pub backup_hosts: Arc<InMemoryBackupHostRepository>,
     /// The backup settings the service reads.
@@ -426,6 +832,8 @@ pub struct Harness {
     pub log_uploader: Arc<FakePanelLogUploader>,
     /// The webhook dispatcher behind the service.
     pub webhook_dispatcher: Arc<RecordingWebhookDispatcher>,
+    grant_key: Arc<ed25519_dalek::SigningKey>,
+    file_upload_limit: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -448,6 +856,7 @@ impl Harness {
         let roles = Arc::new(InMemoryRoleRepository::default());
         let sessions = Arc::new(InMemorySessionRepository::default());
         let nodes = Arc::new(InMemoryNodeRepository::default());
+        let config_revisions = Arc::new(InMemoryNodeConfigRevisionRepository::default());
         let servers = Arc::new(InMemoryServerRepository::default());
         let jobs = Arc::new(FakeJobQueue::default());
         let tasks = Arc::new(InMemoryTaskRepository::default());
@@ -459,6 +868,29 @@ impl Harness {
             Arc::clone(&clock),
             900,
         ));
+        let grant_key = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+        let grant_public =
+            domain_nodes::grants::GrantPublicKey::from_bytes(grant_key.verifying_key().to_bytes());
+        let file_upload_limit = Arc::new(AtomicU64::new(1024 * 1024));
+        let file_transport = Arc::new(FakeFileTunnelTransport::new(
+            Arc::clone(&gateway),
+            grant_public,
+            Arc::clone(&clock),
+            Arc::clone(&file_upload_limit),
+        ));
+        let file_tunnels = Arc::new(
+            crate::file_tunnel::FileTunnelService::new(
+                file_transport,
+                Arc::new(TestGrantSigner {
+                    key: Arc::clone(&grant_key),
+                }),
+                grant_public,
+                Arc::new(FixedNodePqKeys),
+                Arc::clone(&clock),
+                900,
+            )
+            .expect("a valid file tunnel service"),
+        );
         let extensions = Arc::new(ExtensionPointRegistry::new());
         let mail = Arc::new(RecordingMailer::default());
         let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
@@ -527,18 +959,21 @@ impl Harness {
             leaf_kernel::policy::SessionPolicy::default(),
             audit_sink.clone(),
         ));
-        let node_service = Arc::new(NodeService::new(
-            nodes.clone(),
-            servers.clone(),
-            gateway.clone(),
-            Arc::clone(&clock),
-            app_nodes::NodeDeploymentPorts {
-                authority: Arc::new(FakeNodeCertificateAuthority::new()),
-                cipher: Arc::new(FakeCipher),
-                panel_url: "https://panel.example.com".to_owned(),
-            },
-            audit_sink.clone(),
-        ));
+        let node_service = Arc::new(
+            NodeService::new(
+                nodes.clone(),
+                servers.clone(),
+                gateway.clone(),
+                Arc::clone(&clock),
+                app_nodes::NodeDeploymentPorts {
+                    authority: Arc::new(FakeNodeCertificateAuthority::new()),
+                    cipher: Arc::new(FakeCipher),
+                    panel_url: "https://panel.example.com".to_owned(),
+                },
+                audit_sink.clone(),
+            )
+            .with_config_revisions(config_revisions.clone()),
+        );
         let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
             Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
         let transfer_batches =
@@ -554,7 +989,7 @@ impl Harness {
             backup_records.clone(),
             Arc::clone(&clock),
             jobs.clone(),
-            transfer_signer.clone(),
+            Arc::new(app_servers::transfer_relay::NoopTransferRelay),
         ));
         let restores = Arc::new(InMemoryRestoreRepository::default());
         let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
@@ -661,7 +1096,7 @@ impl Harness {
         let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
         let settings_repository =
             Arc::new(domain_settings::fakes::InMemorySettingsRepository::default());
-        let archive_transport = Arc::new(RecordingBackupArchiveTransport::default());
+        let archive_transport = Arc::new(RecordingBackupStorageAccess::default());
         let backups = Arc::new(
             BackupService::new(
                 Arc::new(InMemoryBackupServerRepository::default()),
@@ -680,7 +1115,10 @@ impl Harness {
                 Arc::clone(&clock),
                 Arc::new(InMemoryPendingUploadRepository::default()),
             )
-            .with_archive_transport(archive_transport.clone())
+            .with_backup_storage_access(archive_transport.clone())
+            .with_backup_tunnel(Arc::new(HarnessBackupTunnel {
+                gateway: gateway.clone(),
+            }))
             .with_notifier(notifications.clone())
             .with_extension_points(Arc::clone(&extensions))
             .with_host_resolver(Arc::new(FakeHostResolver::default()))
@@ -937,7 +1375,7 @@ impl Harness {
                 eggs: egg_service,
                 egg_catalog,
                 rate_limiter,
-                transfer_signer: transfer_signer.clone(),
+                file_tunnels: Arc::clone(&file_tunnels),
                 access,
                 organizations,
                 settings,
@@ -957,6 +1395,7 @@ impl Harness {
             sessions,
             health_probe,
             nodes,
+            config_revisions,
             servers,
             jobs,
             gateway,
@@ -1003,7 +1442,26 @@ impl Harness {
             panel_logs,
             log_uploader,
             webhook_dispatcher,
+            grant_key,
+            file_upload_limit,
         }
+    }
+
+    /// Sign grant claims with the harness's test Ed25519 key.
+    ///
+    /// # Panics
+    ///
+    /// Panics only when the test claims cannot be serialized.
+    #[must_use]
+    pub fn sign_grant(&self, claims: &leaf_kernel::grants::GrantClaims) -> String {
+        claims
+            .sign(&self.grant_key)
+            .expect("the test grant key signs")
+    }
+
+    /// Set the fake node's file upload limit in bytes.
+    pub fn set_file_upload_limit(&self, bytes: u64) {
+        self.file_upload_limit.store(bytes, Ordering::SeqCst);
     }
 
     /// Grant a user the Root Admin role, as the first-account seed would.

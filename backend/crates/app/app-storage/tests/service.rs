@@ -38,7 +38,7 @@ fn service() -> (
 async fn volume_operations_record_tasks() {
     let (service, tasks) = service();
     let pool = service
-        .create_pool(NewPool {
+        .register_pool(NewPool {
             name: "local".to_owned(),
             kind: PoolKind::File,
             path: "/var/lib/leaf".to_owned(),
@@ -84,7 +84,7 @@ async fn volume_operations_record_tasks() {
 async fn a_rejected_volume_operation_creates_no_task() {
     let (service, tasks) = service();
     let pool = service
-        .create_pool(NewPool {
+        .register_pool(NewPool {
             name: "local".to_owned(),
             kind: PoolKind::File,
             path: "/var/lib/leaf".to_owned(),

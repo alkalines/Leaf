@@ -25,8 +25,8 @@ pub use host::{
     eligible_hosts, is_secret_configuration_key, redact_configuration,
 };
 pub use ports::{
-    BackupArchiveTransport, BackupHostRepository, BackupPlanRepository, BackupRepository,
-    BackupServerRepository, BackupSettingsRepository, PendingUploadRepository, RestoreRepository,
+    BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
+    BackupSettingsRepository, BackupStorageAccess, PendingUploadRepository, RestoreRepository,
     ScheduledBackup,
 };
 pub use restore::{RestoreRecord, RestoreStatus};

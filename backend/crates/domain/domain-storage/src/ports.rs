@@ -6,9 +6,11 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 
+use crate::data_root::DataRootMigrationStatus;
 use crate::disk::{OrphanedDisk, RaidArray, ServerDisk, SmartReport};
 use crate::ids::{OrphanedDiskId, PoolId, StorageServerId, VolumeId};
 use crate::pool::{PoolCapacity, PoolKind, StoragePool};
+use crate::pool_binding::{PoolRequest, PoolResult};
 use crate::server::{StorageServer, StorageServerKind};
 use crate::volume::Volume;
 
@@ -117,6 +119,53 @@ pub trait DiskRepository: Send + Sync {
 
     /// RAID arrays for a node.
     async fn list_raid(&self, node_id: NodeId) -> Result<Vec<RaidArray>, DomainError>;
+}
+
+/// Drives moving a workload's data between data roots on a node.
+///
+/// The node keeps the source copy intact until the panel commits the new
+/// placement after [`DataRootMigrationStatus::Verified`].
+#[async_trait]
+pub trait DataRootMigrationPort: Send + Sync {
+    /// Starts copying the workload's data to `to_root`; the source copy stays
+    /// intact.
+    async fn start_migration(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+        from_root: &str,
+        to_root: &str,
+    ) -> Result<(), DomainError>;
+
+    /// Reports progress and verification for the workload's migration.
+    async fn migration_status(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+    ) -> Result<DataRootMigrationStatus, DomainError>;
+}
+
+/// Applies storage pool creation and removal on a node.
+///
+/// The panel service depends only on this port; the node-side adapter maps
+/// each request onto the Incus executor.
+#[async_trait]
+pub trait PoolExecutor: Send + Sync {
+    /// Creates a pool bound to a data root on `node_id`.
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node cannot apply the
+    /// change without a restart and [`DomainError::Unavailable`] when the
+    /// executor is unreachable.
+    async fn create_pool(
+        &self,
+        node_id: NodeId,
+        request: PoolRequest,
+    ) -> Result<PoolResult, DomainError>;
+
+    /// Removes the named pool from `node_id`.
+    ///
+    /// Returns [`DomainError::NotFound`] when the node has no such pool.
+    async fn delete_pool(&self, node_id: NodeId, name: &str) -> Result<(), DomainError>;
 }
 
 /// Run the [`PoolRepository`] contract against one implementation.
@@ -321,4 +370,91 @@ pub async fn run_disk_contract(build: impl Fn() -> Arc<dyn DiskRepository>) {
         .await
         .expect("record succeeds");
     assert_eq!(repository.list_raid(node).await.expect("list"), arrays);
+}
+
+/// Run the [`DataRootMigrationPort`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_data_root_migration_contract(build: impl Fn() -> Arc<dyn DataRootMigrationPort>) {
+    let port = build();
+    let workload = "workload-1";
+    let node = NodeId::new();
+
+    assert!(
+        port.migration_status(workload, node).await.is_err(),
+        "status before start is refused"
+    );
+    port.start_migration(workload, node, "volumes", "fast")
+        .await
+        .expect("migration starts");
+
+    let mut previous = 0;
+    let mut terminal = false;
+    for _ in 0..100 {
+        match port
+            .migration_status(workload, node)
+            .await
+            .expect("status reported")
+        {
+            DataRootMigrationStatus::InProgress { progress_percent } => {
+                assert!(progress_percent <= 100);
+                assert!(progress_percent >= previous, "progress must not regress");
+                previous = progress_percent;
+            }
+            DataRootMigrationStatus::Verified => {
+                terminal = true;
+                break;
+            }
+            DataRootMigrationStatus::Failed { reason } => {
+                assert_ne!(reason.trim(), "");
+                terminal = true;
+                break;
+            }
+        }
+    }
+    assert!(terminal, "the migration reaches a terminal state");
+}
+
+/// Run the [`PoolExecutor`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_pool_executor_contract(build: impl Fn() -> Arc<dyn PoolExecutor>) {
+    let executor = build();
+    let node = NodeId::new();
+    let other_node = NodeId::new();
+    let request = PoolRequest::new("local", PoolKind::File, "volumes", "/srv/leaf/volumes")
+        .expect("valid request");
+
+    let created = executor
+        .create_pool(node, request.clone())
+        .await
+        .expect("create succeeds");
+    assert_eq!(created.name(), "local");
+    assert_eq!(created.driver(), PoolKind::File);
+    assert_eq!(created.source(), "/srv/leaf/volumes");
+
+    let duplicate = executor
+        .create_pool(node, request.clone())
+        .await
+        .expect_err("a pool name is unique on its node");
+    assert!(matches!(duplicate, DomainError::Conflict(_)), "{duplicate}");
+
+    executor
+        .create_pool(other_node, request)
+        .await
+        .expect("another node may use the same pool name");
+
+    executor
+        .delete_pool(node, "local")
+        .await
+        .expect("delete succeeds");
+    let missing = executor
+        .delete_pool(node, "local")
+        .await
+        .expect_err("an unknown pool is refused");
+    assert!(matches!(missing, DomainError::NotFound { .. }), "{missing}");
 }

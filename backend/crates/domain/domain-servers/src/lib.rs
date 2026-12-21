@@ -11,6 +11,7 @@ pub mod cron;
 pub mod job;
 pub mod kind;
 pub mod limits;
+pub mod observed;
 pub mod owner;
 pub mod power;
 pub mod repository;
@@ -37,6 +38,10 @@ pub use console::{ConsoleSession, ConsoleSessionRepository};
 pub use job::JobQueue;
 pub use kind::ServerKind;
 pub use limits::{FeatureLimits, ResourceLimits};
+pub use observed::{
+    DesiredPower, DriftRecord, INTERRUPTED_BY_RESTART, ObservedInstanceState, ObservedLifecycle,
+    OrphanInstance,
+};
 pub use owner::ServerOwner;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::{PlacementLock, ServerRepository};

@@ -864,11 +864,10 @@ describe("the server detail", () => {
     )
     panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
       json({
-        host: "node-1",
-        port: 10380,
-        password: "session-pw",
+        endpoint: "wss://node-1:10380/",
+        capability: "cap-1",
+        expires_at: "2099-01-01T00:00:00Z",
         keymap: "en-us",
-        websocket_path: "/",
       }),
     )
 
@@ -1037,9 +1036,9 @@ describe("the server detail", () => {
     )
     panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
       json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
+        endpoint: "wss://127.0.0.1:5900/",
+        capability: "cap-1",
+        expires_at: "2099-01-01T00:00:00Z",
         keymap: "en-us",
       }),
     )

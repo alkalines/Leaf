@@ -21,7 +21,7 @@ use domain_networking::{
     Peering, PeeringId, PoolIp, SecurityGroup, SecurityGroupId, SecurityGroupRepository,
     SecurityRule, ServerGroupId, Vpc, VpcId, VpcRepository, VpcSubnet, VpcSubnetId, router_address,
 };
-use domain_nodes::NodeGateway;
+use domain_nodes::gateway::{InstanceRef, NodeGateway, NodeResourceGateway};
 use domain_platform::TemplateMailer;
 use domain_servers::{
     BandwidthLimitGb, Server, ServerOwner, ServerRepository, SpeedCapMbps, SpeedCaps,
@@ -118,7 +118,7 @@ pub struct NetworkingService {
     groups: Arc<dyn SecurityGroupRepository>,
     operations: Arc<dyn NetworkOperationsRepository>,
     servers: Arc<dyn ServerRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     plans: Arc<dyn domain_platform::VpsPlanRepository>,
     node_groups: Arc<dyn domain_platform::NodeGroupRepository>,
     template_mailer: Option<Arc<dyn TemplateMailer>>,
@@ -144,6 +144,7 @@ impl NetworkingService {
         node_groups: Arc<dyn domain_platform::NodeGroupRepository>,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             pools,
             ipv6,
@@ -1342,10 +1343,11 @@ impl NetworkingService {
             SpeedCapMbps::from_mbps(interface_speed_mbps),
         )?;
         if let Some(provider_id) = record.provider_id().map(str::to_owned) {
+            let instance = InstanceRef::parse(record.kind().as_str(), &provider_id)?;
             self.gateway
                 .apply_speed_caps(
                     record.node_id(),
-                    &provider_id,
+                    &instance,
                     u64::from(upload_mbps),
                     u64::from(download_mbps),
                 )

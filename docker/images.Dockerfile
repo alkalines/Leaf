@@ -1,9 +1,15 @@
 # syntax=docker/dockerfile:1
 # Release images, compiled inside the Docker build:
-#   rust-build   compiles leaf-api, leaf-agent, leaf-worker and db-migration
+#   rust-build   compiles the panel binaries and the node service binaries
 #   wings-build  compiles the forked Wings
 #   panel        minimal runtime carrying the panel binaries
-#   node         node runtime carrying the agent, Wings, nftables and Docker CLI
+#   node         node runtime carrying the agent, executors, Wings, nftables and Docker CLI
+#
+# The node image runs the isolated services defined in docker-compose.yml
+# (profile `node`): the unprivileged agent, the firewall/Incus/Docker/game
+# executors, Wings, UPnP and host facts. Each service runs its own binary from
+# /usr/local/bin in its own container; the image pre-creates the private IPC
+# directories and the node data-root layout so named volumes inherit them.
 #
 # The panel and node targets share rust-build, so building one after the other
 # reuses the cached compilation layers.
@@ -45,11 +51,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/workspace/backend/target,sharing=locked \
     cargo build --release --locked \
         -p leaf-api -p leaf-agent -p leaf-worker -p db-migration \
+        -p firewall-executor -p incus-executor -p docker-policy-broker \
+        -p game-executor -p upnp-service -p host-facts \
     && mkdir -p /out/bin \
     && cp /workspace/backend/target/release/leaf-api \
           /workspace/backend/target/release/leaf-agent \
           /workspace/backend/target/release/leaf-worker \
           /workspace/backend/target/release/db-migration \
+          /workspace/backend/target/release/firewall-executor \
+          /workspace/backend/target/release/incus-executor \
+          /workspace/backend/target/release/docker-policy-broker \
+          /workspace/backend/target/release/game-executor \
+          /workspace/backend/target/release/upnp-service \
+          /workspace/backend/target/release/host-facts \
           /out/bin/
 # The panel runtime image runs as the unprivileged DEV_UID user; create the
 # default `./data` directory after the build so the cargo layer stays cached.
@@ -97,7 +111,27 @@ RUN apt-get update \
         bash ca-certificates curl iproute2 nftables \
     && rm -rf /var/lib/apt/lists/*
 
+# Private IPC directories are world-writable because the isolated services run
+# as different UIDs and share the volume; every connection authenticates with
+# the node-local token the entrypoint stores in <dir>/token. The state and
+# data-root layout holds multiple roots under /var/lib/leaf (volumes, backups)
+# and the Pelican paths under /var/lib/pelican.
+RUN install -d -m 0777 \
+        /run/leaf/firewall /run/leaf/incus /run/leaf/docker \
+        /run/leaf/game /run/leaf/host-facts /run/leaf/upnp \
+    && install -d -m 0755 \
+        /etc/leaf /etc/leaf/pki \
+        /var/lib/leaf /var/lib/leaf/volumes /var/lib/leaf/backups /var/lib/leaf/firewall \
+        /var/lib/pelican /var/lib/pelican/volumes /var/lib/pelican/archives /var/lib/pelican/backups \
+        /tmp/pelican
+
 COPY --chmod=0755 --from=rust-build /out/bin/leaf-agent /usr/local/bin/leaf-agent
+COPY --chmod=0755 --from=rust-build /out/bin/firewall-executor /usr/local/bin/firewall-executor
+COPY --chmod=0755 --from=rust-build /out/bin/incus-executor /usr/local/bin/incus-executor
+COPY --chmod=0755 --from=rust-build /out/bin/docker-policy-broker /usr/local/bin/docker-policy-broker
+COPY --chmod=0755 --from=rust-build /out/bin/game-executor /usr/local/bin/game-executor
+COPY --chmod=0755 --from=rust-build /out/bin/upnp-service /usr/local/bin/upnp-service
+COPY --chmod=0755 --from=rust-build /out/bin/host-facts /usr/local/bin/host-facts
 COPY --chmod=0755 --from=wings-build /out/wings /usr/local/bin/wings
 COPY --chmod=0755 --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chmod=0755 docker/node-entrypoint.sh /usr/local/bin/node-entrypoint.sh

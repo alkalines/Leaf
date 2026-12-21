@@ -84,27 +84,27 @@ async fn daemon_event_is_stored_with_agent_source_and_server_subject() {
 
     let stored = harness
         .service
-        .ingest_batch(node, &[record(server, user, "server:file.write")])
+        .ingest_event(node, "event-1", &record(server, user, "server:file.write"))
         .await
-        .expect("ingest");
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].event(), AuditEvent::ServerFileWrite);
-    assert_eq!(stored[0].source().as_str(), "agent");
-    assert_eq!(stored[0].server_id(), Some(server));
+        .expect("ingest")
+        .expect("stored");
+    assert_eq!(stored.event(), AuditEvent::ServerFileWrite);
+    assert_eq!(stored.source().as_str(), "agent");
+    assert_eq!(stored.server_id(), Some(server));
     assert_eq!(
-        stored[0].actor().and_then(domain_audit::Actor::user_id),
+        stored.actor().and_then(domain_audit::Actor::user_id),
         Some(user)
     );
-    assert_eq!(stored[0].ip(), Some("203.0.113.7"));
-    assert_eq!(stored[0].subjects()[0].kind(), SubjectType::Server);
-    assert_eq!(stored[0].properties()["path"], "/srv/a.txt");
+    assert_eq!(stored.ip(), Some("203.0.113.7"));
+    assert_eq!(stored.subjects()[0].kind(), SubjectType::Server);
+    assert_eq!(stored.properties()["path"], "/srv/a.txt");
 
     let page = harness
         .repository
         .query_activity(&ActivityQuery::new(), &ActivityScope::Global)
         .await
         .expect("query activity");
-    assert_eq!(page.entries(), &[stored[0].clone()]);
+    assert_eq!(page.entries(), std::slice::from_ref(&stored));
 
     let audit = harness
         .repository
@@ -129,22 +129,31 @@ async fn foreign_server_and_non_server_events_are_ignored() {
     let user = UserId::new();
     let foreign_server = store_server(&harness, other_node, ServerOwner::User(user)).await;
 
-    let stored = harness
+    let foreign = harness
         .service
-        .ingest_batch(
+        .ingest_event(
             reporting_node,
-            &[
-                record(foreign_server, user, "server:file.write"),
-                DaemonActivityRecord {
-                    event: "user:login".to_owned(),
-                    server: Some(foreign_server.to_string()),
-                    ..record(foreign_server, user, "user:login")
-                },
-            ],
+            "event-foreign",
+            &record(foreign_server, user, "server:file.write"),
         )
         .await
         .expect("ingest");
-    assert_eq!(stored.len(), 0);
+    assert!(foreign.is_none());
+
+    let non_server = harness
+        .service
+        .ingest_event(
+            reporting_node,
+            "event-user",
+            &DaemonActivityRecord {
+                event: "user:login".to_owned(),
+                server: Some(foreign_server.to_string()),
+                ..record(foreign_server, user, "user:login")
+            },
+        )
+        .await
+        .expect("ingest");
+    assert!(non_server.is_none());
 
     let page = harness
         .repository
@@ -166,16 +175,117 @@ async fn unparseable_timestamp_uses_clock_and_preserves_reported_value() {
 
     let stored = harness
         .service
-        .ingest_batch(node, &[bad])
+        .ingest_event(node, "event-bad-time", &bad)
         .await
-        .expect("ingest");
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].occurred_at(), harness.clock.now());
-    assert_eq!(
-        stored[0].properties()["reported_timestamp"],
-        "yesterday-ish"
-    );
-    assert_eq!(stored[0].ip(), Some("127.0.0.1"));
+        .expect("ingest")
+        .expect("stored");
+    assert_eq!(stored.occurred_at(), harness.clock.now());
+    assert_eq!(stored.properties()["reported_timestamp"], "yesterday-ish");
+    assert_eq!(stored.ip(), Some("127.0.0.1"));
+}
+
+#[tokio::test]
+async fn a_missing_actor_is_recorded_as_the_node_agent() {
+    let harness = harness();
+    let node = NodeId::new();
+    let user = UserId::new();
+    let server = store_server(&harness, node, ServerOwner::User(user)).await;
+    let mut anonymous = record(server, user, "server:file.write");
+    anonymous.user = None;
+
+    let stored = harness
+        .service
+        .ingest_event(node, "event-no-actor", &anonymous)
+        .await
+        .expect("ingest")
+        .expect("stored");
+    let actor = stored.actor().expect("a default actor");
+    assert_eq!(actor.kind(), "system");
+    assert_eq!(actor.user_id(), None);
+}
+
+#[tokio::test]
+async fn a_duplicate_event_id_is_stored_once() {
+    let harness = harness();
+    let node = NodeId::new();
+    let user = UserId::new();
+    let server = store_server(&harness, node, ServerOwner::User(user)).await;
+    let record = record(server, user, "server:file.write");
+
+    let first = harness
+        .service
+        .ingest_event(node, "event-dup", &record)
+        .await
+        .expect("first")
+        .expect("stored");
+    let second = harness
+        .service
+        .ingest_event(node, "event-dup", &record)
+        .await
+        .expect("second")
+        .expect("existing");
+
+    assert_eq!(first.id(), second.id());
+    let page = harness
+        .repository
+        .query_activity(&ActivityQuery::new(), &ActivityScope::Global)
+        .await
+        .expect("query activity");
+    assert_eq!(page.entries().len(), 1);
+    let audit = harness
+        .repository
+        .query(
+            &LedgerQuery::new(),
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("query audit");
+    assert_eq!(audit.entries().len(), 1);
+}
+
+#[tokio::test]
+async fn the_same_event_id_from_another_node_is_a_distinct_entry() {
+    let harness = harness();
+    let first_node = NodeId::new();
+    let second_node = NodeId::new();
+    let user = UserId::new();
+    let first_server = store_server(&harness, first_node, ServerOwner::User(user)).await;
+    let second_server = store_server(&harness, second_node, ServerOwner::User(user)).await;
+
+    harness
+        .service
+        .ingest_event(
+            first_node,
+            "event-shared",
+            &record(first_server, user, "server:file.write"),
+        )
+        .await
+        .expect("first")
+        .expect("stored");
+    harness
+        .service
+        .ingest_event(
+            second_node,
+            "event-shared",
+            &record(second_server, user, "server:file.write"),
+        )
+        .await
+        .expect("second")
+        .expect("stored");
+
+    let audit = harness
+        .repository
+        .query(
+            &LedgerQuery::new(),
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("query audit");
+    assert_eq!(audit.entries().len(), 2);
 }
 
 #[tokio::test]
@@ -187,10 +297,10 @@ async fn security_event_is_stored_in_audit_and_admin_entries_stay_out_of_feeds()
 
     let stored = harness
         .service
-        .ingest_batch(node, &[record(server, user, "server:crashed")])
+        .ingest_event(node, "event-crash", &record(server, user, "server:crashed"))
         .await
-        .expect("ingest");
-    assert_eq!(stored.len(), 1);
+        .expect("ingest")
+        .expect("stored");
 
     let audit = harness
         .repository
@@ -260,6 +370,7 @@ async fn security_event_is_stored_in_audit_and_admin_entries_stay_out_of_feeds()
         .await
         .expect("query audit");
     assert_eq!(ledger.entries().len(), 2);
+    assert_eq!(stored.event(), AuditEvent::ServerCrashed);
 }
 
 #[tokio::test]
@@ -270,7 +381,7 @@ async fn activity_retention_leaves_audit_entries() {
     let server = store_server(&harness, node, ServerOwner::User(user)).await;
     harness
         .service
-        .ingest_batch(node, &[record(server, user, "server:crashed")])
+        .ingest_event(node, "event-crash", &record(server, user, "server:crashed"))
         .await
         .expect("ingest");
 

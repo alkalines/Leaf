@@ -78,12 +78,28 @@ dependencies = [
 name = "agent-client"
 version = "0.1.0"
 dependencies = [
+ "app-audit",
+ "app-notifications",
+ "app-servers",
+ "app-tunnel",
  "async-trait",
+ "base64 0.23.1",
+ "domain-audit",
+ "domain-backups",
  "domain-nodes",
+ "domain-servers",
+ "ed25519-dalek",
+ "futures",
+ "jiff 1.1.1",
  "leaf-kernel",
  "leaf-proto",
+ "node-protocol",
+ "node-transport",
  "pki",
+ "pq-envelope",
+ "rustls",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -98,16 +114,21 @@ name = "agent-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "ed25519-dalek",
  "futures",
  "hmac 0.13.0",
+ "jiff 1.1.1",
  "leaf-kernel",
+ "node-protocol",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "url",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -117,15 +138,26 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "async-trait",
+ "ed25519-dalek",
  "futures",
+ "ipnet",
  "jiff 1.1.1",
  "leaf-kernel",
  "leaf-proto",
+ "node-config",
+ "node-protocol",
+ "node-transport",
+ "pq-envelope",
+ "prost",
  "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tonic",
+ "tonic-prost",
+ "tracing",
  "workspace-hack",
 ]
 
@@ -352,6 +384,7 @@ dependencies = [
  "jiff 1.1.1",
  "leaf-kernel",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "uuid",
  "workspace-hack",
@@ -387,6 +420,7 @@ name = "app-backups"
 version = "0.1.0"
 dependencies = [
  "app-operations",
+ "app-tunnel",
  "async-trait",
  "domain-access",
  "domain-audit",
@@ -402,6 +436,7 @@ dependencies = [
  "leaf-kernel",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -748,6 +783,7 @@ dependencies = [
  "app-mounts",
  "app-notifications",
  "app-operations",
+ "app-tunnel",
  "async-trait",
  "domain-access",
  "domain-audit",
@@ -765,6 +801,7 @@ dependencies = [
  "domain-servers",
  "domain-storage",
  "domain-users",
+ "ed25519-dalek",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
@@ -789,6 +826,25 @@ dependencies = [
  "leaf-kernel",
  "serde",
  "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-sftp"
+version = "0.1.0"
+dependencies = [
+ "app-tunnel",
+ "async-trait",
+ "domain-access",
+ "domain-nodes",
+ "domain-servers",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -833,6 +889,24 @@ dependencies = [
  "leaf-kernel",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-tunnel"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "domain-nodes",
+ "domain-servers",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -2550,6 +2624,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "docker-policy-broker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-access"
 version = "0.1.0"
 dependencies = [
@@ -2769,10 +2860,13 @@ dependencies = [
  "async-trait",
  "domain-nodes",
  "futures",
+ "hex",
+ "ipnet",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -3005,6 +3099,7 @@ dependencies = [
  "leaf-kernel",
  "reqwest 0.13.5",
  "serde_json",
+ "serde_yaml",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "workspace-hack",
@@ -3241,6 +3336,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "firewall-executor"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "anyhow",
+ "async-trait",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "nft-firewall",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3427,6 +3541,24 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "game-executor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "getrandom 0.4.4",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -3707,6 +3839,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-facts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3894,6 +4044,7 @@ dependencies = [
  "app-settings",
  "app-sso",
  "app-storage",
+ "app-tunnel",
  "async-trait",
  "axum",
  "domain-access",
@@ -3920,6 +4071,7 @@ dependencies = [
  "domain-sso",
  "domain-storage",
  "domain-users",
+ "ed25519-dalek",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
@@ -4365,6 +4517,8 @@ dependencies = [
  "app-operations",
  "app-servers",
  "app-settings",
+ "app-tunnel",
+ "async-trait",
  "axum",
  "domain-access",
  "domain-audit",
@@ -4784,6 +4938,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "incus-executor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "provider-incus",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5185,17 +5357,24 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "firewall-executor",
  "futures",
  "leaf-config",
+ "leaf-kernel",
  "leaf-proto",
  "leaf-telemetry",
  "nft-firewall",
+ "node-config",
+ "node-protocol",
+ "node-transport",
  "pki",
  "provider-incus",
  "provider-wings",
  "reqwest 0.13.5",
  "rustls",
+ "rustls-pemfile",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite 0.30.0",
  "tonic",
  "tonic-health",
@@ -5238,6 +5417,7 @@ dependencies = [
  "app-settings",
  "app-sso",
  "app-storage",
+ "app-tunnel",
  "async-trait",
  "axum",
  "base64 0.23.1",
@@ -5298,6 +5478,7 @@ dependencies = [
  "leaf-mailer",
  "leaf-telemetry",
  "lettre",
+ "node-protocol",
  "panel-adapters",
  "persistence",
  "pki",
@@ -5332,6 +5513,7 @@ dependencies = [
  "figment",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "workspace-hack",
 ]
 
@@ -5341,6 +5523,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "ed25519-dalek",
  "hex",
  "hmac 0.13.0",
  "jiff 1.1.1",
@@ -5409,6 +5592,8 @@ dependencies = [
  "app-platform",
  "app-servers",
  "app-settings",
+ "app-tunnel",
+ "async-trait",
  "crypto",
  "domain-audit",
  "domain-backups",
@@ -5425,8 +5610,10 @@ dependencies = [
  "leaf-config",
  "leaf-kernel",
  "leaf-telemetry",
+ "node-protocol",
  "panel-adapters",
  "persistence",
+ "pki",
  "plugin-host",
  "sea-orm",
  "semver",
@@ -5780,6 +5967,7 @@ dependencies = [
  "agent-core",
  "async-trait",
  "leaf-kernel",
+ "node-config",
  "serde",
  "serde_json",
  "tokio",
@@ -5809,6 +5997,64 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "memoffset",
+]
+
+[[package]]
+name = "node-config"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "ipnet",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_yaml",
+ "sha2 0.11.3",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "node-protocol"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "pq-envelope",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "workspace-hack",
+]
+
+[[package]]
+name = "node-transport"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hex",
+ "http",
+ "hyper",
+ "hyper-util",
+ "pq-envelope",
+ "rcgen",
+ "rustls",
+ "rustls-pemfile",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tonic",
+ "tonic-health",
+ "tower",
+ "tracing",
+ "workspace-hack",
+ "x509-parser",
 ]
 
 [[package]]
@@ -6543,15 +6789,24 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "pki"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "hex",
  "jiff 1.1.1",
+ "leaf-kernel",
+ "pq-envelope",
+ "rand 0.10.5",
  "rcgen",
  "rustls",
  "rustls-pemfile",
  "serde",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "uuid",
  "workspace-hack",
+ "x509-parser",
 ]
 
 [[package]]
@@ -6686,6 +6941,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "pq-envelope"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.4.4",
+ "hkdf",
+ "ml-kem",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "workspace-hack",
+ "zeroize",
 ]
 
 [[package]]
@@ -6829,6 +7098,7 @@ dependencies = [
  "futures",
  "incus-client",
  "leaf-kernel",
+ "node-config",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -6853,6 +7123,7 @@ dependencies = [
  "futures",
  "hmac 0.13.0",
  "leaf-kernel",
+ "node-config",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -9542,7 +9813,28 @@ dependencies = [
  "agent-core",
  "axum",
  "leaf-kernel",
+ "node-config",
  "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "upnp-service"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "anyhow",
+ "async-trait",
+ "firewall-executor",
+ "leaf-kernel",
+ "leaf-telemetry",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "upnp-igd",
  "workspace-hack",
 ]
 
@@ -10492,10 +10784,12 @@ dependencies = [
  "agent-core",
  "async-trait",
  "axum",
+ "getrandom 0.4.4",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tower",

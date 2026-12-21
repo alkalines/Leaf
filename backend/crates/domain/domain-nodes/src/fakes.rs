@@ -1,18 +1,26 @@
 //! In-memory doubles for the ports this crate owns, behind the `fakes` feature.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
-use crate::config::{NodeCertificateAuthority, NodeConfig};
+use crate::config::{IssuedNodeCertificate, NodeCertificateAuthority, NodeConfig, NodePqPublicKey};
+use crate::config_revision::{
+    ConfigApplyReport, DesiredNodeConfig, NodeConfigRevision, RevisionApplyStatus,
+};
+use crate::config_revision_repository::NodeConfigRevisionRepository;
 use crate::gateway::{
-    BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
-    FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceRequest, InstanceState,
-    InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway, NodeGatewayParity,
-    NodeInfo, NodeStats, NodeSystemInfo, OsImage, PowerAction, StoragePoolReading,
+    BackupArchive, BackupStore, CapabilityOperation, CapabilityScope, CapabilityState, CloneSpec,
+    ConsoleFrame, CreateBackupSpec, DynamicMapping, DynamicMappingRequest, FileContent, FileEntry,
+    FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceFirewallState,
+    InstanceKind, InstanceRef, InstanceRequest, InstanceState, InstanceStats, MediaEntry,
+    MigrateSpec, NodeCapabilities, NodeChannelControl, NodeDiagnostics, NodeFirewallGateway,
+    NodeInfo, NodeInstanceGateway, NodeResourceGateway, NodeStats, NodeSystemGateway,
+    NodeSystemInfo, NodeTransferGateway, OsImage, PowerAction, StoragePoolReading,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -74,6 +82,92 @@ impl NodeRepository for InMemoryNodeRepository {
     }
 }
 
+/// A [`NodeConfigRevisionRepository`] that keeps revisions in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryNodeConfigRevisionRepository {
+    revisions: Mutex<Vec<NodeConfigRevision>>,
+}
+
+impl InMemoryNodeConfigRevisionRepository {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<NodeConfigRevision>> {
+        self.revisions
+            .lock()
+            .expect("the revision store lock is not poisoned")
+    }
+}
+
+#[async_trait]
+impl NodeConfigRevisionRepository for InMemoryNodeConfigRevisionRepository {
+    async fn latest_revision(
+        &self,
+        node_id: NodeId,
+    ) -> Result<Option<NodeConfigRevision>, DomainError> {
+        Ok(self
+            .lock()
+            .iter()
+            .filter(|stored| stored.node_id() == node_id)
+            .max_by_key(|stored| stored.revision())
+            .cloned())
+    }
+
+    async fn list_revisions(
+        &self,
+        node_id: NodeId,
+    ) -> Result<Vec<NodeConfigRevision>, DomainError> {
+        let mut revisions: Vec<NodeConfigRevision> = self
+            .lock()
+            .iter()
+            .filter(|stored| stored.node_id() == node_id)
+            .cloned()
+            .collect();
+        revisions.sort_by_key(NodeConfigRevision::revision);
+        Ok(revisions)
+    }
+
+    async fn save_revision(&self, revision: &NodeConfigRevision) -> Result<(), DomainError> {
+        let mut revisions = self.lock();
+        let latest = revisions
+            .iter()
+            .filter(|stored| stored.node_id() == revision.node_id())
+            .map(NodeConfigRevision::revision)
+            .max();
+        if latest.is_some_and(|latest| revision.revision() <= latest) {
+            return Err(DomainError::conflict(
+                "node configuration revision is not newer than the latest",
+            ));
+        }
+        revisions.push(revision.clone());
+        Ok(())
+    }
+
+    async fn record_apply_status(
+        &self,
+        node_id: NodeId,
+        revision: u64,
+        status: RevisionApplyStatus,
+        applied_revision: Option<u64>,
+        last_error: Option<String>,
+        at: Timestamp,
+    ) -> Result<NodeConfigRevision, DomainError> {
+        let mut revisions = self.lock();
+        let stored = revisions
+            .iter_mut()
+            .find(|stored| stored.node_id() == node_id && stored.revision() == revision)
+            .ok_or_else(|| DomainError::not_found("node configuration revision"))?;
+        stored.record_apply_status(status, applied_revision, last_error, at)?;
+        Ok(stored.clone())
+    }
+
+    async fn applied_revision(&self, node_id: NodeId) -> Result<Option<u64>, DomainError> {
+        Ok(self
+            .lock()
+            .iter()
+            .filter(|stored| stored.node_id() == node_id)
+            .filter_map(NodeConfigRevision::applied_revision)
+            .max())
+    }
+}
+
 /// A [`NodeGateway`] that answers for exactly one node.
 ///
 /// It remembers the instances it created and the power actions it applied, so a
@@ -98,6 +192,9 @@ pub struct FakeNodeGateway {
     backup_status: Arc<Mutex<String>>,
     files: Arc<Mutex<BTreeMap<(String, String), FakeFile>>>,
     pushed_configs: Arc<Mutex<Vec<NodeConfig>>>,
+    pushed_desired_configs: Arc<Mutex<Vec<DesiredNodeConfig>>>,
+    pushed_config_keys: Arc<Mutex<Vec<NodePqPublicKey>>>,
+    config_apply_report: Arc<Mutex<Option<ConfigApplyReport>>>,
     instance_state: Arc<Mutex<InstanceState>>,
     exec_exit_code: Arc<Mutex<i32>>,
     install_failure: Arc<Mutex<Option<String>>>,
@@ -105,6 +202,8 @@ pub struct FakeNodeGateway {
     instance_requests: Arc<Mutex<Vec<InstanceRequest>>>,
     firewall_calls: Arc<Mutex<Vec<FirewallCall>>>,
     firewall_removals: Arc<Mutex<Vec<String>>>,
+    instance_calls: Arc<Mutex<Vec<(String, InstanceRef)>>>,
+    capabilities: NodeCapabilities,
 }
 
 type FirewallCall = (String, FirewallTargetSpec, Vec<FirewallRuleSpec>);
@@ -170,6 +269,9 @@ impl FakeNodeGateway {
             backup_status: Arc::new(Mutex::new("successful".to_owned())),
             files: Arc::new(Mutex::new(BTreeMap::new())),
             pushed_configs: Arc::new(Mutex::new(Vec::new())),
+            pushed_desired_configs: Arc::new(Mutex::new(Vec::new())),
+            pushed_config_keys: Arc::new(Mutex::new(Vec::new())),
+            config_apply_report: Arc::new(Mutex::new(None)),
             instance_state: Arc::new(Mutex::new(InstanceState::Running)),
             exec_exit_code: Arc::new(Mutex::new(0)),
             extra_known: Arc::new(Mutex::new(Vec::new())),
@@ -178,6 +280,8 @@ impl FakeNodeGateway {
             instance_requests: Arc::new(Mutex::new(Vec::new())),
             firewall_calls: Arc::new(Mutex::new(Vec::new())),
             firewall_removals: Arc::new(Mutex::new(Vec::new())),
+            instance_calls: Arc::new(Mutex::new(Vec::new())),
+            capabilities: fake_capabilities(),
         }
     }
 
@@ -401,6 +505,27 @@ impl FakeNodeGateway {
             .push(call);
     }
 
+    /// The instance-addressed calls recorded, oldest first, paired with their
+    /// operation name and the kind and id the panel sent.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn instance_calls(&self) -> Vec<(String, InstanceRef)> {
+        self.instance_calls
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    fn note_instance(&self, operation: &str, instance: &InstanceRef) {
+        self.instance_calls
+            .lock()
+            .expect("no test panics while holding it")
+            .push((operation.to_owned(), instance.clone()));
+    }
+
     /// Set what `exec` writes to standard output.
     ///
     /// # Panics
@@ -602,10 +727,62 @@ impl FakeNodeGateway {
             .expect("no test panics while holding it")
             .clone()
     }
+
+    /// The desired configuration revisions the panel pushed, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn pushed_desired_configs(&self) -> Vec<DesiredNodeConfig> {
+        self.pushed_desired_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    /// Make the next apply return `report` instead of the default applied
+    /// report.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_config_apply_report(&self, report: ConfigApplyReport) {
+        self.config_apply_report
+            .lock()
+            .expect("no test panics while holding it")
+            .replace(report);
+    }
+
+    /// The node PQ public keys passed with each configuration push, oldest
+    /// first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn pushed_config_keys(&self) -> Vec<NodePqPublicKey> {
+        self.pushed_config_keys
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    /// Return to the default applied report for configuration pushes.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn clear_config_apply_report(&self) {
+        self.config_apply_report
+            .lock()
+            .expect("no test panics while holding it")
+            .take();
+    }
 }
 
 #[async_trait]
-impl NodeGateway for FakeNodeGateway {
+impl NodeSystemGateway for FakeNodeGateway {
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
         self.ensure_known(node)?;
         self.ensure_reachable()?;
@@ -634,6 +811,40 @@ impl NodeGateway for FakeNodeGateway {
         Ok(())
     }
 
+    async fn apply_config(
+        &self,
+        node: NodeId,
+        desired: &DesiredNodeConfig,
+        public_key: &NodePqPublicKey,
+    ) -> Result<ConfigApplyReport, DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+
+        self.record(format!(
+            "apply-config:{}:{}",
+            desired.revision(),
+            desired.digest()
+        ));
+        self.pushed_desired_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .push(desired.clone());
+        self.pushed_config_keys
+            .lock()
+            .expect("no test panics while holding it")
+            .push(public_key.clone());
+        let report = self
+            .config_apply_report
+            .lock()
+            .expect("no test panics while holding it")
+            .clone();
+
+        Ok(report
+            .unwrap_or_else(|| ConfigApplyReport::applied(desired.revision(), desired.digest())))
+    }
     async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
         self.ensure_known(node)?;
         self.ensure_reachable()?;
@@ -652,6 +863,15 @@ impl NodeGateway for FakeNodeGateway {
         Ok(self.diagnostics.clone())
     }
 
+    async fn capabilities(&self, node: NodeId) -> Result<NodeCapabilities, DomainError> {
+        self.ensure_known(node)?;
+        self.ensure_reachable()?;
+        Ok(self.capabilities.clone())
+    }
+}
+
+#[async_trait]
+impl NodeInstanceGateway for FakeNodeGateway {
     async fn create_instance(
         &self,
         node: NodeId,
@@ -675,9 +895,10 @@ impl NodeGateway for FakeNodeGateway {
     async fn delete_instance(
         &self,
         node: NodeId,
-        provider_id: &str,
-        _kind: &str,
+        instance: &InstanceRef,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("delete_instance", instance);
         self.ensure_known(node)?;
 
         if let Some(error) = self.refusal() {
@@ -692,9 +913,11 @@ impl NodeGateway for FakeNodeGateway {
     async fn power_instance(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         action: PowerAction,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("power_instance", instance);
         self.ensure_known(node)?;
 
         if let Some(error) = self.refusal() {
@@ -709,8 +932,10 @@ impl NodeGateway for FakeNodeGateway {
     async fn instance_stats(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
     ) -> Result<InstanceStats, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("instance_stats", instance);
         self.ensure_known(node)?;
 
         if let Some(error) = self.refusal() {
@@ -738,10 +963,12 @@ impl NodeGateway for FakeNodeGateway {
     async fn open_console(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
         output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("open_console", instance);
         self.ensure_known(node)?;
 
         if let Some(error) = self.refusal() {
@@ -763,45 +990,13 @@ impl NodeGateway for FakeNodeGateway {
 
         Ok(())
     }
-}
-
-#[async_trait]
-impl NodeGatewayParity for FakeNodeGateway {
-    async fn apply_firewall(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        target: &FirewallTargetSpec,
-        rules: &[FirewallRuleSpec],
-    ) -> Result<(), DomainError> {
-        self.ensure_known(node)?;
-        if let Some(error) = self.refusal() {
-            return Err(error);
-        }
-        self.firewall_calls.lock().expect("not poisoned").push((
-            provider_id.to_owned(),
-            target.clone(),
-            rules.to_vec(),
-        ));
-        Ok(())
-    }
-
-    async fn remove_firewall(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
-        self.ensure_known(node)?;
-        if let Some(error) = self.refusal() {
-            return Err(error);
-        }
-        self.firewall_removals
-            .lock()
-            .expect("not poisoned")
-            .push(provider_id.to_owned());
-        Ok(())
-    }
     async fn instance_state(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
     ) -> Result<InstanceState, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("instance_state", instance);
         self.ensure_known(node)?;
 
         if let Some(error) = self.refusal() {
@@ -815,6 +1010,124 @@ impl NodeGatewayParity for FakeNodeGateway {
             .lock()
             .expect("the state lock is not poisoned"))
     }
+}
+
+#[async_trait]
+impl NodeFirewallGateway for FakeNodeGateway {
+    async fn apply_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        target: &FirewallTargetSpec,
+        rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("apply_firewall", instance);
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.firewall_calls.lock().expect("not poisoned").push((
+            provider_id.to_owned(),
+            target.clone(),
+            rules.to_vec(),
+        ));
+        Ok(())
+    }
+
+    async fn remove_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("remove_firewall", instance);
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.firewall_removals
+            .lock()
+            .expect("not poisoned")
+            .push(provider_id.to_owned());
+        Ok(())
+    }
+
+    async fn get_instance_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<InstanceFirewallState, DomainError> {
+        self.note_instance("get_instance_firewall", instance);
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        Ok(InstanceFirewallState {
+            public_ip: None,
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+            private_cidr: "10.0.0.0/24".to_owned(),
+            private_ip: "10.0.0.2".to_owned(),
+            enabled: true,
+            rules: Vec::new(),
+            mappings: Vec::new(),
+        })
+    }
+
+    async fn add_dynamic_mapping(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        request: &DynamicMappingRequest,
+    ) -> Result<DynamicMapping, DomainError> {
+        self.note_instance("add_dynamic_mapping", instance);
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        Ok(DynamicMapping {
+            protocol: request.protocol.clone(),
+            public_port: request.public_port,
+            private_port: request.private_port,
+            description: request.description.clone(),
+            expires_at_unix_ms: 0,
+        })
+    }
+
+    async fn remove_dynamic_mapping(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        _protocol: &str,
+        _public_port: u16,
+    ) -> Result<(), DomainError> {
+        self.note_instance("remove_dynamic_mapping", instance);
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl NodeTransferGateway for FakeNodeGateway {
+    async fn cancel_transfer(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("cancel_transfer", instance);
+        let _ = node;
+        self.record(format!("cancel_transfer {provider_id}"));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl NodeResourceGateway for FakeNodeGateway {
     async fn list_media(&self, node: NodeId, kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
         self.ensure_known(node)?;
         Ok(self
@@ -839,11 +1152,13 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn attach_iso(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         iso_id: &str,
         slot: &str,
         boot: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("attach_iso", instance);
         self.ensure_known(node)?;
         self.record(format!("attach_iso {provider_id} {iso_id} {slot} {boot}"));
         Ok(())
@@ -852,9 +1167,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn detach_iso(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         slot: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("detach_iso", instance);
         self.ensure_known(node)?;
         self.record(format!("detach_iso {provider_id} {slot}"));
         Ok(())
@@ -871,9 +1188,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn open_vnc(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         keymap: &str,
     ) -> Result<crate::gateway::VncSessionInfo, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("open_vnc", instance);
         self.ensure_known(node)?;
         self.record(format!("open_vnc {provider_id} {keymap}"));
         Ok(crate::gateway::VncSessionInfo {
@@ -888,9 +1207,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn set_vnc_password(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         password: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("set_vnc_password", instance);
         self.ensure_known(node)?;
         self.record(format!("set_vnc_password {provider_id} {password}"));
         Ok(())
@@ -899,9 +1220,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn clone(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &CloneSpec,
     ) -> Result<String, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("clone", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "clone {provider_id} {} snapshot={}",
@@ -913,11 +1236,13 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn rebuild(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         template: &str,
         _root_password: &str,
         hostname: Option<&str>,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("rebuild", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "rebuild {provider_id} {template} {}",
@@ -929,9 +1254,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn migrate(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &MigrateSpec,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("migrate", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "migrate {provider_id} {} live={}",
@@ -943,12 +1270,14 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn resize(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         cores: u32,
         memory_mb: u64,
         disk_gb: u64,
         live: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("resize", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -962,9 +1291,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn restore_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         archive: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("restore_backup", instance);
         self.ensure_known(node)?;
         self.record(format!("restore_backup {provider_id} {archive}"));
         Ok(())
@@ -973,9 +1304,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn update_instance_config(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         config: &InstanceConfiguration,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("update_instance_config", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -991,7 +1324,13 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
-    async fn run_install_script(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+    async fn run_install_script(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("run_install_script", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1023,9 +1362,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn set_suspended(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         suspended: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("set_suspended", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1034,7 +1375,13 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
-    async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
+    async fn install_logs(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<String, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("install_logs", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1043,35 +1390,15 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(format!("install output for {provider_id}"))
     }
 
-    async fn transfer_instance(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        target_node: NodeId,
-        allocations: &[String],
-        credential: &str,
-    ) -> Result<(), DomainError> {
-        self.ensure_known(node)?;
-        self.record(format!(
-            "transfer_instance {provider_id} {target_node} {} {credential}",
-            allocations.join(",")
-        ));
-        Ok(())
-    }
-
-    async fn cancel_transfer(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
-        let _ = node;
-        self.record(format!("cancel_transfer {provider_id}"));
-        Ok(())
-    }
-
     async fn apply_speed_caps(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         upload_kbps: u64,
         download_kbps: u64,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("apply_speed_caps", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "apply_speed_caps {provider_id} {upload_kbps} {download_kbps}"
@@ -1105,10 +1432,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn create_template(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         name: &str,
         description: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("create_template", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "create_template {provider_id} {name} {description}"
@@ -1119,9 +1448,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn exec(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         command: &[String],
     ) -> Result<crate::gateway::ExecOutput, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("exec", instance);
         self.ensure_known(node)?;
         self.record(format!("exec {provider_id} {}", command.join(" ")));
         Ok(crate::gateway::ExecOutput {
@@ -1141,9 +1472,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn list_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("list_files", instance);
         self.ensure_known(node)?;
         self.record(format!("list_files {provider_id} {path}"));
         let path = fake_path(path)?;
@@ -1165,10 +1498,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn search_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         pattern: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("search_files", instance);
         self.ensure_known(node)?;
         self.record(format!("search_files {provider_id} {path} {pattern}"));
         let root = fake_path(path)?;
@@ -1207,10 +1542,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn read_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         max_bytes: u64,
     ) -> Result<FileContent, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("read_file", instance);
         self.ensure_known(node)?;
         self.record(format!("read_file {provider_id} {path}"));
         let path = fake_path(path)?;
@@ -1237,10 +1574,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn write_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         content: &[u8],
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("write_file", instance);
         self.ensure_known(node)?;
         self.record(format!("write_file {provider_id} {path}"));
         let path = fake_path(path)?;
@@ -1276,9 +1615,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn create_directory(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("create_directory", instance);
         self.ensure_known(node)?;
         self.record(format!("create_directory {provider_id} {path}"));
         let path = fake_path(path)?;
@@ -1305,10 +1646,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn rename_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("rename_file", instance);
         self.ensure_known(node)?;
         self.record(format!("rename_file {provider_id} {source} {destination}"));
         let source = fake_path(source)?;
@@ -1351,10 +1694,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn copy_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("copy_file", instance);
         self.ensure_known(node)?;
         self.record(format!("copy_file {provider_id} {source} {destination}"));
         let source = fake_path(source)?;
@@ -1395,9 +1740,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn delete_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         paths: &[String],
     ) -> Result<Vec<String>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("delete_files", instance);
         self.ensure_known(node)?;
         self.record(format!("delete_files {provider_id} {}", paths.join(",")));
         let mut files = self.file_map();
@@ -1452,10 +1799,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn chmod_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         permissions: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("chmod_file", instance);
         self.ensure_known(node)?;
         self.record(format!("chmod_file {provider_id} {path} {permissions}"));
         let path = fake_path(path)?;
@@ -1471,11 +1820,13 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn compress_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         destination: &str,
         sources: &[String],
         format: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("compress_files", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "compress_files {provider_id} {destination} {} {format}",
@@ -1544,10 +1895,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn decompress_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("decompress_file", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "decompress_file {provider_id} {source} {destination}"
@@ -1588,12 +1941,14 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn pull_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         url: &str,
         directory: &str,
         filename: &str,
         header: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("pull_file", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "pull_file {provider_id} {url} {directory} {filename} {header}"
@@ -1630,10 +1985,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn download_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         token: &str,
     ) -> Result<Vec<u8>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("download_file", instance);
         self.ensure_known(node)?;
         self.record(format!("download_file {provider_id} {path} {token}"));
         let path = fake_path(path)?;
@@ -1651,12 +2008,14 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn upload_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         content: &[u8],
         token: &str,
         max_bytes: u64,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("upload_file", instance);
         self.ensure_known(node)?;
         self.record(format!("upload_file {provider_id} {path} {token}"));
         let path = fake_path(path)?;
@@ -1690,9 +2049,11 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn create_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &CreateBackupSpec,
     ) -> Result<BackupArchive, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("create_backup", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1722,10 +2083,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn delete_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("delete_backup", instance);
         self.ensure_known(node)?;
         self.record(format!(
             "delete_backup {provider_id} {backup_id} {} {}",
@@ -1737,11 +2100,13 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn restore_backup_from_store(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("restore_backup_from_store", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1756,10 +2121,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn restore_backup_from_key(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         store: &BackupStore,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("restore_backup_from_key", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1774,10 +2141,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn restore_backup_from_url(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         url: &str,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("restore_backup_from_url", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1791,10 +2160,12 @@ impl NodeGatewayParity for FakeNodeGateway {
     async fn download_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
+        let provider_id = instance.id();
+        self.note_instance("download_backup", instance);
         self.ensure_known(node)?;
         if let Some(error) = self.refusal() {
             return Err(error);
@@ -1811,6 +2182,27 @@ impl NodeGatewayParity for FakeNodeGateway {
     }
 }
 
+fn fake_capabilities() -> NodeCapabilities {
+    let mut entries = BTreeMap::new();
+    for operation in [
+        CapabilityOperation::SystemInfo,
+        CapabilityOperation::Diagnostics,
+        CapabilityOperation::Firewall,
+        CapabilityOperation::DynamicMapping,
+    ] {
+        entries.insert((CapabilityScope::Node, operation), CapabilityState::Ready);
+    }
+    for kind in [InstanceKind::Container, InstanceKind::Vm] {
+        for operation in CapabilityOperation::all() {
+            entries.insert(
+                (CapabilityScope::Instance(kind), operation),
+                CapabilityState::Ready,
+            );
+        }
+    }
+    NodeCapabilities::from_entries(entries).unwrap_or_default()
+}
+
 /// One entry in a fake node's in-memory filesystem.
 #[derive(Debug, Clone)]
 struct FakeFile {
@@ -1821,10 +2213,29 @@ struct FakeFile {
     archive: Option<Vec<(String, Vec<u8>, String)>>,
 }
 
+/// One signed PQ public key object the fake authority remembers.
+#[derive(Debug, Clone)]
+struct FakePqObject {
+    node_id: String,
+    public_key: Vec<u8>,
+    not_after: Timestamp,
+}
+
+/// The fake authority's recorded state.
+#[derive(Debug, Default)]
+struct FakeAuthorityState {
+    calls: Vec<(String, String)>,
+    ttls: Vec<i64>,
+    revoked: BTreeSet<String>,
+    pq_calls: Vec<(String, Vec<u8>)>,
+    pq_objects: BTreeMap<String, FakePqObject>,
+    next_serial: u64,
+}
+
 /// A [`NodeCertificateAuthority`] that records signing requests.
 #[derive(Debug, Clone, Default)]
 pub struct FakeNodeCertificateAuthority {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
+    state: Arc<Mutex<FakeAuthorityState>>,
 }
 
 impl FakeNodeCertificateAuthority {
@@ -1841,7 +2252,229 @@ impl FakeNodeCertificateAuthority {
     /// Panics only if a test panicked while holding the internal lock.
     #[must_use]
     pub fn calls(&self) -> Vec<(String, String)> {
-        self.calls
+        self.state
+            .lock()
+            .expect("no test panics while holding it")
+            .calls
+            .clone()
+    }
+
+    /// The lifetimes requested by every signing call, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn ttls(&self) -> Vec<i64> {
+        self.state
+            .lock()
+            .expect("no test panics while holding it")
+            .ttls
+            .clone()
+    }
+
+    /// The `(node_id, public_key)` pairs published so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn pq_calls(&self) -> Vec<(String, Vec<u8>)> {
+        self.state
+            .lock()
+            .expect("no test panics while holding it")
+            .pq_calls
+            .clone()
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, FakeAuthorityState>, DomainError> {
+        self.state
+            .lock()
+            .map_err(|_| DomainError::unavailable("the fake authority lock is poisoned"))
+    }
+}
+
+/// A deterministic 64-character hex digest for the fake authority.
+fn fake_fingerprint(value: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut digest = String::with_capacity(64);
+    for round in 0..4u64 {
+        state ^= round;
+        for byte in value.bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let _ = write!(digest, "{state:016x}");
+    }
+    digest
+}
+
+#[async_trait]
+impl NodeCertificateAuthority for FakeNodeCertificateAuthority {
+    async fn sign_node_csr(
+        &self,
+        node_name: &str,
+        csr_pem: &str,
+        now: Timestamp,
+        ttl_seconds: i64,
+    ) -> Result<IssuedNodeCertificate, DomainError> {
+        if node_name.trim().is_empty() {
+            return Err(DomainError::validation("node_name", "blank"));
+        }
+        if csr_pem.trim().is_empty() {
+            return Err(DomainError::validation("csr_pem", "blank"));
+        }
+        if ttl_seconds <= 0 {
+            return Err(DomainError::validation("ttl_seconds", "must be positive"));
+        }
+        let not_after = Timestamp::from_second(now.as_second() + ttl_seconds)
+            .map_err(|_| DomainError::validation("ttl_seconds", "out of range"))?;
+
+        let mut state = self.lock()?;
+        state.next_serial += 1;
+        let serial = state.next_serial;
+        state.calls.push((node_name.to_owned(), csr_pem.to_owned()));
+        state.ttls.push(ttl_seconds);
+        let certificate_pem = format!(
+            "-----BEGIN CERTIFICATE-----\n{node_name}\n{serial}\n-----END CERTIFICATE-----"
+        );
+        let fingerprint_sha256 = fake_fingerprint(&certificate_pem);
+
+        Ok(IssuedNodeCertificate {
+            certificate_pem,
+            serial: serial.to_string(),
+            fingerprint_sha256,
+            not_before: now,
+            not_after,
+        })
+    }
+
+    async fn revoke_certificate(&self, fingerprint_sha256: &str) -> Result<(), DomainError> {
+        let fingerprint = fingerprint_sha256.trim().to_ascii_lowercase();
+        if fingerprint.is_empty() {
+            return Err(DomainError::validation(
+                "fingerprint_sha256",
+                "must not be blank",
+            ));
+        }
+        self.lock()?.revoked.insert(fingerprint);
+        Ok(())
+    }
+
+    async fn is_revoked(&self, fingerprint_sha256: &str) -> Result<bool, DomainError> {
+        let fingerprint = fingerprint_sha256.trim().to_ascii_lowercase();
+        Ok(self.lock()?.revoked.contains(&fingerprint))
+    }
+
+    async fn sign_pq_public_key(
+        &self,
+        node_id: &str,
+        pq_public_key: &[u8],
+        now: Timestamp,
+        ttl_seconds: i64,
+    ) -> Result<String, DomainError> {
+        if node_id.trim().is_empty() {
+            return Err(DomainError::validation("node_id", "blank"));
+        }
+        if pq_public_key.is_empty() {
+            return Err(DomainError::validation("pq_public_key", "empty"));
+        }
+        if ttl_seconds <= 0 {
+            return Err(DomainError::validation("ttl_seconds", "must be positive"));
+        }
+        let not_after = Timestamp::from_second(now.as_second() + ttl_seconds)
+            .map_err(|_| DomainError::validation("ttl_seconds", "out of range"))?;
+
+        let mut state = self.lock()?;
+        state.next_serial += 1;
+        let serial = state.next_serial;
+        state
+            .pq_calls
+            .push((node_id.to_owned(), pq_public_key.to_vec()));
+        let object_pem = format!(
+            "-----BEGIN CERTIFICATE-----\npq\n{node_id}\n{serial}\n-----END CERTIFICATE-----"
+        );
+        state.pq_objects.insert(
+            object_pem.clone(),
+            FakePqObject {
+                node_id: node_id.to_owned(),
+                public_key: pq_public_key.to_vec(),
+                not_after,
+            },
+        );
+
+        Ok(object_pem)
+    }
+
+    async fn verify_pq_public_key(
+        &self,
+        object_pem: &str,
+        expected_node_id: &str,
+        now: Timestamp,
+    ) -> Result<Vec<u8>, DomainError> {
+        let state = self.lock()?;
+        let object = state
+            .pq_objects
+            .get(object_pem)
+            .ok_or_else(|| DomainError::validation("object_pem", "unknown signed object"))?;
+        if object.node_id != expected_node_id {
+            return Err(DomainError::validation(
+                "object_pem",
+                "the object names another node",
+            ));
+        }
+        if now > object.not_after {
+            return Err(DomainError::validation(
+                "object_pem",
+                "the object has expired",
+            ));
+        }
+        if state.revoked.contains(&fake_fingerprint(object_pem)) {
+            return Err(DomainError::validation(
+                "object_pem",
+                "the object is revoked",
+            ));
+        }
+
+        Ok(object.public_key.clone())
+    }
+
+    async fn certificate_fingerprint(&self, certificate_pem: &str) -> Result<String, DomainError> {
+        if certificate_pem.trim().is_empty() {
+            return Err(DomainError::validation("certificate_pem", "blank"));
+        }
+
+        Ok(fake_fingerprint(certificate_pem))
+    }
+
+    fn ca_pem(&self) -> String {
+        "-----BEGIN CERTIFICATE-----\nfake-ca\n-----END CERTIFICATE-----".to_owned()
+    }
+}
+
+/// A [`NodeChannelControl`] that records which nodes were evicted.
+#[derive(Debug, Clone, Default)]
+pub struct FakeNodeChannelControl {
+    evicted: Arc<Mutex<Vec<NodeId>>>,
+}
+
+impl FakeNodeChannelControl {
+    /// An evictor that records every eviction.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The nodes evicted so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn evicted(&self) -> Vec<NodeId> {
+        self.evicted
             .lock()
             .expect("no test panics while holding it")
             .clone()
@@ -1849,22 +2482,11 @@ impl FakeNodeCertificateAuthority {
 }
 
 #[async_trait]
-impl NodeCertificateAuthority for FakeNodeCertificateAuthority {
-    async fn sign_node_csr(&self, node_name: &str, csr_pem: &str) -> Result<String, DomainError> {
-        if csr_pem.trim().is_empty() {
-            return Err(DomainError::validation("csr_pem", "blank"));
+impl NodeChannelControl for FakeNodeChannelControl {
+    async fn evict(&self, node: NodeId) {
+        if let Ok(mut evicted) = self.evicted.lock() {
+            evicted.push(node);
         }
-        self.calls
-            .lock()
-            .expect("no test panics while holding it")
-            .push((node_name.to_owned(), csr_pem.to_owned()));
-        Ok(format!(
-            "-----BEGIN CERTIFICATE-----\n{node_name}\n-----END CERTIFICATE-----"
-        ))
-    }
-
-    fn ca_pem(&self) -> String {
-        "-----BEGIN CERTIFICATE-----\nfake-ca\n-----END CERTIFICATE-----".to_owned()
     }
 }
 

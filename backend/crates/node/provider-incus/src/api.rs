@@ -149,6 +149,8 @@ pub struct IncusCreate {
     pub disk_gb: u64,
     /// The per-instance network the instance's `eth0` attaches to.
     pub network: Option<String>,
+    /// The storage pool for the root disk; the transport's default when absent.
+    pub pool: Option<String>,
 }
 
 /// The two instance kinds Incus serves.
@@ -322,6 +324,8 @@ pub struct IncusCreateRequest {
     pub disk_gb: u64,
     /// The per-instance network the instance's `eth0` attaches to.
     pub network: Option<String>,
+    /// The storage pool for the root disk; the transport's default when absent.
+    pub pool: Option<String>,
 }
 
 /// The agent's view of the Incus daemon.
@@ -353,6 +357,7 @@ impl IncusApi {
                 memory_mb: request.memory_mb,
                 disk_gb: request.disk_gb,
                 network: request.network,
+                pool: request.pool,
             })
             .await?;
         self.transport.wait(&operation.id).await?;
@@ -1131,6 +1136,7 @@ mod tests {
             memory_mb: 1024,
             disk_gb: 10,
             network: None,
+            pool: None,
         })
         .await
         .expect("created");
@@ -1159,6 +1165,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 5,
             network: None,
+            pool: None,
         })
         .await
         .expect("created");

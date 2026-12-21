@@ -1,12 +1,14 @@
 //! Single-server transfers between nodes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use domain_audit::{AuditContext, AuditEvent, AuditSink, AuditSubject};
 use domain_backups::BackupRepository;
 use domain_nodes::NodeGateway;
 use domain_nodes::NodeRepository;
+use domain_nodes::gateway::InstanceRef;
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
     Allocation, BatchItem, BatchItemStatus, ServerRepository, ServerStatus, Transfer,
@@ -17,9 +19,11 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{
     AllocationId, ApiKeyId, NodeId, ServerId, TransferBatchId, TransferId, UserId,
 };
-use leaf_kernel::transfer::TransferSigner;
 
 use crate::service::Actor;
+use crate::transfer_relay::{
+    NoopTransferProgress, TransferBytePath, TransferCancel, TransferRelay, TransferRelayRequest,
+};
 
 /// What a caller supplies to transfer a server to another node.
 #[derive(Debug, Clone, Default)]
@@ -43,7 +47,206 @@ pub struct BatchRequest {
     pub backups: BTreeMap<ServerId, Vec<String>>,
 }
 
-/// Transfers servers between nodes and handles node reports.
+/// A unique callback event id a node reports over its authenticated channel.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TransferEventId(String);
+
+impl TransferEventId {
+    /// Validate an event id from the node channel.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the id is blank, longer than
+    /// 128 bytes, or contains whitespace or control characters.
+    pub fn new(value: impl Into<String>) -> Result<Self, DomainError> {
+        let value = value.into();
+        if value.trim().is_empty() {
+            return Err(DomainError::validation("event_id", "blank"));
+        }
+        if value.len() > 128 {
+            return Err(DomainError::validation("event_id", "too long"));
+        }
+        if value
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+        {
+            return Err(DomainError::validation(
+                "event_id",
+                "contains whitespace or control characters",
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    /// The id as it travels on the node channel.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TransferEventId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// The phase of one transfer callback a node reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferCallbackPhase {
+    /// The node made progress on its part of the transfer.
+    Progress {
+        /// The reported percentage, when known.
+        percent: Option<u32>,
+        /// The progress message, when reported.
+        message: Option<String>,
+    },
+    /// The destination node finished importing the instance.
+    Completed,
+    /// The node's part of the transfer failed.
+    Failed {
+        /// The failure reason.
+        reason: String,
+    },
+}
+
+/// One transfer callback a node delivered over the authenticated node channel.
+///
+/// `from_node` is the identity the channel authenticated, never a payload
+/// field, so a node cannot claim to be the other node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferCallback {
+    event_id: TransferEventId,
+    from_node: NodeId,
+    transfer_id: TransferId,
+    instance: InstanceRef,
+    phase: TransferCallbackPhase,
+}
+
+impl TransferCallback {
+    /// Build a callback bound to one transfer, instance, node, and event id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a failure reason is blank.
+    pub fn new(
+        event_id: TransferEventId,
+        from_node: NodeId,
+        transfer_id: TransferId,
+        instance: InstanceRef,
+        phase: TransferCallbackPhase,
+    ) -> Result<Self, DomainError> {
+        if let TransferCallbackPhase::Failed { reason } = &phase
+            && reason.trim().is_empty()
+        {
+            return Err(DomainError::validation("reason", "blank"));
+        }
+        Ok(Self {
+            event_id,
+            from_node,
+            transfer_id,
+            instance,
+            phase,
+        })
+    }
+
+    /// Build a progress callback.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the callback validation failure.
+    pub fn progress(
+        event_id: TransferEventId,
+        from_node: NodeId,
+        transfer_id: TransferId,
+        instance: InstanceRef,
+        percent: Option<u32>,
+        message: Option<String>,
+    ) -> Result<Self, DomainError> {
+        Self::new(
+            event_id,
+            from_node,
+            transfer_id,
+            instance,
+            TransferCallbackPhase::Progress { percent, message },
+        )
+    }
+
+    /// Build the destination node's completion callback.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the callback validation failure.
+    pub fn completed(
+        event_id: TransferEventId,
+        from_node: NodeId,
+        transfer_id: TransferId,
+        instance: InstanceRef,
+    ) -> Result<Self, DomainError> {
+        Self::new(
+            event_id,
+            from_node,
+            transfer_id,
+            instance,
+            TransferCallbackPhase::Completed,
+        )
+    }
+
+    /// Build a failure callback.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the reason is blank.
+    pub fn failed(
+        event_id: TransferEventId,
+        from_node: NodeId,
+        transfer_id: TransferId,
+        instance: InstanceRef,
+        reason: impl Into<String>,
+    ) -> Result<Self, DomainError> {
+        Self::new(
+            event_id,
+            from_node,
+            transfer_id,
+            instance,
+            TransferCallbackPhase::Failed {
+                reason: reason.into(),
+            },
+        )
+    }
+
+    /// The unique event id used for acknowledgement and deduplication.
+    #[must_use]
+    pub fn event_id(&self) -> &TransferEventId {
+        &self.event_id
+    }
+
+    /// The authenticated node the callback came from.
+    #[must_use]
+    pub fn from_node(&self) -> NodeId {
+        self.from_node
+    }
+
+    /// The transfer the callback concerns.
+    #[must_use]
+    pub fn transfer_id(&self) -> TransferId {
+        self.transfer_id
+    }
+
+    /// The instance the callback concerns.
+    #[must_use]
+    pub fn instance(&self) -> &InstanceRef {
+        &self.instance
+    }
+
+    /// The callback phase.
+    #[must_use]
+    pub fn phase(&self) -> &TransferCallbackPhase {
+        &self.phase
+    }
+}
+
+/// Transfers servers between nodes and handles node callbacks.
 pub struct TransferService {
     servers: Arc<dyn ServerRepository>,
     nodes: Arc<dyn NodeRepository>,
@@ -54,7 +257,9 @@ pub struct TransferService {
     backups: Arc<dyn BackupRepository>,
     clock: Arc<dyn Clock>,
     jobs: Arc<dyn JobQueue>,
-    signer: Arc<TransferSigner>,
+    relay: Arc<dyn TransferRelay>,
+    seen_events: Mutex<BTreeSet<TransferEventId>>,
+    cancels: Mutex<BTreeMap<TransferId, TransferCancel>>,
 }
 
 impl TransferService {
@@ -74,7 +279,7 @@ impl TransferService {
         backups: Arc<dyn BackupRepository>,
         clock: Arc<dyn Clock>,
         jobs: Arc<dyn JobQueue>,
-        signer: Arc<TransferSigner>,
+        relay: Arc<dyn TransferRelay>,
     ) -> Self {
         Self {
             servers,
@@ -86,7 +291,9 @@ impl TransferService {
             backups,
             clock,
             jobs,
-            signer,
+            relay,
+            seen_events: Mutex::new(BTreeSet::new()),
+            cancels: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -263,20 +470,21 @@ impl TransferService {
         Ok(transfer)
     }
 
-    /// Ask the source node to start a queued transfer.
+    /// Start a queued transfer through the panel relay.
     ///
     /// Idempotent: a retried job for a transfer that is no longer in progress
-    /// does nothing.
+    /// does nothing. Completion and failure callbacks arrive over the node
+    /// channel and are applied by [`apply_callback`](Self::apply_callback).
     ///
     /// # Errors
     ///
-    /// Propagates storage failures; a node failure is recorded on the transfer
-    /// and the server.
+    /// Propagates storage failures; a relay failure is recorded on the
+    /// transfer and the server.
     pub async fn run_transfer(&self, id: TransferId) -> Result<(), DomainError> {
         let Some(mut transfer) = self.transfers.find_by_id(id).await? else {
             return Ok(());
         };
-        if transfer.status() != domain_servers::TransferStatus::InProgress {
+        if transfer.status() != TransferStatus::InProgress {
             return Ok(());
         }
         if transfer.is_dispatched() {
@@ -286,103 +494,183 @@ impl TransferService {
             return Ok(());
         };
         let provider_id = server.provider_id().unwrap_or_default().to_owned();
+        let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
         let allocation_strings: Vec<String> = transfer
             .allocations()
             .iter()
             .map(ToString::to_string)
             .collect();
-        let (credential, _) = self.signer.mint_instance_transfer(
+        let request = TransferRelayRequest::new(
+            transfer.id(),
             transfer.server_id(),
-            provider_id.clone(),
-            transfer.source_node().to_string(),
-            transfer.target_node().to_string(),
-            allocation_strings.clone(),
+            instance,
+            transfer.source_node(),
+            transfer.target_node(),
+            allocation_strings,
+            TransferBytePath::PanelRelay,
         )?;
         transfer.mark_dispatched(self.clock.now());
         self.transfers.update(&transfer).await?;
-        if let Err(error) = self
-            .gateway
-            .transfer_instance(
-                transfer.source_node(),
-                &provider_id,
-                transfer.target_node(),
-                &allocation_strings,
-                &credential,
-            )
-            .await
-        {
-            let mut failed = transfer.clone();
-            failed.fail(error.to_string(), self.clock.now());
-            self.transfers.update(&failed).await?;
-            for claimed in transfer.allocations() {
-                let _ = self.servers.release_allocation(*claimed).await;
+        let cancel = TransferCancel::new();
+        self.cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(transfer.id(), cancel.clone());
+        let result = self
+            .relay
+            .relay(request, cancel, Box::new(NoopTransferProgress))
+            .await;
+        self.cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&transfer.id());
+        if let Err(error) = result {
+            // A callback or an administrator may already have finished the
+            // transfer while the relay unwound; never overwrite that outcome.
+            if let Some(current) = self.transfers.find_by_id(id).await?
+                && current.is_active()
+            {
+                self.fail_transfer(current, error.to_string()).await?;
             }
-            if let Some(mut server) = self.servers.find_by_id(transfer.server_id()).await? {
-                server.fail_migrate("transfer failed");
-                self.servers.update(&server).await?;
-            }
-            self.record_activity(
-                None,
-                None,
-                AuditEvent::ServerTransferFail,
-                vec![AuditSubject::server(transfer.server_id(), None)],
-                serde_json::json!({ "reason": error.to_string() }),
-            )
-            .await?;
         }
         Ok(())
     }
 
-    /// Handle a success or failure report from a node.
+    /// Apply one transfer callback a node reported over the authenticated node
+    /// channel.
+    ///
+    /// Each event id is applied once: a repeated id is acknowledged without
+    /// re-applying it. Only the destination node's completion succeeds the
+    /// transfer; a failure from either node fails it and frees its reserved
+    /// allocations; a failure after the transfer finished is ignored.
     ///
     /// # Errors
     ///
-    /// Returns `409` for a success report from the old node and `404` when the
-    /// server is unknown.
-    pub async fn report(
+    /// Returns `404` for an unknown transfer or server, `403` for a callback
+    /// from a node that does not own the transfer or an instance that does not
+    /// match, and `409` for a success report from the source node.
+    pub async fn apply_callback(
         &self,
-        id: ServerId,
-        from_new_node: bool,
-        failure: Option<String>,
+        callback: TransferCallback,
     ) -> Result<Transfer, DomainError> {
-        let Some(mut transfer) = self.transfers.active_for_server(id).await? else {
-            let mut history = self.transfers.list().await?;
-            history.retain(|item| item.server_id() == id);
-            return history
-                .pop()
+        let first_application = {
+            let mut seen = self
+                .seen_events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            seen.insert(callback.event_id().clone())
+        };
+        if !first_application {
+            return self
+                .transfers
+                .find_by_id(callback.transfer_id())
+                .await?
                 .ok_or_else(|| DomainError::not_found("transfer"));
-        };
-        if failure.is_none() && !from_new_node {
-            return Err(DomainError::conflict(
-                "a transfer success must come from the new node",
-            ));
         }
-        if let Some(reason) = failure {
-            let reason_text = reason.clone();
-            transfer.fail(reason, self.clock.now());
-            self.transfers.update(&transfer).await?;
-            for claimed in transfer.allocations() {
-                let _ = self.servers.release_allocation(*claimed).await;
-            }
-            if let Some(mut server) = self.servers.find_by_id(id).await? {
-                server.fail_migrate("transfer failed");
-                self.servers.update(&server).await?;
-            }
-            self.record_activity(
-                None,
-                None,
-                AuditEvent::ServerTransferFail,
-                vec![AuditSubject::server(id, None)],
-                serde_json::json!({ "reason": reason_text.clone() }),
-            )
-            .await?;
-            self.finish_batch_item_for_server(id, false, Some(reason_text))
-                .await?;
-            return Ok(transfer);
+        let result = self.apply_callback_once(&callback).await;
+        if result.is_err() {
+            self.seen_events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(callback.event_id());
         }
-        let Some(mut server) = self.servers.find_by_id(id).await? else {
-            return Err(DomainError::not_found("server"));
+        result
+    }
+
+    /// Apply a Wings shim transfer status report for `server_id`.
+    ///
+    /// The shim names the server, not the transfer, so the active transfer is
+    /// looked up by server. A report with no active transfer is a late report
+    /// and is ignored; an old-node success is refused by [`Self::apply_callback`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::apply_callback`] and propagates
+    /// storage failures.
+    pub async fn apply_shim_transfer_report(
+        &self,
+        node: NodeId,
+        server_id: ServerId,
+        successful: bool,
+        event_id: &str,
+    ) -> Result<(), DomainError> {
+        let Some(transfer) = self.transfers.active_for_server(server_id).await? else {
+            return Ok(());
         };
+        let server = self
+            .servers
+            .find_by_id(server_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server.provider_id().unwrap_or_default(),
+        )?;
+        let event_id = TransferEventId::new(event_id)?;
+        let phase = if successful {
+            TransferCallbackPhase::Completed
+        } else {
+            TransferCallbackPhase::Failed {
+                reason: "transfer failed".to_owned(),
+            }
+        };
+        let callback = TransferCallback::new(event_id, node, transfer.id(), instance, phase)?;
+        self.apply_callback(callback).await.map(|_| ())
+    }
+
+    async fn apply_callback_once(
+        &self,
+        callback: &TransferCallback,
+    ) -> Result<Transfer, DomainError> {
+        let transfer = self
+            .transfers
+            .find_by_id(callback.transfer_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("transfer"))?;
+        if callback.from_node() != transfer.source_node()
+            && callback.from_node() != transfer.target_node()
+        {
+            return Err(DomainError::Forbidden);
+        }
+        let server = self
+            .servers
+            .find_by_id(transfer.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let provider_id = server.provider_id().unwrap_or_default();
+        if server.kind().as_str() != callback.instance().kind().as_str()
+            || provider_id != callback.instance().id()
+        {
+            return Err(DomainError::Forbidden);
+        }
+        match callback.phase() {
+            TransferCallbackPhase::Progress { .. } => Ok(transfer),
+            TransferCallbackPhase::Completed => {
+                if callback.from_node() != transfer.target_node() {
+                    return Err(DomainError::conflict(
+                        "a transfer success must come from the new node",
+                    ));
+                }
+                if !transfer.is_active() {
+                    return Ok(transfer);
+                }
+                self.complete_transfer(transfer, server).await
+            }
+            TransferCallbackPhase::Failed { reason } => {
+                if !transfer.is_active() {
+                    return Ok(transfer);
+                }
+                self.fail_transfer(transfer, reason.clone()).await
+            }
+        }
+    }
+
+    async fn complete_transfer(
+        &self,
+        mut transfer: Transfer,
+        mut server: domain_servers::Server,
+    ) -> Result<Transfer, DomainError> {
+        let id = transfer.server_id();
         let old_node = server.node_id();
         let old_allocations: Vec<AllocationId> = self
             .servers
@@ -407,10 +695,8 @@ impl TransferService {
         }
         self.settle_backups(&transfer, id, old_node).await?;
         if let Some(provider_id) = server.provider_id() {
-            let _ = self
-                .gateway
-                .delete_instance(old_node, provider_id, server.kind().as_str())
-                .await;
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+            let _ = self.gateway.delete_instance(old_node, &instance).await;
         }
         transfer.succeed(self.clock.now());
         self.transfers.update(&transfer).await?;
@@ -424,6 +710,47 @@ impl TransferService {
         .await?;
         self.finish_batch_item_for_server(id, true, None).await?;
         Ok(transfer)
+    }
+
+    async fn fail_transfer(
+        &self,
+        mut transfer: Transfer,
+        reason: String,
+    ) -> Result<Transfer, DomainError> {
+        let id = transfer.server_id();
+        let reason_text = reason.clone();
+        transfer.fail(reason, self.clock.now());
+        self.transfers.update(&transfer).await?;
+        for claimed in transfer.allocations() {
+            let _ = self.servers.release_allocation(*claimed).await;
+        }
+        if let Some(mut server) = self.servers.find_by_id(id).await? {
+            server.fail_migrate("transfer failed");
+            self.servers.update(&server).await?;
+        }
+        self.record_activity(
+            None,
+            None,
+            AuditEvent::ServerTransferFail,
+            vec![AuditSubject::server(id, None)],
+            serde_json::json!({ "reason": reason_text.clone() }),
+        )
+        .await?;
+        self.finish_batch_item_for_server(id, false, Some(reason_text))
+            .await?;
+        Ok(transfer)
+    }
+
+    fn cancel_relay(&self, id: TransferId) {
+        let cancel = self
+            .cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .cloned();
+        if let Some(cancel) = cancel {
+            cancel.cancel();
+        }
     }
 
     /// Move listed backups to the target node and drop unlisted backups held
@@ -467,6 +794,7 @@ impl TransferService {
             {
                 continue;
             }
+            self.cancel_relay(transfer.id());
             transfer.fail(reason.to_owned(), self.clock.now());
             self.transfers.update(&transfer).await?;
             for claimed in transfer.allocations() {
@@ -501,11 +829,13 @@ impl TransferService {
         let Some(mut transfer) = self.transfers.active_for_server(id).await? else {
             return Err(DomainError::not_acceptable("no active transfer"));
         };
+        self.cancel_relay(transfer.id());
         if let Some(server) = self.servers.find_by_id(id).await? {
             let provider_id = server.provider_id().unwrap_or_default().to_owned();
+            let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
             let _ = self
                 .gateway
-                .cancel_transfer(transfer.source_node(), &provider_id)
+                .cancel_transfer(transfer.source_node(), &instance)
                 .await;
             if let Some(mut server) = self.servers.find_by_id(id).await? {
                 server.fail_migrate("transfer cancelled");
@@ -767,11 +1097,13 @@ impl TransferService {
             return Ok(());
         };
         let provider_id = server.provider_id().unwrap_or_default().to_owned();
+        let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
         let _ = self
             .gateway
-            .cancel_transfer(batch.source_node(), &provider_id)
+            .cancel_transfer(batch.source_node(), &instance)
             .await;
         if let Some(mut transfer) = self.transfers.active_for_server(server_id).await? {
+            self.cancel_relay(transfer.id());
             let now = self.clock.now();
             let reason = if timed_out {
                 "transfer timed out".to_owned()
@@ -898,11 +1230,14 @@ impl TransferService {
             let Some(provider_id) = server.provider_id().map(ToOwned::to_owned) else {
                 continue;
             };
+            let Ok(instance) = InstanceRef::parse(server.kind().as_str(), &provider_id) else {
+                continue;
+            };
             let started = self
                 .gateway
                 .power_instance(
                     server.node_id(),
-                    &provider_id,
+                    &instance,
                     domain_nodes::gateway::PowerAction::Start,
                 )
                 .await
@@ -979,12 +1314,21 @@ impl TransferService {
                 )
                 .await;
         };
+        let Ok(instance) = InstanceRef::parse(server.kind().as_str(), &provider_id) else {
+            return self
+                .fail_batch_item(
+                    batch,
+                    index,
+                    "the server instance reference is invalid".to_owned(),
+                )
+                .await;
+        };
         if was_running && server.status() == ServerStatus::Running {
             if let Err(error) = self
                 .gateway
                 .power_instance(
                     batch.source_node(),
-                    &provider_id,
+                    &instance,
                     domain_nodes::gateway::PowerAction::Stop,
                 )
                 .await

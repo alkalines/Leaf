@@ -52,6 +52,8 @@ where
     round_trips_readings(build().await.as_ref()).await;
     round_trips_credentials(build().await.as_ref()).await;
     round_trips_connection_and_service_fields(build().await.as_ref()).await;
+    round_trips_observed_state(build().await.as_ref()).await;
+    round_trips_capability_snapshot(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -300,6 +302,122 @@ async fn reports_a_missing_node_as_absent(repository: &dyn NodeRepository) {
             .expect("lookup succeeds"),
         None
     );
+}
+
+async fn round_trips_observed_state(repository: &dyn NodeRepository) {
+    use std::collections::BTreeMap;
+
+    use crate::gateway::{
+        CapabilityOperation, CapabilityScope, CapabilityState, InstanceKind, NodeCapabilities,
+    };
+    use crate::observed::{
+        AppliedConfigStatus, FirewallEnforcement, NodeHealth, NodeObservedState,
+        ObservedAppliedConfig, ObservedDataRoot, ObservedInstance, ObservedLifecycle,
+    };
+
+    let observed_at = "2026-12-15T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .expect("a valid instant");
+    let capabilities = NodeCapabilities::from_entries(BTreeMap::from([
+        (
+            (CapabilityScope::Node, CapabilityOperation::SystemInfo),
+            CapabilityState::Ready,
+        ),
+        (
+            (CapabilityScope::Node, CapabilityOperation::Firewall),
+            CapabilityState::unavailable("nft is absent").expect("a reason"),
+        ),
+        (
+            (
+                CapabilityScope::Instance(InstanceKind::Vm),
+                CapabilityOperation::InstanceCreate,
+            ),
+            CapabilityState::Unsupported,
+        ),
+    ]))
+    .expect("a valid snapshot");
+    let state = NodeObservedState::new(
+        "boot-1",
+        7,
+        observed_at,
+        NodeHealth::degraded("one provider is down").expect("a reason"),
+        BTreeMap::from([("agent".to_owned(), "0.1.0".to_owned())]),
+        capabilities,
+        vec![ObservedDataRoot::new("volumes", true, true, 1_000, 400, None).expect("a valid root")],
+        FirewallEnforcement::unavailable("nft is absent").expect("a reason"),
+        Some(
+            ObservedAppliedConfig::new(
+                6,
+                "digest-6",
+                AppliedConfigStatus::RestartRequired {
+                    reason: "bootstrap changed".to_owned(),
+                },
+            )
+            .expect("a valid applied config"),
+        ),
+        vec![
+            ObservedInstance::new(
+                "vm-1",
+                InstanceKind::Vm,
+                ObservedLifecycle::Installing,
+                observed_at,
+            )
+            .expect("a valid instance")
+            .with_operation("op-1", Some(40), Some("copying"))
+            .expect("a valid operation"),
+        ],
+    )
+    .expect("a valid snapshot");
+
+    let mut stored = node("observed");
+    stored.record_observed_state(state.clone(), observed_at);
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+
+    assert_eq!(found, stored);
+    assert_eq!(found.observed_state(), Some(&state));
+    assert_eq!(found.capabilities(), state.capabilities());
+    assert_eq!(found.last_seen(), Some(observed_at));
+
+    let mut cleared = stored.clone();
+    cleared.set_last_seen(None);
+    repository.update(&cleared).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated, cleared);
+}
+
+async fn round_trips_capability_snapshot(repository: &dyn NodeRepository) {
+    use std::collections::BTreeMap;
+
+    use crate::gateway::{CapabilityOperation, CapabilityScope, CapabilityState, NodeCapabilities};
+
+    let capabilities = NodeCapabilities::from_entries(BTreeMap::from([(
+        (CapabilityScope::Node, CapabilityOperation::Diagnostics),
+        CapabilityState::unavailable("log buffer is full").expect("a reason"),
+    )]))
+    .expect("a valid snapshot");
+    let mut stored = node("capabilities");
+    stored.record_capabilities(capabilities.clone());
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+
+    assert_eq!(found, stored);
+    assert_eq!(found.observed_state(), None);
+    assert_eq!(found.capabilities(), &capabilities);
 }
 
 #[cfg(feature = "fakes")]

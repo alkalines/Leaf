@@ -1028,10 +1028,6 @@ pub fn router() -> Router<AppState> {
             route_get(activity::list_server_activity),
         )
         .route(
-            "/api/v1/nodes/{id}/activity",
-            route_post(activity::ingest_node_activity),
-        )
-        .route(
             "/api/v1/webhooks",
             route_get(webhooks::list).post(webhooks::create),
         )
@@ -1085,7 +1081,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             activity::list_account_activity,
             activity::list_admin_activity,
             activity::list_server_activity,
-            activity::ingest_node_activity,
             webhooks::list_types,
             webhooks::list_events,
             webhooks::list,

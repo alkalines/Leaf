@@ -9,6 +9,7 @@ use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::PoolId;
+use crate::pool_binding::PoolRootBinding;
 
 /// The storage backend a pool is backed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -134,6 +135,8 @@ pub struct StoragePool {
     name: String,
     kind: PoolKind,
     path: String,
+    #[serde(default)]
+    root_binding: Option<PoolRootBinding>,
     nodes: BTreeSet<NodeId>,
     capacity: PoolCapacity,
 }
@@ -159,9 +162,30 @@ impl StoragePool {
             name,
             kind,
             path,
+            root_binding: None,
             nodes: BTreeSet::new(),
             capacity: PoolCapacity::unknown(),
         })
+    }
+
+    /// Create a pool bound to a data root on one node.
+    ///
+    /// The binding is validated separately by
+    /// [`crate::validate_pool_binding`] against the node's reported roots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn new_bound(
+        id: PoolId,
+        name: String,
+        kind: PoolKind,
+        path: String,
+        binding: PoolRootBinding,
+    ) -> Result<Self, DomainError> {
+        let mut pool = Self::new(id, name, kind, path)?;
+        pool.root_binding = Some(binding);
+        Ok(pool)
     }
 
     /// The pool identifier.
@@ -200,6 +224,12 @@ impl StoragePool {
         self.capacity
     }
 
+    /// The data root this pool is bound to, when it is bound.
+    #[must_use]
+    pub fn root_binding(&self) -> Option<&PoolRootBinding> {
+        self.root_binding.as_ref()
+    }
+
     /// Associate a node with the pool.
     pub fn add_node(&mut self, node: NodeId) {
         self.nodes.insert(node);
@@ -227,6 +257,27 @@ impl StoragePool {
 
         self.name = name;
         self.path = path;
+        Ok(())
+    }
+
+    /// Refuse changing the pool's driver on an existing pool.
+    ///
+    /// A pool's driver is fixed when the node creates the pool; changing it
+    /// requires a restart, so the panel rejects the change as
+    /// restart-required.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotAcceptable`] naming the pool and both
+    /// drivers.
+    pub fn ensure_driver_unchanged(&self, driver: PoolKind) -> Result<(), DomainError> {
+        if driver != self.kind {
+            return Err(DomainError::not_acceptable(format!(
+                "changing the driver of pool `{}` from `{}` to `{driver}` requires a restart",
+                self.name, self.kind
+            )));
+        }
+
         Ok(())
     }
 

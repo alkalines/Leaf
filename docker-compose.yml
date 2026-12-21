@@ -88,44 +88,249 @@ services:
     volumes:
       - ./data/pki:/data/pki
 
-  # The node runtime: the agent and Wings run as foreground processes logging to
-  # Docker. Incus and Docker live on the host; the container reaches them through
-  # the mounted unix sockets. Host networking lets the node firewall manage the
-  # host's nftables table. Profile `node`, started with `just node-up`.
-  node:
+  # --- Real node runtime (profile `node`) ---------------------------------
+  #
+  # The network-facing agent runs unprivileged on the `node-net` bridge and
+  # owns only its own node identity, config, state and private IPC volumes.
+  # Host authority lives in narrow executors:
+  #   firewall-executor     host network, CAP_NET_ADMIN only, no TCP listener
+  #   incus-executor        host Incus unix socket only
+  #   docker-policy-broker  host Docker socket only, exposes a policy socket
+  #   game-executor + wings private game network, Docker through the broker
+  #   upnp-service          separate unprivileged process, IPC only
+  #   host-facts            read-only, IPC only
+  #
+# No node service mounts ./data, the deployment CA key, /var/lib/incus as a
+# directory, or the host Docker socket except the policy broker.
+#
+# Each private IPC volume carries a node-local `token` file that the node
+# entrypoint creates atomically on first use and exports as the matching
+# executor token variable; the bins never fall back to plaintext or TCP.
+
+  node-agent:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    networks: ["node-net"]
+    cap_drop: ["ALL"]
+    command: ["/usr/local/bin/leaf-agent"]
+    environment:
+      AGENT_PROVIDER: real
+      AGENT_BIND: 0.0.0.0:7171
+      AGENT_NODE_ID: node-1
+      AGENT_PKI_DIR: /etc/leaf/pki
+      LEAF_CONFIG: /etc/leaf/config.yml
+      LEAF_STATE_DIR: /var/lib/leaf
+      LEAF_FIREWALL_SOCKET: /run/leaf/firewall/executor.sock
+      LEAF_INCUS_SOCKET: /run/leaf/incus/executor.sock
+      LEAF_DOCKER_BROKER_SOCKET: /run/leaf/docker/docker.sock
+      LEAF_GAME_SOCKET: /run/leaf/game/executor.sock
+      LEAF_HOST_FACTS_SOCKET: /run/leaf/host-facts/facts.sock
+      LEAF_UPNP_SOCKET: /run/leaf/upnp/upnp.sock
+      LEAF_WINGS_CREDENTIAL_FILE: /run/secrets/wings-credential
+    ports:
+      - "7171:7171"
+    volumes:
+      - node-1-config:/etc/leaf
+      - node-1-pki:/etc/leaf/pki
+      - node-1-state:/var/lib/leaf
+      - node-1-secrets:/run/secrets
+      - firewall-ipc:/run/leaf/firewall
+      - incus-ipc:/run/leaf/incus
+      - docker-broker-ipc:/run/leaf/docker
+      - game-ipc:/run/leaf/game
+      - host-facts-ipc:/run/leaf/host-facts
+      - upnp-ipc:/run/leaf/upnp
+    depends_on:
+      - firewall-executor
+      - incus-executor
+      - docker-policy-broker
+      - game-executor
+      - host-facts
+
+  firewall-executor:
+    image: leaf-node:dev
     build:
       context: .
       dockerfile: docker/images.Dockerfile
       target: node
     profiles: ["node"]
     network_mode: host
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
+    cap_add: ["NET_ADMIN"]
+    cap_drop: ["ALL"]
+    command: ["/usr/local/bin/firewall-executor"]
     environment:
-      AGENT_PROVIDER: real
-      AGENT_BIND: 0.0.0.0:7171
-      AGENT_NODE_ID: node-1
-      AGENT_PKI_DIR: /data/pki
-      AGENT_WINGS_URL: http://127.0.0.1:8082
-      AGENT_FIREWALL_UPLINK: ${LEAF_FIREWALL_UPLINK:-eth0}
-      AGENT_FIREWALL_STATE_PATH: /data/firewall-state.json
-      AGENT_UPNP_ENABLED: ${LEAF_UPNP_ENABLED:-true}
-      AGENT_UPNP_SSDP_BIND: 0.0.0.0:1900
-      AGENT_UPNP_HTTP_BIND: 0.0.0.0:8089
-      AGENT_UPNP_LOCATION_HOST: ${LEAF_UPNP_LOCATION_HOST:-127.0.0.1}
-      AGENT_UPNP_MAX_TTL_SECONDS: "3600"
+      LEAF_FIREWALL_IPC: /run/leaf/firewall/executor.sock
+      LEAF_FIREWALL_UPLINK: ${LEAF_FIREWALL_UPLINK:-eth0}
+      LEAF_FIREWALL_STATE_PATH: /var/lib/leaf/firewall/state.json
     volumes:
-      - ./data:/data
-      # Host Docker bind-mounts Wings files by their path inside the container
-      # (server data, passwd/group, machine-id, install scripts), so both sides
-      # must be the same absolute path.
-      - /var/lib/pelican:/var/lib/pelican
-      - /etc/pelican:/etc/pelican
-      - /tmp/pelican:/tmp/pelican
-      - /var/lib/incus:/var/lib/incus
+      - firewall-ipc:/run/leaf/firewall
+      - firewall-state:/var/lib/leaf/firewall
+
+  incus-executor:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    network_mode: none
+    cap_drop: ["ALL"]
+    user: "10003:10003"
+    group_add:
+      - "${INCUS_GID:-999}"
+    command: ["/usr/local/bin/incus-executor"]
+    environment:
+      INCUS_SOCKET: /var/lib/incus/unix.socket
+      LEAF_INCUS_IPC: /run/leaf/incus/executor.sock
+      LEAF_REQUIRE_SOCKET: /var/lib/incus/unix.socket
+    volumes:
+      - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket
+      - incus-ipc:/run/leaf/incus
+
+  docker-policy-broker:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    network_mode: none
+    cap_drop: ["ALL"]
+    user: "10002:10002"
+    group_add:
+      - "${DOCKER_GID:-999}"
+    command: ["/usr/local/bin/docker-policy-broker"]
+    environment:
+      DOCKER_SOCKET: /var/run/docker.sock
+      LEAF_DOCKER_BROKER_SOCKET: /run/leaf/docker/docker.sock
+      LEAF_REQUIRE_SOCKET: /var/run/docker.sock
+    volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - docker-broker-ipc:/run/leaf/docker
+
+  game-executor:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    networks: ["game-net"]
+    cap_drop: ["ALL"]
+    user: "10004:10004"
+    command: ["/usr/local/bin/game-executor"]
+    environment:
+      LEAF_GAME_IPC: /run/leaf/game/executor.sock
+      LEAF_SHIM_ENDPOINT: 127.0.0.1:8081
+      LEAF_WINGS_URL: http://wings:8082
+      LEAF_WINGS_BINARY: /usr/local/bin/wings
+      LEAF_WINGS_CONFIG: /tmp/leaf-wings/config.yml
+      LEAF_GAME_DATA_ROOT: /var/lib/pelican/volumes
+      LEAF_GAME_WORKLOAD_ROOTS: /var/lib/pelican
+      LEAF_GAME_CREDENTIAL_FILE: /run/leaf/game/wings-credential
+      LEAF_GAME_NETWORK: leaf-wings0
+      DOCKER_HOST: unix:///run/leaf/docker/docker.sock
+    volumes:
+      - game-ipc:/run/leaf/game
+      - docker-broker-ipc:/run/leaf/docker
+      - node-1-secrets:/run/secrets:ro
+      - /var/lib/pelican:/var/lib/pelican
+      - /tmp/pelican:/tmp/pelican
+    depends_on:
+      - docker-policy-broker
+      - wings
+
+  wings:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    networks: ["game-net"]
+    cap_drop: ["ALL"]
+    user: "10005:10005"
+    command: ["/usr/local/bin/wings"]
+    environment:
+      LEAF_WINGS_REMOTE: http://game-executor:8081
+      LEAF_WINGS_TEMPLATE: /etc/pelican/config.yml
+      LEAF_WINGS_CREDENTIAL_FILE: /run/secrets/wings-credential
+      LEAF_WINGS_TOKEN_ID: node-1
+      LEAF_WINGS_CONFIG: /tmp/leaf-wings/config.yml
+      DOCKER_HOST: unix:///run/leaf/docker/docker.sock
+      LEAF_REQUIRE_SOCKET: /run/leaf/docker/docker.sock
+    volumes:
+      - node-1-wings-config:/etc/pelican:ro
+      - node-1-secrets:/run/secrets:ro
+      - docker-broker-ipc:/run/leaf/docker
+      - /var/lib/pelican:/var/lib/pelican
+      - /tmp/pelican:/tmp/pelican
+    depends_on:
+      - docker-policy-broker
+
+  upnp-service:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    network_mode: none
+    cap_drop: ["ALL"]
+    user: "10006:10006"
+    command: ["/usr/local/bin/upnp-service"]
+    environment:
+      LEAF_UPNP_IPC: /run/leaf/upnp/upnp.sock
+      LEAF_UPNP_ENABLED: ${LEAF_UPNP_ENABLED:-true}
+      LEAF_FIREWALL_SOCKET: /run/leaf/firewall/executor.sock
+    volumes:
+      - upnp-ipc:/run/leaf/upnp
+      - firewall-ipc:/run/leaf/firewall
+
+  host-facts:
+    image: leaf-node:dev
+    build:
+      context: .
+      dockerfile: docker/images.Dockerfile
+      target: node
+    profiles: ["node"]
+    network_mode: none
+    cap_drop: ["ALL"]
+    user: "10007:10007"
+    read_only: true
+    command: ["/usr/local/bin/host-facts"]
+    environment:
+      LEAF_HOST_FACTS_IPC: /run/leaf/host-facts/facts.sock
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+    volumes:
+      - host-facts-ipc:/run/leaf/host-facts
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+
+networks:
+  node-net:
+    driver: bridge
+  game-net:
+    driver: bridge
+    internal: true
 
 volumes:
   pgdata:
   cargo-cache:
+  node-1-config:
+  node-1-pki:
+  node-1-state:
+  node-1-wings-config:
+  node-1-secrets:
+  firewall-ipc:
+  firewall-state:
+  incus-ipc:
+  docker-broker-ipc:
+  game-ipc:
+  host-facts-ipc:
+  upnp-ipc:

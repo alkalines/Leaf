@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use domain_backups::BackupArchiveTransport;
+use domain_backups::BackupStorageAccess;
 use hmac::{Hmac, KeyInit, Mac};
 use leaf_kernel::error::DomainError;
 use sha2::{Digest, Sha256};
@@ -204,7 +204,7 @@ fn expect_success(status: u16, operation: &str) -> Result<(), DomainError> {
 }
 
 #[async_trait]
-impl BackupArchiveTransport for S3BackupTransport {
+impl BackupStorageAccess for S3BackupTransport {
     async fn start_multipart(
         &self,
         configuration: &BTreeMap<String, String>,
@@ -247,6 +247,41 @@ impl BackupArchiveTransport for S3BackupTransport {
         )
     }
 
+    fn presign_upload(
+        &self,
+        configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        let store = Store::from_configuration(configuration)?;
+        let location = parse_location(location)?;
+        let path = store.object_path(&location);
+        store.presign("PUT", &path, &[], expires_seconds)
+    }
+
+    fn presign_download(
+        &self,
+        configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        let store = Store::from_configuration(configuration)?;
+        let location = parse_location(location)?;
+        let path = store.object_path(&location);
+        store.presign("GET", &path, &[], expires_seconds)
+    }
+
+    fn presign_delete(
+        &self,
+        configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        let store = Store::from_configuration(configuration)?;
+        let location = parse_location(location)?;
+        let path = store.object_path(&location);
+        store.presign("DELETE", &path, &[], expires_seconds)
+    }
     async fn complete_multipart(
         &self,
         configuration: &BTreeMap<String, String>,

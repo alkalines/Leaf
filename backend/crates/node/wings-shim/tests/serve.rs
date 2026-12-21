@@ -12,7 +12,10 @@ use wings_shim::{Credentials, InstallScript, ServerRecord, Shim};
 #[tokio::test]
 #[ignore = "serves a shim for a manual Wings run"]
 async fn serve_one_game_server() {
-    let shim = Shim::new(Credentials::new("leaf-dev-node", "leaf-dev-token"));
+    let shim = Shim::new(
+        Credentials::new("node-1", "node-local-credential-0123456789abcdef")
+            .expect("valid credentials"),
+    );
     let uuid = "6a1c1f1e-0000-4000-8000-0000000000b1";
 
     shim.put(ServerRecord {

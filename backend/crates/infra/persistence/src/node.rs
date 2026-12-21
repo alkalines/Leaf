@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use db_entities::node;
 use domain_nodes::{
-    Node, NodeReadings, NodeRepository, NodeScheme, NodeStatus, StoragePoolReading,
+    Node, NodeCapabilities, NodeObservedState, NodeReadings, NodeRepository, NodeScheme,
+    NodeStatus, StoragePoolReading,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -38,6 +39,9 @@ impl NodeRepository for PgNodeRepository {
             status: Set(node.status().as_str().to_owned()),
             last_seen: Set(node.last_seen().map(to_db_timestamp)),
             certificate_fingerprint: Set(node.certificate_fingerprint().map(str::to_owned)),
+            certificate_not_after: Set(node.certificate_not_after().map(to_db_timestamp)),
+            pq_key_object: Set(node.pq_key_object().map(str::to_owned)),
+            pq_key_expires_at: Set(node.pq_key_expires_at().map(to_db_timestamp)),
             credential_ciphertext: Set(node.credential_ciphertext().map(str::to_owned)),
             credential_expires_at: Set(node.credential_expires_at().map(to_db_timestamp)),
             enrollment_token_ciphertext: Set(node.enrollment_token_ciphertext().map(str::to_owned)),
@@ -68,6 +72,18 @@ impl NodeRepository for PgNodeRepository {
             storage_pools: Set(storage_pools_to_json(node.readings())),
             bandwidth_rx_bytes: Set(to_db_capacity(node.readings().rx_bytes)),
             bandwidth_tx_bytes: Set(to_db_capacity(node.readings().tx_bytes)),
+            observed_state: Set(observed_state_json(node)?),
+            observed_at: Set(node
+                .observed_state()
+                .map(|state| to_db_timestamp(state.observed_at()))),
+            observed_boot_id: Set(node
+                .observed_state()
+                .map(|state| state.boot_id().to_owned())),
+            observed_revision: Set(node
+                .observed_state()
+                .map(|state| to_db_revision(state.revision()))
+                .transpose()?),
+            observed_capabilities: Set(Some(observed_capabilities_json(node)?)),
         }
         .insert(&self.connection)
         .await
@@ -110,6 +126,9 @@ impl NodeRepository for PgNodeRepository {
         active.status = Set(node.status().as_str().to_owned());
         active.last_seen = Set(node.last_seen().map(to_db_timestamp));
         active.certificate_fingerprint = Set(node.certificate_fingerprint().map(str::to_owned));
+        active.certificate_not_after = Set(node.certificate_not_after().map(to_db_timestamp));
+        active.pq_key_object = Set(node.pq_key_object().map(str::to_owned));
+        active.pq_key_expires_at = Set(node.pq_key_expires_at().map(to_db_timestamp));
         active.credential_ciphertext = Set(node.credential_ciphertext().map(str::to_owned));
         active.credential_expires_at = Set(node.credential_expires_at().map(to_db_timestamp));
         active.enrollment_token_ciphertext =
@@ -140,6 +159,18 @@ impl NodeRepository for PgNodeRepository {
         active.storage_pools = Set(storage_pools_to_json(node.readings()));
         active.bandwidth_rx_bytes = Set(to_db_capacity(node.readings().rx_bytes));
         active.bandwidth_tx_bytes = Set(to_db_capacity(node.readings().tx_bytes));
+        active.observed_state = Set(observed_state_json(node)?);
+        active.observed_at = Set(node
+            .observed_state()
+            .map(|state| to_db_timestamp(state.observed_at())));
+        active.observed_boot_id = Set(node
+            .observed_state()
+            .map(|state| state.boot_id().to_owned()));
+        active.observed_revision = Set(node
+            .observed_state()
+            .map(|state| to_db_revision(state.revision()))
+            .transpose()?);
+        active.observed_capabilities = Set(Some(observed_capabilities_json(node)?));
         active
             .update(&self.connection)
             .await
@@ -204,6 +235,11 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     node.set_description(row.description);
     node.set_tags(from_string_json(&row.tags))?;
     node.set_certificate_fingerprint(row.certificate_fingerprint);
+    node.set_certificate_not_after(row.certificate_not_after.map(from_db_timestamp));
+    node.set_pq_key_object(
+        row.pq_key_object,
+        row.pq_key_expires_at.map(from_db_timestamp),
+    )?;
     if let Some(ciphertext) = row.credential_ciphertext {
         let expires_at = row
             .credential_expires_at
@@ -247,7 +283,67 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
         rx_bytes: row.bandwidth_rx_bytes.max(0).cast_unsigned(),
         tx_bytes: row.bandwidth_tx_bytes.max(0).cast_unsigned(),
     });
+    restore_observed(
+        &mut node,
+        row.observed_state,
+        row.observed_at,
+        row.observed_boot_id.as_deref(),
+        row.observed_revision,
+        row.observed_capabilities,
+    )?;
     Ok(node)
+}
+
+/// Restore the stored observed state and capability snapshot, validating the
+/// columns against the snapshot.
+fn restore_observed(
+    node: &mut Node,
+    observed_state: Option<serde_json::Value>,
+    observed_at: Option<DateTimeWithTimeZone>,
+    observed_boot_id: Option<&str>,
+    observed_revision: Option<i64>,
+    observed_capabilities: Option<serde_json::Value>,
+) -> Result<(), DomainError> {
+    if let Some(value) = observed_state {
+        let state: NodeObservedState = serde_json::from_value(value)
+            .map_err(|error| DomainError::validation("observed_state", error.to_string()))?;
+        let observed_at = observed_at
+            .map(from_db_timestamp)
+            .ok_or_else(|| DomainError::validation("observed_at", "missing with observed state"))?;
+        if observed_at != state.observed_at() {
+            return Err(DomainError::validation(
+                "observed_at",
+                "does not match the observed state",
+            ));
+        }
+        if observed_boot_id != Some(state.boot_id()) {
+            return Err(DomainError::validation(
+                "observed_boot_id",
+                "does not match the observed state",
+            ));
+        }
+        let revision = observed_revision.and_then(|revision| u64::try_from(revision).ok());
+        if revision != Some(state.revision()) {
+            return Err(DomainError::validation(
+                "observed_revision",
+                "does not match the observed state",
+            ));
+        }
+        node.restore_observed_state(state);
+        return Ok(());
+    }
+    if observed_at.is_some() || observed_boot_id.is_some() || observed_revision.is_some() {
+        return Err(DomainError::validation(
+            "observed_state",
+            "observation columns are present without a snapshot",
+        ));
+    }
+    if let Some(value) = observed_capabilities {
+        let capabilities: NodeCapabilities = serde_json::from_value(value)
+            .map_err(|error| DomainError::validation("observed_capabilities", error.to_string()))?;
+        node.record_capabilities(capabilities);
+    }
+    Ok(())
 }
 
 /// Store a `jiff` instant in the column Postgres uses.
@@ -283,4 +379,26 @@ fn storage_pools_to_json(readings: &NodeReadings) -> serde_json::Value {
 fn to_db_upload_size(value: u64) -> Result<i64, DomainError> {
     i64::try_from(value)
         .map_err(|_| DomainError::validation("upload_size_bytes", "must not exceed i64::MAX"))
+}
+
+/// Encode the stored observed state as jsonb, when present.
+fn observed_state_json(node: &Node) -> Result<Option<serde_json::Value>, DomainError> {
+    node.observed_state()
+        .map(|state| {
+            serde_json::to_value(state)
+                .map_err(|error| DomainError::validation("observed_state", error.to_string()))
+        })
+        .transpose()
+}
+
+/// Encode the capability snapshot as jsonb.
+fn observed_capabilities_json(node: &Node) -> Result<serde_json::Value, DomainError> {
+    serde_json::to_value(node.capabilities())
+        .map_err(|error| DomainError::validation("observed_capabilities", error.to_string()))
+}
+
+/// Store a state revision in the bigint column.
+fn to_db_revision(revision: u64) -> Result<i64, DomainError> {
+    i64::try_from(revision)
+        .map_err(|_| DomainError::validation("observed_revision", "must not exceed i64::MAX"))
 }

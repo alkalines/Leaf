@@ -1,27 +1,27 @@
 //! Router tests: every endpoint of `ENDPOINTS.md`, against the real router.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use agent_core::state::InstanceState;
-use agent_core::{S3Request, S3Response, S3Transport};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use jiff::Timestamp;
 use leaf_kernel::clock::{Clock, FixedClock};
+use leaf_kernel::error::DomainError;
 use tower::ServiceExt;
 use wings_shim::{
-    BackupPart, BackupRecord, Credentials, InstallScript, MAX_CONCURRENT_UPLOADS, MIN_PART_SIZE,
-    RestoreRecord, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess, SftpAccount, Shim,
-    TransferRecord, TransferStatus,
+    BackupPart, BackupRecord, BackupStorageAccess, Credentials, InstallScript,
+    MAX_CONCURRENT_UPLOADS, MIN_PART_SIZE, RestoreRecord, STATUS_FRESHNESS_SECS, ServerRecord,
+    ServerState, Shim, TransferRecord, TransferStatus, UploadParts,
 };
 
-const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
 const OTHER_UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b2";
-const SHORT_ID: &str = "6a1c1f1e";
-const NODE: &str = "leaf-dev-node";
-const NODE_B: &str = "leaf-dev-node-b";
-const NODE_B_TOKEN: &str = "Bearer leaf-dev-node-b.leaf-dev-token-b";
+const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
+const NODE: &str = "node-1";
+const NODE_B: &str = "node-2";
+const SECRET: &str = "node-local-credential-0123456789abcdef";
+const SECRET_B: &str = "node-local-credential-b-0123456789ab";
+const NODE_B_TOKEN: &str = "Bearer node-2.node-local-credential-b-0123456789ab";
 
 fn at(text: &str) -> Timestamp {
     text.parse().expect("a timestamp")
@@ -32,13 +32,13 @@ fn fixed_clock(text: &str) -> (FixedClock, Arc<dyn Clock>) {
     (clock.clone(), Arc::new(clock))
 }
 
-/// The credentials the dev config names.
+/// The node-local credentials the shim accepts.
 fn credentials() -> Credentials {
-    Credentials::new(NODE, "leaf-dev-token")
+    Credentials::new(NODE, SECRET).expect("valid credentials")
 }
 
 fn node_b_credentials() -> Credentials {
-    Credentials::new(NODE_B, "leaf-dev-token-b")
+    Credentials::new(NODE_B, SECRET_B).expect("valid credentials")
 }
 
 fn record_with_state(uuid: &str, state: InstanceState) -> ServerRecord {
@@ -103,7 +103,7 @@ async fn send(
 ) -> axum::response::Response {
     send_as(
         app,
-        "Bearer leaf-dev-node.leaf-dev-token",
+        "Bearer node-1.node-local-credential-0123456789abcdef",
         method,
         uri,
         body,
@@ -116,38 +116,6 @@ async fn body_json(response: axum::response::Response) -> serde_json::Value {
         .await
         .expect("a readable body");
     serde_json::from_slice(&body).expect("a JSON body")
-}
-
-fn sftp_password_body(username: &str, password: &str) -> String {
-    serde_json::json!({
-        "type": "password",
-        "username": username,
-        "password": password,
-        "ip": "127.0.0.1",
-        "session_id": null,
-        "client_version": null,
-    })
-    .to_string()
-}
-
-fn sftp_key_body(username: &str, key: &str) -> String {
-    serde_json::json!({
-        "type": "public_key",
-        "username": username,
-        "password": key,
-        "ip": "127.0.0.1",
-    })
-    .to_string()
-}
-
-fn owner_account() -> SftpAccount {
-    SftpAccount {
-        username: "owner".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Owner,
-    }
 }
 
 fn transfer_to_node_b(allocations: Vec<String>, backups: Vec<String>) -> TransferRecord {
@@ -244,7 +212,8 @@ async fn a_foreign_node_is_refused_with_403() {
 #[tokio::test]
 async fn an_expired_credential_is_refused_with_403() {
     let (_, clock) = fixed_clock("2026-12-17T12:00:00Z");
-    let expired = Credentials::expiring(NODE, "leaf-dev-token", at("2026-12-17T11:00:00Z"));
+    let expired =
+        Credentials::expiring(NODE, SECRET, at("2026-12-17T11:00:00Z")).expect("valid credentials");
     let app = app(Shim::new(expired).with_clock(clock));
 
     let response = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
@@ -317,154 +286,6 @@ async fn an_interrupted_transfer_is_marked_failed_by_a_node_restart() {
     ));
     assert_eq!(shim.reserved_allocations(), Vec::<String>::new());
 }
-
-#[tokio::test]
-async fn the_owner_authenticates_over_sftp_with_the_short_server_id() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
-
-    let short = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
-    )
-    .await;
-    assert_eq!(short.status(), StatusCode::OK);
-    let body = body_json(short).await;
-    assert_eq!(body["server"], UUID);
-    assert_eq!(body["user"], "owner");
-    assert_eq!(body["permissions"], serde_json::json!(["*"]));
-
-    let full = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("owner.{UUID}"), "secret")),
-    )
-    .await;
-    assert_eq!(full.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn an_ssh_key_authenticates_over_sftp() {
-    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest owner@host";
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "owner".to_owned(),
-        server: UUID.to_owned(),
-        password: None,
-        ssh_keys: vec![key.to_owned()],
-        access: SftpAccess::Owner,
-    });
-    let app = app(shim);
-
-    let response = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_key_body(&format!("owner.{SHORT_ID}"), key)),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn a_subuser_with_file_sftp_is_accepted() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "member".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Subuser {
-            permissions: vec!["file.read".to_owned(), "file.sftp".to_owned()],
-        },
-    });
-    let app = app(shim);
-
-    let response = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = body_json(response).await;
-    assert_eq!(
-        body["permissions"],
-        serde_json::json!(["file.read", "file.sftp"])
-    );
-}
-
-#[tokio::test]
-async fn a_subuser_without_sftp_permission_is_refused_and_denied() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "member".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Subuser {
-            permissions: vec!["file.read".to_owned()],
-        },
-    });
-    let app = app(shim.clone());
-
-    let response = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(shim.activity().iter().any(|event| {
-        event.event == "server:sftp.deny"
-            && event.server == UUID
-            && event.user.as_deref() == Some("member")
-    }));
-}
-
-#[tokio::test]
-async fn a_wrong_sftp_password_is_401() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
-
-    let response = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong")),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn repeated_sftp_failures_are_throttled() {
-    let (clock, shared) = fixed_clock("2026-12-17T12:00:00Z");
-    let shim = shim_with_server().with_clock(shared);
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
-    let body = sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong");
-
-    for _ in 0..5 {
-        let response = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    let throttled = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
-
-    clock.advance(61);
-    let after_window = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-    assert_eq!(after_window.status(), StatusCode::UNAUTHORIZED);
-}
-
 #[tokio::test]
 async fn the_install_script_answers_and_the_outcome_is_recorded() {
     let shim = shim_with_server();
@@ -639,7 +460,10 @@ async fn the_old_node_success_report_is_refused_with_403() {
 
 #[tokio::test]
 async fn a_transfer_failure_from_either_node_fails_and_releases_allocations() {
-    for token in ["Bearer leaf-dev-node.leaf-dev-token", NODE_B_TOKEN] {
+    for token in [
+        "Bearer node-1.node-local-credential-0123456789abcdef",
+        NODE_B_TOKEN,
+    ] {
         let shim = shim_with_server().with_node(node_b_credentials());
         shim.begin_transfer(transfer_to_node_b(vec!["alloc-b".to_owned()], Vec::new()));
         let app = app(shim.clone());
@@ -753,16 +577,6 @@ async fn archive_transfer_reset_and_activity_are_recorded() {
     )
     .await;
     assert_eq!(activity.status(), StatusCode::NO_CONTENT);
-    assert!(shim.activity().iter().any(|event| {
-        event.event == "server:file.delete"
-            && event.server == "srv-1"
-            && event.user.as_deref() == Some("user-1")
-            && event.ip.as_deref() == Some("10.0.0.7")
-            && event.properties["path"] == "/world"
-    }));
-    let drained = shim.take_activity();
-    assert_eq!(drained.len(), 1);
-    assert_eq!(shim.activity().len(), 0);
 
     let reports = shim.reports();
     assert!(reports.iter().any(|(what, _)| what.contains("archive")));
@@ -780,7 +594,7 @@ async fn a_request_without_the_token_pair_is_refused_with_403() {
             Request::builder()
                 .method("GET")
                 .uri("/api/remote/servers?page=0&per_page=50")
-                .header("authorization", "Bearer leaf-dev-node.wrong")
+                .header("authorization", "Bearer node-1.wrong")
                 .body(Body::empty())
                 .expect("a valid request"),
         )
@@ -791,58 +605,46 @@ async fn a_request_without_the_token_pair_is_refused_with_403() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
-/// A fake S3 endpoint for the shim's multipart upload calls.
+/// A fake panel storage access that returns object-scoped upload parts.
 #[derive(Default)]
-struct FakeS3 {
-    requests: Mutex<Vec<S3Request>>,
+struct FakeAccess {
+    requests: Mutex<Vec<(String, String, u64)>>,
 }
 
-impl FakeS3 {
-    fn requests(&self) -> Vec<S3Request> {
+impl FakeAccess {
+    fn requests(&self) -> Vec<(String, String, u64)> {
         self.requests.lock().expect("no test panics").clone()
     }
 }
 
 #[async_trait::async_trait]
-impl S3Transport for FakeS3 {
-    async fn send(&self, request: S3Request) -> Result<S3Response, String> {
-        self.requests
-            .lock()
-            .expect("no test panics")
-            .push(request.clone());
-        if request.method == "POST" && request.url.contains("uploads=") {
-            return Ok(S3Response {
-                status: 200,
-                body: b"<InitiateMultipartUploadResult><UploadId>upload-42</UploadId></InitiateMultipartUploadResult>"
-                    .to_vec(),
-            });
-        }
-        if request.method == "POST" && request.url.contains("uploadId=") {
-            return Ok(S3Response {
-                status: 200,
-                body: Vec::new(),
-            });
-        }
-        if request.method == "DELETE" && request.url.contains("uploadId=") {
-            return Ok(S3Response {
-                status: 204,
-                body: Vec::new(),
-            });
-        }
-        Ok(S3Response {
-            status: 200,
-            body: Vec::new(),
+impl BackupStorageAccess for FakeAccess {
+    async fn upload_parts(
+        &self,
+        backup_id: &str,
+        location: &str,
+        size: u64,
+    ) -> Result<UploadParts, DomainError> {
+        self.requests.lock().expect("no test panics").push((
+            backup_id.to_owned(),
+            location.to_owned(),
+            size,
+        ));
+        let part_size = size.max(1).div_ceil(10_000).max(MIN_PART_SIZE);
+        let count = size.max(1).div_ceil(part_size);
+        let parts = (1..=count)
+            .map(|part| {
+                format!(
+                    "https://s3.example/{location}?uploadId=upload-42&partNumber={part}&X-Amz-Expires=900&X-Amz-Signature=panel"
+                )
+            })
+            .collect();
+        Ok(UploadParts {
+            parts,
+            part_size,
+            max_concurrent_uploads: MAX_CONCURRENT_UPLOADS,
         })
     }
-}
-
-fn s3_configuration() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("endpoint".to_owned(), "http://127.0.0.1:9000".to_owned()),
-        ("bucket".to_owned(), "leaf-backups".to_owned()),
-        ("access_key".to_owned(), "AKIAEXAMPLE".to_owned()),
-        ("secret_key".to_owned(), "secret-key".to_owned()),
-    ])
 }
 
 fn backup_record(shim: &Shim, backup_id: &str, schema: &str) -> BackupRecord {
@@ -851,14 +653,13 @@ fn backup_record(shim: &Shim, backup_id: &str, schema: &str) -> BackupRecord {
         server_uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
         node_id: shim.node_id().to_owned(),
         schema: schema.to_owned(),
-        configuration: s3_configuration(),
         location: format!("backups/{backup_id}.tar.gz"),
     }
 }
 
-fn shim_with_fake_s3() -> (Shim, Arc<FakeS3>) {
-    let fake = Arc::new(FakeS3::default());
-    let shim = Shim::new(credentials()).with_s3_transport(fake.clone());
+fn shim_with_access() -> (Shim, Arc<FakeAccess>) {
+    let fake = Arc::new(FakeAccess::default());
+    let shim = Shim::new(credentials()).with_backup_storage_access(fake.clone());
     (shim, fake)
 }
 
@@ -870,8 +671,8 @@ async fn json_body(response: axum::response::Response) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn presigned_upload_parts_are_returned_for_an_in_progress_s3_backup() {
-    let (shim, fake) = shim_with_fake_s3();
+async fn panel_issued_presigned_upload_parts_are_returned_for_an_in_progress_s3_backup() {
+    let (shim, fake) = shim_with_access();
     let _subscription = shim
         .track_backup(backup_record(&shim, "backup-1", "s3"))
         .await;
@@ -896,20 +697,35 @@ async fn presigned_upload_parts_are_returned_for_an_in_progress_s3_backup() {
     assert!(concurrent >= 1 && concurrent <= u64::from(MAX_CONCURRENT_UPLOADS));
     for part in parts {
         let url = part.as_str().expect("a URL string");
-        assert!(url.contains("X-Amz-Signature="));
+        assert!(url.contains("X-Amz-Signature=panel"), "{url}");
         assert!(url.contains("uploadId=upload-42"));
         assert!(url.contains("partNumber="));
     }
-    assert!(
-        fake.requests()
-            .iter()
-            .any(|request| request.method == "POST" && request.url.contains("uploads="))
+    assert_eq!(
+        fake.requests(),
+        vec![(
+            "backup-1".to_owned(),
+            "backups/backup-1.tar.gz".to_owned(),
+            12_582_912
+        )]
     );
 }
 
 #[tokio::test]
+async fn upload_parts_without_panel_storage_access_are_refused() {
+    let shim = Shim::new(credentials());
+    let _subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "s3"))
+        .await;
+    let app = app(shim);
+
+    let response = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
 async fn upload_parts_for_a_completed_backup_are_refused() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let _subscription = shim
         .track_backup(backup_record(&shim, "backup-1", "s3"))
         .await;
@@ -935,7 +751,7 @@ async fn upload_parts_for_a_completed_backup_are_refused() {
 
 #[tokio::test]
 async fn upload_parts_for_a_foreign_backup_are_refused() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let mut record = backup_record(&shim, "backup-1", "s3");
     record.node_id = "another-node".to_owned();
     let _subscription = shim.track_backup(record).await;
@@ -947,7 +763,7 @@ async fn upload_parts_for_a_foreign_backup_are_refused() {
 
 #[tokio::test]
 async fn upload_parts_for_a_non_s3_backup_are_refused() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let _subscription = shim
         .track_backup(backup_record(&shim, "backup-1", "node_local"))
         .await;
@@ -959,7 +775,7 @@ async fn upload_parts_for_a_non_s3_backup_are_refused() {
 
 #[tokio::test]
 async fn an_unknown_backup_is_a_404() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let app = app(shim);
 
     let response = send(&app, "GET", "/api/remote/backups/unknown?size=1024", None).await;
@@ -967,8 +783,8 @@ async fn an_unknown_backup_is_a_404() {
 }
 
 #[tokio::test]
-async fn backup_completion_report_is_forwarded_and_completes_the_upload() {
-    let (shim, fake) = shim_with_fake_s3();
+async fn backup_completion_report_is_forwarded_without_node_side_completion() {
+    let (shim, fake) = shim_with_access();
     let subscription = shim
         .track_backup(backup_record(&shim, "backup-1", "s3"))
         .await;
@@ -1000,20 +816,16 @@ async fn backup_completion_report_is_forwarded_and_completes_the_upload() {
             part_number: 1,
         }]
     );
-
-    let complete = fake
-        .requests()
-        .into_iter()
-        .find(|request| request.method == "POST" && request.url.contains("uploadId="))
-        .expect("the upload is completed");
-    let body = String::from_utf8_lossy(&complete.body);
-    assert!(body.contains("<PartNumber>1</PartNumber>"));
-    assert!(body.contains("etag-1"));
+    assert_eq!(
+        fake.requests().len(),
+        1,
+        "the node asks the panel only for parts; the panel completes the upload"
+    );
 }
 
 #[tokio::test]
-async fn failed_backup_report_is_forwarded_and_aborts_the_upload() {
-    let (shim, fake) = shim_with_fake_s3();
+async fn failed_backup_report_is_forwarded_without_node_side_abort() {
+    let (shim, fake) = shim_with_access();
     let subscription = shim
         .track_backup(backup_record(&shim, "backup-1", "s3"))
         .await;
@@ -1033,10 +845,10 @@ async fn failed_backup_report_is_forwarded_and_aborts_the_upload() {
 
     let report = subscription.wait().await.expect("the failure is forwarded");
     assert!(!report.successful);
-    assert!(
-        fake.requests()
-            .iter()
-            .any(|request| request.method == "DELETE" && request.url.contains("uploadId="))
+    assert_eq!(
+        fake.requests().len(),
+        1,
+        "the node asks the panel only for parts; the panel aborts the upload"
     );
 
     let again = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
@@ -1045,7 +857,7 @@ async fn failed_backup_report_is_forwarded_and_aborts_the_upload() {
 
 #[tokio::test]
 async fn a_foreign_backup_report_is_refused() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let mut record = backup_record(&shim, "backup-1", "s3");
     record.node_id = "another-node".to_owned();
     let _subscription = shim.track_backup(record).await;
@@ -1063,7 +875,7 @@ async fn a_foreign_backup_report_is_refused() {
 
 #[tokio::test]
 async fn restore_reports_are_forwarded_to_the_agent() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let subscription = shim
         .track_restore(RestoreRecord {
             backup_id: "backup-1".to_owned(),
@@ -1103,7 +915,7 @@ async fn restore_reports_are_forwarded_to_the_agent() {
 
 #[tokio::test]
 async fn a_foreign_restore_report_is_refused() {
-    let (shim, _fake) = shim_with_fake_s3();
+    let (shim, _fake) = shim_with_access();
     let _subscription = shim
         .track_restore(RestoreRecord {
             backup_id: "backup-1".to_owned(),
@@ -1136,4 +948,14 @@ async fn an_endpoint_outside_the_contract_answers_404_naming_the_path() {
         problem["errors"][0]["detail"],
         "wings-shim does not implement /api/remote/unknown/path"
     );
+}
+
+#[tokio::test]
+async fn the_retired_sftp_auth_route_answers_not_found() {
+    let app = app(shim_with_server());
+    let body = r#"{"type":"password","username":"owner.6a1c1f1e","password":"secret"}"#;
+
+    let response = send(&app, "POST", "/api/remote/sftp/auth", Some(body)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

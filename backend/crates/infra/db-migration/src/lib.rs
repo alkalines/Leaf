@@ -38,6 +38,10 @@ pub mod m20261223_000001_backup_plan_fields;
 pub mod m20261224_000001_node_readings;
 pub mod m20261225_000001_unify_audit_logs;
 pub mod m20261226_000001_drop_distributions;
+pub mod m20261227_000001_node_certificates;
+pub mod m20261228_000001_node_config_revisions;
+pub mod m20261229_000001_node_observed_state;
+pub mod m20261230_000001_server_observed_lifecycle;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -83,6 +87,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261224_000001_node_readings::Migration),
             Box::new(m20261225_000001_unify_audit_logs::Migration),
             Box::new(m20261226_000001_drop_distributions::Migration),
+            Box::new(m20261227_000001_node_certificates::Migration),
+            Box::new(m20261228_000001_node_config_revisions::Migration),
+            Box::new(m20261229_000001_node_observed_state::Migration),
+            Box::new(m20261230_000001_server_observed_lifecycle::Migration),
         ]
     }
 }

@@ -12,6 +12,7 @@ pub mod audit;
 pub mod auth;
 pub mod backup_hosts;
 pub mod challenge;
+pub mod config_revision;
 pub mod databases;
 pub mod eggs;
 pub mod email_log;
@@ -45,6 +46,7 @@ pub use backup_hosts::{
     PgRestoreRepository,
 };
 pub use challenge::PgChallengeStore;
+pub use config_revision::PgNodeConfigRevisionRepository;
 pub use databases::{PgDatabaseHostRepository, PgServerDatabaseRepository};
 pub use email_log::PgEmailChangeLog;
 pub use identity::{

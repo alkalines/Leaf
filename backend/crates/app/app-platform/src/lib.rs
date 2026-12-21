@@ -11,8 +11,7 @@ pub use tools::{EDIT_LIMIT_BYTES, FileContent, FileEntry, ToolsService, normaliz
 use domain_audit::{
     AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
 };
-use domain_nodes::NodeGateway;
-use domain_nodes::gateway::NodeGatewayParity;
+use domain_nodes::gateway::{InstanceRef, NodeGateway, NodeResourceGateway};
 use domain_platform::{
     ApiCredential, ApiCredentialId, ApiCredentialRepository, BaremetalId, BaremetalRepository,
     BaremetalServer, CredentialScope, DeviceKind, DiscoveredInstance, EmailSettings, EmailTemplate,
@@ -66,7 +65,7 @@ pub struct PlatformService {
     hooks: Arc<dyn HookRepository>,
     availability: Arc<dyn HighAvailabilityRepository>,
     servers: Arc<dyn ServerRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     audit: Arc<dyn AuditSink>,
 }
 
@@ -96,6 +95,7 @@ impl PlatformService {
         gateway: Arc<dyn NodeGateway>,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             vps_plans,
             user_plans,
@@ -1035,8 +1035,7 @@ impl PlatformService {
     /// Propagates gateway and storage failures.
     pub async fn refresh_passthrough(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        for info in parity.list_passthrough_devices(node).await? {
+        for info in gateway.list_passthrough_devices(node).await? {
             let kind = match info.kind.as_str() {
                 "usb" => DeviceKind::Usb,
                 _ if info.name.to_lowercase().contains("gpu") => DeviceKind::Gpu,
@@ -1088,11 +1087,10 @@ impl PlatformService {
         let running = machine.status() == domain_servers::ServerStatus::Running;
         record.attach(server, running, hot_plug_supported)?;
         if let Some(provider_id) = machine.provider_id() {
-            let gateway = Arc::clone(&self.gateway);
-            let parity: &dyn NodeGatewayParity = gateway.as_ref();
+            let instance = InstanceRef::parse(machine.kind().as_str(), provider_id)?;
             let kind = device_kind_name(record.kind());
-            parity
-                .attach_passthrough_device(machine.node_id(), provider_id, record.vendor_id(), kind)
+            self.gateway
+                .attach_passthrough_device(machine.node_id(), &instance, record.vendor_id(), kind)
                 .await?;
         }
         self.passthrough.update(&record).await?;

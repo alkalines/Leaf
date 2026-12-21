@@ -2,8 +2,11 @@
 //! serialization, completion, locking, download, deletion, restore, and
 //! keep-backups.
 
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use support::RecordingBackupTunnel;
 
 use app_backups::{
     BackupActor, BackupCompletionReport, BackupHostChanges, BackupService, NewBackupHost,
@@ -12,7 +15,7 @@ use app_backups::{
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryPendingUploadRepository, InMemoryRestoreRepository,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository, RecordingBackupStorageAccess,
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupPriority, BackupRepository as _, BackupScheme,
@@ -44,7 +47,8 @@ struct Fixture {
     settings: Arc<InMemoryBackupSettingsRepository>,
     panel_settings: Arc<InMemorySettingsRepository>,
     pending_uploads: Arc<InMemoryPendingUploadRepository>,
-    archive_transport: Arc<domain_backups::fakes::RecordingBackupArchiveTransport>,
+    archive_transport: Arc<RecordingBackupStorageAccess>,
+    tunnel: Arc<RecordingBackupTunnel>,
     gateway: Arc<FakeNodeGateway>,
     activity: domain_audit::AuditContract,
     clock: Arc<FixedClock>,
@@ -67,8 +71,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
     let panel_settings = Arc::new(InMemorySettingsRepository::default());
     let pending_uploads = Arc::new(InMemoryPendingUploadRepository::default());
-    let archive_transport =
-        Arc::new(domain_backups::fakes::RecordingBackupArchiveTransport::default());
+    let archive_transport = Arc::new(RecordingBackupStorageAccess::default());
     let gateway = Arc::new(gateway);
     let clock = Arc::new(FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
@@ -83,6 +86,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let notifier = Arc::new(RecordingNotifier::default());
     let extensions = Arc::new(ExtensionPointRegistry::new());
     let resolver = Arc::new(FakeHostResolver::default());
+    let tunnel = Arc::new(RecordingBackupTunnel::new(gateway.clone()));
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -100,7 +104,8 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         clock_dyn,
         pending_uploads.clone(),
     )
-    .with_archive_transport(archive_transport.clone())
+    .with_backup_storage_access(archive_transport.clone())
+    .with_backup_tunnel(tunnel.clone())
     .with_notifier(notifier.clone())
     .with_extension_points(Arc::clone(&extensions))
     .with_host_resolver(resolver.clone())
@@ -117,6 +122,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         panel_settings,
         pending_uploads,
         archive_transport,
+        tunnel,
         gateway,
         activity,
         clock,
@@ -154,7 +160,7 @@ fn restarted_service(fixture: &Fixture) -> BackupService {
         clock,
         fixture.pending_uploads.clone(),
     )
-    .with_archive_transport(fixture.archive_transport.clone())
+    .with_backup_storage_access(fixture.archive_transport.clone())
     .with_panel_settings(fixture.panel_settings.clone())
 }
 
@@ -685,6 +691,7 @@ async fn download_link_serves_the_archive_and_expires() {
     fixture
         .gateway
         .set_backup_archive(b"archive-bytes".to_vec());
+    set_backup_checksum(&fixture, backup.id(), 13, &hex_sha256(b"archive-bytes")).await;
 
     let link = fixture
         .service
@@ -2494,6 +2501,7 @@ async fn legacy_destination_backup_downloads_deletes_and_restores_through_the_de
     let actor = owner_actor(&fixture);
 
     fixture.gateway.set_backup_archive(b"legacy-bytes".to_vec());
+    set_backup_checksum(&fixture, backup.id(), 12, &hex_sha256(b"legacy-bytes")).await;
     let link = fixture
         .service
         .download_link(&actor, backup.id())
@@ -2562,4 +2570,385 @@ async fn legacy_destination_backup_downloads_deletes_and_restores_through_the_de
             .expect("lookup")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn object_scoped_upload_parts_and_node_store_carry_expiry_and_no_credentials() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "nightly".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    backup.set_node_id(Some(fixture.node));
+    fixture.backups.create(&backup).await.expect("stored");
+
+    let parts = fixture
+        .service
+        .remote_upload_parts(fixture.node, backup.id(), 10 * 1024 * 1024)
+        .await
+        .expect("parts are issued");
+    assert_eq!(parts.parts.len(), 2);
+    let expected_expiry = fixture.clock.now() + jiff::SignedDuration::from_secs(900);
+    for part in &parts.parts {
+        assert!(part.url.contains("X-Amz-Expires=900"), "{}", part.url);
+        assert_eq!(part.expires_at, expected_expiry);
+    }
+
+    let successful = seed_successful_backup(&fixture, &server, &host).await;
+    set_backup_checksum(&fixture, successful.id(), 13, &hex_sha256(b"archive-bytes")).await;
+    fixture
+        .gateway
+        .set_backup_archive(b"archive-bytes".to_vec());
+    let link = fixture
+        .service
+        .download_link(&owner_actor(&fixture), successful.id())
+        .await
+        .expect("link minted");
+    let token = link
+        .url
+        .strip_prefix("/api/v1/signed/backups/")
+        .expect("a token");
+    let _download = fixture
+        .service
+        .open_download(token)
+        .await
+        .expect("the download opens");
+
+    let request = fixture
+        .tunnel
+        .downloads()
+        .into_iter()
+        .next()
+        .expect("one download request");
+    let store = request.store();
+    assert_eq!(store.schema, "s3");
+    assert!(
+        store.configuration.contains_key("presigned_get_url"),
+        "the node receives an object-scoped URL: {:?}",
+        store.configuration
+    );
+    for secret in ["access_key", "secret_key", "session_token"] {
+        assert!(
+            !store.configuration.contains_key(secret),
+            "the node receives no long-lived credential `{secret}`"
+        );
+    }
+    assert!(
+        fixture
+            .archive_transport
+            .downloads()
+            .iter()
+            .any(|(location, expires)| location == "/backups/seeded.tar.gz" && *expires == 900),
+        "{:?}",
+        fixture.archive_transport.downloads()
+    );
+}
+
+#[tokio::test]
+async fn streamed_download_verifies_checksum_and_cancels_on_drop() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+    set_backup_checksum(&fixture, backup.id(), 13, &hex_sha256(b"archive-bytes")).await;
+    fixture
+        .gateway
+        .set_backup_archive(b"archive-bytes".to_vec());
+    let link = fixture
+        .service
+        .download_link(&owner_actor(&fixture), backup.id())
+        .await
+        .expect("link minted");
+    let token = link
+        .url
+        .strip_prefix("/api/v1/signed/backups/")
+        .expect("a token");
+
+    let mut download = fixture
+        .service
+        .open_download(token)
+        .await
+        .expect("the download opens");
+    assert_eq!(
+        download.next_chunk().await.expect("chunk"),
+        Some(b"archive-bytes".to_vec())
+    );
+    assert_eq!(download.next_chunk().await.expect("end"), None);
+    drop(download);
+
+    let mut cancelled = fixture
+        .service
+        .open_download(token)
+        .await
+        .expect("a second download opens");
+    assert!(cancelled.next_chunk().await.expect("chunk").is_some());
+    drop(cancelled);
+    assert!(fixture.tunnel.cancelled() >= 1);
+
+    set_backup_checksum(&fixture, backup.id(), 13, &"0".repeat(64)).await;
+    let error = fixture
+        .service
+        .download_archive(token)
+        .await
+        .expect_err("a checksum mismatch fails the download");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+    let failed = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert!(
+        matches!(failed.status(), BackupStatus::Failed(_)),
+        "{:?}",
+        failed.status()
+    );
+}
+
+#[tokio::test]
+async fn streamed_upload_is_finalized_by_the_panel_and_rejects_partial_archives() {
+    let cancel_fixture = fixture();
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "uploaded".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    backup.set_node_id(Some(fixture.node));
+    fixture.backups.create(&backup).await.expect("stored");
+    let chunks = vec![b"part-one".to_vec(), b"part-two".to_vec()];
+    let uploaded = fixture
+        .service
+        .upload_archive(fixture.node, backup.id(), &chunks)
+        .await
+        .expect("the panel finalizes the upload");
+    assert_eq!(uploaded.status(), &BackupStatus::Successful);
+    assert_eq!(
+        uploaded.checksum(),
+        Some(hex_sha256(b"part-onepart-two").as_str())
+    );
+    assert_eq!(
+        fixture.tunnel.uploaded(),
+        vec![b"part-onepart-two".to_vec()]
+    );
+    let request = fixture
+        .tunnel
+        .uploads()
+        .into_iter()
+        .next()
+        .expect("one upload request");
+    assert!(
+        request
+            .store()
+            .configuration
+            .contains_key("presigned_put_url"),
+        "the node receives an object-scoped upload URL: {:?}",
+        request.store().configuration
+    );
+    assert!(!request.store().configuration.contains_key("secret_key"));
+
+    let mut rejected = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "rejected".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    rejected.set_node_id(Some(fixture.node));
+    fixture.backups.create(&rejected).await.expect("stored");
+    fixture
+        .tunnel
+        .reject_uploads("the archive checksum does not match");
+    let failed = fixture
+        .service
+        .upload_archive(fixture.node, rejected.id(), &chunks)
+        .await
+        .expect("the panel records the node refusal");
+    assert!(
+        matches!(failed.status(), BackupStatus::Failed(_)),
+        "{:?}",
+        failed.status()
+    );
+    assert_eq!(
+        fixture.tunnel.uploaded(),
+        vec![b"part-onepart-two".to_vec()],
+        "the partial archive is not committed"
+    );
+
+    let cancel_server = store_server(&cancel_fixture, 5).await;
+    let cancel_host = create_host(&cancel_fixture, vec![cancel_fixture.node]).await;
+    let mut cancelling = Backup::new_hosted(
+        BackupId::new(),
+        cancel_server.id(),
+        cancel_host.id(),
+        "cancelled".to_owned(),
+        Some(cancel_fixture.owner),
+        cancel_fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    cancelling.set_node_id(Some(cancel_fixture.node));
+    cancel_fixture
+        .backups
+        .create(&cancelling)
+        .await
+        .expect("stored");
+    cancel_fixture.tunnel.fail_send_after(0);
+    let error = cancel_fixture
+        .service
+        .upload_archive(cancel_fixture.node, cancelling.id(), &chunks)
+        .await
+        .expect_err("a closed upload fails");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+    assert!(cancel_fixture.tunnel.cancelled() >= 1);
+    assert_eq!(cancel_fixture.tunnel.uploaded(), Vec::<Vec<u8>>::new());
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers panel completion, failure abort, and deletion"
+)]
+#[tokio::test]
+async fn panel_finalizes_completion_and_deletion_and_never_the_node() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "completed".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    backup.set_node_id(Some(fixture.node));
+    fixture.backups.create(&backup).await.expect("stored");
+    fixture
+        .service
+        .remote_upload_parts(fixture.node, backup.id(), 1024)
+        .await
+        .expect("parts are issued");
+    let completed = fixture
+        .service
+        .remote_report_backup(
+            fixture.node,
+            backup.id(),
+            app_backups::RemoteBackupReport {
+                checksum: "sha256:abc".to_owned(),
+                checksum_type: "sha256".to_owned(),
+                size: 1024,
+                successful: true,
+                parts: vec![app_backups::RemoteBackupPart {
+                    etag: "\"e1\"".to_owned(),
+                    part_number: 1,
+                }],
+            },
+        )
+        .await
+        .expect("the panel finalizes the completion");
+    assert_eq!(completed.status(), &BackupStatus::Successful);
+    assert_eq!(
+        fixture.archive_transport.completed().len(),
+        1,
+        "the panel completes the S3 multipart upload"
+    );
+    assert_eq!(fixture.archive_transport.aborted(), Vec::new());
+
+    let mut failing = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "failed".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    failing.set_node_id(Some(fixture.node));
+    fixture.backups.create(&failing).await.expect("stored");
+    fixture
+        .service
+        .remote_upload_parts(fixture.node, failing.id(), 1024)
+        .await
+        .expect("parts are issued");
+    let failed = fixture
+        .service
+        .remote_report_backup(
+            fixture.node,
+            failing.id(),
+            app_backups::RemoteBackupReport {
+                successful: false,
+                ..app_backups::RemoteBackupReport::default()
+            },
+        )
+        .await
+        .expect("the panel records the failure");
+    assert!(matches!(failed.status(), BackupStatus::Failed(_)));
+    assert_eq!(
+        fixture.archive_transport.aborted().len(),
+        1,
+        "the panel aborts the failed multipart upload"
+    );
+    assert_eq!(fixture.archive_transport.completed().len(), 1);
+
+    let deletable = seed_successful_backup(&fixture, &server, &host).await;
+    fixture
+        .service
+        .delete_backup(&owner_actor(&fixture), deletable.id())
+        .await
+        .expect("the panel deletes the backup");
+    assert!(
+        fixture
+            .archive_transport
+            .deletes()
+            .iter()
+            .any(|(location, expires)| location == "/backups/seeded.tar.gz" && *expires == 900),
+        "{:?}",
+        fixture.archive_transport.deletes()
+    );
+    assert!(
+        fixture
+            .backups
+            .find_by_id(deletable.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+}
+
+async fn set_backup_checksum(fixture: &Fixture, id: BackupId, size: u64, checksum: &str) {
+    let mut backup = fixture
+        .backups
+        .find_by_id(id)
+        .await
+        .expect("lookup")
+        .expect("present");
+    let archive = backup.archive_path().expect("archive").to_owned();
+    backup.complete_success(archive, size, checksum.to_owned(), fixture.clock.now());
+    fixture.backups.update(&backup).await.expect("updated");
+}
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    let mut encoded = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        use std::fmt::Write as _;
+        let _ = write!(encoded, "{byte:02x}");
+    }
+    encoded
 }

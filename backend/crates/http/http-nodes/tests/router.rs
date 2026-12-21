@@ -5,7 +5,16 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::RoleRepository as _;
-use domain_nodes::NodeRepository as _;
+use domain_nodes::config_revision::{
+    DataRoot, DataRootPurpose, DesiredConfigDraft, FeaturesConfig, FirewallConfig, FirewallToggles,
+    NetworkSpec, PoolSpec, RevisionApplyStatus, UpnpConfig,
+};
+use domain_nodes::{
+    AppliedConfigStatus, CapabilityOperation, CapabilityScope, CapabilityState,
+    FirewallEnforcement, InstanceKind, NodeCapabilities, NodeConfigRevision,
+    NodeConfigRevisionRepository as _, NodeHealth, NodeObservedState, NodeRepository as _,
+    ObservedAppliedConfig, ObservedDataRoot, ObservedInstance, ObservedLifecycle,
+};
 use domain_servers::ServerRepository;
 use domain_servers::{
     BatchItem, BatchItemStatus, BatchStatus, TransferBatch, TransferBatchRepository as _,
@@ -13,6 +22,7 @@ use domain_servers::{
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
 use leaf_kernel::id::ServerId;
+use std::collections::BTreeMap;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -2980,6 +2990,23 @@ async fn the_node_list_filters_by_status_kind_tag_and_name() {
     )
     .await;
 
+    // Online status is derived from liveness, so a node reads online only
+    // while its last report is inside the window.
+    for id in [
+        alpha["id"].as_str().expect("an id"),
+        gamma["id"].as_str().expect("an id"),
+    ] {
+        let id: NodeId = id.parse().expect("a node id");
+        let mut node = harness
+            .nodes
+            .find_by_id(id)
+            .await
+            .expect("the lookup works")
+            .expect("the node exists");
+        node.set_last_seen(Some(harness.clock.now()));
+        harness.nodes.update(&node).await.expect("the update works");
+    }
+
     assert_eq!(
         listed_node_names(&app, &cookie, "?status=maintenance").await,
         ["beta"]
@@ -3122,4 +3149,624 @@ async fn the_openapi_document_declares_the_node_list_filters_and_sort() {
             "{expected} missing from {names:?}"
         );
     }
+}
+
+fn observed_snapshot(harness: &Harness) -> NodeObservedState {
+    let observed_at = harness.clock.now();
+    let capabilities = NodeCapabilities::from_entries(BTreeMap::from([
+        (
+            (CapabilityScope::Node, CapabilityOperation::SystemInfo),
+            CapabilityState::Ready,
+        ),
+        (
+            (CapabilityScope::Node, CapabilityOperation::Firewall),
+            CapabilityState::unavailable("nft is absent").expect("a reason"),
+        ),
+        (
+            (
+                CapabilityScope::Instance(InstanceKind::Vm),
+                CapabilityOperation::InstanceCreate,
+            ),
+            CapabilityState::Unsupported,
+        ),
+    ]))
+    .expect("a valid snapshot");
+
+    NodeObservedState::new(
+        "boot-7",
+        12,
+        observed_at,
+        NodeHealth::Degraded {
+            reason: "one provider is unavailable".to_owned(),
+        },
+        BTreeMap::from([("agent".to_owned(), "0.2.0".to_owned())]),
+        capabilities,
+        vec![
+            ObservedDataRoot::new("volumes", true, true, 1_000_000, 400_000, None)
+                .expect("a valid root"),
+            ObservedDataRoot::new(
+                "backups",
+                false,
+                false,
+                2_000_000,
+                0,
+                Some("mount is missing".to_owned()),
+            )
+            .expect("a valid root"),
+        ],
+        FirewallEnforcement::unavailable("nft is absent").expect("a reason"),
+        Some(
+            ObservedAppliedConfig::new(
+                3,
+                "digest-3",
+                AppliedConfigStatus::Degraded {
+                    reason: "network degraded".to_owned(),
+                },
+            )
+            .expect("an applied config"),
+        ),
+        vec![
+            ObservedInstance::new(
+                "vm-1",
+                InstanceKind::Vm,
+                ObservedLifecycle::Creating,
+                observed_at,
+            )
+            .expect("an instance")
+            .with_operation("op-1", Some(40), Some("pulling image"))
+            .expect("an operation"),
+            ObservedInstance::new(
+                "ct-1",
+                InstanceKind::Container,
+                ObservedLifecycle::Running,
+                observed_at,
+            )
+            .expect("an instance"),
+        ],
+    )
+    .expect("a valid snapshot")
+}
+
+fn desired_config_draft() -> DesiredConfigDraft {
+    DesiredConfigDraft::new(
+        vec![
+            DataRoot::new(
+                "volumes",
+                "/srv/volumes",
+                vec![DataRootPurpose::Volumes],
+                None,
+            )
+            .expect("a valid root"),
+        ],
+        vec![PoolSpec::new("default", "volumes", "dir").expect("a valid pool")],
+        vec![
+            NetworkSpec::new(
+                "private",
+                "10.10.0.0/24".parse().expect("a CIDR"),
+                Some("10.10.0.1".parse().expect("an address")),
+            )
+            .expect("a valid network"),
+        ],
+        FirewallConfig::new("eth0", true, FirewallToggles::new(true, true))
+            .expect("a valid firewall"),
+        FeaturesConfig::new(UpnpConfig::new(false, 60).expect("valid upnp settings")),
+    )
+    .expect("a valid draft")
+}
+
+async fn seed_revision(
+    harness: &Harness,
+    node: NodeId,
+    number: u64,
+    status: RevisionApplyStatus,
+    applied_revision: Option<u64>,
+    last_error: Option<String>,
+) -> NodeConfigRevision {
+    let at = harness.clock.now();
+    let revision = NodeConfigRevision::pending(node, desired_config_draft().document(number), at);
+    harness
+        .config_revisions
+        .save_revision(&revision)
+        .await
+        .expect("saved");
+    harness
+        .config_revisions
+        .record_apply_status(node, number, status, applied_revision, last_error, at)
+        .await
+        .expect("recorded")
+}
+
+async fn observed_node(harness: &Harness) -> (Router, String, NodeId) {
+    let (app, cookie) = admin_cookie(harness).await;
+    let created = registered_node(
+        &app,
+        &cookie,
+        serde_json::json!({
+            "name": "node-a",
+            "hostname": "10.0.0.5",
+            "port": 7171,
+            "location": "rack-a",
+        }),
+    )
+    .await;
+    let id: NodeId = created["id"]
+        .as_str()
+        .expect("an id")
+        .parse()
+        .expect("a node id");
+
+    (app, cookie, id)
+}
+
+#[tokio::test]
+async fn observed_state_route_reports_snapshot_age_health_capabilities_roots_config_and_instances()
+{
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+    let observed_at = harness.clock.now();
+    harness
+        .state
+        .nodes
+        .record_observed_state(id, observed_snapshot(&harness))
+        .await
+        .expect("records");
+    harness.fixed_clock.advance(45);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}/observed-state"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = node_json(response).await;
+    let state = &body["observed_state"];
+    assert_eq!(state["boot_id"], "boot-7");
+    assert_eq!(state["revision"], 12);
+    assert_eq!(state["observed_at"], observed_at.to_string());
+    assert_eq!(state["age_seconds"], 45);
+    assert_eq!(state["stale"], false);
+    assert_eq!(state["health"]["state"], "degraded");
+    assert_eq!(state["health"]["reason"], "one provider is unavailable");
+    assert_eq!(state["software_versions"]["agent"], "0.2.0");
+
+    let capabilities = state["capabilities"].as_array().expect("capabilities");
+    assert_eq!(capabilities.len(), 3);
+    let ready = capabilities
+        .iter()
+        .find(|capability| capability["operation"] == "system_info")
+        .expect("the ready capability");
+    assert_eq!(ready["scope"], "node");
+    assert_eq!(ready["state"], "ready");
+    assert!(ready.get("reason").is_none(), "{ready}");
+    let unavailable = capabilities
+        .iter()
+        .find(|capability| capability["operation"] == "firewall")
+        .expect("the unavailable capability");
+    assert_eq!(unavailable["state"], "unavailable");
+    assert_eq!(unavailable["reason"], "nft is absent");
+    let unsupported = capabilities
+        .iter()
+        .find(|capability| capability["operation"] == "instance_create")
+        .expect("the unsupported capability");
+    assert_eq!(unsupported["scope"], "vm");
+    assert_eq!(unsupported["state"], "unsupported");
+
+    let roots = state["data_roots"].as_array().expect("data roots");
+    assert_eq!(roots.len(), 2);
+    assert_eq!(roots[0]["name"], "volumes");
+    assert_eq!(roots[0]["available"], true);
+    assert_eq!(roots[0]["writable"], true);
+    assert_eq!(roots[0]["capacity_bytes"], 1_000_000);
+    assert_eq!(roots[0]["free_bytes"], 400_000);
+    assert!(roots[0].get("reason").is_none(), "{}", roots[0]);
+    assert_eq!(roots[1]["name"], "backups");
+    assert_eq!(roots[1]["available"], false);
+    assert_eq!(roots[1]["writable"], false);
+    assert_eq!(roots[1]["reason"], "mount is missing");
+
+    assert_eq!(state["firewall"]["state"], "unavailable");
+    assert_eq!(state["firewall"]["reason"], "nft is absent");
+    let applied = &state["applied_config"];
+    assert_eq!(applied["revision"], 3);
+    assert_eq!(applied["digest"], "digest-3");
+    assert_eq!(applied["status"], "degraded");
+    assert_eq!(applied["reason"], "network degraded");
+
+    let instances = state["instances"].as_array().expect("instances");
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0]["provider_id"], "vm-1");
+    assert_eq!(instances[0]["kind"], "vm");
+    assert_eq!(instances[0]["lifecycle"], "creating");
+    assert_eq!(instances[0]["operation_id"], "op-1");
+    assert_eq!(instances[0]["progress"], 40);
+    assert_eq!(instances[0]["step"], "pulling image");
+    assert_eq!(instances[0]["updated_at"], observed_at.to_string());
+    assert_eq!(instances[1]["provider_id"], "ct-1");
+    assert_eq!(instances[1]["kind"], "container");
+    assert_eq!(instances[1]["lifecycle"], "running");
+    assert!(instances[1]["operation_id"].is_null());
+    assert!(instances[1]["progress"].is_null());
+    assert!(instances[1]["step"].is_null());
+}
+
+#[tokio::test]
+async fn observed_state_route_returns_null_before_the_first_report() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}/observed-state"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = node_json(response).await;
+    assert_eq!(body, serde_json::json!({ "observed_state": null }));
+}
+
+#[tokio::test]
+async fn stale_observation_shows_age_and_reports_the_node_offline() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+    let observed_at = harness.clock.now();
+    harness
+        .state
+        .nodes
+        .record_observed_state(id, observed_snapshot(&harness))
+        .await
+        .expect("records");
+    let elapsed = app_nodes::LIVENESS_WINDOW_SECONDS + 1;
+    harness.fixed_clock.advance(elapsed);
+    let age = u64::try_from(elapsed).expect("a positive age");
+
+    let node_response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(node_response.status(), StatusCode::OK);
+    let node = node_json(node_response).await;
+    assert_eq!(node["status"], "offline");
+    assert_eq!(node["observed_at"], observed_at.to_string());
+    assert_eq!(node["age_seconds"], age);
+    assert_eq!(node["stale"], true);
+
+    let state_response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}/observed-state"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(state_response.status(), StatusCode::OK);
+    let body = node_json(state_response).await;
+    assert_eq!(body["observed_state"]["age_seconds"], age);
+    assert_eq!(body["observed_state"]["stale"], true);
+
+    let patched = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"status":"maintenance"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+    let maintained = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(node_json(maintained).await["status"], "maintenance");
+}
+
+#[tokio::test]
+async fn node_view_includes_observation_age_capability_readiness_and_config_summary() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+    let observed_at = harness.clock.now();
+    harness
+        .state
+        .nodes
+        .record_observed_state(id, observed_snapshot(&harness))
+        .await
+        .expect("records");
+    harness.fixed_clock.advance(10);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let node = node_json(response).await;
+    assert_eq!(node["status"], "online");
+    assert_eq!(node["observed_at"], observed_at.to_string());
+    assert_eq!(node["age_seconds"], 10);
+    assert_eq!(node["stale"], false);
+    let capabilities = node["capabilities"].as_array().expect("capabilities");
+    assert_eq!(capabilities.len(), 3);
+    let firewall = capabilities
+        .iter()
+        .find(|capability| capability["operation"] == "firewall")
+        .expect("the unavailable capability");
+    assert_eq!(firewall["state"], "unavailable");
+    assert_eq!(firewall["reason"], "nft is absent");
+    assert!(node["config"].is_null(), "{node}");
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let page = node_json(listed).await;
+    let first = &page["data"][0];
+    assert_eq!(first["observed_at"], observed_at.to_string());
+    assert_eq!(first["age_seconds"], 10);
+    assert_eq!(first["stale"], false);
+    assert_eq!(
+        first["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .len(),
+        3
+    );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario seeds every apply status and asserts the full revision history"
+)]
+#[tokio::test]
+async fn config_status_route_reports_every_apply_state_and_the_revision_list() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+    let first = seed_revision(&harness, id, 1, RevisionApplyStatus::Applied, Some(1), None).await;
+    harness.fixed_clock.advance(60);
+    let second = seed_revision(
+        &harness,
+        id,
+        2,
+        RevisionApplyStatus::Degraded {
+            reason: "rollback failed on network".to_owned(),
+        },
+        Some(1),
+        Some("rollback failed on network".to_owned()),
+    )
+    .await;
+    harness.fixed_clock.advance(60);
+    let third = seed_revision(
+        &harness,
+        id,
+        3,
+        RevisionApplyStatus::RestartRequired {
+            reason: "pools[0].driver requires a restart".to_owned(),
+        },
+        None,
+        Some("pools[0].driver requires a restart".to_owned()),
+    )
+    .await;
+    harness.fixed_clock.advance(60);
+    let fourth = seed_revision(
+        &harness,
+        id,
+        4,
+        RevisionApplyStatus::Failed {
+            reason: "stale revision 4 rejected".to_owned(),
+        },
+        Some(1),
+        Some("stale revision 4 rejected".to_owned()),
+    )
+    .await;
+    harness.fixed_clock.advance(60);
+    let fifth = seed_revision(
+        &harness,
+        id,
+        5,
+        RevisionApplyStatus::Pending,
+        None,
+        Some("agent unreachable".to_owned()),
+    )
+    .await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}/config-status"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let status = node_json(response).await;
+    assert_eq!(status["latest_revision"], 5);
+    assert_eq!(status["latest_digest"], fifth.digest());
+    assert_eq!(status["status"], "pending");
+    assert!(status["reason"].is_null(), "{status}");
+    assert_eq!(status["applied_revision"], 1);
+    assert_eq!(status["last_error"], "agent unreachable");
+
+    let revisions = status["revisions"].as_array().expect("revisions");
+    assert_eq!(revisions.len(), 5);
+    for (index, (revision, expected_status, expected_reason, expected_applied)) in [
+        (&first, "applied", None, Some(1)),
+        (
+            &second,
+            "degraded",
+            Some("rollback failed on network"),
+            Some(1),
+        ),
+        (
+            &third,
+            "restart_required",
+            Some("pools[0].driver requires a restart"),
+            None,
+        ),
+        (
+            &fourth,
+            "failed",
+            Some("stale revision 4 rejected"),
+            Some(1),
+        ),
+        (&fifth, "pending", None, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let item = &revisions[index];
+        assert_eq!(item["revision"], revision.revision());
+        assert_eq!(item["digest"], revision.digest());
+        assert_eq!(item["status"], expected_status);
+        match expected_reason {
+            Some(reason) => assert_eq!(item["reason"], reason),
+            None => assert!(item["reason"].is_null(), "{item}"),
+        }
+        assert_eq!(item["created_at"], revision.created_at().to_string());
+        match expected_applied {
+            Some(applied) => assert_eq!(item["applied_revision"], applied),
+            None => assert!(item["applied_revision"].is_null(), "{item}"),
+        }
+    }
+
+    let node_response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let node = node_json(node_response).await;
+    assert_eq!(node["config"]["latest_revision"], 5);
+    assert_eq!(node["config"]["applied_revision"], 1);
+    assert_eq!(node["config"]["apply_status"], "pending");
+    assert!(node["config"]["reason"].is_null(), "{node}");
+}
+
+#[tokio::test]
+async fn observed_state_and_config_status_require_node_view_and_a_session() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie, id) = observed_node(&harness).await;
+    harness
+        .state
+        .nodes
+        .record_observed_state(id, observed_snapshot(&harness))
+        .await
+        .expect("records");
+    harness
+        .state
+        .auth
+        .register("plain@example.com", "pw")
+        .await
+        .expect("registers");
+    let plain = login(&app, "plain@example.com", "pw").await;
+    let restricted = harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    let role = domain_access::Role::new(
+        leaf_kernel::id::RoleId::new(),
+        "node-viewers".to_owned(),
+        std::collections::BTreeSet::from([domain_access::Permission::NodeView]),
+        Some(std::collections::BTreeSet::from([NodeId::new()])),
+    )
+    .expect("a valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign(restricted.id(), role.id())
+        .await
+        .expect("assigned");
+    let restricted_cookie = login(&app, "restricted@example.com", "pw").await;
+
+    for path in ["observed-state", "config-status"] {
+        let refused = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes/{id}/{path}"))
+                .header("cookie", &plain)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
+
+        let anonymous = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes/{id}/{path}"))
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED, "{path}");
+
+        let invisible = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes/{id}/{path}"))
+                .header("cookie", &restricted_cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(invisible.status(), StatusCode::NOT_FOUND, "{path}");
+
+        let allowed = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes/{id}/{path}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(allowed.status(), StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_lists_the_observed_state_and_config_status_routes() {
+    let document = http_nodes::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+
+    assert!(paths.contains_key("/api/v1/nodes/{id}/observed-state"));
+    assert!(paths.contains_key("/api/v1/nodes/{id}/config-status"));
 }

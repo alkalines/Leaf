@@ -8,7 +8,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
+use agent_client::{
+    AgentEventChannel, AgentPool, AgentTunnelTransport, NodeAddress, NodeLookup,
+    PanelNodeEventHandler, PkiMaterial,
+};
 use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_audit::{ActivityIngestionService, AuditService};
@@ -19,12 +22,17 @@ use app_nodes::NodeService;
 use app_operations::{HttpWebhookDispatcher, WebhookAuditSink, WebhookService};
 use app_servers::configuration::ServerConfigurator;
 use app_servers::transfer::TransferService;
-use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
+use app_servers::transfer_relay::{PanelTransferRelay, TransferEventChannel, TransferRelay};
+use app_servers::{
+    NodePqKeySource, NodeReportService, ProvisioningService, ScheduleRunner, TokioSleeper,
+};
 use app_settings::SettingsService;
 use domain_audit::{AuditRepository, AuditSink, AuditUnitOfWork};
 use domain_backups::{BackupId, RestoreId, ScheduledBackup};
 use domain_extensions::{ExtensionExecutor, ExtensionPointRegistry};
-use domain_nodes::{NodeGateway, NodeRepository};
+use domain_nodes::{
+    NodeCertificateAuthority, NodeGateway, NodeGrantSigner, NodePqPublicKey, NodeRepository,
+};
 use domain_organizations::OrganizationRepository;
 use domain_servers::job::Job;
 use domain_servers::{JobQueue, ServerRepository};
@@ -32,6 +40,7 @@ use domain_settings::SettingsRepository;
 use leaf_config::WorkerConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
@@ -82,7 +91,8 @@ async fn main() -> anyhow::Result<()> {
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
     let lookup = node_lookup(Arc::clone(&nodes));
-    let gateway: Arc<dyn NodeGateway> = Arc::new(AgentPool::new(material, lookup));
+    let agent_pool = Arc::new(AgentPool::new(material, lookup));
+    let gateway: Arc<dyn NodeGateway> = agent_pool.clone();
     let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
     let heartbeat_service = Arc::new(NodeService::for_heartbeat(
         Arc::clone(&node_repository),
@@ -216,12 +226,62 @@ async fn main() -> anyhow::Result<()> {
         notifications,
         panel_settings: settings_repository.clone(),
         secret_key: config.secret_key.clone(),
-        signed_url_secret: config.signed_url_secret.clone(),
         signed_url_ttl_seconds: config.signed_url_ttl_seconds,
     };
     let backup = build_backup_service(&ports);
     let provisioning = Arc::new(build_provisioning_service(&ports, configurator));
-    let transfers = Arc::new(build_transfer_service(&ports));
+    let transfer_events_slot: Arc<std::sync::OnceLock<Arc<TransferService>>> =
+        Arc::new(std::sync::OnceLock::new());
+    let reports = Arc::new(NodeReportService::new(
+        Arc::clone(&ports.servers),
+        Arc::clone(&ports.restores),
+        Arc::clone(&ports.queue),
+        Arc::clone(&ports.activity),
+        Arc::new(SystemClock),
+    ));
+    let event_channel = Arc::new(AgentEventChannel::new(
+        Arc::clone(&agent_pool),
+        Arc::new(PanelNodeEventHandler::new(
+            Arc::clone(&activity_ingestion),
+            reports,
+            Arc::clone(&transfer_events_slot),
+        )),
+    ));
+    let grant_key = pki::GrantSigningKey::load_or_init(&config.pki_dir)
+        .context("loading the panel grant signing key")?;
+    let grant_signer: Arc<dyn NodeGrantSigner> = Arc::new(WorkerGrantSigner { key: grant_key });
+    let authority = pki::CertificateAuthority::load(&config.pki_dir)
+        .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
+    let node_authority: Arc<dyn NodeCertificateAuthority> =
+        Arc::new(panel_adapters::NodePki::new(authority));
+    let node_keys: Arc<dyn NodePqKeySource> = Arc::new(WorkerNodeKeys {
+        nodes: Arc::clone(&ports.nodes),
+        authority: node_authority,
+        clock: Arc::new(SystemClock),
+    });
+    let tunnel_transport: Arc<dyn app_tunnel::TunnelTransport> =
+        Arc::new(AgentTunnelTransport::new(Arc::clone(&agent_pool)));
+    let transfer_relay = Arc::new(
+        PanelTransferRelay::new(
+            tunnel_transport,
+            grant_signer,
+            Arc::clone(&node_keys),
+            Arc::new(SystemClock),
+            ports.signed_url_ttl_seconds,
+        )
+        .context("building the transfer relay")?
+        .with_event_channel(Arc::new(WorkerTransferEvents {
+            channel: Arc::clone(&event_channel),
+        })),
+    );
+    let transfers = Arc::new(build_transfer_service(&ports, transfer_relay));
+    let _ = transfer_events_slot.set(Arc::clone(&transfers));
+    tokio::spawn({
+        let nodes = Arc::clone(&nodes);
+        let node_keys = Arc::clone(&node_keys);
+        let event_channel = Arc::clone(&event_channel);
+        async move { node_event_loop(nodes, node_keys, event_channel).await }
+    });
     provisioning
         .recover_interrupted_installs()
         .await
@@ -260,12 +320,6 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn({
         let audit = Arc::clone(&audit);
         async move { reconcile_loop(audit).await }
-    });
-    tokio::spawn({
-        let nodes = Arc::clone(&nodes);
-        let gateway = Arc::clone(&gateway);
-        let ingestion = Arc::clone(&activity_ingestion);
-        async move { activity_ingest_loop(nodes, gateway, ingestion).await }
     });
     tracing::info!(
         heartbeat_seconds = config.heartbeat_seconds,
@@ -415,7 +469,6 @@ struct WorkerPorts {
     notifications: Arc<dyn domain_notifications::Notifier>,
     panel_settings: Arc<dyn SettingsRepository>,
     secret_key: String,
-    signed_url_secret: String,
     signed_url_ttl_seconds: i64,
 }
 
@@ -446,6 +499,7 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::new(SystemClock),
             Arc::new(PgPendingUploadRepository::new(ports.connection.clone())),
         )
+        .with_backup_storage_access(Arc::new(panel_adapters::S3BackupTransport))
         .with_notifier(Arc::clone(&ports.notifications))
         .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver))
         .with_panel_settings(Arc::clone(&ports.panel_settings)),
@@ -519,7 +573,7 @@ fn build_extension_host(
     Ok(Arc::new(host))
 }
 
-fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
+fn build_transfer_service(ports: &WorkerPorts, relay: Arc<dyn TransferRelay>) -> TransferService {
     TransferService::new(
         Arc::clone(&ports.servers),
         Arc::clone(&ports.nodes),
@@ -530,11 +584,7 @@ fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
         Arc::clone(&ports.backups),
         Arc::new(SystemClock),
         Arc::clone(&ports.queue),
-        Arc::new(TransferSigner::new(
-            ports.signed_url_secret.clone().into_bytes(),
-            Arc::new(SystemClock),
-            ports.signed_url_ttl_seconds,
-        )),
+        relay,
     )
 }
 
@@ -558,12 +608,12 @@ async fn reconcile_loop(audit: Arc<AuditService>) {
     }
 }
 
-/// Drain daemon activity from every node and ingest it through the shared
-/// audit sink.
-async fn activity_ingest_loop(
+/// Keep the node event channel open for every node with a published PQ key so
+/// activity, install, status, and callback events flow without polling.
+async fn node_event_loop(
     nodes: Arc<PgNodeRepository>,
-    gateway: Arc<dyn NodeGateway>,
-    ingestion: Arc<ActivityIngestionService>,
+    node_keys: Arc<dyn NodePqKeySource>,
+    channel: Arc<AgentEventChannel>,
 ) {
     let mut interval = tokio::time::interval(Duration::from_secs(10));
     loop {
@@ -572,26 +622,14 @@ async fn activity_ingest_loop(
             continue;
         };
         for node in node_list {
-            let Ok(records) = gateway.drain_activity(node.id()).await else {
+            let Ok(key) = node_keys.public_key(node.id()).await else {
                 continue;
             };
-            if records.is_empty() {
+            let Ok(public) = agent_client::NodePublicKey::from_bytes(key.as_bytes()) else {
                 continue;
-            }
-            let batch: Vec<domain_audit::DaemonActivityRecord> = records
-                .into_iter()
-                .map(|record| domain_audit::DaemonActivityRecord {
-                    user: record.user,
-                    server: record.server,
-                    event: record.event,
-                    metadata: serde_json::from_str(&record.metadata_json)
-                        .unwrap_or(serde_json::Value::Null),
-                    ip: record.ip,
-                    timestamp: record.timestamp,
-                })
-                .collect();
-            if let Err(error) = ingestion.ingest_batch(node.id(), &batch).await {
-                tracing::warn!(%error, "daemon activity ingestion failed");
+            };
+            if let Err(error) = channel.ensure(node.id(), &public).await {
+                tracing::debug!(%error, node = %node.id(), "opening the node event channel failed");
             }
         }
     }
@@ -882,6 +920,62 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
     })
 }
 
+/// Signs node grants with the panel's Ed25519 grant key.
+struct WorkerGrantSigner {
+    key: pki::GrantSigningKey,
+}
+
+#[async_trait::async_trait]
+impl NodeGrantSigner for WorkerGrantSigner {
+    async fn sign_grant(
+        &self,
+        claims: &leaf_kernel::grants::GrantClaims,
+    ) -> Result<String, DomainError> {
+        self.key
+            .sign(claims)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+}
+
+/// Verifies a node's published post-quantum public key for tunnel opens.
+struct WorkerNodeKeys {
+    nodes: Arc<dyn domain_nodes::NodeRepository>,
+    authority: Arc<dyn NodeCertificateAuthority>,
+    clock: Arc<dyn Clock>,
+}
+
+#[async_trait::async_trait]
+impl app_servers::NodePqKeySource for WorkerNodeKeys {
+    async fn public_key(&self, node: NodeId) -> Result<NodePqPublicKey, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let object = node.pq_key_object().ok_or_else(|| {
+            DomainError::unavailable("the node has no published post-quantum public key")
+        })?;
+        let bytes = self
+            .authority
+            .verify_pq_public_key(object, &node.id().to_string(), self.clock.now())
+            .await?;
+        NodePqPublicKey::from_bytes(bytes)
+    }
+}
+
+/// Opens the node event channel for a transfer's callbacks.
+struct WorkerTransferEvents {
+    channel: Arc<AgentEventChannel>,
+}
+
+#[async_trait::async_trait]
+impl TransferEventChannel for WorkerTransferEvents {
+    async fn ensure(&self, node: NodeId, key: &NodePqPublicKey) -> Result<(), DomainError> {
+        let public = agent_client::NodePublicKey::from_bytes(key.as_bytes())
+            .map_err(|error| DomainError::validation("pq_public_key", error.to_string()))?;
+        self.channel.ensure(node, &public).await
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

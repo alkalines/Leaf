@@ -14,8 +14,8 @@ use crate::destination::{
 };
 use crate::host::{BackupHost, BackupSettings};
 use crate::ports::{
-    BackupArchiveTransport, BackupHostRepository, BackupPlanRepository, BackupRepository,
-    BackupServerRepository, BackupSettingsRepository, PendingUploadRepository, RestoreRepository,
+    BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
+    BackupSettingsRepository, BackupStorageAccess, PendingUploadRepository, RestoreRepository,
     ScheduledBackup,
 };
 use crate::restore::RestoreRecord;
@@ -394,15 +394,18 @@ impl HostResolver for FakeHostResolver {
 /// One completed upload the fake transport recorded.
 type CompletedUpload = (String, String, Vec<(u32, String)>);
 
-/// A [`BackupArchiveTransport`] that records every multipart operation.
+/// A [`BackupStorageAccess`] that records every multipart and presign
+/// operation.
 #[derive(Debug, Default)]
-pub struct RecordingBackupArchiveTransport {
+pub struct RecordingBackupStorageAccess {
     started: Mutex<Vec<(String, String)>>,
     completed: Mutex<Vec<CompletedUpload>>,
     aborted: Mutex<Vec<(String, String)>>,
+    downloads: Mutex<Vec<(String, u64)>>,
+    deletes: Mutex<Vec<(String, u64)>>,
 }
 
-impl RecordingBackupArchiveTransport {
+impl RecordingBackupStorageAccess {
     /// The `(location, upload_id)` pairs started so far.
     #[must_use]
     pub fn started(&self) -> Vec<(String, String)> {
@@ -420,10 +423,22 @@ impl RecordingBackupArchiveTransport {
     pub fn aborted(&self) -> Vec<(String, String)> {
         lock(&self.aborted).clone()
     }
+
+    /// The `(location, expires_seconds)` download URLs issued so far.
+    #[must_use]
+    pub fn downloads(&self) -> Vec<(String, u64)> {
+        lock(&self.downloads).clone()
+    }
+
+    /// The `(location, expires_seconds)` delete URLs issued so far.
+    #[must_use]
+    pub fn deletes(&self) -> Vec<(String, u64)> {
+        lock(&self.deletes).clone()
+    }
 }
 
 #[async_trait]
-impl BackupArchiveTransport for RecordingBackupArchiveTransport {
+impl BackupStorageAccess for RecordingBackupStorageAccess {
     async fn start_multipart(
         &self,
         _configuration: &BTreeMap<String, String>,
@@ -445,6 +460,41 @@ impl BackupArchiveTransport for RecordingBackupArchiveTransport {
     ) -> Result<String, DomainError> {
         Ok(format!(
             "https://s3.example/{location}?uploadId={upload_id}&partNumber={part_number}&X-Amz-Expires={expires_seconds}&X-Amz-Signature=test"
+        ))
+    }
+
+    fn presign_upload(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        Ok(format!(
+            "https://s3.example/{location}?X-Amz-Expires={expires_seconds}&X-Amz-Signature=put"
+        ))
+    }
+
+    fn presign_download(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        lock(&self.downloads).push((location.to_owned(), expires_seconds));
+        Ok(format!(
+            "https://s3.example/{location}?X-Amz-Expires={expires_seconds}&X-Amz-Signature=test"
+        ))
+    }
+
+    fn presign_delete(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        lock(&self.deletes).push((location.to_owned(), expires_seconds));
+        Ok(format!(
+            "https://s3.example/{location}?X-Amz-Expires={expires_seconds}&X-Amz-Signature=delete"
         ))
     }
 

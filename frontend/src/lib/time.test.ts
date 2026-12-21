@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatAge } from "./time"
+import { formatAge, formatAgeSeconds } from "./time"
 
 describe("formatAge", () => {
   const now = new Date("2026-12-15T12:00:00Z")
@@ -30,5 +30,14 @@ describe("formatAge", () => {
 
   it("says never for a missing timestamp", () => {
     expect(formatAge(null, now)).toBe("never")
+  })
+})
+
+describe("formatAgeSeconds", () => {
+  it("formats a server-provided age in one unit", () => {
+    expect(formatAgeSeconds(3)).toBe("just now")
+    expect(formatAgeSeconds(45)).toBe("45 seconds ago")
+    expect(formatAgeSeconds(600)).toBe("10 minutes ago")
+    expect(formatAgeSeconds(86_400)).toBe("1 day ago")
   })
 })

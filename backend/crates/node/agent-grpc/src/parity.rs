@@ -10,13 +10,13 @@ use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 
+use agent_core::CapabilityOperation;
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallState as CoreInstanceFirewallState,
     InstanceFirewallTarget, Ipv6Prefix,
 };
 use agent_core::lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, MigrateDiskRequest, MigrateRequest, RebuildRequest, ResizeRequest,
 };
 use agent_core::media::{MediaDownload, MediaKind};
 use agent_core::network::{FirewallRuleSpec, VpcSubnetConfig, VpcTunnelConfig};
@@ -30,15 +30,19 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
     backup_completed_to_proto, backup_store_from_proto, failure_message, file_entry_to_proto,
-    instance_configuration_from_proto, kind_from_proto, kind_to_proto as instance_kind_to_proto,
-    optional_kind_from_proto, status_from_error, status_from_file_error,
+    instance_configuration_from_proto, instance_ref_from_proto, kind_from_proto,
+    kind_to_proto as instance_kind_to_proto, optional_kind_from_proto, status_from_error,
+    status_from_file_error,
 };
+use crate::operations::MutationRecorder;
 use crate::service::NodeAgentService;
 use agent_core::backups::{
     BackupProgressSink, CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest,
     RestoreBackupRequest as CoreRestoreBackupRequest,
 };
-use agent_core::files::{RootPath, validate_permissions};
+use agent_core::files::{RootPath, check_upload_size, validate_permissions};
+use agent_core::grants::{FILE_DOWNLOAD_ACTION, FILE_UPLOAD_ACTION};
+use leaf_kernel::grants::GrantInstance;
 
 /// A progress stream shared by the parity operations.
 pub type ProgressStream =
@@ -54,7 +58,7 @@ pub type TransferStream =
 
 impl NodeAgentService {
     /// Run a progress-reporting operation in the background and stream it.
-    fn spawn_progress<F, Fut>(operation: F) -> ProgressStream
+    pub(crate) fn spawn_progress<F, Fut>(recorder: MutationRecorder, operation: F) -> ProgressStream
     where
         F: FnOnce(Box<dyn ProgressSink>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Option<ExternalId>, DomainError>> + Send + 'static,
@@ -64,48 +68,38 @@ impl NodeAgentService {
         tokio::spawn(async move {
             let sink: Box<dyn ProgressSink> = Box::new(StreamSink { sender: tx.clone() });
 
-            match operation(sink).await {
-                Ok(Some(id)) => {
-                    let _ = tx
-                        .send(Ok(v1::ProvisionProgress {
-                            event: Some(v1::provision_progress::Event::Success(
-                                v1::provision_progress::Success {
-                                    provider_id: id.as_str().to_owned(),
-                                },
-                            )),
-                        }))
-                        .await;
-                }
-                Ok(None) => {
-                    let _ = tx
-                        .send(Ok(v1::ProvisionProgress {
-                            event: Some(v1::provision_progress::Event::Success(
-                                v1::provision_progress::Success {
-                                    provider_id: String::new(),
-                                },
-                            )),
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    let _ = tx
-                        .send(Ok(v1::ProvisionProgress {
-                            event: Some(v1::provision_progress::Event::Failure(
-                                v1::provision_progress::Failure {
-                                    error: failure_message(&error),
-                                },
-                            )),
-                        }))
-                        .await;
-                }
-            }
+            let terminal = match operation(sink).await {
+                Ok(Some(id)) => v1::ProvisionProgress {
+                    event: Some(v1::provision_progress::Event::Success(
+                        v1::provision_progress::Success {
+                            provider_id: id.as_str().to_owned(),
+                        },
+                    )),
+                },
+                Ok(None) => v1::ProvisionProgress {
+                    event: Some(v1::provision_progress::Event::Success(
+                        v1::provision_progress::Success {
+                            provider_id: String::new(),
+                        },
+                    )),
+                },
+                Err(error) => v1::ProvisionProgress {
+                    event: Some(v1::provision_progress::Event::Failure(
+                        v1::provision_progress::Failure {
+                            error: failure_message(&error),
+                        },
+                    )),
+                },
+            };
+            recorder.succeed(&terminal);
+            let _ = tx.send(Ok(terminal)).await;
         });
 
         Box::pin(ReceiverStream::new(rx))
     }
 
     /// Run a transfer-reporting operation in the background and stream it.
-    fn spawn_transfer<F, Fut>(operation: F) -> TransferStream
+    pub(crate) fn spawn_transfer<F, Fut>(recorder: MutationRecorder, operation: F) -> TransferStream
     where
         F: FnOnce(Box<dyn ProgressSink>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<u8>, DomainError>> + Send + 'static,
@@ -115,28 +109,22 @@ impl NodeAgentService {
         tokio::spawn(async move {
             let sink: Box<dyn ProgressSink> = Box::new(TransferSink { sender: tx.clone() });
 
-            match operation(sink).await {
-                Ok(archive) => {
-                    let _ = tx
-                        .send(Ok(v1::TransferProgress {
-                            event: Some(v1::transfer_progress::Event::Completed(
-                                v1::transfer_progress::Completed { archive },
-                            )),
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    let _ = tx
-                        .send(Ok(v1::TransferProgress {
-                            event: Some(v1::transfer_progress::Event::Failed(
-                                v1::transfer_progress::Failed {
-                                    error: failure_message(&error),
-                                },
-                            )),
-                        }))
-                        .await;
-                }
-            }
+            let terminal = match operation(sink).await {
+                Ok(archive) => v1::TransferProgress {
+                    event: Some(v1::transfer_progress::Event::Completed(
+                        v1::transfer_progress::Completed { archive },
+                    )),
+                },
+                Err(error) => v1::TransferProgress {
+                    event: Some(v1::transfer_progress::Event::Failed(
+                        v1::transfer_progress::Failed {
+                            error: failure_message(&error),
+                        },
+                    )),
+                },
+            };
+            recorder.succeed(&terminal);
+            let _ = tx.send(Ok(terminal)).await;
         });
 
         Box::pin(ReceiverStream::new(rx))
@@ -164,20 +152,21 @@ impl NodeAgentService {
         request: v1::ListMediaRequest,
     ) -> Result<tonic::Response<v1::ListMediaResponse>, tonic::Status> {
         let kind = Self::media_kind(request.kind)?;
-        let mut entries = Vec::new();
-        for provider in self.registry_ref().media_providers() {
-            let listed = provider
-                .list_media(kind)
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            entries.extend(listed.into_iter().map(|entry| v1::MediaEntry {
+        let entries = self
+            .runtime()
+            .resources()
+            .list_media(kind)
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|entry| v1::MediaEntry {
                 id: entry.id.as_str().to_owned(),
                 name: entry.name,
                 kind: kind_to_proto(entry.kind) as i32,
                 available: entry.available,
                 size_bytes: entry.size_bytes,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListMediaResponse { entries }))
     }
 
@@ -191,23 +180,14 @@ impl NodeAgentService {
         &self,
         _request: v1::ListOsImagesRequest,
     ) -> Result<tonic::Response<v1::ListOsImagesResponse>, tonic::Status> {
-        let mut providers = Vec::new();
-        for provider in self.registry_ref().media_providers() {
-            if provider.supports_os_images() {
-                providers.push(provider);
-            }
-        }
-        if providers.is_empty() {
-            return Err(status_from_error(&DomainError::unsupported("os images")));
-        }
-
-        let mut images = Vec::new();
-        for provider in providers {
-            let listed = provider
-                .list_os_images()
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            images.extend(listed.into_iter().map(|image| v1::OsImage {
+        let images = self
+            .runtime()
+            .resources()
+            .list_os_images()
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|image| v1::OsImage {
                 alias: image.alias,
                 distribution: image.distribution,
                 release: image.release,
@@ -215,8 +195,8 @@ impl NodeAgentService {
                 architecture: image.architecture,
                 vm: image.vm,
                 container: image.container,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListOsImagesResponse { images }))
     }
 
@@ -225,16 +205,12 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub fn parity_download_media(
+    pub(crate) fn parity_download_media(
         &self,
         request: v1::DownloadMediaRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
         let kind = Self::media_kind(request.kind)?;
-        let providers = self.registry_ref().media_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("media")))?;
         let download = MediaDownload {
             kind,
             id: ExternalId::new(request.id),
@@ -243,8 +219,13 @@ impl NodeAgentService {
             source_kind: request.source_kind,
             instance_kind: optional_kind_from_proto(request.instance_kind),
         };
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider.download_media(download, progress).await.map(Some)
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .download_media(download, progress)
+                .await
+                .map(Some)
         });
         Ok(tonic::Response::new(stream))
     }
@@ -259,12 +240,8 @@ impl NodeAgentService {
         request: v1::DeleteMediaRequest,
     ) -> Result<tonic::Response<v1::DeleteMediaResponse>, tonic::Status> {
         let kind = Self::media_kind(request.kind)?;
-        let providers = self.registry_ref().media_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("media")))?;
-        provider
+        self.runtime()
+            .resources()
             .delete_media(kind, &ExternalId::new(request.id))
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -276,19 +253,25 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_create_template(
+    pub(crate) async fn parity_create_template(
         &self,
         request: v1::CreateTemplateRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .media_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider
-                .create_template(&id, &request.name, &request.description, progress)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Media,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let name = request.name;
+        let description = request.description;
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .create_template(reference, &name, &description, progress)
                 .await
                 .map(Some)
         });
@@ -304,14 +287,17 @@ impl NodeAgentService {
         &self,
         request: v1::AttachIsoRequest,
     ) -> Result<tonic::Response<v1::AttachIsoResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .media_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Media,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
             .attach_iso(
-                &ExternalId::new(request.provider_id),
+                reference,
                 &ExternalId::new(request.iso_id),
                 &request.slot,
                 request.boot,
@@ -330,13 +316,16 @@ impl NodeAgentService {
         &self,
         request: v1::DetachIsoRequest,
     ) -> Result<tonic::Response<v1::DetachIsoResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .media_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .detach_iso(&ExternalId::new(request.provider_id), &request.slot)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Media,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .detach_iso(reference, &request.slot)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::DetachIsoResponse {}))
@@ -352,19 +341,20 @@ impl NodeAgentService {
     pub async fn parity_list_pools(
         &self,
     ) -> Result<tonic::Response<v1::ListPoolsResponse>, tonic::Status> {
-        let mut pools = Vec::new();
-        for provider in self.registry_ref().storage_providers() {
-            let listed = provider
-                .list_pools()
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            pools.extend(listed.into_iter().map(|pool| v1::PoolInfo {
+        let pools = self
+            .runtime()
+            .resources()
+            .list_pools()
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|pool| v1::PoolInfo {
                 name: pool.name,
                 kind: pool.kind,
                 total_bytes: pool.total_bytes,
                 used_bytes: pool.used_bytes,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListPoolsResponse { pools }))
     }
 
@@ -377,12 +367,9 @@ impl NodeAgentService {
         &self,
         request: v1::CreateVolumeRequest,
     ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
-        let providers = self.registry_ref().storage_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("storage")))?;
-        let volume = provider
+        let volume = self
+            .runtime()
+            .resources()
             .create_volume(&request.pool, &request.name, request.size_gb)
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -400,12 +387,8 @@ impl NodeAgentService {
         &self,
         request: v1::DeleteVolumeRequest,
     ) -> Result<tonic::Response<v1::DeleteVolumeResponse>, tonic::Status> {
-        let providers = self.registry_ref().storage_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("storage")))?;
-        provider
+        self.runtime()
+            .resources()
             .delete_volume(&request.pool, &request.name)
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -421,12 +404,9 @@ impl NodeAgentService {
         &self,
         request: v1::ResizeVolumeRequest,
     ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
-        let providers = self.registry_ref().storage_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("storage")))?;
-        let volume = provider
+        let volume = self
+            .runtime()
+            .resources()
             .resize_volume(&request.pool, &request.name, request.size_gb)
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -444,14 +424,18 @@ impl NodeAgentService {
         &self,
         request: v1::ResizeDiskRequest,
     ) -> Result<tonic::Response<v1::ResizeDiskResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .storage_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let result = provider
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Storage,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let result = self
+            .runtime()
+            .resources()
             .resize_disk(
-                &ExternalId::new(request.provider_id),
+                reference,
                 &request.disk,
                 request.size_gb,
                 request.resize_filesystem,
@@ -472,18 +456,19 @@ impl NodeAgentService {
     pub async fn parity_list_orphaned_disks(
         &self,
     ) -> Result<tonic::Response<v1::ListOrphanedDisksResponse>, tonic::Status> {
-        let mut disks = Vec::new();
-        for provider in self.registry_ref().storage_providers() {
-            let listed = provider
-                .list_orphaned_disks()
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            disks.extend(listed.into_iter().map(|disk| v1::OrphanedDiskInfo {
+        let disks = self
+            .runtime()
+            .resources()
+            .list_orphaned_disks()
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|disk| v1::OrphanedDiskInfo {
                 id: disk.id.as_str().to_owned(),
                 pool: disk.pool,
                 size_gb: disk.size_gb,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListOrphanedDisksResponse {
             disks,
         }))
@@ -498,12 +483,8 @@ impl NodeAgentService {
         &self,
         request: v1::RemoveOrphanedDiskRequest,
     ) -> Result<tonic::Response<v1::RemoveOrphanedDiskResponse>, tonic::Status> {
-        let providers = self.registry_ref().storage_providers();
-        let provider = providers
-            .into_iter()
-            .next()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("storage")))?;
-        provider
+        self.runtime()
+            .resources()
             .remove_orphaned_disk(&ExternalId::new(request.id))
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -518,17 +499,18 @@ impl NodeAgentService {
     pub async fn parity_list_smart(
         &self,
     ) -> Result<tonic::Response<v1::ListSmartResponse>, tonic::Status> {
-        let mut disks = Vec::new();
-        for provider in self.registry_ref().storage_providers() {
-            let listed = provider
-                .list_smart()
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            disks.extend(listed.into_iter().map(|disk| v1::SmartDiskInfo {
+        let disks = self
+            .runtime()
+            .resources()
+            .list_smart()
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|disk| v1::SmartDiskInfo {
                 device: disk.device,
                 health: disk.health,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListSmartResponse { disks }))
     }
 
@@ -540,17 +522,18 @@ impl NodeAgentService {
     pub async fn parity_list_raid(
         &self,
     ) -> Result<tonic::Response<v1::ListRaidResponse>, tonic::Status> {
-        let mut arrays = Vec::new();
-        for provider in self.registry_ref().storage_providers() {
-            let listed = provider
-                .list_raid()
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            arrays.extend(listed.into_iter().map(|array| v1::RaidArrayInfo {
+        let arrays = self
+            .runtime()
+            .resources()
+            .list_raid()
+            .await
+            .map_err(|error| status_from_error(&error))?
+            .into_iter()
+            .map(|array| v1::RaidArrayInfo {
                 device: array.device,
                 state: array.state,
-            }));
-        }
+            })
+            .collect();
         Ok(tonic::Response::new(v1::ListRaidResponse { arrays }))
     }
 
@@ -561,16 +544,18 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_rebuild(
+    pub(crate) async fn parity_rebuild(
         &self,
         request: v1::RebuildRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let rebuild = RebuildRequest {
             template: request.template,
             root_password: request.root_password,
@@ -580,9 +565,11 @@ impl NodeAgentService {
                 Some(request.hostname)
             },
         };
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider
-                .rebuild(&id, rebuild, progress)
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .rebuild(reference, rebuild, progress)
                 .await
                 .map(|()| None)
         });
@@ -594,16 +581,18 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_clone(
+    pub(crate) async fn parity_clone(
         &self,
         request: v1::CloneRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let clone = CloneRequest {
             name: request.name,
             snapshot: request.snapshot,
@@ -614,8 +603,11 @@ impl NodeAgentService {
                 Some(request.target_node)
             },
         };
-        let stream = Self::spawn_progress(move |progress| async move {
-            LifecycleProvider::clone(provider.as_ref(), &id, clone, progress)
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .clone(reference, clone, progress)
                 .await
                 .map(Some)
         });
@@ -631,13 +623,16 @@ impl NodeAgentService {
         &self,
         request: v1::RescueRequest,
     ) -> Result<tonic::Response<v1::RescueResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .rescue(&ExternalId::new(request.provider_id), &request.password)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .rescue(reference, &request.password)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::RescueResponse {}))
@@ -652,13 +647,16 @@ impl NodeAgentService {
         &self,
         request: v1::DisableRescueRequest,
     ) -> Result<tonic::Response<v1::DisableRescueResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .disable_rescue(&ExternalId::new(request.provider_id))
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .disable_rescue(reference)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::DisableRescueResponse {}))
@@ -669,24 +667,31 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_resize(
+    pub(crate) async fn parity_resize(
         &self,
         request: v1::ResizeRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let resize = ResizeRequest {
             cores: request.cores,
             memory_mb: request.memory_mb,
             disk_gb: request.disk_gb,
             live: request.live,
         };
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider.resize(&id, resize, progress).await.map(|()| None)
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .resize(reference, resize, progress)
+                .await
+                .map(|()| None)
         });
         Ok(tonic::Response::new(stream))
     }
@@ -696,16 +701,18 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_migrate(
+    pub(crate) async fn parity_migrate(
         &self,
         request: v1::MigrateRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let migrate = MigrateRequest {
             target_node: request.target_node,
             live: request.live,
@@ -721,9 +728,11 @@ impl NodeAgentService {
                 Some(request.format)
             },
         };
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider
-                .migrate(&id, migrate, progress)
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .migrate(reference, migrate, progress)
                 .await
                 .map(|()| None)
         });
@@ -739,14 +748,17 @@ impl NodeAgentService {
         &self,
         request: v1::MigrateDiskRequest,
     ) -> Result<tonic::Response<v1::MigrateDiskResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
             .migrate_disk(
-                &ExternalId::new(request.provider_id),
+                reference,
                 MigrateDiskRequest {
                     from_pool: request.from_pool,
                     to_pool: request.to_pool,
@@ -771,13 +783,16 @@ impl NodeAgentService {
         &self,
         request: v1::CancelTransferRequest,
     ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .cancel_transfer(&ExternalId::new(request.provider_id))
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .cancel_transfer(reference)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::CancelTransferResponse {}))
@@ -789,31 +804,43 @@ impl NodeAgentService {
     ///
     /// Returns the credential refusal or the provider's failure mapped to a
     /// gRPC status.
-    pub async fn parity_export_instance(
+    pub(crate) async fn parity_export_instance(
         &self,
         request: v1::ExportInstanceRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
-        self.transfer_verifier()?
-            .verify_instance_transfer(
-                &request.provider_id,
-                &request.source_node,
-                &request.target_node,
-                &request.allocations,
-                &request.credential,
+        let provider_id = request.instance.as_ref().map_or_else(
+            || request.provider_id.clone(),
+            |instance| instance.provider_id.clone(),
+        );
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Transfers,
+                request.instance.as_ref(),
+                &provider_id,
             )
-            .map_err(|error| status_from_file_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .transfer_for_instance(&id)
-            .await
+            .await?;
+        let instance = GrantInstance::new(reference.kind().as_str(), reference.id().as_str())
+            .map_err(DomainError::from)
             .map_err(|error| status_from_error(&error))?;
+        self.grant_authority()?
+            .authorize_transfer_action(
+                &request.credential,
+                agent_core::TRANSFER_EXPORT_ACTION,
+                &instance,
+                self.now(),
+            )
+            .map_err(|_| transfer_refused())?;
         let export = ExportRequest {
             target_node: request.target_node,
             allocations: request.allocations,
         };
-        let stream = Self::spawn_transfer(move |progress| async move {
-            provider.export_instance(&id, export, progress).await
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_transfer(recorder, move |progress| async move {
+            runtime
+                .transfers()
+                .export(reference, export, progress)
+                .await
         });
         Ok(tonic::Response::new(stream))
     }
@@ -822,34 +849,80 @@ impl NodeAgentService {
     ///
     /// # Errors
     ///
-    /// Returns the credential refusal or the provider's failure mapped to a
-    /// gRPC status.
-    pub async fn parity_import_instance(
+    /// Returns the grant refusal or the provider's failure mapped to a gRPC
+    /// status.
+    pub(crate) async fn parity_import_instance(
         &self,
         request: v1::ImportInstanceRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
-        self.transfer_verifier()?
-            .verify_instance_transfer(
-                &request.provider_id,
-                &request.source_node,
-                &request.target_node,
-                &request.allocations,
+        let provider_id = request.instance.as_ref().map_or_else(
+            || request.provider_id.clone(),
+            |instance| instance.provider_id.clone(),
+        );
+        let authority = self.grant_authority()?;
+        let instance = if request.instance.is_some() {
+            let reference = self
+                .typed_instance(
+                    CapabilityOperation::Transfers,
+                    request.instance.as_ref(),
+                    &provider_id,
+                )
+                .await?;
+            GrantInstance::new(reference.kind().as_str(), reference.id().as_str())
+                .map_err(DomainError::from)
+                .map_err(|error| status_from_error(&error))?
+        } else {
+            // The instance does not exist on this node yet, so the grant's
+            // instance binding names the kind; the provider id must match.
+            let claims = authority
+                .claims_of(&request.credential)
+                .map_err(|_| transfer_refused())?;
+            let bound = claims.instance().ok_or_else(transfer_refused)?;
+            if bound.id() != provider_id {
+                return Err(transfer_refused());
+            }
+            bound.clone()
+        };
+        authority
+            .authorize_transfer_action(
                 &request.credential,
+                agent_core::TRANSFER_IMPORT_ACTION,
+                &instance,
+                self.now(),
             )
-            .map_err(|error| status_from_file_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .transfer_for_import(&id)
-            .await
-            .map_err(|error| status_from_error(&error))?;
+            .map_err(|_| transfer_refused())?;
         let import = ImportRequest {
             source_node: request.source_node,
             target_node: request.target_node,
             allocations: request.allocations,
         };
         let archive = request.archive;
-        let stream = Self::spawn_transfer(move |progress| async move {
+        let runtime = self.runtime().clone();
+        if request.instance.is_some() {
+            let reference = self
+                .typed_instance(
+                    CapabilityOperation::Transfers,
+                    request.instance.as_ref(),
+                    &provider_id,
+                )
+                .await?;
+            let stream = Self::spawn_transfer(recorder, move |progress| async move {
+                runtime
+                    .transfers()
+                    .import(reference, import, &archive, progress)
+                    .await
+                    .map(|()| Vec::new())
+            });
+            return Ok(tonic::Response::new(stream));
+        }
+        let id = ExternalId::new(provider_id);
+        let provider = self
+            .registry_ref()
+            .transfer_for_import(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let stream = Self::spawn_transfer(recorder, move |progress| async move {
             provider
                 .import_instance(&id, import, &archive, progress)
                 .await
@@ -870,14 +943,16 @@ impl NodeAgentService {
     ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
         let config = instance_configuration_from_proto(&request)
             .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&id)
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .update_config(&id, config)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .update_config(reference, config)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::UpdateInstanceConfigResponse {}))
@@ -888,19 +963,23 @@ impl NodeAgentService {
     /// # Errors
     ///
     /// Returns the provider's failure mapped to a gRPC status.
-    pub async fn parity_run_install_script(
+    pub(crate) async fn parity_run_install_script(
         &self,
         request: v1::RunInstallScriptRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&id)
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let stream = Self::spawn_progress(move |progress| async move {
-            provider
-                .run_install_script(&id, progress)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let runtime = self.runtime().clone();
+        let stream = Self::spawn_progress(recorder, move |progress| async move {
+            runtime
+                .resources()
+                .run_install_script(reference, progress)
                 .await
                 .map(|()| None)
         });
@@ -916,14 +995,16 @@ impl NodeAgentService {
         &self,
         request: v1::SetInstanceSuspendedRequest,
     ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&id)
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .set_suspended(&id, request.suspended)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .set_suspended(reference, request.suspended)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::SetInstanceSuspendedResponse {}))
@@ -938,14 +1019,17 @@ impl NodeAgentService {
         &self,
         request: v1::GetInstallLogsRequest,
     ) -> Result<tonic::Response<v1::GetInstallLogsResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&id)
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        let logs = provider
-            .install_logs(&id)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        let logs = self
+            .runtime()
+            .resources()
+            .install_logs(reference)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::GetInstallLogsResponse { logs }))
@@ -960,13 +1044,16 @@ impl NodeAgentService {
         &self,
         request: v1::SetHostnameRequest,
     ) -> Result<tonic::Response<v1::SetHostnameResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .set_hostname(&ExternalId::new(request.provider_id), &request.hostname)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .set_hostname(reference, &request.hostname)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::SetHostnameResponse {}))
@@ -981,13 +1068,16 @@ impl NodeAgentService {
         &self,
         request: v1::SetRootPasswordRequest,
     ) -> Result<tonic::Response<v1::SetRootPasswordResponse>, tonic::Status> {
-        let provider = self
-            .registry_ref()
-            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
-            .await
-            .map_err(|error| status_from_error(&error))?;
-        provider
-            .set_root_password(&ExternalId::new(request.provider_id), &request.password)
+        let reference = self
+            .typed_instance(
+                CapabilityOperation::Lifecycle,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
+        self.runtime()
+            .resources()
+            .set_root_password(reference, &request.password)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::SetRootPasswordResponse {}))
@@ -1005,7 +1095,6 @@ impl NodeAgentService {
         &self,
         request: v1::RestoreBackupRequest,
     ) -> Result<tonic::Response<v1::RestoreBackupResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
         if !request.url.trim().is_empty() {
             if request.store.is_some()
                 || !request.archive.trim().is_empty()
@@ -1015,6 +1104,13 @@ impl NodeAgentService {
                     "a restore names one source",
                 ));
             }
+            let id = self
+                .owned_instance(
+                    CapabilityOperation::Backups,
+                    request.instance.as_ref(),
+                    &request.provider_id,
+                )
+                .await?;
             let provider = self
                 .registry_ref()
                 .backups_for_instance(&id)
@@ -1030,6 +1126,13 @@ impl NodeAgentService {
             store
                 .require_location()
                 .map_err(|error| status_from_error(&error))?;
+            let id = self
+                .owned_instance(
+                    CapabilityOperation::Backups,
+                    request.instance.as_ref(),
+                    &request.provider_id,
+                )
+                .await?;
             let provider = self
                 .registry_ref()
                 .backups_for_instance(&id)
@@ -1052,13 +1155,16 @@ impl NodeAgentService {
                     "a restore needs an archive, a backup store, or a URL",
                 ));
             }
-            let provider = self
-                .registry_ref()
-                .lifecycle_for_instance(&id)
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            provider
-                .restore_backup(&id, &request.archive)
+            let reference = self
+                .typed_instance(
+                    CapabilityOperation::Lifecycle,
+                    request.instance.as_ref(),
+                    &request.provider_id,
+                )
+                .await?;
+            self.runtime()
+                .resources()
+                .restore_backup(reference, &request.archive)
                 .await
                 .map_err(|error| status_from_error(&error))?;
         }
@@ -1076,36 +1182,51 @@ impl NodeAgentService {
         &self,
         request: v1::ApplyFirewallRequest,
     ) -> Result<tonic::Response<v1::ApplyFirewallResponse>, tonic::Status> {
-        if let Some(firewall) = self.firewall_ref() {
-            if request.provider_id.trim().is_empty() {
-                return Err(tonic::Status::invalid_argument("provider_id is required"));
-            }
-            let kind = kind_from_proto(request.kind).map_err(|error| status_from_error(&error))?;
-            let public_ip = parse_public_ip(&request.public_ip)?;
-            let public_ipv6 = parse_public_ipv6(&request.public_ipv6)?;
-            let public_ipv6_prefix = parse_public_ipv6_prefix(&request.public_ipv6_prefix)?;
-            let rules = firewall_rules_from_proto(request.rules);
-            let target = InstanceFirewallTarget {
-                provider_id: request.provider_id,
-                kind,
-                public_ip,
-                public_ipv6,
-                public_ipv6_prefix,
-            };
-            firewall
-                .apply_rules(&target, &rules)
-                .await
-                .map_err(|error| status_from_error(&error))?;
-            return Ok(tonic::Response::new(v1::ApplyFirewallResponse {}));
+        let provider_id = request.instance.as_ref().map_or_else(
+            || request.provider_id.clone(),
+            |instance| instance.provider_id.clone(),
+        );
+        if provider_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("provider_id is required"));
         }
+        self.verify_instance_if_typed(request.instance.as_ref())
+            .await?;
+        let kind = match request.instance.as_ref() {
+            Some(instance) => instance_ref_from_proto(instance)
+                .map_err(|error| status_from_error(&error))?
+                .kind(),
+            None => kind_from_proto(request.kind).map_err(|error| status_from_error(&error))?,
+        };
+        let public_ip = parse_public_ip(&request.public_ip)?;
+        let public_ipv6 = parse_public_ipv6(&request.public_ipv6)?;
+        let public_ipv6_prefix = parse_public_ipv6_prefix(&request.public_ipv6_prefix)?;
+        let target = InstanceFirewallTarget {
+            provider_id: provider_id.clone(),
+            kind,
+            public_ip,
+            public_ipv6,
+            public_ipv6_prefix,
+        };
+        let rules = firewall_rules_from_proto(request.rules);
+        match self.runtime().firewall().apply(&target, &rules).await {
+            Ok(()) => return Ok(tonic::Response::new(v1::ApplyFirewallResponse {})),
+            Err(DomainError::Unsupported(_)) => {}
+            Err(error) => return Err(status_from_error(&error)),
+        }
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Network,
+                request.instance.as_ref(),
+                &provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .network_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .network_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
-        let rules = firewall_rules_from_proto(request.rules);
         provider
-            .apply_firewall(&ExternalId::new(request.provider_id), &rules)
+            .apply_firewall(&id, &rules)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::ApplyFirewallResponse {}))
@@ -1120,21 +1241,29 @@ impl NodeAgentService {
         &self,
         request: v1::RemoveFirewallRequest,
     ) -> Result<tonic::Response<v1::RemoveFirewallResponse>, tonic::Status> {
-        if let Some(firewall) = self.firewall_ref() {
-            match firewall.bypass(&request.provider_id).await {
-                Ok(()) | Err(DomainError::NotFound { .. }) => {
-                    return Ok(tonic::Response::new(v1::RemoveFirewallResponse {}));
-                }
-                Err(error) => return Err(status_from_error(&error)),
+        self.verify_instance_if_typed(request.instance.as_ref())
+            .await?;
+        match self.runtime().firewall().bypass(&request.provider_id).await {
+            Ok(()) | Err(DomainError::NotFound { .. }) => {
+                return Ok(tonic::Response::new(v1::RemoveFirewallResponse {}));
             }
+            Err(DomainError::Unsupported(_)) => {}
+            Err(error) => return Err(status_from_error(&error)),
         }
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Network,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .network_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .network_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         provider
-            .remove_firewall(&ExternalId::new(request.provider_id))
+            .remove_firewall(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::RemoveFirewallResponse {}))
@@ -1150,10 +1279,11 @@ impl NodeAgentService {
         &self,
         request: v1::GetInstanceFirewallRequest,
     ) -> Result<tonic::Response<v1::InstanceFirewallState>, tonic::Status> {
-        let firewall = self
-            .firewall_ref()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
-        let state = firewall
+        self.verify_instance_if_typed(request.instance.as_ref())
+            .await?;
+        let state = self
+            .runtime()
+            .firewall()
             .state(&request.provider_id)
             .await
             .map_err(|error| status_from_error(&error))?;
@@ -1170,13 +1300,14 @@ impl NodeAgentService {
         &self,
         request: v1::AddDynamicMappingRequest,
     ) -> Result<tonic::Response<v1::AddDynamicMappingResponse>, tonic::Status> {
-        let firewall = self
-            .firewall_ref()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
+        self.verify_instance_if_typed(request.instance.as_ref())
+            .await?;
         let public_port = port_from_u32(request.public_port)?;
         let private_port = port_from_u32(request.private_port)?;
-        let mapping = firewall
-            .add_mapping(
+        let mapping = self
+            .runtime()
+            .firewall()
+            .add_dynamic_mapping(
                 &request.provider_id,
                 &DynamicMappingRequest {
                     protocol: request.protocol,
@@ -1203,12 +1334,12 @@ impl NodeAgentService {
         &self,
         request: v1::RemoveDynamicMappingRequest,
     ) -> Result<tonic::Response<v1::RemoveDynamicMappingResponse>, tonic::Status> {
-        let firewall = self
-            .firewall_ref()
-            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
+        self.verify_instance_if_typed(request.instance.as_ref())
+            .await?;
         let public_port = port_from_u32(request.public_port)?;
-        firewall
-            .remove_mapping(&request.provider_id, &request.protocol, public_port)
+        self.runtime()
+            .firewall()
+            .remove_dynamic_mapping(&request.provider_id, &request.protocol, public_port)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::RemoveDynamicMappingResponse {}))
@@ -1296,13 +1427,20 @@ impl NodeAgentService {
         &self,
         request: v1::GetBandwidthUsageRequest,
     ) -> Result<tonic::Response<v1::GetBandwidthUsageResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Network,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .network_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .network_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         let usage = provider
-            .bandwidth_usage(&ExternalId::new(request.provider_id))
+            .bandwidth_usage(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::GetBandwidthUsageResponse {
@@ -1320,17 +1458,20 @@ impl NodeAgentService {
         &self,
         request: v1::ApplySpeedCapsRequest,
     ) -> Result<tonic::Response<v1::ApplySpeedCapsResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Network,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .network_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .network_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         provider
-            .apply_speed_caps(
-                &ExternalId::new(request.provider_id),
-                request.upload_kbps,
-                request.download_kbps,
-            )
+            .apply_speed_caps(&id, request.upload_kbps, request.download_kbps)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::ApplySpeedCapsResponse {}))
@@ -1347,22 +1488,37 @@ impl NodeAgentService {
         &self,
         request: v1::OpenVncRequest,
     ) -> Result<tonic::Response<v1::VncSessionResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Vnc,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .console_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .console_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         let session = provider
-            .open_vnc(&ExternalId::new(request.provider_id), &request.keymap)
+            .open_vnc(&id, &request.keymap)
             .await
             .map_err(|error| status_from_error(&error))?;
+        let (host, port, websocket_path) = match self.vnc_endpoint() {
+            Some((host, port)) => (host.clone(), *port, "/vnc".to_owned()),
+            None => (
+                session.host,
+                session.port,
+                session.websocket_path.unwrap_or_default(),
+            ),
+        };
         Ok(tonic::Response::new(v1::VncSessionResponse {
             provider_id: session.provider_id.as_str().to_owned(),
-            host: session.host,
-            port: u32::from(session.port),
+            host,
+            port: u32::from(port),
             password: session.password,
             keymap: session.keymap,
-            websocket_path: session.websocket_path.unwrap_or_default(),
+            websocket_path,
         }))
     }
 
@@ -1375,13 +1531,20 @@ impl NodeAgentService {
         &self,
         request: v1::SetVncPasswordRequest,
     ) -> Result<tonic::Response<v1::SetVncPasswordResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Vnc,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .console_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .console_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         provider
-            .set_vnc_password(&ExternalId::new(request.provider_id), &request.password)
+            .set_vnc_password(&id, &request.password)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::SetVncPasswordResponse {}))
@@ -1443,18 +1606,21 @@ impl NodeAgentService {
         &self,
         request: v1::AttachPassthroughDeviceRequest,
     ) -> Result<tonic::Response<v1::AttachPassthroughDeviceResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Passthrough,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .passthrough_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .passthrough_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         let kind = passthrough_kind(&request.kind)?;
         provider
-            .attach_passthrough_device(
-                &ExternalId::new(request.provider_id),
-                &ExternalId::new(request.device_id),
-                kind,
-            )
+            .attach_passthrough_device(&id, &ExternalId::new(request.device_id), kind)
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::AttachPassthroughDeviceResponse {}))
@@ -1469,16 +1635,20 @@ impl NodeAgentService {
         &self,
         request: v1::DetachPassthroughDeviceRequest,
     ) -> Result<tonic::Response<v1::DetachPassthroughDeviceResponse>, tonic::Status> {
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Passthrough,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
-            .passthrough_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .passthrough_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         provider
-            .detach_passthrough_device(
-                &ExternalId::new(request.provider_id),
-                &ExternalId::new(request.device_id),
-            )
+            .detach_passthrough_device(&id, &ExternalId::new(request.device_id))
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::DetachPassthroughDeviceResponse {}))
@@ -1493,7 +1663,13 @@ impl NodeAgentService {
         &self,
         request: v1::ExecInstanceRequest,
     ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Exec,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
             .exec_for_instance(&id)
@@ -1520,7 +1696,13 @@ impl NodeAgentService {
         &self,
         request: v1::ListFilesRequest,
     ) -> Result<tonic::Response<v1::ListFilesResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let provider = self
             .registry_ref()
@@ -1545,7 +1727,13 @@ impl NodeAgentService {
         &self,
         request: v1::SearchFilesRequest,
     ) -> Result<tonic::Response<v1::SearchFilesResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let provider = self
             .registry_ref()
@@ -1570,7 +1758,13 @@ impl NodeAgentService {
         &self,
         request: v1::ReadFileRequest,
     ) -> Result<tonic::Response<v1::ReadFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let provider = self
             .registry_ref()
@@ -1596,7 +1790,13 @@ impl NodeAgentService {
         &self,
         request: v1::WriteFileRequest,
     ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
         agent_core::check_upload_size(self.upload_limit_bytes(), 0, size)
@@ -1624,7 +1824,13 @@ impl NodeAgentService {
         &self,
         request: v1::CreateDirectoryRequest,
     ) -> Result<tonic::Response<v1::CreateDirectoryResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let provider = self
             .registry_ref()
@@ -1649,7 +1855,13 @@ impl NodeAgentService {
         &self,
         request: v1::RenameFileRequest,
     ) -> Result<tonic::Response<v1::RenameFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let source = root_path(&request.source)?;
         let destination = root_path(&request.destination)?;
         let provider = self
@@ -1675,7 +1887,13 @@ impl NodeAgentService {
         &self,
         request: v1::CopyFileRequest,
     ) -> Result<tonic::Response<v1::CopyFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let source = root_path(&request.source)?;
         let destination = root_path(&request.destination)?;
         let provider = self
@@ -1701,7 +1919,13 @@ impl NodeAgentService {
         &self,
         request: v1::DeleteFilesRequest,
     ) -> Result<tonic::Response<v1::DeleteFilesResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let paths = request
             .paths
             .iter()
@@ -1730,7 +1954,13 @@ impl NodeAgentService {
     ) -> Result<tonic::Response<v1::ChmodFileResponse>, tonic::Status> {
         validate_permissions(&request.permissions)
             .map_err(|error| status_from_file_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
         let provider = self
             .registry_ref()
@@ -1755,7 +1985,13 @@ impl NodeAgentService {
         &self,
         request: v1::CompressFilesRequest,
     ) -> Result<tonic::Response<v1::CompressFilesResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let destination = root_path(&request.destination)?;
         let sources = request
             .sources
@@ -1785,7 +2021,13 @@ impl NodeAgentService {
         &self,
         request: v1::DecompressFileRequest,
     ) -> Result<tonic::Response<v1::DecompressFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let source = root_path(&request.source)?;
         let destination = root_path(&request.destination)?;
         let provider = self
@@ -1811,7 +2053,13 @@ impl NodeAgentService {
         &self,
         request: v1::PullFileRequest,
     ) -> Result<tonic::Response<v1::PullFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let directory = root_path(&request.directory)?;
         directory
             .join(&request.filename)
@@ -1836,7 +2084,10 @@ impl NodeAgentService {
         }))
     }
 
-    /// Download a file through a signed transfer token.
+    /// Download a file through a panel-signed asymmetric file grant.
+    ///
+    /// The node verifies the grant with public material only; file bytes for
+    /// the file manager and signed URLs travel through the file tunnel instead.
     ///
     /// # Errors
     ///
@@ -1845,11 +2096,27 @@ impl NodeAgentService {
         &self,
         request: v1::DownloadFileRequest,
     ) -> Result<tonic::Response<v1::DownloadFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .owned_reference(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
-        self.transfer_verifier()?
-            .verify_download(id.as_str(), &path, &request.token)
-            .map_err(|error| status_from_file_error(&error))?;
+        let instance = GrantInstance::new(reference.kind().as_str(), reference.id().as_str())
+            .map_err(|error| status_from_error(&DomainError::from(error)))?;
+        self.grant_authority()?
+            .authorize_operation(
+                &request.token,
+                FILE_DOWNLOAD_ACTION,
+                Some(instance),
+                Some(path.as_str()),
+                None,
+                self.now(),
+            )
+            .map_err(|error| status_from_error(&error))?;
+        let id = reference.into_id();
         let provider = self
             .registry_ref()
             .files_for_instance(&id)
@@ -1865,7 +2132,10 @@ impl NodeAgentService {
         }))
     }
 
-    /// Upload a file through a signed transfer token.
+    /// Upload a file through a panel-signed asymmetric file grant.
+    ///
+    /// The node verifies the grant with public material only and enforces its
+    /// upload limit.
     ///
     /// # Errors
     ///
@@ -1874,16 +2144,30 @@ impl NodeAgentService {
         &self,
         request: v1::UploadFileRequest,
     ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
-        let id = ExternalId::new(request.provider_id);
+        let reference = self
+            .owned_reference(
+                CapabilityOperation::Files,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let path = root_path(&request.path)?;
-        let verifier = self.transfer_verifier()?;
-        verifier
-            .verify_upload(id.as_str(), &path, &request.token)
-            .map_err(|error| status_from_file_error(&error))?;
         let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
-        let limit = verifier
-            .check_upload_size(request.max_bytes, size)
+        let instance = GrantInstance::new(reference.kind().as_str(), reference.id().as_str())
+            .map_err(|error| status_from_error(&DomainError::from(error)))?;
+        self.grant_authority()?
+            .authorize_operation(
+                &request.token,
+                FILE_UPLOAD_ACTION,
+                Some(instance),
+                Some(path.as_str()),
+                Some(size),
+                self.now(),
+            )
+            .map_err(|error| status_from_error(&error))?;
+        let limit = check_upload_size(self.upload_limit_bytes(), request.max_bytes, size)
             .map_err(|error| status_from_file_error(&error))?;
+        let id = reference.into_id();
         let provider = self
             .registry_ref()
             .files_for_instance(&id)
@@ -1906,9 +2190,10 @@ impl NodeAgentService {
     ///
     /// Returns a status when the request is invalid or the provider cannot
     /// serve backups.
-    pub async fn parity_create_backup(
+    pub(crate) async fn parity_create_backup(
         &self,
         request: v1::CreateBackupRequest,
+        recorder: MutationRecorder,
     ) -> Result<tonic::Response<BackupStream>, tonic::Status> {
         if request.backup_id.trim().is_empty() {
             return Err(tonic::Status::invalid_argument("a backup needs an id"));
@@ -1922,7 +2207,13 @@ impl NodeAgentService {
             .ok_or_else(|| tonic::Status::invalid_argument("a backup needs a store"))?;
         let store = backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
 
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Backups,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
             .backups_for_instance(&id)
@@ -1942,29 +2233,23 @@ impl NodeAgentService {
         tokio::spawn(async move {
             let sink: Box<dyn BackupProgressSink> =
                 Box::new(BackupStreamSink { sender: tx.clone() });
-            match provider.create_backup(&id, core_request, sink).await {
-                Ok(archive) => {
-                    let _ = tx
-                        .send(Ok(v1::BackupProgress {
-                            event: Some(v1::backup_progress::Event::Completed(
-                                backup_completed_to_proto(archive),
-                            )),
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    let _ = tx
-                        .send(Ok(v1::BackupProgress {
-                            event: Some(v1::backup_progress::Event::Failed(
-                                v1::backup_progress::Failed {
-                                    backup_id,
-                                    error: error.to_string(),
-                                },
-                            )),
-                        }))
-                        .await;
-                }
-            }
+            let terminal = match provider.create_backup(&id, core_request, sink).await {
+                Ok(archive) => v1::BackupProgress {
+                    event: Some(v1::backup_progress::Event::Completed(
+                        backup_completed_to_proto(archive),
+                    )),
+                },
+                Err(error) => v1::BackupProgress {
+                    event: Some(v1::backup_progress::Event::Failed(
+                        v1::backup_progress::Failed {
+                            backup_id,
+                            error: error.to_string(),
+                        },
+                    )),
+                },
+            };
+            recorder.succeed(&terminal);
+            let _ = tx.send(Ok(terminal)).await;
         });
 
         Ok(tonic::Response::new(Box::pin(ReceiverStream::new(rx))))
@@ -1991,7 +2276,13 @@ impl NodeAgentService {
             .require_location()
             .map_err(|error| status_from_error(&error))?;
 
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Backups,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
             .backups_for_instance(&id)
@@ -2031,7 +2322,13 @@ impl NodeAgentService {
         store
             .require_location()
             .map_err(|error| status_from_error(&error))?;
-        let id = ExternalId::new(request.provider_id);
+        let id = self
+            .owned_instance(
+                CapabilityOperation::Backups,
+                request.instance.as_ref(),
+                &request.provider_id,
+            )
+            .await?;
         let provider = self
             .registry_ref()
             .backups_for_instance(&id)
@@ -2280,4 +2577,10 @@ fn instance_firewall_to_proto(state: &CoreInstanceFirewallState) -> v1::Instance
         private_cidr_v6: state.network.v6_cidr(),
         private_ip_v6: state.network.v6_address().to_string(),
     }
+}
+
+fn transfer_refused() -> tonic::Status {
+    tonic::Status::permission_denied(
+        "the transfer grant is invalid, expired, replayed, or scoped elsewhere",
+    )
 }

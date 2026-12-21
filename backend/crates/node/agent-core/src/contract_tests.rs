@@ -13,6 +13,9 @@ use crate::lifecycle::run_lifecycle_contract;
 use crate::media::run_media_contract;
 use crate::mock::MockProvider;
 use crate::network::run_network_contract;
+use crate::operations::{
+    FileOperationStore, InMemoryOperationStore, OperationLedger, run_operation_ledger_contract,
+};
 use crate::passthrough::run_passthrough_contract;
 use crate::provider::{
     ExternalId, InstanceProvider, ProgressSink, RecordingSink, run_contract, spec,
@@ -56,6 +59,28 @@ async fn mock_provider_honours_every_capability_contract() {
         provider
     })
     .await;
+}
+
+#[test]
+fn in_memory_operation_ledger_honours_the_contract() {
+    let store = Arc::new(InMemoryOperationStore::new());
+    run_operation_ledger_contract(move || {
+        Arc::new(OperationLedger::with_store(store.clone()).expect("the in-memory store loads"))
+    });
+}
+
+#[test]
+fn file_operation_ledger_honours_the_contract() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("operations.json");
+    run_operation_ledger_contract(move || {
+        Arc::new(
+            OperationLedger::with_store(Arc::new(
+                FileOperationStore::open(&path).expect("the file store opens"),
+            ))
+            .expect("the file store loads"),
+        )
+    });
 }
 
 #[tokio::test]

@@ -1,18 +1,17 @@
-//! Activity feeds and daemon ingestion.
+//! Activity feeds.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
 use domain_access::{Permission, ServerPermission};
 use domain_audit::{
-    ActivityDraft, ActivityEntry, ActivityQuery as AuditActivityQuery, ActivityScope,
-    Actor as AuditActor, AuditEvent, AuditSource, AuthMethod,
+    ActivityEntry, ActivityQuery as AuditActivityQuery, ActivityScope, Actor as AuditActor,
+    AuditEvent,
 };
 use http_core::{
     Actor, ApiError, AppState, Page, PageQuery, SearchPageQuery, SortDirection, resolve_sort,
     sort_strings,
 };
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -70,40 +69,6 @@ pub struct ActivityQuery {
     pub search: Option<String>,
     /// URL-encoded JSON describing a `FilterGroup`.
     pub filter: Option<String>,
-}
-
-/// One daemon-reported activity event.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct NodeActivityItem {
-    /// The event name.
-    pub event: String,
-    /// The server the event concerns.
-    pub server: String,
-    /// The reported timestamp.
-    pub timestamp: Option<String>,
-    /// The reported actor.
-    pub actor_id: Option<String>,
-    /// The reported client address.
-    pub ip: Option<String>,
-    /// The optional description.
-    pub description: Option<String>,
-    /// Event-specific properties.
-    #[serde(default)]
-    pub properties: serde_json::Value,
-}
-
-/// A batch of daemon-reported events.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct NodeActivityBatch {
-    /// The reported events.
-    pub events: Vec<NodeActivityItem>,
-}
-
-/// The result of ingesting a batch.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct NodeActivityReport {
-    /// How many events were stored.
-    pub stored: usize,
 }
 
 /// `GET /activity`: the caller's account feed.
@@ -254,91 +219,6 @@ pub async fn list_admin_activity(
     paged_views(&actor, &query, page.entries().to_vec(), &scope)
 }
 
-/// `POST /nodes/{id}/activity`: ingest a daemon activity batch.
-///
-/// The node authenticates with its own credential, sent as a bearer token; a
-/// panel session is not accepted here.
-///
-/// # Errors
-///
-/// Returns `403` without a valid node credential for this node and `422` for
-/// a malformed id.
-#[utoipa::path(post, path = "/api/v1/nodes/{id}/activity", operation_id = "ingestNodeActivity", request_body = NodeActivityBatch, params(("id" = String, description = "The reporting node id")), responses((status = 200, body = NodeActivityReport), (status = 403, description = "refused"), (status = 422, description = "validation")))]
-pub async fn ingest_node_activity(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    Json(batch): Json<NodeActivityBatch>,
-) -> Result<Json<NodeActivityReport>, ApiError> {
-    let node = id.parse::<NodeId>().map_err(ApiError::from)?;
-    let token = bearer_token(&headers).ok_or_else(ApiError::forbidden)?;
-    state
-        .nodes
-        .verify_credential(node, token)
-        .await
-        .map_err(|_| ApiError::forbidden())?;
-    let servers = state
-        .servers
-        .servers()
-        .list_by_node(node)
-        .await
-        .map_err(ApiError::from)?;
-    let mut stored = 0;
-    for item in batch.events {
-        let Ok(server_id) = item.server.parse::<ServerId>() else {
-            continue;
-        };
-        if !servers.iter().any(|server| server.id() == server_id) {
-            continue;
-        }
-        let Ok(event) = item.event.parse::<AuditEvent>() else {
-            continue;
-        };
-        if event.scope() != domain_audit::EventScope::Server {
-            continue;
-        }
-        let (occurred_at, reported_timestamp) = match item.timestamp.as_deref() {
-            Some(text) => match text.parse::<jiff::Timestamp>() {
-                Ok(at) => (at, None),
-                Err(_) => (state.clock.now(), Some(text.to_owned())),
-            },
-            None => (state.clock.now(), None),
-        };
-        let actor = item
-            .actor_id
-            .and_then(|id| id.parse::<UserId>().ok())
-            .map(|id| AuditActor::user(id, id.to_string(), None, AuthMethod::Session));
-        let mut properties = if item.properties.is_null() {
-            serde_json::json!({})
-        } else {
-            item.properties
-        };
-        if let Some(timestamp) = reported_timestamp
-            && let Some(map) = properties.as_object_mut()
-        {
-            map.insert(
-                "reported_timestamp".to_owned(),
-                serde_json::Value::String(timestamp),
-            );
-        }
-        let draft = ActivityDraft::new(event, actor, occurred_at)
-            .with_server(server_id)
-            .with_node(node)
-            .with_source(AuditSource::Agent)
-            .with_ip(item.ip)
-            .with_description(item.description)
-            .with_properties(properties)
-            .with_subject(domain_audit::AuditSubject::server(server_id, None));
-        state
-            .audit
-            .record_activity(&draft)
-            .await
-            .map_err(ApiError::from)?;
-        stored += 1;
-    }
-    Ok(Json(NodeActivityReport { stored }))
-}
-
 enum ParsedEvent {
     Any,
     Only(AuditEvent),
@@ -390,15 +270,6 @@ fn paged_views(
             view.description.clone().unwrap_or_default()
         )
     })))
-}
-
-/// The bearer token of a request, when the authorization header carries one.
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
 }
 
 fn views(

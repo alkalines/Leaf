@@ -15,12 +15,13 @@ use domain_backups::{
     BackupHostRepository, BackupId, BackupRepository, BackupServerRepository, RestoreRecord,
     RestoreRepository, RestoreStatus,
 };
-use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
+use domain_nodes::gateway::{InstanceRef, InstanceRequest, PowerAction as NodePowerAction};
 use domain_nodes::{BackupStore, NodeGateway};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::Job;
 use domain_servers::{
-    PowerAction, Server, ServerKind, ServerOwner, ServerRepository, ServerStatus,
+    INTERRUPTED_BY_RESTART, ObservedLifecycle, PowerAction, Server, ServerKind, ServerOwner,
+    ServerRepository, ServerStatus,
 };
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
@@ -106,6 +107,42 @@ pub struct ProvisioningService {
     audit: Arc<dyn AuditSink>,
     databases: Arc<app_databases::DatabaseService>,
     configurator: Option<Arc<ServerConfigurator>>,
+}
+
+/// The observed progress of a provisioning or install operation, correlated by
+/// the operation id the node reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisioningProgress {
+    operation_id: String,
+    progress: u8,
+    step: Option<String>,
+    lifecycle: ObservedLifecycle,
+}
+
+impl ProvisioningProgress {
+    /// The node's operation id the progress belongs to.
+    #[must_use]
+    pub fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    /// The observed progress percentage.
+    #[must_use]
+    pub fn progress(&self) -> u8 {
+        self.progress
+    }
+
+    /// The current observed step, when the node reports one.
+    #[must_use]
+    pub fn step(&self) -> Option<&str> {
+        self.step.as_deref()
+    }
+
+    /// The observed lifecycle the progress belongs to.
+    #[must_use]
+    pub fn lifecycle(&self) -> ObservedLifecycle {
+        self.lifecycle
+    }
 }
 
 impl ProvisioningService {
@@ -591,10 +628,9 @@ impl ProvisioningService {
         if server.skip_install_scripts() {
             return Ok(());
         }
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        parity
-            .run_install_script(server.node_id(), provider_id)
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        self.gateway
+            .run_install_script(server.node_id(), &instance)
             .await
     }
 
@@ -619,9 +655,10 @@ impl ProvisioningService {
         .await?;
 
         if let Some(provider_id) = stored.provider_id() {
+            let instance = InstanceRef::parse(stored.kind().as_str(), provider_id)?;
             match self
                 .gateway
-                .delete_instance(stored.node_id(), provider_id, stored.kind().as_str())
+                .delete_instance(stored.node_id(), &instance)
                 .await
             {
                 Ok(()) | Err(DomainError::NotFound { .. }) => {}
@@ -668,8 +705,9 @@ impl ProvisioningService {
         if let (Some(configurator), ServerKind::Game) = (&self.configurator, stored.kind()) {
             configurator.apply_configuration(stored).await?;
         }
+        let instance = InstanceRef::parse(stored.kind().as_str(), provider_id)?;
         self.gateway
-            .power_instance(stored.node_id(), provider_id, node_action(action))
+            .power_instance(stored.node_id(), &instance, node_action(action))
             .await
     }
 
@@ -877,12 +915,12 @@ impl ProvisioningService {
         if stored.kind() == ServerKind::Game {
             return self.rebuild_game(&stored, &provider_id).await;
         }
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        if let Err(error) = parity
+        let instance = InstanceRef::parse(stored.kind().as_str(), &provider_id)?;
+        if let Err(error) = self
+            .gateway
             .rebuild(
                 stored.node_id(),
-                &provider_id,
+                &instance,
                 template,
                 root_password,
                 hostname,
@@ -1024,6 +1062,42 @@ impl ProvisioningService {
         Ok(Some(stored))
     }
 
+    /// Read a provisioning server's progress from the node's observed state.
+    ///
+    /// Progress and step come from the observed instance record for the
+    /// operation id the node reported; a server that is not provisioning or
+    /// installing has no provisioning progress.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn observed_progress(
+        &self,
+        id: ServerId,
+    ) -> Result<Option<ProvisioningProgress>, DomainError> {
+        let Some(server) = self.servers.find_by_id(id).await? else {
+            return Ok(None);
+        };
+        if !matches!(
+            server.status(),
+            ServerStatus::Provisioning | ServerStatus::Installing
+        ) {
+            return Ok(None);
+        }
+        let Some(observed) = server.observed_instance() else {
+            return Ok(None);
+        };
+        let Some(operation_id) = observed.operation_id() else {
+            return Ok(None);
+        };
+        Ok(Some(ProvisioningProgress {
+            operation_id: operation_id.to_owned(),
+            progress: observed.progress().unwrap_or(0),
+            step: observed.step().map(ToOwned::to_owned),
+            lifecycle: observed.lifecycle(),
+        }))
+    }
+
     /// Fail installs interrupted by a node or worker restart.
     ///
     /// Returns the number of servers moved to a failed install state.
@@ -1050,7 +1124,9 @@ impl ProvisioningService {
                 continue;
             }
             if server
-                .fail_install("the node restarted during the install")
+                .fail_install(format!(
+                    "{INTERRUPTED_BY_RESTART}: the node restarted during the install"
+                ))
                 .is_ok()
             {
                 self.servers.update(&server).await?;
@@ -1092,7 +1168,10 @@ impl ProvisioningService {
                     continue;
                 }
             }
-            restore.fail("the node restarted during the restore", now)?;
+            restore.fail(
+                format!("{INTERRUPTED_BY_RESTART}: the node restarted during the restore"),
+                now,
+            )?;
             self.restores.update(&restore).await?;
             recovered += 1;
         }
@@ -1104,14 +1183,18 @@ impl ProvisioningService {
                 continue;
             }
             if server
-                .fail_restore("the node restarted during the restore")
+                .fail_restore(format!(
+                    "{INTERRUPTED_BY_RESTART}: the node restarted during the restore"
+                ))
                 .is_ok()
             {
                 self.servers.update(&server).await?;
                 self.finish_task(
                     domain_operations::TaskType::Restore,
                     server.id(),
-                    Err("the node restarted during the restore".to_owned()),
+                    Err(format!(
+                        "{INTERRUPTED_BY_RESTART}: the node restarted during the restore"
+                    )),
                 )
                 .await?;
             }
@@ -1200,12 +1283,12 @@ impl ProvisioningService {
                 .await?;
             return Ok(());
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        let outcome = match parity
+        let instance = InstanceRef::parse(stored.kind().as_str(), &provider_id)?;
+        let outcome = match self
+            .gateway
             .resize(
                 stored.node_id(),
-                &provider_id,
+                &instance,
                 spec.cores(),
                 spec.memory_mb(),
                 spec.disk_gb(),
@@ -1367,9 +1450,10 @@ impl ProvisioningService {
             pool: None,
             format: None,
         };
+        let instance = InstanceRef::parse(stored.kind().as_str(), &provider_id)?;
         let failure = match self
             .gateway
-            .migrate(stored.node_id(), &provider_id, &spec)
+            .migrate(stored.node_id(), &instance, &spec)
             .await
         {
             Ok(()) => stored
@@ -1510,10 +1594,10 @@ impl ProvisioningService {
                 .await?;
             return Ok(());
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        match parity
-            .restore_backup(stored.node_id(), &provider_id, archive)
+        let instance = InstanceRef::parse(stored.kind().as_str(), &provider_id)?;
+        match self
+            .gateway
+            .restore_backup(stored.node_id(), &instance, archive)
             .await
         {
             Ok(()) => {
@@ -1690,21 +1774,20 @@ impl ProvisioningService {
             configuration,
             location: location.to_owned(),
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
         if let Some(backup_id) = restore.backup_id() {
-            parity
+            self.gateway
                 .restore_backup_from_store(
                     server.node_id(),
-                    provider_id,
+                    &instance,
                     &backup_id.to_string(),
                     &store,
                     restore.truncate(),
                 )
                 .await
         } else {
-            parity
-                .restore_backup_from_key(server.node_id(), provider_id, &store, restore.truncate())
+            self.gateway
+                .restore_backup_from_key(server.node_id(), &instance, &store, restore.truncate())
                 .await
         }
     }
@@ -1717,11 +1800,11 @@ impl ProvisioningService {
         restore: &RestoreRecord,
         provider_id: &str,
     ) -> Result<(), DomainError> {
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
         if let Some(url) = restore.source_url() {
-            return parity
-                .restore_backup_from_url(server.node_id(), provider_id, url, restore.truncate())
+            return self
+                .gateway
+                .restore_backup_from_url(server.node_id(), &instance, url, restore.truncate())
                 .await;
         }
         if let Some(host_id) = restore.host_id() {
@@ -1737,8 +1820,8 @@ impl ProvisioningService {
         let Some(archive) = restore.archive() else {
             return Err(DomainError::conflict("the restore has no archive"));
         };
-        parity
-            .restore_backup(server.node_id(), provider_id, archive)
+        self.gateway
+            .restore_backup(server.node_id(), &instance, archive)
             .await
     }
 
@@ -1766,21 +1849,20 @@ impl ProvisioningService {
             configuration: destination.store_configuration(credentials.as_deref()),
             location: location.to_owned(),
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
         if let Some(backup_id) = restore.backup_id() {
-            parity
+            self.gateway
                 .restore_backup_from_store(
                     server.node_id(),
-                    provider_id,
+                    &instance,
                     &backup_id.to_string(),
                     &store,
                     restore.truncate(),
                 )
                 .await
         } else {
-            parity
-                .restore_backup_from_key(server.node_id(), provider_id, &store, restore.truncate())
+            self.gateway
+                .restore_backup_from_key(server.node_id(), &instance, &store, restore.truncate())
                 .await
         }
     }
@@ -1860,12 +1942,12 @@ impl ProvisioningService {
             .await?;
             return Ok(());
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        let outcome = parity
+        let instance = InstanceRef::parse(stored.kind().as_str(), &provider_id)?;
+        let outcome = self
+            .gateway
             .exec(
                 stored.node_id(),
-                &provider_id,
+                &instance,
                 &["sh".to_owned(), "-c".to_owned(), command.to_owned()],
             )
             .await;

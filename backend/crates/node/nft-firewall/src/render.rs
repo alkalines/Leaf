@@ -136,7 +136,14 @@ fn instance_subnet_set_v6(state: &FirewallState) -> Option<String> {
     Some(format!("{{ {} }}", subnets.join(", ")))
 }
 
-fn validate_uplink(uplink: &str) -> Result<(), leaf_kernel::error::DomainError> {
+/// Reject interface names that are not a single Linux interface name.
+///
+/// # Errors
+///
+/// Returns [`leaf_kernel::error::DomainError::Validation`] naming `uplink`
+/// when the name is blank, longer than 15 bytes, or carries characters that
+/// could escape into an nftables script.
+pub fn validate_uplink(uplink: &str) -> Result<(), leaf_kernel::error::DomainError> {
     let valid = !uplink.is_empty()
         && uplink.len() <= 15
         && uplink.chars().all(|character| {

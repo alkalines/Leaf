@@ -102,7 +102,7 @@ vi.mock("@xterm/addon-fit", () => ({
 
 /// Stand-in for the noVNC RFB client, recording what the console attached and
 /// what controls the user triggered on it.
-const rfbAttachments: { url: string; password?: string }[] = []
+const rfbAttachments: { url: string; options?: unknown }[] = []
 const rfbClients: FakeRfb[] = []
 const rfbKeys: { keysym: number; code: string; down: boolean }[] = []
 const rfbClipboards: string[] = []
@@ -113,12 +113,8 @@ class FakeRfb {
   scaleViewport = false
   private readonly listeners = new Map<string, Set<() => void>>()
 
-  constructor(
-    _target: HTMLElement,
-    url: string,
-    options?: { credentials?: { password?: string } },
-  ) {
-    rfbAttachments.push({ url, password: options?.credentials?.password })
+  constructor(_target: HTMLElement, url: string, options?: unknown) {
+    rfbAttachments.push({ url, options })
     rfbClients.push(this)
   }
 
@@ -167,6 +163,16 @@ const account = (customization?: Record<string, unknown>) => ({
   is_admin: false,
   two_factor_active: false,
   customization,
+})
+
+const vncSession = (
+  capability: string,
+  expiresAt = "2099-01-01T00:00:00Z",
+) => ({
+  endpoint: "wss://node.example.com:5900/",
+  capability,
+  expires_at: expiresAt,
+  keymap: "en-us",
 })
 
 function renderConsole(
@@ -436,14 +442,9 @@ describe("the console", () => {
     )
   })
 
-  it("attaches noVNC to the VNC websocket for a virtual machine", async () => {
+  it("attaches noVNC directly to the node VNC endpoint with the session capability", async () => {
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
-      json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
-        keymap: "de-de",
-      }),
+      json(vncSession("cap-1")),
     )
 
     renderConsole({ kind: "vm" })
@@ -451,19 +452,29 @@ describe("the console", () => {
     await waitFor(() => {
       expect(rfbAttachments).toHaveLength(1)
     })
-    expect(rfbAttachments[0].url).toContain("/api/v1/servers/s1/vnc")
-    expect(rfbAttachments[0].password).toBe("session-pw")
+    expect(rfbAttachments[0].url).toBe(
+      "wss://node.example.com:5900/?capability=cap-1",
+    )
+    expect(rfbAttachments[0].options).toBeUndefined()
+  })
+
+  it("surfaces an expired VNC session instead of connecting", async () => {
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json(vncSession("cap-1", "2020-01-01T00:00:00Z")),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /VNC session expired/i,
+    )
+    expect(rfbAttachments).toHaveLength(0)
   })
 
   it("switches a virtual machine from VNC to the serial console", async () => {
     const panel = installPanel()
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
-      json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
-        keymap: "de-de",
-      }),
+      json(vncSession("cap-1")),
     )
     rfbAttachments.length = 0
     FakeSocket.instances.length = 0
@@ -531,12 +542,7 @@ describe("the console", () => {
 
   it("sends keyboard shortcuts to a virtual machine over VNC", async () => {
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
-      json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
-        keymap: "en-us",
-      }),
+      json(vncSession("cap-1")),
     )
 
     renderConsole({ kind: "vm" })
@@ -569,12 +575,7 @@ describe("the console", () => {
       configurable: true,
     })
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
-      json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
-        keymap: "en-us",
-      }),
+      json(vncSession("cap-1")),
     )
 
     renderConsole({ kind: "vm" })
@@ -615,12 +616,7 @@ describe("the console", () => {
       configurable: true,
     })
     panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
-      json({
-        host: "127.0.0.1",
-        port: 5900,
-        password: "session-pw",
-        keymap: "en-us",
-      }),
+      json(vncSession("cap-1")),
     )
 
     renderConsole({ kind: "vm" })
@@ -642,12 +638,7 @@ describe("the console", () => {
       panel.on("POST /api/v1/servers/s1/vnc/sessions", () => {
         sessions += 1
 
-        return json({
-          host: "127.0.0.1",
-          port: 5900,
-          password: `session-pw-${sessions}`,
-          keymap: "en-us",
-        })
+        return json(vncSession(`cap-${sessions}`))
       })
 
       renderConsole({ kind: "vm" })
@@ -681,7 +672,7 @@ describe("the console", () => {
       await waitFor(() => {
         expect(rfbAttachments).toHaveLength(2)
       })
-      expect(rfbAttachments[1].password).toBe("session-pw-2")
+      expect(rfbAttachments[1].url).toContain("capability=cap-2")
       expect(rfbDisconnects).toBe(1)
       act(() => {
         rfbClients[1].emit("connect")

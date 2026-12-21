@@ -22,9 +22,9 @@ pub use files::UrlFetcher;
 mod socket;
 
 #[cfg(unix)]
-pub use socket::UnixSocketTransport;
+pub use socket::{ConfigSocketTransport, UnixSocketTransport};
 
 mod capabilities;
 mod provider;
 
-pub use provider::IncusProvider;
+pub use provider::{IncusProvider, IncusSettings};

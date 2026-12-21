@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use leaf_kernel::clock::Clock;
@@ -10,7 +11,8 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
-use crate::gateway::StoragePoolReading;
+use crate::gateway::{NodeCapabilities, StoragePoolReading};
+use crate::observed::NodeObservedState;
 use crate::scheme::NodeScheme;
 use crate::status::NodeStatus;
 
@@ -46,6 +48,15 @@ pub struct Node {
     status: NodeStatus,
     last_seen: Option<Timestamp>,
     certificate_fingerprint: Option<String>,
+    /// When the node's current certificate expires.
+    #[serde(default)]
+    certificate_not_after: Option<Timestamp>,
+    /// The CA-signed X.509 object carrying the node's static PQ public key.
+    #[serde(default)]
+    pq_key_object: Option<String>,
+    /// When the signed PQ public key object expires.
+    #[serde(default)]
+    pq_key_expires_at: Option<Timestamp>,
     /// Encrypted node credential, scoped to configuration reads.
     #[serde(default)]
     credential_ciphertext: Option<String>,
@@ -115,6 +126,13 @@ pub struct Node {
     /// The latest resource readings reported by the node.
     #[serde(default)]
     readings: NodeReadings,
+    /// The latest full observed state the node's agent reported.
+    #[serde(default)]
+    observed_state: Option<NodeObservedState>,
+    /// The latest capability snapshot, from the observed-state stream or a
+    /// heartbeat poll.
+    #[serde(default)]
+    capabilities: NodeCapabilities,
 }
 
 impl Node {
@@ -154,6 +172,9 @@ impl Node {
             status,
             last_seen: None,
             certificate_fingerprint: None,
+            certificate_not_after: None,
+            pq_key_object: None,
+            pq_key_expires_at: None,
             credential_ciphertext: None,
             credential_expires_at: None,
             enrollment_token_ciphertext: None,
@@ -177,6 +198,8 @@ impl Node {
             description: None,
             tags: BTreeSet::new(),
             readings: NodeReadings::default(),
+            observed_state: None,
+            capabilities: NodeCapabilities::default(),
         })
     }
 
@@ -376,16 +399,64 @@ impl Node {
         &self.location
     }
 
-    /// The connection status the panel last recorded.
+    /// The stored status the panel last recorded.
+    ///
+    /// Only [`NodeStatus::Maintenance`] is an administrator decision that
+    /// outranks liveness; read [`Node::status_at`] for the status the panel
+    /// reports.
     #[must_use]
     pub fn status(&self) -> NodeStatus {
         self.status
+    }
+
+    /// The status the panel reports at `now`.
+    ///
+    /// Maintenance always wins because it is an administrator's decision.
+    /// Otherwise the node is online while its last report is inside
+    /// `liveness_window`, and offline once it is stale or never reported.
+    #[must_use]
+    pub fn status_at(&self, now: Timestamp, liveness_window: Duration) -> NodeStatus {
+        if self.status == NodeStatus::Maintenance {
+            return NodeStatus::Maintenance;
+        }
+        match self.last_seen {
+            Some(last_seen) if elapsed(now, last_seen) <= liveness_window => NodeStatus::Online,
+            _ => NodeStatus::Offline,
+        }
     }
 
     /// When the node last reported, or `None` before the first report.
     #[must_use]
     pub fn last_seen(&self) -> Option<Timestamp> {
         self.last_seen
+    }
+
+    /// The latest observed state the node's agent reported.
+    #[must_use]
+    pub fn observed_state(&self) -> Option<&NodeObservedState> {
+        self.observed_state.as_ref()
+    }
+
+    /// How long ago the stored observed state was observed, or `None` when
+    /// none has been stored.
+    #[must_use]
+    pub fn observed_age(&self, now: Timestamp) -> Option<Duration> {
+        self.observed_state
+            .as_ref()
+            .map(|state| elapsed(now, state.observed_at()))
+    }
+
+    /// Whether the stored observation is absent or older than `window`.
+    #[must_use]
+    pub fn is_observation_stale(&self, now: Timestamp, window: Duration) -> bool {
+        self.observed_age(now).is_none_or(|age| age > window)
+    }
+
+    /// The latest capability snapshot, from the observed-state stream or a
+    /// heartbeat poll.
+    #[must_use]
+    pub fn capabilities(&self) -> &NodeCapabilities {
+        &self.capabilities
     }
 
     /// The fingerprint of the certificate the node presented, when it did.
@@ -413,14 +484,51 @@ impl Node {
         }
     }
 
-    /// Mark the node unreachable after its agent failed to answer.
+    /// Record a full observed-state snapshot observed at `now`.
     ///
-    /// Maintenance is an administrator's decision, so an unreachable node keeps
-    /// that status until it is lifted.
-    pub fn mark_unreachable(&mut self) {
+    /// Stamps liveness, brings the node online unless it is in maintenance,
+    /// replaces the capability snapshot, and derives the storage readings from
+    /// the available data roots. The observed state itself is stored as-is;
+    /// panel business rules never read it as authority.
+    pub fn record_observed_state(&mut self, state: NodeObservedState, now: Timestamp) {
+        self.last_seen = Some(now);
         if self.status != NodeStatus::Maintenance {
-            self.status = NodeStatus::Offline;
+            self.status = NodeStatus::Online;
         }
+        if !state.data_roots().is_empty() {
+            self.readings.storage_pools = state
+                .data_roots()
+                .iter()
+                .filter(|root| root.available())
+                .map(|root| StoragePoolReading {
+                    name: root.name().to_owned(),
+                    total_bytes: root.capacity_bytes(),
+                    used_bytes: root.capacity_bytes().saturating_sub(root.free_bytes()),
+                })
+                .collect();
+        }
+        self.capabilities = state.capabilities().clone();
+        self.observed_state = Some(state);
+    }
+
+    /// Replace the capability snapshot without a full observed state.
+    ///
+    /// A stored observed state keeps its snapshot in sync so the two never
+    /// disagree.
+    pub fn record_capabilities(&mut self, capabilities: NodeCapabilities) {
+        if let Some(state) = &mut self.observed_state {
+            state.set_capabilities(capabilities.clone());
+        }
+        self.capabilities = capabilities;
+    }
+
+    /// Restore a stored observed state without touching liveness.
+    ///
+    /// Persistence uses this to rebuild the record; live reports still go
+    /// through [`Node::record_observed_state`].
+    pub fn restore_observed_state(&mut self, state: NodeObservedState) {
+        self.capabilities = state.capabilities().clone();
+        self.observed_state = Some(state);
     }
 
     /// The latest resource readings reported by the node.
@@ -437,6 +545,88 @@ impl Node {
     /// Record the fingerprint of the certificate the node presented.
     pub fn set_certificate_fingerprint(&mut self, fingerprint: Option<String>) {
         self.certificate_fingerprint = fingerprint;
+    }
+
+    /// When the node's current certificate expires.
+    #[must_use]
+    pub fn certificate_not_after(&self) -> Option<Timestamp> {
+        self.certificate_not_after
+    }
+
+    /// Record an issued certificate's fingerprint and expiry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the fingerprint is blank.
+    pub fn record_certificate(
+        &mut self,
+        fingerprint: String,
+        not_after: Timestamp,
+    ) -> Result<(), DomainError> {
+        if fingerprint.trim().is_empty() {
+            return Err(DomainError::validation("certificate_fingerprint", "blank"));
+        }
+        self.certificate_fingerprint = Some(fingerprint);
+        self.certificate_not_after = Some(not_after);
+        Ok(())
+    }
+
+    /// Restore the certificate expiry read from storage.
+    pub fn set_certificate_not_after(&mut self, not_after: Option<Timestamp>) {
+        self.certificate_not_after = not_after;
+    }
+
+    /// Whether the node's certificate is missing, expired, or expires within
+    /// `window_seconds`.
+    #[must_use]
+    pub fn certificate_needs_rotation(&self, now: Timestamp, window_seconds: i64) -> bool {
+        self.certificate_not_after
+            .is_none_or(|not_after| not_after.as_second() - now.as_second() <= window_seconds)
+    }
+
+    /// The CA-signed X.509 object carrying the node's static PQ public key.
+    #[must_use]
+    pub fn pq_key_object(&self) -> Option<&str> {
+        self.pq_key_object.as_deref()
+    }
+
+    /// When the signed PQ public key object expires.
+    #[must_use]
+    pub fn pq_key_expires_at(&self) -> Option<Timestamp> {
+        self.pq_key_expires_at
+    }
+
+    /// Store a signed PQ public key object with its expiry, or clear both.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the object is blank or when an
+    /// object and its expiry are not supplied together.
+    pub fn set_pq_key_object(
+        &mut self,
+        object_pem: Option<String>,
+        expires_at: Option<Timestamp>,
+    ) -> Result<(), DomainError> {
+        match (object_pem, expires_at) {
+            (Some(object), Some(expires_at)) => {
+                if object.trim().is_empty() {
+                    return Err(DomainError::validation("pq_key_object", "blank"));
+                }
+                self.pq_key_object = Some(object);
+                self.pq_key_expires_at = Some(expires_at);
+            }
+            (None, None) => {
+                self.pq_key_object = None;
+                self.pq_key_expires_at = None;
+            }
+            _ => {
+                return Err(DomainError::validation(
+                    "pq_key_object",
+                    "the object and its expiry must be stored together",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The encrypted node credential, when one is stored.
@@ -926,12 +1116,22 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
     })
 }
 
+/// Time elapsed from `then` to `now`, clamped to zero on clock skew.
+fn elapsed(now: Timestamp, then: Timestamp) -> Duration {
+    let delta = now.duration_since(then);
+    if delta.is_negative() {
+        return Duration::ZERO;
+    }
+    Duration::try_from(delta).unwrap_or(Duration::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use leaf_kernel::fakes::FixedClock;
 
     use super::*;
-
+    use crate::gateway::{CapabilityOperation, CapabilityScope, CapabilityState};
+    use crate::observed::{FirewallEnforcement, NodeHealth, ObservedDataRoot};
     fn node() -> Node {
         Node::new(
             NodeId::new(),
@@ -942,6 +1142,22 @@ mod tests {
             NodeStatus::Offline,
         )
         .expect("valid node")
+    }
+
+    fn observed_state(observed_at: Timestamp) -> NodeObservedState {
+        NodeObservedState::new(
+            "boot-1",
+            1,
+            observed_at,
+            NodeHealth::Healthy,
+            std::collections::BTreeMap::new(),
+            NodeCapabilities::default(),
+            Vec::new(),
+            FirewallEnforcement::Enforced,
+            None,
+            Vec::new(),
+        )
+        .expect("a valid snapshot")
     }
 
     #[test]
@@ -1059,13 +1275,138 @@ mod tests {
     }
 
     #[test]
-    fn unreachable_keeps_maintenance() {
+    fn status_at_keeps_maintenance_over_fresh_liveness() {
+        let clock = FixedClock::new("2026-12-15T10:00:00Z".parse().expect("valid"));
+        let mut node = node();
+        node.set_status(NodeStatus::Maintenance);
+        node.record_heartbeat(&clock);
+
+        assert_eq!(
+            node.status_at(clock.now(), Duration::from_secs(120)),
+            NodeStatus::Maintenance
+        );
+    }
+
+    #[test]
+    fn status_at_reads_online_inside_the_liveness_window() {
+        let clock = FixedClock::new("2026-12-15T10:00:00Z".parse().expect("valid"));
+        let mut node = node();
+        node.record_heartbeat(&clock);
+        let at_window = clock.now() + jiff::SignedDuration::from_secs(120);
+
+        assert_eq!(
+            node.status_at(at_window, Duration::from_secs(120)),
+            NodeStatus::Online
+        );
+    }
+
+    #[test]
+    fn status_at_reads_offline_when_stale_or_never_reported() {
+        let clock = FixedClock::new("2026-12-15T10:00:00Z".parse().expect("valid"));
+        let mut node = node();
+        let stale_at = clock.now() + jiff::SignedDuration::from_secs(121);
+
+        assert_eq!(
+            node.status_at(clock.now(), Duration::from_secs(120)),
+            NodeStatus::Offline,
+            "a node that never reported is offline"
+        );
+
+        node.record_heartbeat(&clock);
+
+        assert_eq!(
+            node.status_at(stale_at, Duration::from_secs(120)),
+            NodeStatus::Offline
+        );
+    }
+
+    #[test]
+    fn observed_age_tracks_the_observation_and_its_staleness() {
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
+        let mut node = node();
+
+        assert_eq!(node.observed_age(now), None);
+        assert!(node.is_observation_stale(now, Duration::from_secs(120)));
+
+        let state = observed_state(now);
+        node.record_observed_state(state, now);
+        let later = now + jiff::SignedDuration::from_secs(30);
+        let stale_at = now + jiff::SignedDuration::from_secs(121);
+
+        assert_eq!(node.observed_age(now), Some(Duration::ZERO));
+        assert_eq!(node.observed_age(later), Some(Duration::from_secs(30)));
+        assert!(!node.is_observation_stale(later, Duration::from_secs(120)));
+        assert!(node.is_observation_stale(stale_at, Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn record_observed_state_stamps_liveness_and_derives_storage_readings() {
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
+        let mut node = node();
+        let state = NodeObservedState::new(
+            "boot-1",
+            4,
+            now,
+            NodeHealth::Healthy,
+            std::collections::BTreeMap::new(),
+            NodeCapabilities::default(),
+            vec![
+                ObservedDataRoot::new("volumes", true, true, 1_000, 400, None)
+                    .expect("a valid root"),
+                ObservedDataRoot::new("archive", false, false, 500, 0, Some("gone".to_owned()))
+                    .expect("a valid root"),
+            ],
+            FirewallEnforcement::Enforced,
+            None,
+            Vec::new(),
+        )
+        .expect("a valid snapshot");
+
+        node.record_observed_state(state.clone(), now);
+
+        assert_eq!(node.last_seen(), Some(now));
+        assert_eq!(node.status(), NodeStatus::Online);
+        assert_eq!(node.observed_state(), Some(&state));
+        assert_eq!(
+            node.readings().storage_pools,
+            vec![StoragePoolReading {
+                name: "volumes".to_owned(),
+                total_bytes: 1_000,
+                used_bytes: 600,
+            }]
+        );
+    }
+
+    #[test]
+    fn record_observed_state_keeps_maintenance() {
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
         let mut node = node();
         node.set_status(NodeStatus::Maintenance);
 
-        node.mark_unreachable();
+        node.record_observed_state(observed_state(now), now);
 
         assert_eq!(node.status(), NodeStatus::Maintenance);
+        assert_eq!(node.last_seen(), Some(now));
+    }
+
+    #[test]
+    fn record_capabilities_updates_the_observed_snapshot() {
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
+        let mut node = node();
+        node.record_observed_state(observed_state(now), now);
+        let capabilities = NodeCapabilities::from_entries(std::collections::BTreeMap::from([(
+            (CapabilityScope::Node, CapabilityOperation::SystemInfo),
+            CapabilityState::Ready,
+        )]))
+        .expect("a valid snapshot");
+
+        node.record_capabilities(capabilities.clone());
+
+        assert_eq!(node.capabilities(), &capabilities);
+        assert_eq!(
+            node.observed_state().map(NodeObservedState::capabilities),
+            Some(&capabilities)
+        );
     }
 
     #[test]
@@ -1406,6 +1747,82 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Node>(&json).expect("deserializes"),
             node
+        );
+    }
+
+    #[test]
+    fn certificate_expiry_and_rotation_window_are_recorded() {
+        let mut node = node();
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("a valid instant");
+        assert_eq!(node.certificate_not_after(), None);
+        assert!(
+            node.certificate_needs_rotation(now, 600),
+            "a node without a certificate needs one"
+        );
+
+        let fingerprint = "ab".repeat(32);
+        node.record_certificate(
+            fingerprint.clone(),
+            now + jiff::SignedDuration::from_secs(3600),
+        )
+        .expect("recorded");
+
+        assert_eq!(node.certificate_fingerprint(), Some(fingerprint.as_str()));
+        assert_eq!(
+            node.certificate_not_after(),
+            Some(now + jiff::SignedDuration::from_secs(3600))
+        );
+        assert!(!node.certificate_needs_rotation(now, 600));
+        assert!(node.certificate_needs_rotation(now + jiff::SignedDuration::from_secs(3000), 600));
+        assert!(node.certificate_needs_rotation(now + jiff::SignedDuration::from_secs(3600), 0));
+
+        let error = node
+            .record_certificate("  ".to_owned(), now)
+            .expect_err("a blank fingerprint is rejected");
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "certificate_fingerprint"),
+            "{error}"
+        );
+        assert_eq!(
+            node.certificate_not_after(),
+            Some(now + jiff::SignedDuration::from_secs(3600)),
+            "the rejected update must not apply"
+        );
+    }
+
+    #[test]
+    fn pq_key_object_is_stored_with_its_expiry() {
+        let mut node = node();
+        let now: Timestamp = "2026-12-15T10:00:00Z".parse().expect("a valid instant");
+        let object = "-----BEGIN CERTIFICATE-----\npq\n-----END CERTIFICATE-----".to_owned();
+
+        assert_eq!(node.pq_key_object(), None);
+        assert_eq!(node.pq_key_expires_at(), None);
+
+        node.set_pq_key_object(Some(object.clone()), Some(now))
+            .expect("stored");
+        assert_eq!(node.pq_key_object(), Some(object.as_str()));
+        assert_eq!(node.pq_key_expires_at(), Some(now));
+
+        let error = node
+            .set_pq_key_object(Some(object.clone()), None)
+            .expect_err("an object needs an expiry");
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "pq_key_object"),
+            "{error}"
+        );
+        assert_eq!(
+            node.pq_key_expires_at(),
+            Some(now),
+            "the rejected update must not apply"
+        );
+
+        let error = node
+            .set_pq_key_object(None, Some(now))
+            .expect_err("an expiry needs an object");
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "pq_key_object"),
+            "{error}"
         );
     }
 }

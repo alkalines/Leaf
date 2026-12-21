@@ -5,4 +5,4 @@ pub mod protocol;
 pub mod server;
 
 pub use gateway::{SoapReply, UpnpGateway};
-pub use server::serve;
+pub use server::{BindFailure, BoundAddresses, RunningServer, serve, start};

@@ -1,34 +1,45 @@
 //! Serialized nftables apply/rollback manager implementing the node firewall port.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
+use crate::command::{CommandOutput, CommandRunner};
+use crate::render::{TABLE, render, restore_script};
+use crate::state::FirewallState;
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallProvider, InstanceFirewallState,
-    InstanceFirewallTarget,
+    InstanceFirewallTarget, ValidatedRule,
 };
 use agent_core::network::FirewallRuleSpec;
 use async_trait::async_trait;
 use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
+use node_config::{BootstrapConfig, ConfigHandle, ConfigSnapshot};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::sync::Mutex;
-
-use crate::command::{CommandOutput, CommandRunner};
-use crate::render::{TABLE, render, restore_script};
-use crate::state::FirewallState;
 
 /// The nftables table listing command.
 const LIST_ARGS: [&str; 4] = ["list", "table", "inet", "leaf"];
 /// The nftables apply command.
 const APPLY_ARGS: [&str; 2] = ["-f", "-"];
-
+/// The egress interface used when neither the snapshot nor a caller names one.
+const DEFAULT_UPLINK: &str = "eth0";
 /// The node firewall manager.
 pub struct NftFirewallManager {
     state: Mutex<FirewallState>,
     runner: Arc<dyn CommandRunner>,
     clock: Arc<dyn Clock>,
-    uplink: String,
+    config: ConfigHandle,
+    fallback_uplink: String,
+    uplink_override: Mutex<Option<UplinkOverride>>,
     state_path: Option<PathBuf>,
+}
+
+/// An explicit uplink applied through [`NftFirewallManager::apply_desired_state`],
+/// remembered only for the snapshot revision it was applied against.
+#[derive(Debug, Clone)]
+struct UplinkOverride {
+    revision: u64,
+    digest: String,
+    uplink: String,
 }
 
 impl NftFirewallManager {
@@ -39,7 +50,9 @@ impl NftFirewallManager {
             state: Mutex::new(FirewallState::new()),
             runner,
             clock,
-            uplink: "eth0".to_owned(),
+            config: ConfigHandle::new(ConfigSnapshot::from_bootstrap(BootstrapConfig::default())),
+            fallback_uplink: DEFAULT_UPLINK.to_owned(),
+            uplink_override: Mutex::new(None),
             state_path: None,
         }
     }
@@ -50,10 +63,20 @@ impl NftFirewallManager {
         Self::new(runner, Arc::new(SystemClock))
     }
 
-    /// Set the egress interface used for source NAT.
+    /// Read the uplink from `config` on every apply and reapply.
+    #[must_use]
+    pub fn with_config(mut self, config: ConfigHandle) -> Self {
+        self.config = config;
+        self.uplink_override = Mutex::new(None);
+        self
+    }
+
+    /// Set the egress interface used for source NAT when the configuration
+    /// snapshot carries no desired firewall uplink.
     #[must_use]
     pub fn with_uplink(mut self, uplink: impl Into<String>) -> Self {
-        self.uplink = uplink.into();
+        self.fallback_uplink = uplink.into();
+        self.uplink_override = Mutex::new(None);
         self
     }
 
@@ -92,7 +115,93 @@ impl NftFirewallManager {
     /// Returns [`DomainError::Validation`] when the uplink name is invalid.
     pub async fn script(&self) -> Result<String, DomainError> {
         let state = self.state.lock().await;
-        render(&state, &self.uplink)
+        let uplink = self.current_uplink().await;
+        render(&state, &uplink)
+    }
+
+    /// The current egress interface used for source NAT.
+    pub async fn uplink(&self) -> String {
+        self.current_uplink().await
+    }
+
+    /// Resolve the uplink from the current snapshot, an explicit apply against
+    /// that same snapshot, or the construction fallback.
+    async fn current_uplink(&self) -> String {
+        let snapshot = self.config.current();
+        let override_uplink = self
+            .uplink_override
+            .lock()
+            .await
+            .as_ref()
+            .filter(|override_uplink| {
+                override_uplink.revision == snapshot.applied_revision()
+                    && override_uplink.digest == snapshot.applied_digest()
+            })
+            .map(|override_uplink| override_uplink.uplink.clone());
+        if let Some(uplink) = override_uplink {
+            return uplink;
+        }
+        snapshot.desired().map_or_else(
+            || self.fallback_uplink.clone(),
+            |desired| desired.firewall().uplink().to_owned(),
+        )
+    }
+
+    /// A copy of the current firewall state.
+    pub async fn state_snapshot(&self) -> FirewallState {
+        self.state.lock().await.clone()
+    }
+
+    /// Replace the whole firewall state and uplink in one atomic apply.
+    ///
+    /// The previous table is snapshotted before the new script runs, verified
+    /// after it applies, and restored on any failure so last-known-good
+    /// filtering stays in place. The in-memory state and uplink change only
+    /// after the new table is verified and persisted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the uplink or a rule is
+    /// invalid, and [`DomainError::Unavailable`] when nftables cannot be used.
+    pub async fn apply_desired_state(
+        &self,
+        uplink: &str,
+        state: FirewallState,
+    ) -> Result<(), DomainError> {
+        crate::render::validate_uplink(uplink)?;
+        let mut guard = self.state.lock().await;
+        let mut next = state;
+        let now = self.now_ms();
+        next.prune_expired(now);
+        for entry in next.instances.values() {
+            for rule in &entry.rules {
+                ValidatedRule::parse(rule)?;
+            }
+        }
+        let script = render(&next, uplink)?;
+        self.apply_script_atomically(&script).await?;
+        self.save(&next)?;
+        let snapshot = self.config.current();
+        *self.uplink_override.lock().await = Some(UplinkOverride {
+            revision: snapshot.applied_revision(),
+            digest: snapshot.applied_digest().to_owned(),
+            uplink: uplink.to_owned(),
+        });
+        *guard = next;
+        Ok(())
+    }
+
+    /// Re-apply the current state to restore enforcement after a failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the current state cannot be
+    /// rendered, and [`DomainError::Unavailable`] when nftables cannot be used.
+    pub async fn reapply(&self) -> Result<(), DomainError> {
+        let guard = self.state.lock().await;
+        let uplink = self.current_uplink().await;
+        let script = render(&guard, &uplink)?;
+        self.apply_script_atomically(&script).await
     }
 
     fn now_ms(&self) -> u64 {
@@ -133,9 +242,14 @@ impl NftFirewallManager {
     }
 
     async fn apply_state(&self, state: &FirewallState) -> Result<(), DomainError> {
-        let script = render(state, &self.uplink)?;
+        let uplink = self.current_uplink().await;
+        let script = render(state, &uplink)?;
+        self.apply_script_atomically(&script).await
+    }
+
+    async fn apply_script_atomically(&self, script: &str) -> Result<(), DomainError> {
         let snapshot = self.snapshot().await?;
-        if let Err(error) = self.apply_script(&script).await {
+        if let Err(error) = self.apply_script(script).await {
             let _ = self.restore(&snapshot).await;
             return Err(error);
         }
@@ -604,5 +718,67 @@ mod tests {
                 .last()
                 .is_some_and(|script| script.contains("203.0.113.11"))
         );
+    }
+
+    fn config_snapshot(revision: u64, uplink: &str) -> node_config::ConfigSnapshot {
+        use node_config::{
+            BootstrapConfig, ConfigSnapshot, DesiredConfig, FeaturesConfig, FirewallConfig,
+            FirewallToggles, UpnpConfig,
+        };
+
+        let desired = DesiredConfig::new(
+            revision,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            FirewallConfig::new(uplink, true, FirewallToggles::new(true, true))
+                .expect("valid firewall"),
+            FeaturesConfig::new(UpnpConfig::new(false, 0).expect("valid upnp")),
+        )
+        .expect("valid desired");
+        ConfigSnapshot::from_bootstrap(BootstrapConfig::default()).with_desired(desired)
+    }
+
+    fn last_apply_script(fake: &FakeNft) -> String {
+        fake.calls()
+            .into_iter()
+            .filter(|(args, _)| args == &strings(&APPLY_ARGS))
+            .filter_map(|(_, stdin)| stdin)
+            .next_back()
+            .expect("an applied nft script")
+    }
+
+    #[tokio::test]
+    async fn uplink_follows_the_config_handle_on_apply_and_reapply() {
+        let fake = Arc::new(FakeNft::default());
+        let handle = node_config::ConfigHandle::new(config_snapshot(1, "eth0"));
+        let manager = NftFirewallManager::new(fake.clone(), clock()).with_config(handle.clone());
+        let vm = target(
+            "vm-1",
+            InstanceKind::Vm,
+            std::net::Ipv4Addr::new(203, 0, 113, 10),
+        );
+
+        manager
+            .apply_rules(&vm, &[rule("allow", "tcp", "3389")])
+            .await
+            .expect("rules apply");
+        assert!(last_apply_script(&fake).contains("oifname \"eth0\" snat ip to"));
+        assert_eq!(manager.uplink().await, "eth0");
+
+        assert!(handle.replace(config_snapshot(2, "ens3")));
+        assert_eq!(manager.uplink().await, "ens3");
+        manager
+            .reapply()
+            .await
+            .expect("reapply uses the new uplink");
+        assert!(last_apply_script(&fake).contains("oifname \"ens3\" snat ip to"));
+
+        assert!(handle.replace(config_snapshot(3, "enp0s3")));
+        manager
+            .apply_rules(&vm, &[rule("allow", "tcp", "22")])
+            .await
+            .expect("rules apply with the new uplink");
+        assert!(last_apply_script(&fake).contains("oifname \"enp0s3\" snat ip to"));
     }
 }

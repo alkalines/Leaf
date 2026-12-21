@@ -7,6 +7,7 @@ use agent_core::firewall::{
     DynamicMappingRequest, InstanceFirewallProvider, InstanceFirewallState, MAX_DYNAMIC_TTL_SECONDS,
 };
 use leaf_kernel::error::DomainError;
+use node_config::{BootstrapConfig, ConfigHandle, ConfigSnapshot};
 
 use crate::protocol::{soap_fault, soap_ok, tag_value};
 
@@ -38,23 +39,52 @@ impl SoapReply {
 /// The `UPnP` IGD responder scoped to one node firewall.
 pub struct UpnpGateway {
     firewall: Arc<dyn InstanceFirewallProvider>,
-    max_ttl_seconds: u32,
+    config: ConfigHandle,
+    fallback_enabled: bool,
+    fallback_max_ttl_seconds: u32,
 }
 
 impl UpnpGateway {
-    /// Build a responder over `firewall`, clamping leases to `max_ttl_seconds`.
+    /// Build a responder over `firewall`, clamping leases to `max_ttl_seconds`
+    /// until a configuration snapshot provides its own feature settings.
     #[must_use]
     pub fn new(firewall: Arc<dyn InstanceFirewallProvider>, max_ttl_seconds: u32) -> Self {
         Self {
             firewall,
-            max_ttl_seconds: max_ttl_seconds.clamp(1, MAX_DYNAMIC_TTL_SECONDS),
+            config: ConfigHandle::new(ConfigSnapshot::from_bootstrap(BootstrapConfig::default())),
+            fallback_enabled: true,
+            fallback_max_ttl_seconds: max_ttl_seconds.clamp(1, MAX_DYNAMIC_TTL_SECONDS),
+        }
+    }
+
+    /// Read the `UPnP` feature toggle and lease bound from `config` on every
+    /// request.
+    #[must_use]
+    pub fn with_config(mut self, config: ConfigHandle) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Whether the responder grants mappings and its lease bound.
+    fn current_upnp(&self) -> (bool, u32) {
+        let snapshot = self.config.current();
+        match snapshot.desired() {
+            Some(desired) => {
+                let upnp = desired.features().upnp();
+                (
+                    upnp.enabled(),
+                    upnp.max_ttl_seconds().clamp(1, MAX_DYNAMIC_TTL_SECONDS),
+                )
+            }
+            None => (self.fallback_enabled, self.fallback_max_ttl_seconds),
         }
     }
 
     /// The largest lease the responder grants.
     #[must_use]
     pub fn max_ttl_seconds(&self) -> u32 {
-        self.max_ttl_seconds
+        let (enabled, max_ttl_seconds) = self.current_upnp();
+        if enabled { max_ttl_seconds } else { 0 }
     }
 
     /// Handle one SOAP action from `source`.
@@ -83,6 +113,10 @@ impl UpnpGateway {
     }
 
     async fn add_port_mapping(&self, instance: &InstanceFirewallState, body: &str) -> SoapReply {
+        let (enabled, max_ttl_seconds) = self.current_upnp();
+        if !enabled {
+            return SoapReply::fault(501, "Action Failed");
+        }
         if tag_value(body, "NewEnabled").as_deref() == Some("0") {
             return SoapReply::ok("AddPortMapping", "");
         }
@@ -104,9 +138,9 @@ impl UpnpGateway {
             .and_then(|text| text.parse::<u32>().ok())
             .unwrap_or(0);
         let ttl = if lease == 0 {
-            self.max_ttl_seconds
+            max_ttl_seconds
         } else {
-            lease.min(self.max_ttl_seconds)
+            lease.min(max_ttl_seconds)
         };
         let description =
             tag_value(body, "NewPortMappingDescription").unwrap_or_else(|| "UPnP".to_owned());
@@ -313,5 +347,114 @@ mod tests {
         assert!(reply.body.contains("<errorCode>501</errorCode>"));
         let state = firewall.state("game-1").await.expect("state");
         assert_eq!(state.mappings, Vec::new());
+    }
+
+    fn snapshot_with_upnp(
+        revision: u64,
+        enabled: bool,
+        max_ttl_seconds: u32,
+    ) -> node_config::ConfigSnapshot {
+        use node_config::{
+            BootstrapConfig, ConfigSnapshot, DesiredConfig, FeaturesConfig, FirewallConfig,
+            FirewallToggles, UpnpConfig,
+        };
+
+        let desired = DesiredConfig::new(
+            revision,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            FirewallConfig::new("eth0", false, FirewallToggles::new(false, false))
+                .expect("valid firewall"),
+            FeaturesConfig::new(
+                UpnpConfig::new(enabled, max_ttl_seconds).expect("valid upnp config"),
+            ),
+        )
+        .expect("valid desired");
+        ConfigSnapshot::from_bootstrap(BootstrapConfig::default()).with_desired(desired)
+    }
+
+    #[tokio::test]
+    async fn feature_toggles_follow_the_config_handle_per_request() {
+        let clock = FixedClock::new("2026-12-20T10:00:00Z".parse().expect("a timestamp"));
+        let firewall = Arc::new(MockInstanceFirewall::new(Arc::new(clock.clone())));
+        let target = InstanceFirewallTarget {
+            provider_id: "game-1".to_owned(),
+            kind: InstanceKind::Game,
+            public_ip: Some(Ipv4Addr::new(203, 0, 113, 20)),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+        };
+        firewall
+            .apply_rules(
+                &target,
+                &[FirewallRuleSpec {
+                    action: "allow".to_owned(),
+                    protocol: "tcp".to_owned(),
+                    source: "0.0.0.0/0".to_owned(),
+                    destination: "0.0.0.0/0".to_owned(),
+                    ports: "22".to_owned(),
+                }],
+            )
+            .await
+            .expect("entry");
+        let private = firewall
+            .state("game-1")
+            .await
+            .expect("state")
+            .network
+            .address();
+        let now_ms = u64::try_from(clock.now().as_millisecond()).expect("millis");
+        let handle = node_config::ConfigHandle::new(snapshot_with_upnp(1, true, 60));
+        let gateway = UpnpGateway::new(firewall.clone(), 120).with_config(handle.clone());
+
+        let reply = gateway
+            .handle_soap(
+                private,
+                "AddPortMapping",
+                &body("TCP", 25565, 25565, private, 9_999),
+            )
+            .await;
+        assert_eq!(reply.http_status, 200, "{}", reply.body);
+        let state = firewall.state("game-1").await.expect("state");
+        assert_eq!(state.mappings[0].expires_at_unix_ms, now_ms + 60_000);
+
+        assert!(handle.replace(snapshot_with_upnp(2, false, 60)));
+        let refused = gateway
+            .handle_soap(
+                private,
+                "AddPortMapping",
+                &body("TCP", 25566, 25566, private, 60),
+            )
+            .await;
+        assert_eq!(refused.http_status, 500);
+        assert!(refused.body.contains("<errorCode>501</errorCode>"));
+        assert_eq!(
+            firewall
+                .state("game-1")
+                .await
+                .expect("state")
+                .mappings
+                .len(),
+            1
+        );
+
+        assert!(handle.replace(snapshot_with_upnp(3, true, 30)));
+        let accepted = gateway
+            .handle_soap(
+                private,
+                "AddPortMapping",
+                &body("TCP", 25567, 25567, private, 9_999),
+            )
+            .await;
+        assert_eq!(accepted.http_status, 200, "{}", accepted.body);
+        let state = firewall.state("game-1").await.expect("state");
+        let mapping = state
+            .mappings
+            .iter()
+            .find(|mapping| mapping.public_port == 25567)
+            .expect("new mapping");
+        assert_eq!(mapping.expires_at_unix_ms, now_ms + 30_000);
+        assert_eq!(gateway.max_ttl_seconds(), 30);
     }
 }

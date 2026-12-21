@@ -1,7 +1,9 @@
 //! In-memory doubles for the storage repository ports, behind the `fakes` feature.
 
+use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::data_root::DataRootMigrationStatus;
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -9,7 +11,11 @@ use leaf_kernel::id::{NodeId, ServerId};
 use crate::disk::{OrphanedDisk, RaidArray, ServerDisk, SmartReport};
 use crate::ids::{OrphanedDiskId, PoolId, StorageServerId, VolumeId};
 use crate::pool::StoragePool;
-use crate::ports::{DiskRepository, PoolRepository, StorageServerRepository, VolumeRepository};
+use crate::pool_binding::{PoolRequest, PoolResult};
+use crate::ports::DataRootMigrationPort;
+use crate::ports::{
+    DiskRepository, PoolExecutor, PoolRepository, StorageServerRepository, VolumeRepository,
+};
 use crate::server::StorageServer;
 use crate::volume::Volume;
 
@@ -264,5 +270,243 @@ impl DiskRepository for InMemoryDiskRepository {
             .iter()
             .find(|(stored, _)| *stored == node_id)
             .map_or_else(Vec::new, |(_, arrays)| arrays.clone()))
+    }
+}
+
+/// One migration started through [`FakeDataRootMigrationPort`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedMigration {
+    /// The workload being moved.
+    pub workload: String,
+    /// The node holding the data.
+    pub node_id: NodeId,
+    /// The source root.
+    pub from_root: String,
+    /// The target root.
+    pub to_root: String,
+}
+
+/// A [`DataRootMigrationPort`] that replays scripted node statuses.
+///
+/// The default script reports half progress and then verification. A status
+/// requested before a migration starts is refused, and an exhausted script
+/// reports the node as unavailable so a test can never loop forever.
+#[derive(Debug)]
+pub struct FakeDataRootMigrationPort {
+    inner: Mutex<MigrationState>,
+}
+
+#[derive(Debug)]
+struct MigrationState {
+    started: Vec<StartedMigration>,
+    statuses: VecDeque<DataRootMigrationStatus>,
+}
+
+impl Default for FakeDataRootMigrationPort {
+    fn default() -> Self {
+        Self::with_statuses(vec![
+            DataRootMigrationStatus::in_progress(50).expect("valid progress"),
+            DataRootMigrationStatus::verified(),
+        ])
+    }
+}
+
+impl FakeDataRootMigrationPort {
+    /// Creates a port that replays `statuses` in order.
+    #[must_use]
+    pub fn with_statuses(statuses: Vec<DataRootMigrationStatus>) -> Self {
+        Self {
+            inner: Mutex::new(MigrationState {
+                started: Vec::new(),
+                statuses: statuses.into(),
+            }),
+        }
+    }
+
+    /// Queues one more status at the end of the script.
+    pub fn push_status(&self, status: DataRootMigrationStatus) {
+        lock(&self.inner).statuses.push_back(status);
+    }
+
+    /// Every migration started through this port, in call order.
+    #[must_use]
+    pub fn started(&self) -> Vec<StartedMigration> {
+        lock(&self.inner).started.clone()
+    }
+}
+
+#[async_trait]
+impl DataRootMigrationPort for FakeDataRootMigrationPort {
+    async fn start_migration(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+        from_root: &str,
+        to_root: &str,
+    ) -> Result<(), DomainError> {
+        lock(&self.inner).started.push(StartedMigration {
+            workload: workload.to_owned(),
+            node_id,
+            from_root: from_root.to_owned(),
+            to_root: to_root.to_owned(),
+        });
+        Ok(())
+    }
+
+    async fn migration_status(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+    ) -> Result<DataRootMigrationStatus, DomainError> {
+        let mut state = lock(&self.inner);
+        let started = state
+            .started
+            .iter()
+            .any(|migration| migration.workload == workload && migration.node_id == node_id);
+        if !started {
+            return Err(DomainError::conflict("the migration has not been started"));
+        }
+        state
+            .statuses
+            .pop_front()
+            .ok_or_else(|| DomainError::unavailable("data root migration status"))
+    }
+}
+
+/// One pool creation recorded by [`FakePoolExecutor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedPool {
+    /// The node the request targeted.
+    pub node_id: NodeId,
+    /// The forwarded request.
+    pub request: PoolRequest,
+}
+
+/// One pool removal recorded by [`FakePoolExecutor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedPool {
+    /// The node the request targeted.
+    pub node_id: NodeId,
+    /// The pool name.
+    pub name: String,
+}
+
+/// A [`PoolExecutor`] that records requests and tracks pools per node.
+///
+/// Pool names are unique per node, matching the Incus executor: creating a
+/// duplicate conflicts and removing an unknown pool is not found. A scripted
+/// error makes every matching call fail without touching the tracked pools.
+#[derive(Debug)]
+pub struct FakePoolExecutor {
+    inner: Mutex<PoolExecutorState>,
+}
+
+#[derive(Debug, Default)]
+struct PoolExecutorState {
+    created: Vec<CreatedPool>,
+    removed: Vec<RemovedPool>,
+    pools: Vec<(NodeId, String)>,
+    create_error: Option<DomainError>,
+    delete_error: Option<DomainError>,
+}
+
+impl Default for FakePoolExecutor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakePoolExecutor {
+    /// Creates an executor with no scripted failures.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(PoolExecutorState::default()),
+        }
+    }
+
+    /// Creates an executor whose create calls fail with `error`.
+    #[must_use]
+    pub fn with_create_error(error: DomainError) -> Self {
+        Self {
+            inner: Mutex::new(PoolExecutorState {
+                create_error: Some(error),
+                ..PoolExecutorState::default()
+            }),
+        }
+    }
+
+    /// Creates an executor whose delete calls fail with `error`.
+    #[must_use]
+    pub fn with_delete_error(error: DomainError) -> Self {
+        Self {
+            inner: Mutex::new(PoolExecutorState {
+                delete_error: Some(error),
+                ..PoolExecutorState::default()
+            }),
+        }
+    }
+
+    /// Every pool creation attempt, in call order.
+    #[must_use]
+    pub fn created(&self) -> Vec<CreatedPool> {
+        lock(&self.inner).created.clone()
+    }
+
+    /// Every pool removal attempt, in call order.
+    #[must_use]
+    pub fn removed(&self) -> Vec<RemovedPool> {
+        lock(&self.inner).removed.clone()
+    }
+}
+
+#[async_trait]
+impl PoolExecutor for FakePoolExecutor {
+    async fn create_pool(
+        &self,
+        node_id: NodeId,
+        request: PoolRequest,
+    ) -> Result<PoolResult, DomainError> {
+        let mut state = lock(&self.inner);
+        state.created.push(CreatedPool {
+            node_id,
+            request: request.clone(),
+        });
+        if let Some(error) = state.create_error.clone() {
+            return Err(error);
+        }
+        if state
+            .pools
+            .iter()
+            .any(|(node, name)| *node == node_id && name == request.name())
+        {
+            return Err(DomainError::conflict("pool already exists"));
+        }
+        state.pools.push((node_id, request.name().to_owned()));
+        PoolResult::new(
+            request.name().to_owned(),
+            request.driver(),
+            request.source().to_owned(),
+        )
+    }
+
+    async fn delete_pool(&self, node_id: NodeId, name: &str) -> Result<(), DomainError> {
+        let mut state = lock(&self.inner);
+        state.removed.push(RemovedPool {
+            node_id,
+            name: name.to_owned(),
+        });
+        if let Some(error) = state.delete_error.clone() {
+            return Err(error);
+        }
+        let Some(position) = state
+            .pools
+            .iter()
+            .position(|(node, stored)| *node == node_id && stored == name)
+        else {
+            return Err(DomainError::not_found("pool"));
+        };
+        state.pools.remove(position);
+        Ok(())
     }
 }

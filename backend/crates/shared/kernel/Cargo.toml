@@ -20,6 +20,7 @@ hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
 async-trait.workspace = true
+ed25519-dalek.workspace = true
 
 # The crate's own tests exercise the fakes, and `just test` runs without
 # `--features`. A dev-dependency on itself turns `fakes` on for the test target

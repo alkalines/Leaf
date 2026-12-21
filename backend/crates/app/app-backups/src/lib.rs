@@ -10,17 +10,18 @@ use domain_audit::{
     SubjectType,
 };
 use domain_backups::{
-    ArchiveUrl, Backup, BackupArchiveTransport, BackupCredentials, BackupHistoryEntry, BackupHost,
-    BackupHostId, BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
+    ArchiveUrl, Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId,
+    BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
     BackupPlanRepository, BackupPriority, BackupRepository, BackupScheme, BackupServer,
     BackupServerId, BackupServerKind, BackupServerRepository, BackupSettings,
-    BackupSettingsRepository, BackupStatus, BackupThrottle, BackupType, HostResolver,
-    PanelDatabaseBackup, PendingUpload, PendingUploadRepository, RestoreId, RestoreRecord,
-    RestoreRepository, RestoreStatus, eligible_hosts, is_public_address, plan_rotation_with_chains,
-    redact_configuration,
+    BackupSettingsRepository, BackupStatus, BackupStorageAccess, BackupThrottle, BackupType,
+    HostResolver, PanelDatabaseBackup, PendingUpload, PendingUploadRepository, RestoreId,
+    RestoreRecord, RestoreRepository, RestoreStatus, eligible_hosts, is_public_address,
+    plan_rotation_with_chains, redact_configuration,
 };
 use domain_extensions::ExtensionPointRegistry;
-use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
+use domain_nodes::gateway::{InstanceRef, NodeGateway, NodeResourceGateway};
+use domain_nodes::{BackupStore, CreateBackupSpec};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository, ServerStatus};
@@ -31,6 +32,26 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 use leaf_kernel::transfer::{TransferAction, TransferSigner};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+
+pub mod tunnel;
+
+pub use tunnel::{
+    BACKUP_DOWNLOAD_ACTION, BACKUP_FRAME_BYTES, BACKUP_UPLOAD_ACTION, BackupNodeKeys, BackupTunnel,
+    BackupTunnelRequest, BackupTunnelStream, NodeBackupTunnel,
+};
+/// What the node uses a backup store descriptor for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StorePurpose {
+    /// Create an archive; no long-lived credentials are sent.
+    Create,
+    /// Upload an archive with an object-scoped PUT URL.
+    Upload,
+    /// Download an archive with an object-scoped GET URL.
+    Download,
+    /// Delete an archive with an object-scoped DELETE URL.
+    Delete,
+}
 /// What a caller supplies to register a backup destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBackupServer {
@@ -264,11 +285,20 @@ pub struct RemoteBackupReport {
     pub parts: Vec<RemoteBackupPart>,
 }
 
+/// One object-scoped presigned URL the panel issued and when it expires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupObjectAccess {
+    /// The presigned URL bound to one object and operation.
+    pub url: String,
+    /// When the storage host stops accepting the URL.
+    pub expires_at: jiff::Timestamp,
+}
+
 /// The presigned upload parts and limits a node reads.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadParts {
-    /// One presigned URL per part, in part order.
-    pub parts: Vec<String>,
+    /// One object-scoped presigned URL per part, in part order.
+    pub parts: Vec<BackupObjectAccess>,
     /// The size of every part except the last.
     pub part_size: u64,
     /// The maximum number of concurrent uploads.
@@ -287,7 +317,7 @@ pub struct BackupService {
     hosts: Arc<dyn BackupHostRepository>,
     settings: Arc<dyn BackupSettingsRepository>,
     panel_settings: Option<Arc<dyn SettingsRepository>>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     cipher: Arc<dyn SecretCipher>,
     resolver: Option<Arc<dyn HostResolver>>,
     audit: Arc<dyn AuditSink>,
@@ -296,7 +326,8 @@ pub struct BackupService {
     extension_points: Option<Arc<ExtensionPointRegistry>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
     plan_runs: Mutex<BTreeMap<BackupPlanId, i64>>,
-    archive_transport: Option<Arc<dyn BackupArchiveTransport>>,
+    storage_access: Option<Arc<dyn BackupStorageAccess>>,
+    backup_tunnel: Option<Arc<dyn BackupTunnel>>,
     pending_uploads: Arc<dyn PendingUploadRepository>,
 }
 impl BackupService {
@@ -323,6 +354,7 @@ impl BackupService {
         clock: Arc<dyn Clock>,
         pending_uploads: Arc<dyn PendingUploadRepository>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             destinations,
             plans,
@@ -344,7 +376,8 @@ impl BackupService {
             extension_points: None,
             create_gates: Mutex::new(BTreeMap::new()),
             plan_runs: Mutex::new(BTreeMap::new()),
-            archive_transport: None,
+            storage_access: None,
+            backup_tunnel: None,
             pending_uploads,
         }
     }
@@ -363,10 +396,18 @@ impl BackupService {
         self
     }
 
-    /// Attach the transport that presigns and completes S3 multipart uploads.
+    /// Attach the panel storage access that issues object-scoped presigned
+    /// URLs and completes S3 multipart uploads.
     #[must_use]
-    pub fn with_archive_transport(mut self, transport: Arc<dyn BackupArchiveTransport>) -> Self {
-        self.archive_transport = Some(transport);
+    pub fn with_backup_storage_access(mut self, access: Arc<dyn BackupStorageAccess>) -> Self {
+        self.storage_access = Some(access);
+        self
+    }
+
+    /// Attach the tunnel port used to stream backup archives to and from nodes.
+    #[must_use]
+    pub fn with_backup_tunnel(mut self, tunnel: Arc<dyn BackupTunnel>) -> Self {
+        self.backup_tunnel = Some(tunnel);
         self
     }
 
@@ -1538,34 +1579,96 @@ impl BackupService {
         Ok(pruned)
     }
 
-    fn backup_store(&self, host: &BackupHost, location: &str) -> Result<BackupStore, DomainError> {
+    fn node_safe_configuration(
+        &self,
+        schema: &str,
+        configuration: &BTreeMap<String, String>,
+        location: &str,
+        purpose: StorePurpose,
+    ) -> Result<BTreeMap<String, String>, DomainError> {
+        if schema != "s3" {
+            return Ok(configuration.clone());
+        }
+        let access = self
+            .storage_access
+            .as_ref()
+            .ok_or_else(|| DomainError::unavailable("backup storage access"))?;
+        let mut node = BTreeMap::new();
+        for key in ["endpoint", "bucket", "region"] {
+            if let Some(value) = configuration.get(key) {
+                node.insert(key.to_owned(), value.clone());
+            }
+        }
+        match purpose {
+            StorePurpose::Create => {}
+            StorePurpose::Upload => {
+                let url =
+                    access.presign_upload(configuration, location, PART_URL_EXPIRY_SECONDS)?;
+                node.insert("presigned_put_url".to_owned(), url);
+            }
+            StorePurpose::Download => {
+                let url =
+                    access.presign_download(configuration, location, PART_URL_EXPIRY_SECONDS)?;
+                node.insert("presigned_get_url".to_owned(), url);
+            }
+            StorePurpose::Delete => {
+                let url =
+                    access.presign_delete(configuration, location, PART_URL_EXPIRY_SECONDS)?;
+                node.insert("presigned_delete_url".to_owned(), url);
+            }
+        }
+        Ok(node)
+    }
+
+    fn node_store_for_host(
+        &self,
+        host: &BackupHost,
+        location: &str,
+        purpose: StorePurpose,
+    ) -> Result<BackupStore, DomainError> {
+        let configuration = self.decrypt_configuration(host)?;
+        let schema = host.schema().as_str();
         Ok(BackupStore {
-            schema: host.schema().as_str().to_owned(),
-            configuration: self.decrypt_configuration(host)?,
+            schema: schema.to_owned(),
+            configuration: self.node_safe_configuration(
+                schema,
+                &configuration,
+                location,
+                purpose,
+            )?,
             location: location.to_owned(),
         })
     }
 
-    fn destination_store(
+    fn node_store_for_destination(
         &self,
         destination: &BackupServer,
         location: &str,
+        purpose: StorePurpose,
     ) -> Result<BackupStore, DomainError> {
         let credentials = destination
             .credentials_ciphertext()
             .map(|ciphertext| self.cipher.decrypt(ciphertext))
             .transpose()?;
+        let configuration = destination.store_configuration(credentials.as_deref());
+        let schema = destination.store_schema();
         Ok(BackupStore {
-            schema: destination.store_schema().to_owned(),
-            configuration: destination.store_configuration(credentials.as_deref()),
+            schema: schema.to_owned(),
+            configuration: self.node_safe_configuration(
+                schema,
+                &configuration,
+                location,
+                purpose,
+            )?,
             location: location.to_owned(),
         })
     }
 
-    async fn resolve_backup_store(
+    async fn node_store(
         &self,
         backup: &Backup,
         location: &str,
+        purpose: StorePurpose,
     ) -> Result<BackupStore, DomainError> {
         if let Some(host_id) = backup.host_id() {
             let host = self
@@ -1573,7 +1676,7 @@ impl BackupService {
                 .find_by_id(host_id)
                 .await?
                 .ok_or_else(|| DomainError::not_found("backup host"))?;
-            return self.backup_store(&host, location);
+            return self.node_store_for_host(&host, location, purpose);
         }
         if let Some(destination_id) = backup.destination_id() {
             let destination = self
@@ -1581,11 +1684,34 @@ impl BackupService {
                 .find_by_id(destination_id)
                 .await?
                 .ok_or_else(|| DomainError::not_found("backup server"))?;
-            return self.destination_store(&destination, location);
+            return self.node_store_for_destination(&destination, location, purpose);
         }
         Err(DomainError::conflict(
             "the backup has no storage destination",
         ))
+    }
+
+    async fn restore_store(&self, restore: &RestoreRecord) -> Result<BackupStore, DomainError> {
+        let archive = restore
+            .archive()
+            .ok_or_else(|| DomainError::conflict("the restore has no archive"))?;
+        if let Some(host_id) = restore.host_id() {
+            let host = self
+                .hosts
+                .find_by_id(host_id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup host"))?;
+            return self.node_store_for_host(&host, archive, StorePurpose::Download);
+        }
+        if let Some(destination_id) = restore.destination_id() {
+            let destination = self
+                .destinations
+                .find_by_id(destination_id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup server"))?;
+            return self.node_store_for_destination(&destination, archive, StorePurpose::Download);
+        }
+        Err(DomainError::conflict("the restore has no source"))
     }
 
     async fn start_backup_job(
@@ -2160,12 +2286,14 @@ impl BackupService {
             .find_by_id(backup.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?,
+        )?;
         let store = if backup.host_id().is_some() {
-            self.resolve_backup_store(&backup, "").await?
+            self.node_store(&backup, "", StorePurpose::Create).await?
         } else if let Some(destination_id) = backup.destination_id() {
             let destination = self
                 .destinations
@@ -2176,7 +2304,7 @@ impl BackupService {
                 || destination.archive_location(server.id(), backup.id()),
                 ToOwned::to_owned,
             );
-            self.destination_store(&destination, &location)?
+            self.node_store_for_destination(&destination, &location, StorePurpose::Create)?
         } else {
             return Err(DomainError::conflict(
                 "the backup has no storage destination",
@@ -2201,12 +2329,11 @@ impl BackupService {
             store,
         };
         let created_by = backup.created_by();
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
         backup.mark_dispatched(self.clock.now());
         self.backups.update(&backup).await?;
-        match parity
-            .create_backup(server.node_id(), &provider_id, &spec)
+        match self
+            .gateway
+            .create_backup(server.node_id(), &instance, &spec)
             .await
         {
             Ok(archive) => {
@@ -2427,12 +2554,18 @@ impl BackupService {
         if let Some(archive_path) = backup.archive_path() {
             let store = if let Some(host_id) = backup.host_id() {
                 match self.hosts.find_by_id(host_id).await? {
-                    Some(host) => Some(self.backup_store(&host, archive_path)?),
+                    Some(host) => {
+                        Some(self.node_store_for_host(&host, archive_path, StorePurpose::Delete)?)
+                    }
                     None => None,
                 }
             } else if let Some(destination_id) = backup.destination_id() {
                 match self.destinations.find_by_id(destination_id).await? {
-                    Some(destination) => Some(self.destination_store(&destination, archive_path)?),
+                    Some(destination) => Some(self.node_store_for_destination(
+                        &destination,
+                        archive_path,
+                        StorePurpose::Delete,
+                    )?),
                     None => None,
                 }
             } else {
@@ -2442,12 +2575,11 @@ impl BackupService {
                 && let Some(server) = self.servers.find_by_id(backup.server_id()).await?
                 && let Some(provider_id) = server.provider_id()
             {
-                let gateway = self.gateway.clone();
-                let parity: &dyn NodeGatewayParity = gateway.as_ref();
-                parity
+                let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+                self.gateway
                     .delete_backup(
                         server.node_id(),
-                        provider_id,
+                        &instance,
                         &backup.id().to_string(),
                         &store,
                     )
@@ -2510,14 +2642,14 @@ impl BackupService {
         })
     }
 
-    /// Download a backup archive through a signed token.
+    /// Open a streamed download of a backup archive through the node tunnel.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Forbidden`] for an invalid, expired, or
     /// wrong-action token, [`DomainError::NotFound`] for an unknown backup,
-    /// and propagates node failures.
-    pub async fn download_archive(&self, token: &str) -> Result<Vec<u8>, DomainError> {
+    /// and propagates node or tunnel failures.
+    pub async fn open_download(&self, token: &str) -> Result<BackupArchiveDownload, DomainError> {
         let grant = self.signer.verify(token)?;
         if grant.action() != TransferAction::Download {
             return Err(DomainError::Forbidden);
@@ -2541,12 +2673,149 @@ impl BackupService {
         let provider_id = server
             .provider_id()
             .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;
-        let store = self.resolve_backup_store(&backup, grant.path()).await?;
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity
-            .download_backup(server.node_id(), provider_id, &id.to_string(), &store)
-            .await
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        let store = self
+            .node_store(&backup, grant.path(), StorePurpose::Download)
+            .await?;
+        let tunnel = self
+            .backup_tunnel
+            .clone()
+            .ok_or_else(|| DomainError::unavailable("backup tunnel"))?;
+        let stream = tunnel
+            .open_download(BackupTunnelRequest::new(
+                server.node_id(),
+                instance,
+                id,
+                store,
+                backup.checksum().map(ToOwned::to_owned),
+                Some(backup.size_bytes()),
+            ))
+            .await?;
+        Ok(BackupArchiveDownload::new(
+            stream,
+            backup.checksum().map(ToOwned::to_owned),
+            Arc::clone(&self.backups),
+            id,
+        ))
+    }
+
+    /// Download a backup archive through a signed token, collecting its
+    /// chunks and verifying the archive checksum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for an invalid, expired, or
+    /// wrong-action token, [`DomainError::NotFound`] for an unknown backup,
+    /// [`DomainError::Unavailable`] when the checksum does not match, and
+    /// propagates node or tunnel failures.
+    pub async fn download_archive(&self, token: &str) -> Result<Vec<u8>, DomainError> {
+        let mut download = self.open_download(token).await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = download.next_chunk().await? {
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    /// Stream an archive to a node over the tunnel and let the panel finalize
+    /// the backup from the node's checksum-verified outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` for a foreign node, `404` for an unknown backup or
+    /// server, `409` when the backup already has an outcome, and propagates
+    /// tunnel, node, or storage failures.
+    pub async fn upload_archive(
+        &self,
+        node: NodeId,
+        id: BackupId,
+        chunks: &[Vec<u8>],
+    ) -> Result<Backup, DomainError> {
+        let backup = self.backup_record(id).await?;
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if server.node_id() != node {
+            return Err(DomainError::Forbidden);
+        }
+        if !backup.is_in_progress() {
+            return Err(DomainError::conflict("the backup is already completed"));
+        }
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        let location = archive_location(&backup, &server);
+        let store = self
+            .node_store(&backup, &location, StorePurpose::Upload)
+            .await?;
+        let mut hasher = Sha256::new();
+        let mut size = 0u64;
+        for chunk in chunks {
+            hasher.update(chunk);
+            size = size.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        }
+        let checksum = hex_encode(&hasher.finalize());
+        let tunnel = self
+            .backup_tunnel
+            .clone()
+            .ok_or_else(|| DomainError::unavailable("backup tunnel"))?;
+        let mut stream = tunnel
+            .open_upload(BackupTunnelRequest::new(
+                node,
+                instance,
+                id,
+                store,
+                Some(checksum.clone()),
+                Some(size),
+            ))
+            .await?;
+        for chunk in chunks {
+            if let Err(error) = stream.send_chunk(chunk.clone()).await {
+                stream.cancel();
+                return Err(error);
+            }
+        }
+        if let Err(error) = stream.finish_input().await {
+            stream.cancel();
+            return Err(error);
+        }
+        let status = stream.recv_chunk().await?.unwrap_or_default();
+        let status: serde_json::Value = serde_json::from_slice(&status)
+            .map_err(|error| DomainError::unavailable(format!("backup tunnel status: {error}")))?;
+        if status["ok"].as_bool() != Some(true) {
+            let reason = status["message"]
+                .as_str()
+                .unwrap_or("the node refused the backup archive")
+                .to_owned();
+            return self
+                .report_completion(
+                    id,
+                    BackupCompletionReport {
+                        success: false,
+                        size_bytes: 0,
+                        checksum: String::new(),
+                        location,
+                        completed_at: None,
+                        reason: Some(reason),
+                    },
+                )
+                .await;
+        }
+        self.report_completion(
+            id,
+            BackupCompletionReport {
+                success: true,
+                size_bytes: size,
+                checksum,
+                location,
+                completed_at: None,
+                reason: None,
+            },
+        )
+        .await
     }
 
     /// Restore a hosted backup into its server, choosing whether to truncate.
@@ -2670,10 +2939,12 @@ impl BackupService {
             .find_by_id(restore.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?,
+        )?;
         let mut backup = match restore.backup_id() {
             Some(backup_id) => Some(
                 self.backups
@@ -2685,26 +2956,8 @@ impl BackupService {
         };
         let source = if let Some(url) = restore.source_url() {
             Source::Url(url.to_owned())
-        } else if let Some(host_id) = restore.host_id() {
-            let host = self
-                .hosts
-                .find_by_id(host_id)
-                .await?
-                .ok_or_else(|| DomainError::not_found("backup host"))?;
-            let archive = restore
-                .archive()
-                .ok_or_else(|| DomainError::conflict("the restore has no archive"))?;
-            Source::Store(self.backup_store(&host, archive)?)
-        } else if let Some(destination_id) = restore.destination_id() {
-            let destination = self
-                .destinations
-                .find_by_id(destination_id)
-                .await?
-                .ok_or_else(|| DomainError::not_found("backup server"))?;
-            let archive = restore
-                .archive()
-                .ok_or_else(|| DomainError::conflict("the restore has no archive"))?;
-            Source::Store(self.destination_store(&destination, archive)?)
+        } else if restore.host_id().is_some() || restore.destination_id().is_some() {
+            Source::Store(self.restore_store(&restore).await?)
         } else {
             return Err(DomainError::conflict("the restore has no source"));
         };
@@ -2716,28 +2969,26 @@ impl BackupService {
         self.start_restore_task(server.id(), self.clock.now())
             .await?;
         let truncate = restore.truncate();
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
         let outcome = match source {
             Source::Url(url) => {
-                parity
-                    .restore_backup_from_url(server.node_id(), &provider_id, &url, truncate)
+                self.gateway
+                    .restore_backup_from_url(server.node_id(), &instance, &url, truncate)
                     .await
             }
             Source::Store(store) => {
                 if let Some(backup) = &backup {
-                    parity
+                    self.gateway
                         .restore_backup_from_store(
                             server.node_id(),
-                            &provider_id,
+                            &instance,
                             &backup.id().to_string(),
                             &store,
                             truncate,
                         )
                         .await
                 } else {
-                    parity
-                        .restore_backup_from_key(server.node_id(), &provider_id, &store, truncate)
+                    self.gateway
+                        .restore_backup_from_key(server.node_id(), &instance, &store, truncate)
                         .await
                 }
             }
@@ -3247,9 +3498,9 @@ impl BackupService {
             return Err(DomainError::validation("backup", "not an S3 host"));
         }
         let transport = self
-            .archive_transport
+            .storage_access
             .clone()
-            .ok_or_else(|| DomainError::unavailable("backup archive transport"))?;
+            .ok_or_else(|| DomainError::unavailable("backup storage access"))?;
         let (part_size, part_count) = upload_plan(size)?;
         let location = archive_location(&backup, &server);
         let configuration = self.decrypt_configuration(&host)?;
@@ -3274,15 +3525,20 @@ impl BackupService {
             self.pending_uploads.save(&upload).await?;
             upload
         };
+        let expires_at = self.clock.now()
+            + jiff::SignedDuration::from_secs(
+                i64::try_from(PART_URL_EXPIRY_SECONDS).unwrap_or(i64::MAX),
+            );
         let mut parts = Vec::with_capacity(usize::try_from(upload.part_count()).unwrap_or(0));
         for part_number in 1..=upload.part_count() {
-            parts.push(transport.presign_upload_part(
+            let url = transport.presign_upload_part(
                 &configuration,
                 upload.location(),
                 upload.upload_id(),
                 part_number,
                 PART_URL_EXPIRY_SECONDS,
-            )?);
+            )?;
+            parts.push(BackupObjectAccess { url, expires_at });
         }
         Ok(UploadParts {
             parts,
@@ -3328,9 +3584,9 @@ impl BackupService {
                 .ok_or_else(|| DomainError::not_found("backup host"))?;
             let configuration = self.decrypt_configuration(&host)?;
             let transport = self
-                .archive_transport
+                .storage_access
                 .clone()
-                .ok_or_else(|| DomainError::unavailable("backup archive transport"))?;
+                .ok_or_else(|| DomainError::unavailable("backup storage access"))?;
             if report.successful {
                 let parts: Vec<(u32, String)> = report
                     .parts
@@ -3507,17 +3763,130 @@ impl BackupService {
                 && let Some(server) = &server
                 && let Some(provider_id) = server.provider_id()
             {
-                let store = self.backup_store(&host, archive_path)?;
-                let gateway = self.gateway.clone();
-                let parity: &dyn NodeGatewayParity = gateway.as_ref();
-                let _ = parity
-                    .delete_backup(old_node, provider_id, &backup.id().to_string(), &store)
+                let store = self.node_store_for_host(&host, archive_path, StorePurpose::Delete)?;
+                let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+                let _ = self
+                    .gateway
+                    .delete_backup(old_node, &instance, &backup.id().to_string(), &store)
                     .await;
             }
             self.backups.delete(backup.id()).await?;
         }
         Ok(())
     }
+}
+
+/// One streamed backup archive download with end-of-stream checksum
+/// verification.
+///
+/// Dropping the handle before the stream ends cancels the node transfer.
+pub struct BackupArchiveDownload {
+    stream: Box<dyn BackupTunnelStream>,
+    expected_checksum: Option<String>,
+    hasher: Sha256,
+    finished: bool,
+    backups: Arc<dyn BackupRepository>,
+    backup_id: BackupId,
+}
+
+impl std::fmt::Debug for BackupArchiveDownload {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BackupArchiveDownload")
+            .field("backup_id", &self.backup_id)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BackupArchiveDownload {
+    fn new(
+        stream: Box<dyn BackupTunnelStream>,
+        expected_checksum: Option<String>,
+        backups: Arc<dyn BackupRepository>,
+        backup_id: BackupId,
+    ) -> Self {
+        Self {
+            stream,
+            expected_checksum,
+            hasher: Sha256::new(),
+            finished: false,
+            backups,
+            backup_id,
+        }
+    }
+
+    /// The next archive chunk, or `None` once the archive ended and its
+    /// checksum matched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the archive checksum does not
+    /// match, and propagates the tunnel failure.
+    pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, DomainError> {
+        if self.finished {
+            return Ok(None);
+        }
+        match self.stream.recv_chunk().await {
+            Ok(Some(chunk)) => {
+                self.hasher.update(&chunk);
+                Ok(Some(chunk))
+            }
+            Ok(None) => {
+                self.finished = true;
+                let checksum = hex_encode(&self.hasher.clone().finalize());
+                if let Some(expected) = &self.expected_checksum
+                    && !checksum.eq_ignore_ascii_case(expected)
+                {
+                    mark_backup_failed(
+                        Arc::clone(&self.backups),
+                        self.backup_id,
+                        "the backup archive checksum did not match",
+                    )
+                    .await;
+                    return Err(DomainError::unavailable(
+                        "the backup archive checksum did not match",
+                    ));
+                }
+                Ok(None)
+            }
+            Err(error) => {
+                self.cancel();
+                self.finished = true;
+                Err(error)
+            }
+        }
+    }
+
+    /// Cancel the stream so the node stops reading the archive.
+    pub fn cancel(&mut self) {
+        self.stream.cancel();
+    }
+}
+
+async fn mark_backup_failed(backups: Arc<dyn BackupRepository>, backup_id: BackupId, reason: &str) {
+    let Ok(Some(mut backup)) = backups.find_by_id(backup_id).await else {
+        return;
+    };
+    backup.mark_failed(reason);
+    let _ = backups.update(&backup).await;
+}
+impl Drop for BackupArchiveDownload {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.stream.cancel();
+        }
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
 }
 
 /// The archive location of a backup, defaulting to the node's path convention.

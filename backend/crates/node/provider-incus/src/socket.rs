@@ -5,13 +5,15 @@
 //! creation drop the body, and a create without its configuration is not a
 //! create. Everything the crate does provide (the socket, the base path) is used
 //! as-is, so the client stays encapsulated in this module.
-
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt, stream};
 use incus_client::apis::configuration::Configuration;
-use incus_client::unix_socket::{resolve_socket_path, unix_socket_configuration};
+use incus_client::unix_socket::{UNIX_BASE_PATH, resolve_socket_path};
+use node_config::ConfigHandle;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -26,6 +28,7 @@ const API: &str = "/1.0";
 /// The transport that talks to the daemon on this host.
 pub struct UnixSocketTransport {
     configuration: Configuration,
+    socket_path: PathBuf,
 }
 
 impl UnixSocketTransport {
@@ -35,14 +38,38 @@ impl UnixSocketTransport {
     ///
     /// Returns [`IncusError::Transport`] when the socket client cannot be built.
     pub fn connect() -> Result<Self, IncusError> {
-        let configuration = unix_socket_configuration().map_err(|error| {
-            IncusError::Transport(format!("cannot reach the incus socket: {error}"))
-        })?;
-
-        Ok(Self { configuration })
+        let (socket_path, _) = resolve_socket_path(None);
+        Self::connect_to(&socket_path)
     }
 
-    /// Build one request and read its body, mapping an error status.
+    /// Connect through the unix socket at `socket_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError::Transport`] when the socket client cannot be built.
+    pub fn connect_to(socket_path: &Path) -> Result<Self, IncusError> {
+        let client = reqwest::Client::builder()
+            .unix_socket(socket_path)
+            .connection_verbose(true)
+            .build()
+            .map_err(|error| {
+                IncusError::Transport(format!("cannot reach the incus socket: {error}"))
+            })?;
+        let configuration = Configuration {
+            base_path: UNIX_BASE_PATH.to_owned(),
+            user_agent: None,
+            client,
+            basic_auth: None,
+            oauth_access_token: None,
+            bearer_access_token: None,
+            api_key: None,
+        };
+
+        Ok(Self {
+            configuration,
+            socket_path: socket_path.to_path_buf(),
+        })
+    }
     async fn send(
         &self,
         method: reqwest::Method,
@@ -147,7 +174,7 @@ fn create_body(request: &IncusCreateRequest) -> Value {
         "root": {
             "type": "disk",
             "path": "/",
-            "pool": "leaf",
+            "pool": request.pool.as_deref().unwrap_or("leaf"),
             "size": format!("{}GiB", request.disk_gb),
         },
     });
@@ -338,8 +365,7 @@ impl IncusTransport for UnixSocketTransport {
     }
 
     async fn websocket(&self, path: &str) -> Result<IncusWebSocket, IncusError> {
-        let (socket_path, _) = resolve_socket_path(None);
-        let stream = tokio::net::UnixStream::connect(&socket_path)
+        let stream = tokio::net::UnixStream::connect(&self.socket_path)
             .await
             .map_err(|error| IncusError::Transport(error.to_string()))?;
         let url = format!("ws://localhost{API}{path}");
@@ -397,6 +423,105 @@ impl IncusTransport for UnixSocketTransport {
     }
 }
 
+/// Transport that resolves the Incus unix socket from the current node
+/// configuration snapshot for every operation.
+pub struct ConfigSocketTransport {
+    config: ConfigHandle,
+    cached: Mutex<Option<(PathBuf, Arc<UnixSocketTransport>)>>,
+}
+
+impl ConfigSocketTransport {
+    /// Build a transport that reads its socket path from `config`.
+    #[must_use]
+    pub fn new(config: ConfigHandle) -> Self {
+        Self {
+            config,
+            cached: Mutex::new(None),
+        }
+    }
+
+    /// The socket path the current configuration snapshot names.
+    #[must_use]
+    pub fn socket_path(&self) -> PathBuf {
+        self.config
+            .current()
+            .bootstrap()
+            .providers()
+            .incus_socket()
+            .to_path_buf()
+    }
+
+    /// The cached transport for the current socket path, rebuilt when the
+    /// applied configuration changes the path.
+    fn transport(&self) -> Result<Arc<UnixSocketTransport>, IncusError> {
+        let path = self.socket_path();
+        let mut cached = self
+            .cached
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_path, transport)) = cached.as_ref()
+            && cached_path == &path
+        {
+            return Ok(Arc::clone(transport));
+        }
+        let transport = Arc::new(UnixSocketTransport::connect_to(&path)?);
+        *cached = Some((path, Arc::clone(&transport)));
+        Ok(transport)
+    }
+}
+
+#[async_trait]
+impl IncusTransport for ConfigSocketTransport {
+    async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
+        self.transport()?.create(request).await
+    }
+
+    async fn wait(&self, operation: &str) -> Result<(), IncusError> {
+        self.transport()?.wait(operation).await
+    }
+
+    async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
+        self.transport()?.get(name).await
+    }
+
+    async fn set_state(&self, name: &str, action: &str) -> Result<IncusOperation, IncusError> {
+        self.transport()?.set_state(name, action).await
+    }
+
+    async fn delete(&self, name: &str) -> Result<IncusOperation, IncusError> {
+        self.transport()?.delete(name).await
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, IncusError> {
+        self.transport()?.request(method, path, body).await
+    }
+
+    async fn request_text(&self, method: &str, path: &str) -> Result<String, IncusError> {
+        self.transport()?.request_text(method, path).await
+    }
+
+    async fn file_request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<Vec<u8>>,
+    ) -> Result<IncusFileResponse, IncusError> {
+        self.transport()?
+            .file_request(method, path, headers, body)
+            .await
+    }
+
+    async fn websocket(&self, path: &str) -> Result<IncusWebSocket, IncusError> {
+        self.transport()?.websocket(path).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +555,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: None,
+            pool: None,
         });
 
         assert_eq!(body["config"]["security.secureboot"], "false");
@@ -445,6 +571,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: None,
+            pool: None,
         });
 
         assert!(body["config"].get("security.secureboot").is_none());
@@ -460,9 +587,26 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: Some("leaf-abc".to_owned()),
+            pool: None,
         });
 
         assert_eq!(body["devices"]["eth0"]["network"], "leaf-abc");
         assert_eq!(body["devices"]["eth0"]["type"], "nic");
+    }
+
+    #[test]
+    fn a_create_places_the_root_disk_in_the_requested_pool() {
+        let body = create_body(&IncusCreateRequest {
+            name: "leaf-container".to_owned(),
+            kind: "container".to_owned(),
+            image: "images:alpine/3.22".to_owned(),
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 10,
+            network: None,
+            pool: Some("leaf-data".to_owned()),
+        });
+
+        assert_eq!(body["devices"]["root"]["pool"], "leaf-data");
     }
 }

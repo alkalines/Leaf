@@ -7,10 +7,13 @@
 //! archive.
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures::Stream;
 use leaf_kernel::error::DomainError;
+use serde::{Deserialize, Serialize};
 
 use crate::kind::InstanceKind;
 use crate::provider::{ExternalId, InstanceProvider, RecordingSink, spec};
@@ -82,6 +85,145 @@ impl BackupStore {
     }
 }
 
+/// A stream of archive chunks produced for a tunnel download.
+pub type BackupChunkStream = Pin<Box<dyn Stream<Item = Result<Vec<u8>, DomainError>> + Send>>;
+
+/// A sink that accepts a streamed archive and commits it only when the panel
+/// finishes the upload.
+#[async_trait]
+pub trait BackupUploadSink: Send {
+    /// Append one bounded chunk.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure when the chunk cannot be accepted.
+    async fn write(&mut self, chunk: &[u8]) -> Result<(), DomainError>;
+
+    /// Commit every chunk written so far and return the archive record.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure when the archive cannot be stored.
+    async fn commit(self: Box<Self>) -> Result<BackupArchive, DomainError>;
+
+    /// Discard every chunk written so far without committing.
+    async fn discard(self: Box<Self>);
+}
+
+/// The signed tunnel resource naming one backup archive transfer.
+///
+/// The panel binds it into the stream capability, so the node verifies the
+/// backup id, store, location, and expected checksum before touching the
+/// archive. The store configuration carries no long-lived credentials: for S3
+/// it names the endpoint, bucket, and object-scoped presigned URLs only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupTunnelTarget {
+    backup_id: String,
+    checksum: Option<String>,
+    schema: String,
+    configuration: BTreeMap<String, String>,
+    location: String,
+}
+
+impl BackupTunnelTarget {
+    /// Build the target for one backup archive transfer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the backup id, schema, or
+    /// location is blank, or the checksum is blank when present.
+    pub fn new(
+        backup_id: impl Into<String>,
+        checksum: Option<String>,
+        store: &BackupStore,
+    ) -> Result<Self, DomainError> {
+        let backup_id = backup_id.into();
+        if backup_id.trim().is_empty() {
+            return Err(DomainError::validation("backup_id", "must not be blank"));
+        }
+        let schema = store.schema().to_owned();
+        if schema.trim().is_empty() {
+            return Err(DomainError::validation("schema", "must not be blank"));
+        }
+        let location = store.require_location()?.to_owned();
+        if checksum
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(DomainError::validation("checksum", "must not be blank"));
+        }
+        Ok(Self {
+            backup_id,
+            checksum,
+            schema,
+            configuration: store.configuration().clone(),
+            location,
+        })
+    }
+
+    /// The panel's backup identifier.
+    #[must_use]
+    pub fn backup_id(&self) -> &str {
+        &self.backup_id
+    }
+
+    /// The expected SHA-256 checksum in lowercase hex, when the panel names one.
+    #[must_use]
+    pub fn checksum(&self) -> Option<&str> {
+        self.checksum.as_deref()
+    }
+
+    /// The archive location inside the store.
+    #[must_use]
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    /// The store descriptor the node uses for this object.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the schema is blank.
+    pub fn store(&self) -> Result<BackupStore, DomainError> {
+        BackupStore::new(
+            self.schema.clone(),
+            self.configuration.clone(),
+            self.location.clone(),
+        )
+    }
+
+    /// Encode the target as the compact JSON resource bound into a grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the target cannot be encoded.
+    pub fn encode(&self) -> Result<String, DomainError> {
+        serde_json::to_string(self)
+            .map_err(|error| DomainError::validation("resource", error.to_string()))
+    }
+
+    /// Decode a tunnel resource into a target.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the resource is not a valid
+    /// backup tunnel target.
+    pub fn decode(resource: &str) -> Result<Self, DomainError> {
+        let target: Self = serde_json::from_str(resource)
+            .map_err(|error| DomainError::validation("resource", error.to_string()))?;
+        if target.backup_id.trim().is_empty() {
+            return Err(DomainError::validation("backup_id", "must not be blank"));
+        }
+        if target.schema.trim().is_empty() {
+            return Err(DomainError::validation("schema", "must not be blank"));
+        }
+        if target.location.trim().is_empty() {
+            return Err(DomainError::validation("location", "must not be blank"));
+        }
+        Ok(target)
+    }
+}
 /// Where a backup stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackupStatus {
@@ -249,6 +391,36 @@ pub trait BackupProvider: Send + Sync {
         _request: DownloadBackupRequest,
     ) -> Result<Vec<u8>, DomainError> {
         Err(DomainError::unsupported("backup download"))
+    }
+
+    /// Open a chunked download of a backup archive for a tunnel stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider cannot stream
+    /// downloads, [`DomainError::NotFound`] for an unknown archive, or the
+    /// provider's own failure.
+    async fn stream_backup_download(
+        &self,
+        _id: &ExternalId,
+        _request: DownloadBackupRequest,
+    ) -> Result<BackupChunkStream, DomainError> {
+        Err(DomainError::unsupported("backup stream download"))
+    }
+
+    /// Open a sink that accepts a streamed backup archive for a tunnel upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider cannot stream
+    /// uploads, [`DomainError::NotFound`] for an unknown instance, or the
+    /// provider's own failure.
+    async fn stream_backup_upload(
+        &self,
+        _id: &ExternalId,
+        _request: CreateBackupRequest,
+    ) -> Result<Box<dyn BackupUploadSink>, DomainError> {
+        Err(DomainError::unsupported("backup stream upload"))
     }
 }
 

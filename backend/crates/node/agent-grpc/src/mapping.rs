@@ -7,7 +7,11 @@ use std::collections::BTreeMap;
 
 use agent_core::backups::{BackupArchive, BackupStatus, BackupStore};
 use agent_core::files::{FileEntry as CoreFileEntry, FileError, FileKind};
-use agent_core::{InstanceKind, InstanceSpec, InstanceState, PowerAction};
+use agent_core::{
+    CapabilitySnapshot as CoreCapabilitySnapshot, CapabilityState as CoreCapabilityState,
+    ExternalId, InstanceKind, InstanceRef as CoreInstanceRef, InstanceSpec, InstanceState,
+    PowerAction,
+};
 use leaf_kernel::error::DomainError;
 use leaf_proto::agent::v1;
 
@@ -49,6 +53,20 @@ pub fn optional_kind_from_proto(kind: i32) -> Option<InstanceKind> {
         Ok(v1::InstanceKind::Game) => Some(InstanceKind::Game),
         Ok(v1::InstanceKind::Unspecified) | Err(_) => None,
     }
+}
+
+/// Read an instance reference off the wire.
+///
+/// The kind must name a real instance kind and the provider id must not be
+/// blank; the reference's constructor enforces the id rule.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] for an unspecified or unknown kind or a
+/// blank provider id.
+pub fn instance_ref_from_proto(instance: &v1::InstanceRef) -> Result<CoreInstanceRef, DomainError> {
+    let kind = kind_from_proto(instance.kind)?;
+    CoreInstanceRef::new(kind, ExternalId::new(instance.provider_id.clone()))
 }
 
 /// The error text a progress failure carries: the domain detail without the
@@ -208,6 +226,30 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
         DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => {
             tonic::Status::resource_exhausted(error.to_string())
         }
+    }
+}
+
+/// The protocol form of a capability snapshot, in snapshot order.
+#[must_use]
+pub fn capability_snapshot_to_proto(snapshot: &CoreCapabilitySnapshot) -> v1::CapabilitySnapshot {
+    v1::CapabilitySnapshot {
+        entries: snapshot
+            .iter()
+            .map(|((scope, operation), state)| v1::CapabilityEntry {
+                scope: scope.as_str().to_owned(),
+                operation: operation.as_str().to_owned(),
+                state: capability_state_to_proto(state) as i32,
+                reason: state.reason().unwrap_or_default().to_owned(),
+            })
+            .collect(),
+    }
+}
+
+fn capability_state_to_proto(state: &CoreCapabilityState) -> v1::CapabilityState {
+    match state {
+        CoreCapabilityState::Ready => v1::CapabilityState::Ready,
+        CoreCapabilityState::Unavailable { .. } => v1::CapabilityState::Unavailable,
+        CoreCapabilityState::Unsupported => v1::CapabilityState::Unsupported,
     }
 }
 
@@ -409,7 +451,7 @@ mod tests {
     fn a_blank_backup_store_schema_is_refused() {
         let error = backup_store_from_proto(&v1::BackupStore {
             schema: " ".to_owned(),
-            configuration: std::collections::HashMap::new(),
+            configuration: std::collections::BTreeMap::new(),
             location: String::new(),
         })
         .expect_err("a store needs a schema");
@@ -451,5 +493,127 @@ mod tests {
         let error = DomainError::conflict("the instance is locked".to_owned());
 
         assert_eq!(failure_message(&error), "the instance is locked");
+    }
+
+    #[test]
+    fn instance_refs_require_a_known_kind_and_a_nonblank_id() {
+        let reference = instance_ref_from_proto(&v1::InstanceRef {
+            kind: v1::InstanceKind::Vm as i32,
+            provider_id: "leaf-1".to_owned(),
+        })
+        .expect("a valid reference");
+        assert_eq!(reference.kind(), InstanceKind::Vm);
+        assert_eq!(reference.id().as_str(), "leaf-1");
+
+        let unspecified = instance_ref_from_proto(&v1::InstanceRef {
+            kind: v1::InstanceKind::Unspecified as i32,
+            provider_id: "leaf-1".to_owned(),
+        })
+        .expect_err("the kind is required");
+        assert!(
+            matches!(unspecified, DomainError::Validation { field, .. } if field == "kind"),
+            "{unspecified}"
+        );
+
+        let unknown = instance_ref_from_proto(&v1::InstanceRef {
+            kind: 99,
+            provider_id: "leaf-1".to_owned(),
+        })
+        .expect_err("the kind must be known");
+        assert!(
+            matches!(unknown, DomainError::Validation { field, .. } if field == "kind"),
+            "{unknown}"
+        );
+
+        let blank = instance_ref_from_proto(&v1::InstanceRef {
+            kind: v1::InstanceKind::Vm as i32,
+            provider_id: "  ".to_owned(),
+        })
+        .expect_err("the provider id is required");
+        assert!(
+            matches!(blank, DomainError::Validation { field, .. } if field == "id"),
+            "{blank}"
+        );
+    }
+
+    #[test]
+    fn every_domain_error_variant_maps_to_its_status_code() {
+        let cases = [
+            (
+                DomainError::validation("field", "reason"),
+                tonic::Code::InvalidArgument,
+            ),
+            (DomainError::not_found("server"), tonic::Code::NotFound),
+            (
+                DomainError::conflict("busy"),
+                tonic::Code::FailedPrecondition,
+            ),
+            (
+                DomainError::not_acceptable("cannot resize"),
+                tonic::Code::FailedPrecondition,
+            ),
+            (DomainError::Forbidden, tonic::Code::PermissionDenied),
+            (DomainError::unavailable("incus"), tonic::Code::Unavailable),
+            (
+                DomainError::unsupported("live migrate"),
+                tonic::Code::Unimplemented,
+            ),
+            (
+                DomainError::rate_limited(30),
+                tonic::Code::ResourceExhausted,
+            ),
+            (
+                DomainError::TooManyRequests("slow down".to_owned()),
+                tonic::Code::ResourceExhausted,
+            ),
+        ];
+
+        for (error, code) in cases {
+            assert_eq!(status_from_error(&error).code(), code, "{error}");
+        }
+    }
+
+    #[test]
+    fn capability_snapshot_entries_map_scope_operation_state_and_reason() {
+        let mut registry = agent_core::ProviderRegistry::new();
+        registry
+            .register_with_capabilities(std::sync::Arc::new(agent_core::MockProvider::every_kind()))
+            .expect("a free kind");
+        let overlay = agent_core::ReadinessOverlay::new().mark(
+            agent_core::CapabilityScope::Instance(InstanceKind::Vm),
+            agent_core::CapabilityOperation::InstanceCreate,
+            "KVM is not available",
+        );
+        let runtime = agent_core::NodeRuntime::new(std::sync::Arc::new(registry))
+            .with_readiness(std::sync::Arc::new(overlay));
+        let snapshot = runtime.capabilities();
+        let wire = capability_snapshot_to_proto(&snapshot);
+
+        assert_eq!(wire.entries.len(), snapshot.len());
+        let expected: Vec<(&str, &str)> = snapshot
+            .iter()
+            .map(|((scope, operation), _)| (scope.as_str(), operation.as_str()))
+            .collect();
+        let actual: Vec<(&str, &str)> = wire
+            .entries
+            .iter()
+            .map(|entry| (entry.scope.as_str(), entry.operation.as_str()))
+            .collect();
+        assert_eq!(actual, expected);
+
+        let vm_create = wire
+            .entries
+            .iter()
+            .find(|entry| entry.scope == "vm" && entry.operation == "instance_create")
+            .expect("the VM create entry");
+        assert_eq!(vm_create.state, v1::CapabilityState::Unavailable as i32);
+        assert_eq!(vm_create.reason, "KVM is not available");
+        let container_create = wire
+            .entries
+            .iter()
+            .find(|entry| entry.scope == "container" && entry.operation == "instance_create")
+            .expect("the container create entry");
+        assert_eq!(container_create.state, v1::CapabilityState::Ready as i32);
+        assert_eq!(container_create.reason, "");
     }
 }

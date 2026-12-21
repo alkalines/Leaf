@@ -11,6 +11,7 @@ use crate::advanced::AdvancedConfig;
 use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
 use crate::limits::{FeatureLimits, ResourceLimits};
+use crate::observed::{DriftRecord, ObservedInstanceState};
 use crate::owner::ServerOwner;
 use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
@@ -113,6 +114,10 @@ pub struct Server {
     startup: Option<String>,
     #[serde(default)]
     egg_variables: BTreeMap<String, String>,
+    #[serde(default)]
+    observed: Option<ObservedInstanceState>,
+    #[serde(default)]
+    drift: Option<DriftRecord>,
 }
 
 impl Server {
@@ -181,6 +186,8 @@ impl Server {
             egg_id: None,
             startup: None,
             egg_variables: BTreeMap::new(),
+            observed: None,
+            drift: None,
         })
     }
 
@@ -504,6 +511,67 @@ impl Server {
     /// Record the identifier the provider assigned.
     pub fn set_provider_id(&mut self, provider_id: Option<String>) {
         self.provider_id = provider_id;
+    }
+
+    /// The latest observation of this server's instance on its node, when one
+    /// has been recorded.
+    ///
+    /// The observation is separate from [`Server::status`] and never changes
+    /// it by itself.
+    #[must_use]
+    pub fn observed_instance(&self) -> Option<&ObservedInstanceState> {
+        self.observed.as_ref()
+    }
+
+    /// Record the node's latest observation of this server's instance.
+    ///
+    /// The server's own status is untouched; reconciliation decides separately
+    /// whether any business transition is permitted.
+    pub fn record_observed_instance(&mut self, observed: ObservedInstanceState) {
+        self.observed = Some(observed);
+    }
+
+    /// Record that the node reported the server's provider instance absent.
+    pub fn mark_missing(&mut self, observed_at: jiff::Timestamp) {
+        match &mut self.observed {
+            Some(observed) => observed.mark_missing(observed_at),
+            None => self.observed = Some(ObservedInstanceState::missing(observed_at)),
+        }
+    }
+
+    /// Whether the node reported the server's provider instance absent.
+    #[must_use]
+    pub fn is_missing(&self) -> bool {
+        self.observed
+            .as_ref()
+            .is_some_and(ObservedInstanceState::is_missing)
+    }
+
+    /// The recorded drift between the panel's desired power state and the
+    /// node's observation, when one exists.
+    #[must_use]
+    pub fn drift(&self) -> Option<&DriftRecord> {
+        self.drift.as_ref()
+    }
+
+    /// Record or replace the current drift.
+    pub fn record_drift(&mut self, drift: DriftRecord) {
+        self.drift = Some(drift);
+    }
+
+    /// Clear the recorded drift once the node agrees with the desired state.
+    pub fn clear_drift(&mut self) {
+        self.drift = None;
+    }
+
+    /// Rehydrate the stored observation and drift, used when loading a row.
+    pub fn restore_observed(
+        &mut self,
+        observed: Option<ObservedInstanceState>,
+        drift: Option<DriftRecord>,
+    ) {
+        self.observed = observed;
+        self.drift = drift;
     }
 
     /// Replace the provider-specific extras.

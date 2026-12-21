@@ -17,6 +17,9 @@ async-trait.workspace = true
 futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
+ipnet.workspace = true
+sha2.workspace = true
+hex.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

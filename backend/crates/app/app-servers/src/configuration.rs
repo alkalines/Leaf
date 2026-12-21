@@ -13,7 +13,8 @@ use domain_eggs::{
 use domain_extensions::ExtensionPointRegistry;
 use domain_mounts::{AppliedMount, MountTarget};
 use domain_nodes::gateway::{
-    InstanceAllocation, InstanceConfiguration, InstanceMount, NodeGateway,
+    InstanceAllocation, InstanceConfiguration, InstanceMount, InstanceRef, NodeGateway,
+    NodeResourceGateway,
 };
 use domain_servers::{Allocation, Server, ServerRepository};
 use leaf_kernel::error::DomainError;
@@ -185,7 +186,7 @@ pub struct ServerConfigurator {
     variables: Arc<dyn EggVariableRepository>,
     mounts: Arc<MountService>,
     features: FeatureRegistry,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
 }
 
 impl ServerConfigurator {
@@ -198,6 +199,7 @@ impl ServerConfigurator {
         mounts: Arc<MountService>,
         gateway: Arc<dyn NodeGateway>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             servers,
             eggs,
@@ -396,9 +398,9 @@ impl ServerConfigurator {
                 .unwrap_or_else(|_| "{}".to_owned()),
             extras: instance_extras(server, Some(&configuration), egg.as_ref()),
         };
-        let parity: &dyn domain_nodes::NodeGatewayParity = self.gateway.as_ref();
-        parity
-            .update_instance_config(server.node_id(), provider_id, &instance)
+        let reference = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        self.gateway
+            .update_instance_config(server.node_id(), &reference, &instance)
             .await?;
         Ok(configuration)
     }

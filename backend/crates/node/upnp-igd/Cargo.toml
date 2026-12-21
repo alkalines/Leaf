@@ -9,6 +9,7 @@ publish.workspace = true
 agent-core.workspace = true
 axum.workspace = true
 leaf-kernel.workspace = true
+node-config.workspace = true
 tokio.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

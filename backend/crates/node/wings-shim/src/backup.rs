@@ -1,13 +1,16 @@
 //! Backup upload parts and completion reports Wings sends to the shim.
 //!
 //! The agent's backup provider tracks each backup it starts, and the shim
-//! answers Wings' remote calls for it: presigning the S3 upload parts and
-//! forwarding the completion and restore reports back to the waiting provider.
+//! answers Wings' remote calls for it: asking the panel for object-scoped
+//! presigned upload parts and forwarding the completion and restore reports
+//! back to the waiting provider. The node holds no long-lived S3 credentials
+//! and never completes or aborts an S3 multipart upload itself; the panel
+//! controls completion and deletion.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use agent_core::{BackupStore, S3BackupStore, S3Transport, STORE_S3};
+use agent_core::STORE_S3;
+use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, watch};
@@ -65,6 +68,22 @@ pub struct UploadParts {
     pub max_concurrent_uploads: u32,
 }
 
+/// Asks the panel for object-scoped presigned upload URLs for one backup.
+#[async_trait]
+pub trait BackupStorageAccess: Send + Sync {
+    /// Return the presigned upload parts for one archive size.
+    ///
+    /// # Errors
+    ///
+    /// Returns the panel's refusal or transport failure.
+    async fn upload_parts(
+        &self,
+        backup_id: &str,
+        location: &str,
+        size: u64,
+    ) -> Result<UploadParts, DomainError>;
+}
+
 /// One backup the agent started and Wings will report on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupRecord {
@@ -76,8 +95,6 @@ pub struct BackupRecord {
     pub node_id: String,
     /// The backup host schema, such as `s3` or `node_local`.
     pub schema: String,
-    /// The host configuration, including its credentials.
-    pub configuration: BTreeMap<String, String>,
     /// The archive location inside the store.
     pub location: String,
 }
@@ -108,10 +125,13 @@ pub enum BackupError {
     /// The backup is not stored on an S3-compatible host.
     #[error("the backup is not stored on an S3 host")]
     NotS3,
+    /// The panel backup storage access is not wired on this node.
+    #[error("the panel backup storage access is not configured")]
+    AccessUnavailable,
     /// The request or the host configuration is invalid.
     #[error("{0}")]
     Invalid(String),
-    /// The S3 store could not answer.
+    /// The panel storage access could not answer.
     #[error("the backup store failed: {0}")]
     Store(String),
 }
@@ -159,15 +179,14 @@ impl RestoreSubscription {
 /// The shim's backup and restore tracking state.
 pub(crate) struct BackupTracker {
     node_id: String,
-    backups: Mutex<BTreeMap<String, TrackedBackup>>,
-    restores: Mutex<BTreeMap<String, TrackedRestore>>,
-    s3_transport: RwLock<Option<Arc<dyn S3Transport>>>,
+    backups: Mutex<std::collections::BTreeMap<String, TrackedBackup>>,
+    restores: Mutex<std::collections::BTreeMap<String, TrackedRestore>>,
+    storage_access: RwLock<Option<Arc<dyn BackupStorageAccess>>>,
 }
 
 struct TrackedBackup {
     record: BackupRecord,
     state: BackupState,
-    upload: Option<MultipartUpload>,
     report: watch::Sender<Option<BackupReport>>,
 }
 
@@ -183,29 +202,22 @@ enum BackupState {
     Failed,
 }
 
-#[derive(Debug, Clone)]
-struct MultipartUpload {
-    upload_id: String,
-    part_size: u64,
-    part_count: u32,
-}
-
 impl BackupTracker {
     pub(crate) fn new(node_id: String) -> Self {
         Self {
             node_id,
-            backups: Mutex::new(BTreeMap::new()),
-            restores: Mutex::new(BTreeMap::new()),
-            s3_transport: RwLock::new(None),
+            backups: Mutex::new(std::collections::BTreeMap::new()),
+            restores: Mutex::new(std::collections::BTreeMap::new()),
+            storage_access: RwLock::new(None),
         }
     }
 
-    /// Replace the S3 transport, for tests and for a node with its own client.
-    pub(crate) fn set_s3_transport(&self, transport: Arc<dyn S3Transport>) {
+    /// Replace the panel storage access the shim asks for presigned parts.
+    pub(crate) fn set_storage_access(&self, access: Arc<dyn BackupStorageAccess>) {
         *self
-            .s3_transport
+            .storage_access
             .write()
-            .expect("the shim's transport lock is never poisoned by this code") = Some(transport);
+            .expect("the shim's storage access lock is never poisoned by this code") = Some(access);
     }
 
     pub(crate) fn node_id(&self) -> &str {
@@ -219,7 +231,6 @@ impl BackupTracker {
             TrackedBackup {
                 record,
                 state: BackupState::InProgress,
-                upload: None,
                 report: sender,
             },
         );
@@ -246,7 +257,8 @@ impl BackupTracker {
         self.restores.lock().await.remove(backup_id);
     }
 
-    /// Presign the upload parts for an in-progress backup.
+    /// Ask the panel for the object-scoped upload parts of an in-progress
+    /// backup.
     pub(crate) async fn upload_parts(
         &self,
         backup_id: &str,
@@ -263,56 +275,29 @@ impl BackupTracker {
         if entry.record.schema != STORE_S3 {
             return Err(BackupError::NotS3);
         }
-
-        let (part_size, part_count) = upload_plan(size)?;
-        let store = self.s3_store(&entry.record)?;
-        let upload = match entry.upload.clone() {
-            Some(existing)
-                if existing.part_size == part_size && existing.part_count == part_count =>
-            {
-                existing
-            }
-            existing => {
-                if let Some(existing) = existing {
-                    let _ = store
-                        .abort_multipart_upload(&entry.record.location, &existing.upload_id)
-                        .await;
-                }
-                let upload_id = store
-                    .create_multipart_upload(&entry.record.location)
-                    .await
-                    .map_err(store_error)?;
-                let upload = MultipartUpload {
-                    upload_id,
-                    part_size,
-                    part_count,
-                };
-                entry.upload = Some(upload.clone());
-                upload
-            }
-        };
-
-        let mut parts = Vec::with_capacity(usize::try_from(upload.part_count).unwrap_or(0));
-        for part_number in 1..=upload.part_count {
-            let url = store
-                .presign_upload_part(
-                    &entry.record.location,
-                    &upload.upload_id,
-                    part_number,
-                    PART_URL_EXPIRY_SECONDS,
-                )
-                .map_err(store_error)?;
-            parts.push(url);
+        let _ = upload_plan(size)?;
+        let access = self
+            .storage_access
+            .read()
+            .expect("the shim's storage access lock is never poisoned by this code")
+            .clone()
+            .ok_or(BackupError::AccessUnavailable)?;
+        let parts = access
+            .upload_parts(backup_id, &entry.record.location, size)
+            .await
+            .map_err(store_error)?;
+        if parts.parts.is_empty() || parts.part_size == 0 || parts.max_concurrent_uploads == 0 {
+            return Err(BackupError::Invalid(
+                "the panel returned an invalid upload plan".to_owned(),
+            ));
         }
-
-        Ok(UploadParts {
-            parts,
-            part_size: upload.part_size,
-            max_concurrent_uploads: MAX_CONCURRENT_UPLOADS,
-        })
+        Ok(parts)
     }
 
     /// Record Wings' backup completion report and forward it to the agent.
+    ///
+    /// The panel finalizes the S3 multipart upload from this report; the node
+    /// never completes or aborts it on its own.
     pub(crate) async fn report_backup(
         &self,
         backup_id: &str,
@@ -326,27 +311,6 @@ impl BackupTracker {
         if entry.state != BackupState::InProgress {
             return Err(BackupError::Completed);
         }
-
-        if let Some(upload) = entry.upload.clone() {
-            let store = self.s3_store(&entry.record)?;
-            if report.successful {
-                let parts: Vec<(u32, String)> = report
-                    .parts
-                    .iter()
-                    .map(|part| (part.part_number, part.etag.clone()))
-                    .collect();
-                store
-                    .complete_multipart_upload(&entry.record.location, &upload.upload_id, &parts)
-                    .await
-                    .map_err(store_error)?;
-            } else {
-                let _ = store
-                    .abort_multipart_upload(&entry.record.location, &upload.upload_id)
-                    .await;
-            }
-            entry.upload = None;
-        }
-
         entry.state = if report.successful {
             BackupState::Completed
         } else {
@@ -369,26 +333,6 @@ impl BackupTracker {
         }
         let _ = entry.report.send(Some(successful));
         Ok(())
-    }
-
-    fn s3_store(&self, record: &BackupRecord) -> Result<S3BackupStore, BackupError> {
-        let store = BackupStore::new(
-            record.schema.clone(),
-            record.configuration.clone(),
-            record.location.clone(),
-        )
-        .map_err(store_error)?;
-        let transport = self
-            .s3_transport
-            .read()
-            .expect("the shim's transport lock is never poisoned by this code")
-            .clone();
-        match transport {
-            Some(transport) => {
-                S3BackupStore::with_transport(&store, transport).map_err(store_error)
-            }
-            None => S3BackupStore::from_store(&store).map_err(store_error),
-        }
     }
 }
 

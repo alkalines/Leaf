@@ -8,7 +8,10 @@ publish.workspace = true
 [dependencies]
 agent-core = { workspace = true, features = ["mock"] }
 agent-grpc.workspace = true
+node-transport.workspace = true
 leaf-config.workspace = true
+leaf-kernel.workspace = true
+node-config.workspace = true
 leaf-telemetry.workspace = true
 pki.workspace = true
 leaf-proto.workspace = true
@@ -18,7 +21,10 @@ tonic.workspace = true
 tonic-health.workspace = true
 tonic-reflection.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-pemfile.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
+node-protocol.workspace = true
 axum.workspace = true
 reqwest.workspace = true
 async-trait.workspace = true
@@ -27,6 +33,7 @@ tokio-tungstenite.workspace = true
 wings-shim.workspace = true
 provider-wings.workspace = true
 nft-firewall.workspace = true
+firewall-executor.workspace = true
 upnp-igd.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 

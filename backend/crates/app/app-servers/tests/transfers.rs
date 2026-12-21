@@ -2,12 +2,19 @@
 //! timeouts, and backup handling on success.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use app_servers::Actor;
-use app_servers::transfer::{BatchRequest, TransferRequest, TransferService};
+use app_servers::transfer::{
+    BatchRequest, TransferCallback, TransferEventId, TransferRequest, TransferService,
+};
+use app_servers::transfer_relay::{
+    TransferCancel, TransferProgressSink, TransferRelay, TransferRelayRequest,
+};
+use async_trait::async_trait;
 use domain_backups::{Backup, BackupId, BackupRepository as _, BackupServerId, BackupType};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::gateway::InstanceRef;
 use domain_nodes::{Node, NodeRepository as _, NodeStatus};
 use domain_servers::fakes::{
     FakeJobQueue, InMemoryServerRepository, InMemoryTransferBatchRepository,
@@ -22,6 +29,37 @@ use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::FixedClock;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, UserId};
+
+/// A fake relay that records every request the service hands it.
+#[derive(Default)]
+struct RecordingRelay {
+    requests: Mutex<Vec<TransferRelayRequest>>,
+}
+
+impl RecordingRelay {
+    fn requests(&self) -> Vec<TransferRelayRequest> {
+        self.requests
+            .lock()
+            .expect("the relay lock is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl TransferRelay for RecordingRelay {
+    async fn relay(
+        &self,
+        request: TransferRelayRequest,
+        _cancel: TransferCancel,
+        _progress: Box<dyn TransferProgressSink>,
+    ) -> Result<(), DomainError> {
+        self.requests
+            .lock()
+            .expect("the relay lock is not poisoned")
+            .push(request);
+        Ok(())
+    }
+}
 
 fn admin() -> Actor {
     Actor {
@@ -88,6 +126,7 @@ struct Fixture {
     batches: Arc<InMemoryTransferBatchRepository>,
     jobs: Arc<FakeJobQueue>,
     clock: Arc<FixedClock>,
+    relay: Arc<RecordingRelay>,
     source: NodeId,
     target: NodeId,
     service: TransferService,
@@ -125,6 +164,7 @@ async fn fixture() -> Fixture {
     ));
     let clock_dyn: Arc<dyn leaf_kernel::clock::Clock> = clock.clone();
     let activity = domain_audit::fakes::in_memory_contract().sink;
+    let relay = Arc::new(RecordingRelay::default());
     let service = TransferService::new(
         servers.clone(),
         nodes.clone(),
@@ -135,7 +175,7 @@ async fn fixture() -> Fixture {
         backups.clone(),
         Arc::clone(&clock_dyn),
         jobs.clone(),
-        signer(&clock_dyn),
+        relay.clone(),
     );
     Fixture {
         nodes,
@@ -146,6 +186,7 @@ async fn fixture() -> Fixture {
         batches,
         jobs,
         clock,
+        relay,
         source,
         target,
         service,
@@ -164,18 +205,61 @@ fn service_over(fixture: &Fixture) -> TransferService {
         fixture.backups.clone(),
         Arc::clone(&clock),
         Arc::new(domain_servers::fakes::FakeJobQueue::default()),
-        signer(&clock),
+        fixture.relay.clone(),
     )
 }
 
-fn signer(
-    clock: &Arc<dyn leaf_kernel::clock::Clock>,
-) -> Arc<leaf_kernel::transfer::TransferSigner> {
-    Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        b"test-transfer-secret".to_vec(),
-        Arc::clone(clock),
-        900,
-    ))
+fn instance_of(server: &Server) -> InstanceRef {
+    InstanceRef::parse(
+        server.kind().as_str(),
+        server.provider_id().expect("the server has an instance"),
+    )
+    .expect("a valid instance reference")
+}
+
+async fn active_transfer(fixture: &Fixture, server_id: ServerId) -> domain_servers::Transfer {
+    fixture
+        .transfers
+        .active_for_server(server_id)
+        .await
+        .expect("found")
+        .expect("an active transfer")
+}
+
+async fn completed_callback(
+    fixture: &Fixture,
+    server_id: ServerId,
+    event_id: &str,
+    from_node: NodeId,
+) -> TransferCallback {
+    let transfer = active_transfer(fixture, server_id).await;
+    let server = stored_server(fixture, server_id).await;
+    TransferCallback::completed(
+        TransferEventId::new(event_id).expect("a valid event id"),
+        from_node,
+        transfer.id(),
+        instance_of(&server),
+    )
+    .expect("a valid completion callback")
+}
+
+async fn failed_callback(
+    fixture: &Fixture,
+    server_id: ServerId,
+    event_id: &str,
+    from_node: NodeId,
+    reason: &str,
+) -> TransferCallback {
+    let transfer = active_transfer(fixture, server_id).await;
+    let server = stored_server(fixture, server_id).await;
+    TransferCallback::failed(
+        TransferEventId::new(event_id).expect("a valid event id"),
+        from_node,
+        transfer.id(),
+        instance_of(&server),
+        reason,
+    )
+    .expect("a valid failure callback")
 }
 
 /// Run the queued transfer jobs the way the worker does.
@@ -281,18 +365,20 @@ async fn worker_drives_a_batch_stops_transfers_and_restarts_running_servers() {
     let stored = stored_batch(&fixture, batch.id()).await;
     assert_eq!(stored.items()[0].status, BatchItemStatus::Transferring);
     assert!(
-        fixture
-            .gateway
-            .calls()
-            .iter()
-            .any(|call| call.starts_with("transfer_instance instance-running")),
+        fixture.relay.requests().iter().any(|request| {
+            request.instance().id() == "instance-running"
+                && request.source_node() == fixture.source
+                && request.target_node() == fixture.target
+        }),
         "{:?}",
-        fixture.gateway.calls()
+        fixture.relay.requests()
     );
 
     fixture
         .service
-        .report(running.id(), true, None)
+        .apply_callback(
+            completed_callback(&fixture, running.id(), "event-running-done", fixture.target).await,
+        )
         .await
         .expect("reported");
     let stored = stored_batch(&fixture, batch.id()).await;
@@ -311,7 +397,9 @@ async fn worker_drives_a_batch_stops_transfers_and_restarts_running_servers() {
 
     fixture
         .service
-        .report(stopped.id(), true, None)
+        .apply_callback(
+            completed_callback(&fixture, stopped.id(), "event-stopped-done", fixture.target).await,
+        )
         .await
         .expect("reported");
     let finished = stored_batch(&fixture, batch.id()).await;
@@ -462,7 +550,9 @@ async fn a_timed_out_item_fails_and_the_batch_continues_with_the_rest() {
 
     fixture
         .service
-        .report(second.id(), true, None)
+        .apply_callback(
+            completed_callback(&fixture, second.id(), "event-second-done", fixture.target).await,
+        )
         .await
         .expect("reported");
     let finished = fixture
@@ -552,7 +642,9 @@ async fn transfer_success_moves_listed_backups_and_deletes_unlisted_local_ones()
         .expect("started");
     fixture
         .service
-        .report(server.id(), true, None)
+        .apply_callback(
+            completed_callback(&fixture, server.id(), "event-transfer-done", fixture.target).await,
+        )
         .await
         .expect("reported");
 
@@ -619,7 +711,16 @@ async fn transfer_failure_marks_the_batch_item_failed_and_settles() {
 
     fixture
         .service
-        .report(server.id(), false, Some("node exploded".to_owned()))
+        .apply_callback(
+            failed_callback(
+                &fixture,
+                server.id(),
+                "event-exploded",
+                fixture.source,
+                "node exploded",
+            )
+            .await,
+        )
         .await
         .expect("reported");
     let stored = fixture
@@ -735,18 +836,21 @@ async fn batch_reserves_target_allocations_and_moves_selected_backups() {
     fixture.service.drive_batches(0).await.expect("starts");
     drain_jobs(&fixture).await;
     assert!(
-        fixture
-            .gateway
-            .calls()
-            .iter()
-            .any(|call| call.starts_with("transfer_instance instance-a")
-                && call.contains(&expected.to_string())),
+        fixture.relay.requests().iter().any(|request| {
+            request.instance().id() == "instance-a"
+                && request
+                    .allocations()
+                    .iter()
+                    .any(|allocation| allocation == &expected.to_string())
+        }),
         "{:?}",
-        fixture.gateway.calls()
+        fixture.relay.requests()
     );
     fixture
         .service
-        .report(server.id(), true, None)
+        .apply_callback(
+            completed_callback(&fixture, server.id(), "event-batch-done", fixture.target).await,
+        )
         .await
         .expect("reported");
     let moved = stored_server(&fixture, server.id()).await;
@@ -897,12 +1001,12 @@ async fn a_retried_transfer_job_does_not_duplicate_the_node_request() {
         .expect("the retry is a no-op");
 
     let calls = fixture
-        .gateway
-        .calls()
+        .relay
+        .requests()
         .iter()
-        .filter(|call| call.starts_with("transfer_instance instance-a"))
+        .filter(|request| request.instance().id() == "instance-a")
         .count();
-    assert_eq!(calls, 1, "{:?}", fixture.gateway.calls());
+    assert_eq!(calls, 1, "{:?}", fixture.relay.requests());
     let stored = fixture
         .transfers
         .find_by_id(transfer.id())
@@ -910,4 +1014,286 @@ async fn a_retried_transfer_job_does_not_duplicate_the_node_request() {
         .expect("found")
         .expect("present");
     assert!(stored.is_dispatched());
+}
+
+#[tokio::test]
+async fn success_from_the_old_node_is_refused_and_keeps_the_transfer_in_progress() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: Vec::new(),
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+
+    let callback =
+        completed_callback(&fixture, server.id(), "event-old-success", fixture.source).await;
+    let refused = fixture
+        .service
+        .apply_callback(callback)
+        .await
+        .expect_err("a success report from the old node is refused");
+    assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(stored.status(), TransferStatus::InProgress);
+    let moved = stored_server(&fixture, server.id()).await;
+    assert_eq!(moved.node_id(), fixture.source);
+}
+
+#[tokio::test]
+async fn a_late_failure_after_success_does_not_modify_the_completed_transfer() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: Vec::new(),
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+    fixture
+        .service
+        .apply_callback(
+            completed_callback(&fixture, server.id(), "event-new-success", fixture.target).await,
+        )
+        .await
+        .expect("completed");
+
+    let server = stored_server(&fixture, server.id()).await;
+    let late = TransferCallback::failed(
+        TransferEventId::new("event-late-failure").expect("valid event id"),
+        fixture.target,
+        transfer.id(),
+        instance_of(&server),
+        "the node failed after completion",
+    )
+    .expect("valid callback");
+    fixture
+        .service
+        .apply_callback(late)
+        .await
+        .expect("late failure is ignored");
+
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(stored.status(), TransferStatus::Successful);
+    assert_eq!(
+        stored_server(&fixture, server.id()).await.node_id(),
+        fixture.target
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_callback_event_id_is_applied_once() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: Vec::new(),
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+    let callback = completed_callback(&fixture, server.id(), "event-once", fixture.target).await;
+    fixture
+        .service
+        .apply_callback(callback.clone())
+        .await
+        .expect("first application");
+    fixture
+        .service
+        .apply_callback(callback)
+        .await
+        .expect("the duplicate is acknowledged");
+
+    let deletes = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.as_str() == "delete:instance-a")
+        .count();
+    assert_eq!(deletes, 1, "the completion is applied only once");
+}
+
+#[tokio::test]
+async fn failure_releases_reserved_target_allocations() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let allocation = fixture
+        .servers
+        .list_allocations(fixture.target)
+        .await
+        .expect("listed")
+        .into_iter()
+        .find(Allocation::is_free)
+        .expect("a free target allocation");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: vec![allocation.id()],
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+    fixture
+        .service
+        .apply_callback(
+            failed_callback(
+                &fixture,
+                server.id(),
+                "event-failure",
+                fixture.target,
+                "the import failed",
+            )
+            .await,
+        )
+        .await
+        .expect("failed");
+
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(stored.status(), TransferStatus::Failed);
+    let released = fixture
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert!(released.is_free(), "the reservation is freed on failure");
+}
+
+#[tokio::test]
+async fn a_shim_transfer_report_succeeds_only_from_the_target_node() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: Vec::new(),
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+
+    let refused = fixture
+        .service
+        .apply_shim_transfer_report(fixture.source, server.id(), true, "shim-event-old")
+        .await
+        .expect_err("a success report from the old node is refused");
+    assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(stored.status(), TransferStatus::InProgress);
+
+    fixture
+        .service
+        .apply_shim_transfer_report(fixture.target, server.id(), true, "shim-event-new")
+        .await
+        .expect("completed");
+    fixture
+        .service
+        .apply_shim_transfer_report(fixture.target, server.id(), true, "shim-event-new")
+        .await
+        .expect("the duplicate is acknowledged");
+    let deletes = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.as_str() == "delete:instance-a")
+        .count();
+    assert_eq!(deletes, 1, "the completion is applied only once");
+
+    fixture
+        .service
+        .apply_shim_transfer_report(fixture.target, server.id(), false, "shim-event-late")
+        .await
+        .expect("a late failure is ignored");
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(stored.status(), TransferStatus::Successful);
+    assert_eq!(
+        stored_server(&fixture, server.id()).await.node_id(),
+        fixture.target
+    );
 }

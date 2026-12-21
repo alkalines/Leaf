@@ -11,8 +11,8 @@ mod s3;
 
 pub use node_local::{NODE_LOCAL_DIRECTORY, NodeLocalBackupStore};
 pub use s3::{
-    ReqwestS3Transport, S3_ACCESS_KEY, S3_BUCKET, S3_DEFAULT_REGION, S3_ENDPOINT, S3_REGION,
-    S3_SECRET_KEY, S3_SESSION_TOKEN, S3BackupStore, S3Request, S3Response, S3Transport,
+    ReqwestS3Transport, S3_BUCKET, S3_ENDPOINT, S3_PRESIGNED_DELETE_URL, S3_PRESIGNED_GET_URL,
+    S3_PRESIGNED_PUT_URL, S3BackupStore, S3Request, S3Response, S3Transport,
 };
 
 use std::collections::BTreeMap;

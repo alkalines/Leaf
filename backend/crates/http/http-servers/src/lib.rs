@@ -21,7 +21,7 @@ use axum::response::Response;
 use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_access::ServerPermission;
-use domain_nodes::gateway::ConsoleFrame;
+use domain_nodes::gateway::{ConsoleFrame, InstanceRef};
 use domain_servers::{
     Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
     ServerSpec, ServerStatus,
@@ -1505,7 +1505,10 @@ pub async fn stats_stream(
 }
 
 async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
-    let Some(provider_id) = server.provider_id().map(std::borrow::ToOwned::to_owned) else {
+    let Some(instance) = server
+        .provider_id()
+        .and_then(|provider_id| InstanceRef::parse(server.kind().as_str(), provider_id).ok())
+    else {
         // A server the node does not know yet has nothing to report; closing is
         // the honest answer, and the client reconnects once it is provisioned.
         let _ = socket.close().await;
@@ -1516,7 +1519,7 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
         let reading = state
             .servers
             .gateway()
-            .instance_stats(server.node_id(), &provider_id)
+            .instance_stats(server.node_id(), &instance)
             .await;
 
         let message = match reading {
@@ -1581,6 +1584,7 @@ pub async fn console(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
@@ -1600,13 +1604,97 @@ pub async fn console(
         ])
         .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
+    let actor = crate::actor_for(&state, user.id, user.is_admin, user.token_id)
+        .await?
+        .with_server_access(access);
+    if state.servers.tunnel_installed() {
+        let origin = headers
+            .get(axum::http::header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let tunnel = state
+            .servers
+            .open_console_tunnel(actor, &server, origin)
+            .await
+            .map_err(ApiError::from)?;
+        let servers = Arc::clone(&state.servers);
+        let server_id = server.id();
+        return Ok(upgrade
+            .on_upgrade(move |socket| bridge_console_tunnel(socket, tunnel, servers, server_id)));
+    }
 
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))
 }
 
+async fn bridge_console_tunnel(
+    socket: WebSocket,
+    tunnel: app_servers::ConsoleTunnel,
+    servers: Arc<app_servers::ServerService>,
+    server_id: ServerId,
+) {
+    let tunnel = Arc::new(tunnel);
+    let (mut sink, mut stream) = socket.split();
+    let connection = servers.register_console(server_id);
+    let history = servers.console_scrollback(server_id);
+    let writer_tunnel = Arc::clone(&tunnel);
+    let writer_servers = Arc::clone(&servers);
+    let writer = tokio::spawn(async move {
+        if !history.is_empty() && sink.send(Message::Binary(history.into())).await.is_err() {
+            return;
+        }
+        loop {
+            match writer_tunnel.recv().await {
+                Ok(Some(ConsoleFrame::Output(bytes))) => {
+                    writer_servers.record_console_output(server_id, connection, &bytes);
+                    if sink.send(Message::Binary(bytes.into())).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    while let Some(message) = stream.next().await {
+        let frame = match message {
+            Ok(Message::Binary(bytes)) => ConsoleFrame::Input(bytes.to_vec()),
+            Ok(Message::Text(text)) => console_text_frame(&text),
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+        };
+        if tunnel.send_frame(frame).await.is_err() {
+            break;
+        }
+    }
+
+    writer.abort();
+    let _ = writer.await;
+    drop(tunnel);
+    servers.unregister_console(server_id, connection);
+}
+
+fn console_text_frame(text: &str) -> ConsoleFrame {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+        && value["type"] == "resize"
+        && let (Some(columns), Some(rows)) = (value["columns"].as_u64(), value["rows"].as_u64())
+    {
+        ConsoleFrame::Resize {
+            columns: u32::try_from(columns).unwrap_or(u32::MAX),
+            rows: u32::try_from(rows).unwrap_or(u32::MAX),
+        }
+    } else {
+        ConsoleFrame::Input(text.as_bytes().to_vec())
+    }
+}
+
 async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     let mut socket = socket;
-    let Some(provider_id) = server.provider_id().map(std::borrow::ToOwned::to_owned) else {
+    let Some(instance) = server
+        .provider_id()
+        .and_then(|provider_id| InstanceRef::parse(server.kind().as_str(), provider_id).ok())
+    else {
         let _ = socket.close().await;
         return;
     };
@@ -1624,7 +1712,7 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     let servers = Arc::clone(&state.servers);
     let pump = tokio::spawn(async move {
         gateway
-            .open_console(node, &provider_id, input_rx, output_tx)
+            .open_console(node, &instance, input_rx, output_tx)
             .await
     });
 
@@ -1940,10 +2028,12 @@ pub async fn resources(
     let provider_id = server
         .provider_id()
         .ok_or_else(|| ApiError::from(DomainError::conflict("the server has no instance yet")))?;
+    let instance =
+        InstanceRef::parse(server.kind().as_str(), provider_id).map_err(ApiError::from)?;
     let reading = state
         .servers
         .gateway()
-        .instance_stats(server.node_id(), provider_id)
+        .instance_stats(server.node_id(), &instance)
         .await
         .map_err(ApiError::from)?;
     let display_units = state.settings.current_panel_settings().display_units();
@@ -2583,10 +2673,12 @@ pub async fn install_logs(
     let provider_id = server
         .provider_id()
         .ok_or_else(|| ApiError::from(DomainError::conflict("the server has no instance yet")))?;
+    let instance =
+        InstanceRef::parse(server.kind().as_str(), provider_id).map_err(ApiError::from)?;
     let logs = state
         .servers
         .gateway()
-        .install_logs(server.node_id(), provider_id)
+        .install_logs(server.node_id(), &instance)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(InstallLogsView { logs }))
@@ -2883,10 +2975,13 @@ pub async fn send_command(
     if server.status() != domain_servers::ServerStatus::Running {
         return Err(ApiError::bad_gateway("the server is not running"));
     }
-    let provider_id = server
-        .provider_id()
-        .map(str::to_owned)
-        .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?;
+    let instance = InstanceRef::parse(
+        server.kind().as_str(),
+        server
+            .provider_id()
+            .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?,
+    )
+    .map_err(ApiError::from)?;
     let (input_tx, input_rx) = tokio::sync::mpsc::unbounded_channel();
     let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel();
     let servers = Arc::clone(&state.servers);
@@ -2894,7 +2989,7 @@ pub async fn send_command(
     let pump = tokio::spawn(async move {
         servers
             .gateway()
-            .open_console(node, &provider_id, input_rx, output_tx)
+            .open_console(node, &instance, input_rx, output_tx)
             .await
     });
     let _ = input_tx.send(domain_nodes::gateway::ConsoleFrame::Input(
@@ -2997,17 +3092,6 @@ pub struct TransferStartRequest {
     /// The backup identifiers to move.
     #[serde(default)]
     pub backups: Vec<String>,
-}
-
-/// What a node reports about a transfer.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct TransferReport {
-    /// `old` or `new`.
-    pub from: String,
-    /// Whether the transfer succeeded.
-    pub success: bool,
-    /// The failure reason, when it failed.
-    pub error: Option<String>,
 }
 
 /// One transfer as the API renders it.
@@ -3181,38 +3265,6 @@ pub async fn cancel_transfer(
     let transfer = state
         .transfers
         .cancel(&app_actor, id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(transfer.into()))
-}
-
-/// `POST /servers/{id}/transfer/report`: handle a node transfer report.
-///
-/// # Errors
-///
-/// Returns `409` for a success report from the old node.
-#[utoipa::path(post, path = "/api/v1/servers/{id}/transfer/report", operation_id = "reportServerTransfer", request_body = TransferReport, params(("id" = String, description = "The server id")), responses((status = 200, body = TransferView), (status = 409, description = "conflict")))]
-pub async fn report_transfer(
-    actor: http_core::Actor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(report): Json<TransferReport>,
-) -> Result<Json<TransferView>, ApiError> {
-    actor.require(domain_access::Permission::ServerUpdate)?;
-    let id = parse_server(&id)?;
-    let from_new = match report.from.as_str() {
-        "new" => true,
-        "old" => false,
-        _ => return Err(ApiError::bad_request("from must be old or new")),
-    };
-    let failure = if report.success {
-        None
-    } else {
-        Some(report.error.unwrap_or_else(|| "transfer failed".to_owned()))
-    };
-    let transfer = state
-        .transfers
-        .report(id, from_new, failure)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(transfer.into()))
@@ -3454,10 +3506,6 @@ pub fn router() -> Router<AppState> {
                 .delete(cancel_transfer),
         )
         .route(
-            "/api/v1/servers/{id}/transfer/report",
-            axum::routing::post(report_transfer),
-        )
-        .route(
             "/api/v1/nodes/{id}/transfer-batches",
             route_get(list_batches).post(start_batch),
         )
@@ -3557,7 +3605,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             stats_stream,
             console,
             cancel_transfer,
-            report_transfer,
             start_batch,
             list_batches,
             cancel_batch,
@@ -3584,7 +3631,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             console::set_keymap,
             console::set_password,
             console::open_session,
-            console::vnc_proxy,
             console::list_sessions,
             schedules::list,
             schedules::create,
@@ -3609,7 +3655,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CommandRequest,
             CommandView,
             TransferStartRequest,
-            TransferReport,
             TransferView,
             BatchStartRequest,
             BatchItemView,

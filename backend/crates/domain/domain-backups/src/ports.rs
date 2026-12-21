@@ -14,12 +14,13 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
-/// The S3 multipart operations a backup store transport serves.
+/// Object-scoped backup storage access the panel issues to a node.
 ///
-/// The panel keeps the host configuration and presigns the parts Wings uploads;
-/// the adapter talks to the S3-compatible endpoint.
+/// The panel keeps the host configuration and signs short-lived URLs per
+/// object and operation; the adapter talks to the S3-compatible endpoint. The
+/// node never receives a long-lived access key or secret.
 #[async_trait]
-pub trait BackupArchiveTransport: Send + Sync {
+pub trait BackupStorageAccess: Send + Sync {
     /// Start a multipart upload for `location`.
     ///
     /// # Errors
@@ -42,6 +43,42 @@ pub trait BackupArchiveTransport: Send + Sync {
         location: &str,
         upload_id: &str,
         part_number: u32,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError>;
+
+    /// Presign an object-scoped upload URL for `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location.
+    fn presign_upload(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError>;
+
+    /// Presign an object-scoped download URL for `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location.
+    fn presign_download(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError>;
+
+    /// Presign an object-scoped delete URL for `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location.
+    fn presign_delete(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
         expires_seconds: u64,
     ) -> Result<String, DomainError>;
 

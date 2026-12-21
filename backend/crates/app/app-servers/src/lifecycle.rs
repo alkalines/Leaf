@@ -8,7 +8,7 @@
 
 use domain_access::ServerPermission;
 use domain_audit::{AuditEvent, AuditOutcome, AuditSubject, FieldChange};
-use domain_nodes::gateway::{CloneSpec, MigrateDiskSpec};
+use domain_nodes::gateway::{CloneSpec, InstanceRef, MigrateDiskSpec};
 use domain_servers::job::Job;
 use domain_servers::{
     AdvancedConfig, CdRomSlot, PowerAction, Server, ServerKind, ServerSpec, ServerStatus,
@@ -223,10 +223,12 @@ impl ServerService {
             .await?;
         let live = server.status() == ServerStatus::Running;
         server.begin_clone()?;
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no provider id"))?,
+        )?;
         let source_node = server.node_id();
         self.servers.update(&server).await?;
         let at = jiff::Timestamp::now();
@@ -263,8 +265,8 @@ impl ServerService {
             target_node: target_node_name,
         };
         let gateway = self.gateway();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        let cloned_provider = match parity.clone(source_node, &provider_id, &spec).await {
+        let gateway = gateway.as_ref();
+        let cloned_provider = match gateway.clone(source_node, &instance, &spec).await {
             Ok(provider_id) => provider_id,
             Err(error) => {
                 let _ = server.complete_operation();
@@ -432,10 +434,12 @@ impl ServerService {
             .await?;
         server.enable_rescue(password.clone())?;
         let node_id = server.node_id();
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no provider id"))?,
+        )?;
         self.servers.update(&server).await?;
         let subject = domain_operations::TaskSubject::Server(id);
         crate::tasks::queue(
@@ -462,11 +466,7 @@ impl ServerService {
             10,
         )
         .await?;
-        if let Err(error) = self
-            .gateway()
-            .rescue(node_id, &provider_id, &password)
-            .await
-        {
+        if let Err(error) = self.gateway().rescue(node_id, &instance, &password).await {
             let _ = server.disable_rescue();
             self.servers.update(&server).await?;
             let _ = crate::tasks::finish(
@@ -519,10 +519,12 @@ impl ServerService {
         let previous = server.status();
         server.disable_rescue()?;
         let node_id = server.node_id();
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no provider id"))?,
+        )?;
         self.servers.update(&server).await?;
         let subject = domain_operations::TaskSubject::Server(id);
         crate::tasks::queue(
@@ -541,7 +543,7 @@ impl ServerService {
             Some(actor.user_id),
         )
         .await?;
-        if let Err(error) = self.gateway().disable_rescue(node_id, &provider_id).await {
+        if let Err(error) = self.gateway().disable_rescue(node_id, &instance).await {
             let _ = crate::tasks::finish(
                 self.tasks.as_ref(),
                 self.clock.as_ref(),
@@ -670,8 +672,9 @@ impl ServerService {
             self.audit.append(&draft).await?;
         }
         if let Some(provider_id) = provider_id {
+            let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
             self.gateway()
-                .set_hostname(node_id, &provider_id, &hostname)
+                .set_hostname(node_id, &instance, &hostname)
                 .await?;
         }
         self.record_activity(
@@ -706,8 +709,9 @@ impl ServerService {
         let node_id = server.node_id();
         let provider_id = server.provider_id().map(str::to_owned);
         if let Some(provider_id) = provider_id {
+            let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
             self.gateway()
-                .set_root_password(node_id, &provider_id, &password)
+                .set_root_password(node_id, &instance, &password)
                 .await?;
         }
         let change = FieldChange::new("root_password", None, None)?;
@@ -1224,10 +1228,12 @@ impl ServerService {
             return Err(DomainError::conflict("the server is locked"));
         }
         let node_id = server.node_id();
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no provider id"))?,
+        )?;
         let spec = MigrateDiskSpec {
             from_pool,
             to_pool,
@@ -1250,11 +1256,7 @@ impl ServerService {
             Some(actor.user_id),
         )
         .await?;
-        if let Err(error) = self
-            .gateway()
-            .migrate_disk(node_id, &provider_id, &spec)
-            .await
-        {
+        if let Err(error) = self.gateway().migrate_disk(node_id, &instance, &spec).await {
             let _ = crate::tasks::finish(
                 self.tasks.as_ref(),
                 self.clock.as_ref(),
@@ -1310,18 +1312,14 @@ impl ServerService {
         }
         server.suspend()?;
         self.servers.update(&server).await?;
-        if let (Some(provider_id), node_id) =
-            (server.provider_id().map(str::to_owned), server.node_id())
-        {
+        if let Some(provider_id) = server.provider_id() {
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+            let node_id = server.node_id();
             self.gateway()
-                .power_instance(
-                    node_id,
-                    &provider_id,
-                    domain_nodes::gateway::PowerAction::Stop,
-                )
+                .power_instance(node_id, &instance, domain_nodes::gateway::PowerAction::Stop)
                 .await?;
             self.gateway()
-                .set_suspended(node_id, &provider_id, true)
+                .set_suspended(node_id, &instance, true)
                 .await?;
         }
         self.record_activity(&actor, AuditEvent::ServerSuspend, id, serde_json::json!({}))
@@ -1358,11 +1356,11 @@ impl ServerService {
         }
         server.unsuspend();
         self.servers.update(&server).await?;
-        if let (Some(provider_id), node_id) =
-            (server.provider_id().map(str::to_owned), server.node_id())
-        {
+        if let Some(provider_id) = server.provider_id() {
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+            let node_id = server.node_id();
             self.gateway()
-                .set_suspended(node_id, &provider_id, false)
+                .set_suspended(node_id, &instance, false)
                 .await?;
         }
         self.record_activity(
@@ -1432,10 +1430,12 @@ impl ServerService {
             return Err(DomainError::validation("name", "blank"));
         }
         let server = self.as_template_source(actor.clone(), id).await?;
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
-            .to_owned();
+        let instance = InstanceRef::parse(
+            server.kind().as_str(),
+            server
+                .provider_id()
+                .ok_or_else(|| DomainError::conflict("the server has no provider id"))?,
+        )?;
         let subject = domain_operations::TaskSubject::Server(id);
         crate::tasks::queue(
             self.tasks.as_ref(),
@@ -1453,10 +1453,9 @@ impl ServerService {
             Some(actor.user_id),
         )
         .await?;
-        let gateway = self.gateway();
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        if let Err(error) = parity
-            .create_template(server.node_id(), &provider_id, &name, &description)
+        if let Err(error) = self
+            .gateway()
+            .create_template(server.node_id(), &instance, &name, &description)
             .await
         {
             let _ = crate::tasks::finish(
@@ -1543,12 +1542,12 @@ impl ServerService {
         )
         .await?;
         if let Some(provider_id) = provider_id {
-            let gateway = self.gateway();
-            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-            if let Err(error) = parity
+            let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
+            if let Err(error) = self
+                .gateway()
                 .attach_iso(
                     server.node_id(),
-                    &provider_id,
+                    &instance,
                     &iso_id.to_string(),
                     slot.as_str(),
                     boot,
@@ -1627,10 +1626,9 @@ impl ServerService {
         let previous = server.advanced().clone();
         let provider_id = server.provider_id().map(str::to_owned);
         if let Some(provider_id) = provider_id {
-            let gateway = self.gateway();
-            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-            parity
-                .detach_iso(server.node_id(), &provider_id, slot.as_str())
+            let instance = InstanceRef::parse(server.kind().as_str(), &provider_id)?;
+            self.gateway()
+                .detach_iso(server.node_id(), &instance, slot.as_str())
                 .await?;
         }
         server.advanced_mut().detach_cdrom(slot);

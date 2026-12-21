@@ -135,6 +135,95 @@ export function healthTone(status: string): BadgeVariant {
   }
 }
 
+/// The badge variant for a node's reported health.
+export function nodeHealthTone(state: string): BadgeVariant {
+  switch (state) {
+    case "healthy":
+      return "success"
+    case "degraded":
+      return "warning"
+    case "unhealthy":
+      return "destructive"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for a node's observation freshness.
+export function nodeObservationTone(stale: boolean): BadgeVariant {
+  return stale ? "warning" : "outline"
+}
+
+/// The badge variant for one node capability's readiness.
+export function capabilityStateTone(state: string): BadgeVariant {
+  switch (state) {
+    case "ready":
+      return "success"
+    case "unavailable":
+      return "warning"
+    case "unsupported":
+      return "secondary"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for a node configuration revision's apply status.
+export function configApplyTone(status: string): BadgeVariant {
+  switch (status) {
+    case "applied":
+      return "success"
+    case "pending":
+      return "info"
+    case "degraded":
+    case "restart_required":
+      return "warning"
+    case "failed":
+      return "destructive"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for the firewall enforcement a node reports.
+export function firewallEnforcementTone(state: string): BadgeVariant {
+  switch (state) {
+    case "enforced":
+      return "success"
+    case "unavailable":
+      return "warning"
+    default:
+      return "outline"
+  }
+}
+
+/// The badge variant for one data root's observed health.
+export function dataRootHealthTone(available: boolean): BadgeVariant {
+  return available ? "success" : "warning"
+}
+
+/// The badge variant for an instance lifecycle the node observes.
+export function observedLifecycleTone(lifecycle: string): BadgeVariant {
+  switch (lifecycle) {
+    case "running":
+      return "success"
+    case "failed":
+      return "destructive"
+    case "creating":
+    case "installing":
+    case "starting":
+    case "stopping":
+    case "restoring":
+    case "deleting":
+      return "warning"
+    case "stopped":
+    case "unknown":
+      return "secondary"
+    default:
+      return "outline"
+  }
+}
+
 /// A compact status label whose variant comes from the state it names.
 export function StatusBadge({
   tone,

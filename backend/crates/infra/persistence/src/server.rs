@@ -5,8 +5,8 @@ use crate::timestamp::{from_db, to_db};
 use async_trait::async_trait;
 use db_entities::{allocation, power_action, server};
 use domain_servers::{
-    Allocation, PlacementLock, PowerAction, PowerActionRecord, PowerActionStatus, Server,
-    ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
+    Allocation, DriftRecord, ObservedInstanceState, PlacementLock, PowerAction, PowerActionRecord,
+    PowerActionStatus, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
@@ -101,6 +101,8 @@ impl ServerRepository for PgServerRepository {
             egg_id: Set(server.egg_id().map(|id| id.as_uuid())),
             startup: Set(server.startup().map(str::to_owned)),
             egg_variables: Set(to_json(server.egg_variables())),
+            observed_instance: Set(observed_instance_to_json(server)?),
+            drift: Set(drift_to_json(server)?),
         }
         .insert(&self.connection)
         .await
@@ -189,6 +191,8 @@ impl ServerRepository for PgServerRepository {
         active.egg_id = Set(server.egg_id().map(|id| id.as_uuid()));
         active.startup = Set(server.startup().map(str::to_owned));
         active.egg_variables = Set(to_json(server.egg_variables()));
+        active.observed_instance = Set(observed_instance_to_json(server)?);
+        active.drift = Set(drift_to_json(server)?);
         active
             .update(&self.connection)
             .await
@@ -668,6 +672,12 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
     server.set_egg_id(row.egg_id.map(EggId::from_uuid));
     server.set_startup(row.startup);
     server.set_egg_variables(from_json(&row.egg_variables));
+    let observed = row
+        .observed_instance
+        .map(from_observed_instance)
+        .transpose()?;
+    let drift = row.drift.map(from_drift).transpose()?;
+    server.restore_observed(observed, drift);
     Ok(server)
 }
 
@@ -693,6 +703,36 @@ fn from_speed_caps(value: &serde_json::Value) -> Result<domain_servers::SpeedCap
     }
     serde_json::from_value(value.clone())
         .map_err(|error| DomainError::validation("speed_caps", error.to_string()))
+}
+
+/// Encode the observed instance record as json, or null when absent.
+fn observed_instance_to_json(server: &Server) -> Result<Option<serde_json::Value>, DomainError> {
+    server
+        .observed_instance()
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| DomainError::validation("observed_instance", error.to_string()))
+}
+
+/// Encode the drift record as json, or null when absent.
+fn drift_to_json(server: &Server) -> Result<Option<serde_json::Value>, DomainError> {
+    server
+        .drift()
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| DomainError::validation("drift", error.to_string()))
+}
+
+/// Decode a stored observed instance record.
+fn from_observed_instance(value: serde_json::Value) -> Result<ObservedInstanceState, DomainError> {
+    serde_json::from_value(value)
+        .map_err(|error| DomainError::validation("observed_instance", error.to_string()))
+}
+
+/// Decode a stored drift record.
+fn from_drift(value: serde_json::Value) -> Result<DriftRecord, DomainError> {
+    serde_json::from_value(value)
+        .map_err(|error| DomainError::validation("drift", error.to_string()))
 }
 
 /// Encode the advanced configuration as json.

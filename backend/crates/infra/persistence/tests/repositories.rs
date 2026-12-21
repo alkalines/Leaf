@@ -56,6 +56,7 @@ async fn clear(connection: &DatabaseConnection) {
         "schedule_tasks",
         "schedules",
         "servers",
+        "node_config_revisions",
         "nodes",
         "settings",
         "users",
@@ -96,6 +97,32 @@ async fn pg_node_repository_honours_the_contract() {
         async move {
             clear(&connection).await;
             Arc::new(PgNodeRepository::new(connection)) as Arc<dyn domain_nodes::NodeRepository>
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_node_config_revision_repository_honours_the_contract() {
+    use leaf_kernel::id::NodeId;
+    use persistence::PgNodeConfigRevisionRepository;
+
+    let connection = connect_locked().await;
+
+    domain_nodes::config_revision_repository::run_contract(|| {
+        let connection = connection.clone();
+
+        async move {
+            clear(&connection).await;
+            let seed = domain_nodes::config_revision_repository::RevisionSeed {
+                node: NodeId::new(),
+                other_node: NodeId::new(),
+            };
+            insert_node(&connection, seed.node).await;
+            insert_node(&connection, seed.other_node).await;
+            let repository: Arc<dyn domain_nodes::NodeConfigRevisionRepository> =
+                Arc::new(PgNodeConfigRevisionRepository::new(connection));
+            (repository, seed)
         }
     })
     .await;

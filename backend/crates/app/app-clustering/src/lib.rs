@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use domain_nodes::NodeGateway;
-use domain_nodes::gateway::NodeGatewayParity;
+use domain_nodes::gateway::{NodeGateway, NodeResourceGateway};
 use domain_platform::{
     FailoverEvent, HighAvailability, HighAvailabilityRepository, NodeGroup, NodeGroupId,
     NodeGroupRepository, ServerGroup, ServerGroupId, ServerGroupRepository,
@@ -19,7 +18,7 @@ pub struct ClusteringService {
     server_groups: Arc<dyn ServerGroupRepository>,
     availability: Arc<dyn HighAvailabilityRepository>,
     servers: Arc<dyn ServerRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
 }
 
 impl ClusteringService {
@@ -32,6 +31,7 @@ impl ClusteringService {
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             node_groups,
             server_groups,
@@ -213,9 +213,7 @@ impl ClusteringService {
     ///
     /// Propagates the gateway's failure.
     pub async fn rebuild_dhcp(&self, node: NodeId, network: &str) -> Result<(), DomainError> {
-        let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity.rebuild_dhcp(node, network).await
+        self.gateway.rebuild_dhcp(node, network).await
     }
 }
 

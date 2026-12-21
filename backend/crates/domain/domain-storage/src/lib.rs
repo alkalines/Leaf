@@ -1,8 +1,10 @@
 //! Storage: pools, remote storage servers, volumes, disks, and health.
 
+pub mod data_root;
 pub mod disk;
 pub mod ids;
 pub mod pool;
+pub mod pool_binding;
 pub mod ports;
 pub mod server;
 pub mod volume;
@@ -10,12 +12,20 @@ pub mod volume;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
+pub use data_root::{
+    DataRoot, DataRootHealth, DataRootMigrationStatus, DataRootPurpose, NodeDataRoot,
+    RootMigration, RootMigrationState, RootPlacement,
+};
 pub use disk::{
     OrphanedDisk, RaidArray, RaidStatus, ServerDisk, SmartReport, SmartStatus, StorageOverviewEntry,
 };
 pub use ids::{OrphanedDiskId, PoolId, StorageServerId, VolumeId};
 pub use pool::{PoolCapacity, PoolKind, StoragePool};
-pub use ports::{DiskRepository, PoolRepository, StorageServerRepository, VolumeRepository};
+pub use pool_binding::{PoolRequest, PoolResult, PoolRootBinding, validate_pool_binding};
+pub use ports::{
+    DataRootMigrationPort, DiskRepository, PoolExecutor, PoolRepository, StorageServerRepository,
+    VolumeRepository,
+};
 pub use server::{StorageServer, StorageServerKind, StoredCredentials};
 pub use volume::{MAX_VOLUMES_PER_SERVER, Volume};
 
@@ -25,12 +35,14 @@ mod contract_tests {
     use std::sync::Arc;
 
     use super::fakes::{
-        InMemoryDiskRepository, InMemoryPoolRepository, InMemoryStorageServerRepository,
-        InMemoryVolumeRepository,
+        FakeDataRootMigrationPort, FakePoolExecutor, InMemoryDiskRepository,
+        InMemoryPoolRepository, InMemoryStorageServerRepository, InMemoryVolumeRepository,
     };
     use super::ports::{
-        DiskRepository, PoolRepository, StorageServerRepository, VolumeRepository,
-        run_disk_contract, run_pool_contract, run_storage_server_contract, run_volume_contract,
+        DataRootMigrationPort, DiskRepository, PoolExecutor, PoolRepository,
+        StorageServerRepository, VolumeRepository, run_data_root_migration_contract,
+        run_disk_contract, run_pool_contract, run_pool_executor_contract,
+        run_storage_server_contract, run_volume_contract,
     };
 
     #[tokio::test]
@@ -61,6 +73,22 @@ mod contract_tests {
     async fn in_memory_disk_repository_honours_the_contract() {
         run_disk_contract(|| {
             Arc::new(InMemoryDiskRepository::default()) as Arc<dyn DiskRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fake_data_root_migration_port_honours_the_contract() {
+        run_data_root_migration_contract(|| {
+            Arc::new(FakeDataRootMigrationPort::default()) as Arc<dyn DataRootMigrationPort>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fake_pool_executor_honours_the_contract() {
+        run_pool_executor_contract(|| {
+            Arc::new(FakePoolExecutor::default()) as Arc<dyn PoolExecutor>
         })
         .await;
     }

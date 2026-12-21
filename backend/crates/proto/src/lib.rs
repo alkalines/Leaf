@@ -154,6 +154,7 @@ mod tests {
         round_trip(&v1::ConsoleInput {
             payload: Some(v1::console_input::Payload::Open(v1::ConsoleOpen {
                 provider_id: "abc123".to_owned(),
+                instance: None,
             })),
         });
         round_trip(&v1::ConsoleInput {
@@ -202,6 +203,7 @@ mod tests {
             methods,
             [
                 "GetNodeInfo",
+                "GetCapabilities",
                 "UpdateNodeConfig",
                 "StreamNodeStats",
                 "GetNodeSystemInfo",
@@ -281,6 +283,7 @@ mod tests {
                 "DownloadBackup",
                 "ExecInstance",
                 "DrainActivity",
+                "Envelope",
             ]
         );
     }
@@ -304,6 +307,7 @@ mod tests {
             streaming,
             [
                 ("GetNodeInfo", false, false),
+                ("GetCapabilities", false, false),
                 ("UpdateNodeConfig", false, false),
                 ("StreamNodeStats", true, false),
                 ("GetNodeSystemInfo", false, false),
@@ -383,6 +387,7 @@ mod tests {
                 ("DownloadBackup", false, false),
                 ("ExecInstance", false, false),
                 ("DrainActivity", false, false),
+                ("Envelope", true, true),
             ]
         );
     }
@@ -422,6 +427,7 @@ mod tests {
         round_trip(&v1::ListFilesRequest {
             provider_id: "abc".to_owned(),
             path: "/".to_owned(),
+            instance: None,
         });
         round_trip(&v1::FileEntry {
             path: "/server.properties".to_owned(),
@@ -447,6 +453,11 @@ mod tests {
         round_trip(&v1::DeleteFilesRequest {
             provider_id: "abc".to_owned(),
             paths: vec!["/logs/*.log".to_owned()],
+            operation: Some(v1::OperationContext {
+                operation_id: "op-1".to_owned(),
+                deadline_unix_ms: 1_766_000_000_000,
+            }),
+            instance: None,
         });
         round_trip(&v1::UploadFileRequest {
             provider_id: "abc".to_owned(),
@@ -454,6 +465,8 @@ mod tests {
             token: "signed-token".to_owned(),
             content: b"hello".to_vec(),
             max_bytes: 1024,
+            operation: None,
+            instance: None,
         });
     }
 
@@ -475,9 +488,11 @@ mod tests {
             configuration: b"{}".to_vec(),
             store: Some(v1::BackupStore {
                 schema: "node_local".to_owned(),
-                configuration: std::collections::HashMap::new(),
+                configuration: std::collections::BTreeMap::new(),
                 location: String::new(),
             }),
+            operation: None,
+            instance: None,
         });
         round_trip(&v1::BackupProgress {
             event: Some(v1::backup_progress::Event::Completed(
@@ -496,9 +511,11 @@ mod tests {
             backup_id: "backup-1".to_owned(),
             store: Some(v1::BackupStore {
                 schema: "node_local".to_owned(),
-                configuration: std::collections::HashMap::new(),
+                configuration: std::collections::BTreeMap::new(),
                 location: "/backups/backup-1.tar.gz".to_owned(),
             }),
+            operation: None,
+            instance: None,
         });
     }
 
@@ -510,6 +527,8 @@ mod tests {
             target_node: "node-b".to_owned(),
             allocations: vec!["alloc-1".to_owned()],
             credential: "token".to_owned(),
+            operation: None,
+            instance: None,
         });
         round_trip(&v1::ImportInstanceRequest {
             provider_id: "leaf-abc".to_owned(),
@@ -518,6 +537,8 @@ mod tests {
             allocations: vec!["alloc-1".to_owned()],
             credential: "token".to_owned(),
             archive: vec![1, 2, 3],
+            operation: None,
+            instance: None,
         });
         round_trip(&v1::TransferProgress {
             event: Some(v1::transfer_progress::Event::Completed(
@@ -532,6 +553,56 @@ mod tests {
                     error: "disk full".to_owned(),
                 },
             )),
+        });
+    }
+
+    #[test]
+    fn capability_snapshot_round_trips_with_its_entries() {
+        round_trip(&v1::CapabilitySnapshot {
+            entries: vec![
+                v1::CapabilityEntry {
+                    scope: "vm".to_owned(),
+                    operation: "instance_create".to_owned(),
+                    state: v1::CapabilityState::Unavailable as i32,
+                    reason: "KVM is not available".to_owned(),
+                },
+                v1::CapabilityEntry {
+                    scope: "node".to_owned(),
+                    operation: "system_info".to_owned(),
+                    state: v1::CapabilityState::Ready as i32,
+                    reason: String::new(),
+                },
+            ],
+        });
+        round_trip(&v1::InstanceRef {
+            kind: v1::InstanceKind::Container as i32,
+            provider_id: "leaf-abc".to_owned(),
+        });
+        assert_eq!(v1::CapabilityState::Unspecified as i32, 0);
+        assert_eq!(v1::CapabilityState::Ready as i32, 1);
+        assert_eq!(v1::CapabilityState::Unavailable as i32, 2);
+        assert_eq!(v1::CapabilityState::Unsupported as i32, 3);
+    }
+
+    #[test]
+    fn envelope_frames_round_trip() {
+        round_trip(&v1::EnvelopeFrame {
+            payload: Some(v1::envelope_frame::Payload::HandshakeInit(
+                v1::EnvelopeHandshakeInit {
+                    ephemeral_public: vec![1; 1184],
+                    static_ciphertext: vec![2; 1088],
+                },
+            )),
+        });
+        round_trip(&v1::EnvelopeFrame {
+            payload: Some(v1::envelope_frame::Payload::HandshakeReply(
+                v1::EnvelopeHandshakeReply {
+                    ephemeral_ciphertext: vec![3; 1088],
+                },
+            )),
+        });
+        round_trip(&v1::EnvelopeFrame {
+            payload: Some(v1::envelope_frame::Payload::Record(vec![4, 5, 6])),
         });
     }
 }

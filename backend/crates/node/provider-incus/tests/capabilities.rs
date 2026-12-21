@@ -12,6 +12,7 @@ use agent_core::backups::{
     DownloadBackupRequest, RecordingBackupSink, RestoreBackupRequest, STORE_NODE_LOCAL,
     run_backup_contract,
 };
+use agent_core::capabilities::{CapabilityOperation, CapabilityScope, CapabilityState};
 use agent_core::console::{ConsoleProvider, run_console_contract};
 use agent_core::firewall::instance_network_name;
 use agent_core::kind::InstanceKind;
@@ -24,6 +25,7 @@ use agent_core::passthrough::run_passthrough_contract;
 use agent_core::provider::{ExternalId, InstanceProvider, RecordingSink};
 use agent_core::storage::run_storage_contract;
 use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
+use agent_core::{NodeRuntime, ProviderRegistry};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use provider_incus::{
@@ -962,11 +964,10 @@ async fn open_vnc_on_a_stopped_vm_patches_raw_qemu_and_returns_the_websocket() {
         .expect("raw.qemu is patched");
     assert!(raw.contains("-k de "), "{raw}");
     assert!(
-        raw.contains(&format!("websocket=0.0.0.0:{}", ports.websocket)),
+        raw.contains(&format!("websocket=127.0.0.1:{}", ports.websocket)),
         "{raw}"
     );
 }
-
 #[tokio::test]
 async fn open_vnc_persists_a_generated_password_on_the_instance() {
     let fake = FakeIncus::default().with_instance(serde_json::json!({
@@ -1634,4 +1635,132 @@ async fn backups_create_export_restore_and_delete_through_incus() {
     assert!(recorded.iter().any(|(method, path, _)| {
         method == "DELETE" && path == "/instances/leaf-abc/backups/leaf-backup-backup-1"
     }));
+}
+
+const INCUS_OPERATIONS: [CapabilityOperation; 16] = [
+    CapabilityOperation::InstanceCreate,
+    CapabilityOperation::InstanceDelete,
+    CapabilityOperation::InstancePower,
+    CapabilityOperation::InstanceStatus,
+    CapabilityOperation::InstanceStats,
+    CapabilityOperation::Console,
+    CapabilityOperation::Vnc,
+    CapabilityOperation::Media,
+    CapabilityOperation::OsImages,
+    CapabilityOperation::Storage,
+    CapabilityOperation::Lifecycle,
+    CapabilityOperation::Network,
+    CapabilityOperation::Exec,
+    CapabilityOperation::Files,
+    CapabilityOperation::Backups,
+    CapabilityOperation::Transfers,
+];
+
+const INCUS_UNSUPPORTED: [CapabilityOperation; 5] = [
+    CapabilityOperation::Passthrough,
+    CapabilityOperation::Firewall,
+    CapabilityOperation::DynamicMapping,
+    CapabilityOperation::SystemInfo,
+    CapabilityOperation::Diagnostics,
+];
+
+#[test]
+fn incus_declares_only_the_operations_it_serves() {
+    let provider = provider();
+    let declaration = provider.declaration();
+
+    assert_eq!(
+        declaration.kinds(),
+        &[InstanceKind::Container, InstanceKind::Vm]
+    );
+    assert_eq!(declaration.operations(), INCUS_OPERATIONS);
+    for operation in INCUS_UNSUPPORTED {
+        assert!(!declaration.declares(operation), "{operation:?}");
+    }
+    let truth_table = [
+        (
+            agent_core::MediaProvider::supports_media(&provider),
+            CapabilityOperation::Media,
+        ),
+        (
+            agent_core::MediaProvider::supports_os_images(&provider),
+            CapabilityOperation::OsImages,
+        ),
+        (
+            agent_core::StorageProvider::supports_storage(&provider),
+            CapabilityOperation::Storage,
+        ),
+        (
+            agent_core::LifecycleProvider::supports_lifecycle(&provider),
+            CapabilityOperation::Lifecycle,
+        ),
+        (
+            agent_core::NetworkProvider::supports_network(&provider),
+            CapabilityOperation::Network,
+        ),
+        (
+            agent_core::ConsoleProvider::supports_vnc(&provider),
+            CapabilityOperation::Vnc,
+        ),
+        (
+            agent_core::PassthroughProvider::supports_passthrough(&provider),
+            CapabilityOperation::Passthrough,
+        ),
+        (
+            agent_core::ExecProvider::supports_exec(&provider),
+            CapabilityOperation::Exec,
+        ),
+        (
+            agent_core::FileProvider::supports_files(&provider),
+            CapabilityOperation::Files,
+        ),
+        (
+            agent_core::BackupProvider::supports_backups(&provider),
+            CapabilityOperation::Backups,
+        ),
+        (
+            agent_core::TransferProvider::supports_transfers(&provider),
+            CapabilityOperation::Transfers,
+        ),
+    ];
+    for (supported, operation) in truth_table {
+        assert_eq!(declaration.declares(operation), supported, "{operation:?}");
+    }
+}
+
+#[test]
+fn the_incus_declaration_drives_the_capability_snapshot() {
+    let provider = Arc::new(provider());
+    let declaration = provider.declaration();
+    let mut registry = ProviderRegistry::new();
+    registry
+        .register_declared(provider, declaration)
+        .expect("free kinds");
+    let snapshot = NodeRuntime::new(Arc::new(registry)).capabilities();
+
+    for kind in [InstanceKind::Vm, InstanceKind::Container] {
+        let scope = CapabilityScope::Instance(kind);
+        for operation in INCUS_OPERATIONS {
+            assert_eq!(
+                snapshot.get(scope, operation),
+                Some(&CapabilityState::Ready),
+                "{kind} {operation:?}"
+            );
+        }
+        for operation in INCUS_UNSUPPORTED {
+            assert_eq!(
+                snapshot.get(scope, operation),
+                Some(&CapabilityState::Unsupported),
+                "{kind} {operation:?}"
+            );
+        }
+    }
+    let game = CapabilityScope::Instance(InstanceKind::Game);
+    for operation in CapabilityOperation::all() {
+        assert_eq!(
+            snapshot.get(game, operation),
+            Some(&CapabilityState::Unsupported),
+            "game {operation:?}"
+        );
+    }
 }

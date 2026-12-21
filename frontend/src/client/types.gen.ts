@@ -24,10 +24,6 @@ export type ActiveOrganizationView = {
     organization_id?: string | null;
 };
 
-export type ActivityEnvelope = {
-    data?: Array<RemoteActivityItem>;
-};
-
 /**
  * One subject of an activity record.
  */
@@ -2951,6 +2947,12 @@ export type CreateServer = {
      */
     egg_id?: string | null;
     /**
+     * Initial values for the egg's variables, keyed by environment name.
+     */
+    egg_variables?: {
+        [key: string]: string;
+    };
+    /**
      * The external identifier, when set.
      */
     external_id?: string | null;
@@ -3863,24 +3865,6 @@ export type DnsZoneView = {
      * The default TTL.
      */
     ttl: number;
-};
-
-/**
- * One downloaded file as the API renders it.
- */
-export type DownloadedFileView = {
-    /**
-     * The file content as UTF-8 text, when it is valid UTF-8.
-     */
-    content?: string | null;
-    /**
-     * The file content, base64-encoded.
-     */
-    content_base64: string;
-    /**
-     * The file path.
-     */
-    path: string;
 };
 
 /**
@@ -5122,11 +5106,6 @@ export type InstallLogsView = {
     logs: string;
 };
 
-export type InstallReport = {
-    reinstall?: boolean;
-    successful?: boolean;
-};
-
 /**
  * The install script as a request body.
  */
@@ -6207,60 +6186,6 @@ export type NewRoleRequest = {
 };
 
 /**
- * A batch of daemon-reported events.
- */
-export type NodeActivityBatch = {
-    /**
-     * The reported events.
-     */
-    events: Array<NodeActivityItem>;
-};
-
-/**
- * One daemon-reported activity event.
- */
-export type NodeActivityItem = {
-    /**
-     * The reported actor.
-     */
-    actor_id?: string | null;
-    /**
-     * The optional description.
-     */
-    description?: string | null;
-    /**
-     * The event name.
-     */
-    event: string;
-    /**
-     * The reported client address.
-     */
-    ip?: string | null;
-    /**
-     * Event-specific properties.
-     */
-    properties?: unknown;
-    /**
-     * The server the event concerns.
-     */
-    server: string;
-    /**
-     * The reported timestamp.
-     */
-    timestamp?: string | null;
-};
-
-/**
- * The result of ingesting a batch.
- */
-export type NodeActivityReport = {
-    /**
-     * How many events were stored.
-     */
-    stored: number;
-};
-
-/**
  * The body that associates a mount with a node.
  */
 export type NodeAssociation = {
@@ -6268,6 +6193,115 @@ export type NodeAssociation = {
      * The node id.
      */
     node_id: string;
+};
+
+/**
+ * One capability entry as the API renders it.
+ */
+export type NodeCapabilityView = {
+    /**
+     * The operation name in `snake_case`.
+     */
+    operation: string;
+    /**
+     * Why the operation is unavailable, when it is.
+     */
+    reason?: string | null;
+    /**
+     * The capability scope: `node`, `vm`, `container`, or `game`.
+     */
+    scope: string;
+    /**
+     * Readiness: `ready`, `unavailable`, or `unsupported`.
+     */
+    state: string;
+};
+
+/**
+ * One desired configuration revision and its apply status.
+ */
+export type NodeConfigRevisionView = {
+    /**
+     * The node's applied revision as last reported for this revision.
+     */
+    applied_revision?: number | null;
+    /**
+     * When the revision was first stored, RFC 3339.
+     */
+    created_at: string;
+    /**
+     * The digest of the desired document.
+     */
+    digest: string;
+    /**
+     * Why the revision did not apply cleanly, when it did not.
+     */
+    reason?: string | null;
+    /**
+     * The revision number.
+     */
+    revision: number;
+    /**
+     * `pending`, `applied`, `degraded`, `restart_required`, or `failed`.
+     */
+    status: string;
+};
+
+/**
+ * A node's configuration apply status and revision history.
+ */
+export type NodeConfigStatusView = {
+    /**
+     * The highest applied revision the panel has observed, or `null`.
+     */
+    applied_revision?: number | null;
+    /**
+     * The last push or apply error recorded for the latest revision, or
+     * `null`.
+     */
+    last_error?: string | null;
+    /**
+     * The digest of the latest revision, or `null`.
+     */
+    latest_digest?: string | null;
+    /**
+     * The latest revision number, or `null` when none is stored.
+     */
+    latest_revision?: number | null;
+    /**
+     * Why the latest revision did not apply cleanly, when it did not.
+     */
+    reason?: string | null;
+    /**
+     * Every stored revision, oldest first.
+     */
+    revisions: Array<NodeConfigRevisionView>;
+    /**
+     * The latest revision's apply status, or `null`.
+     */
+    status?: string | null;
+};
+
+/**
+ * A compact summary of a node's desired configuration and apply state.
+ */
+export type NodeConfigSummaryView = {
+    /**
+     * The highest applied revision the panel has observed, or `null`.
+     */
+    applied_revision?: number | null;
+    /**
+     * `pending`, `applied`, `degraded`, `restart_required`, or `failed`.
+     */
+    apply_status: string;
+    /**
+     * The latest revision number.
+     */
+    latest_revision: number;
+    /**
+     * Why the latest revision did not apply cleanly, when it did not.
+     */
+    reason?: string | null;
 };
 
 /**
@@ -6607,6 +6641,11 @@ export type NodeTerminalSessionView = {
  */
 export type NodeView = {
     /**
+     * How long ago the node's latest observation was recorded, in seconds, or
+     * `null`.
+     */
+    age_seconds?: number | null;
+    /**
      * CPU cores allocated to the node's servers.
      */
     allocated_cpu_cores: number;
@@ -6626,6 +6665,11 @@ export type NodeView = {
      * Whether the daemon sits behind a TLS-terminating proxy.
      */
     behind_proxy: boolean;
+    /**
+     * Each capability's readiness state and reason.
+     */
+    capabilities: Array<NodeCapabilityView>;
+    config?: NodeConfigSummaryView | null;
     /**
      * Total CPU cores; zero means unknown.
      */
@@ -6691,6 +6735,10 @@ export type NodeView = {
      */
     name: string;
     /**
+     * When the node's latest observation was recorded, RFC 3339, or `null`.
+     */
+    observed_at?: string | null;
+    /**
      * The agent's gRPC port.
      */
     port: number;
@@ -6713,6 +6761,11 @@ export type NodeView = {
     software_versions: {
         [key: string]: string;
     };
+    /**
+     * Whether the node has no observation or its observation is older than
+     * the liveness window.
+     */
+    stale: boolean;
     /**
      * The derived connection status.
      */
@@ -6797,6 +6850,180 @@ export type OAuthProviderView = {
      * The provider slug.
      */
     name: string;
+};
+
+/**
+ * The configuration revision the node reports as applied.
+ */
+export type ObservedAppliedConfigView = {
+    /**
+     * The digest of the applied revision.
+     */
+    digest: string;
+    /**
+     * Why the apply did not fully succeed, when it did not.
+     */
+    reason?: string | null;
+    /**
+     * The applied revision.
+     */
+    revision: number;
+    /**
+     * `applied`, `degraded`, `failed`, or `restart_required`.
+     */
+    status: string;
+};
+
+/**
+ * One data root's observed health.
+ */
+export type ObservedDataRootView = {
+    /**
+     * Whether the root can accept new placement.
+     */
+    available: boolean;
+    /**
+     * Total filesystem capacity in bytes.
+     */
+    capacity_bytes: number;
+    /**
+     * Free filesystem space in bytes.
+     */
+    free_bytes: number;
+    /**
+     * The configured root name.
+     */
+    name: string;
+    /**
+     * Why the root is unavailable, when it is.
+     */
+    reason?: string | null;
+    /**
+     * Whether the filesystem accepted a write probe.
+     */
+    writable: boolean;
+};
+
+/**
+ * The firewall enforcement status a node reports.
+ */
+export type ObservedFirewallView = {
+    /**
+     * Why enforcement is unavailable, when it is.
+     */
+    reason?: string | null;
+    /**
+     * `enforced` or `unavailable`.
+     */
+    state: string;
+};
+
+/**
+ * The node's health as the API renders it.
+ */
+export type ObservedHealthView = {
+    /**
+     * Why the node is degraded or unhealthy, when it is.
+     */
+    reason?: string | null;
+    /**
+     * `healthy`, `degraded`, or `unhealthy`.
+     */
+    state: string;
+};
+
+/**
+ * One instance as the node observes it.
+ */
+export type ObservedInstanceStateView = {
+    /**
+     * The instance kind: `vm`, `container`, or `game`.
+     */
+    kind: string;
+    /**
+     * The observed lifecycle.
+     */
+    lifecycle: string;
+    /**
+     * The in-flight operation id, when known.
+     */
+    operation_id?: string | null;
+    /**
+     * The operation progress percentage, when known.
+     */
+    progress?: number | null;
+    /**
+     * The provider-assigned instance identifier.
+     */
+    provider_id: string;
+    /**
+     * The operation step, when known.
+     */
+    step?: string | null;
+    /**
+     * When the observed record last changed, RFC 3339.
+     */
+    updated_at: string;
+};
+
+/**
+ * A node's latest observed snapshot with its age and readiness.
+ */
+export type ObservedSnapshotView = {
+    /**
+     * How long ago the snapshot was observed, in seconds.
+     */
+    age_seconds: number;
+    applied_config?: ObservedAppliedConfigView | null;
+    /**
+     * The node boot the snapshot belongs to.
+     */
+    boot_id: string;
+    /**
+     * Each capability's readiness state and reason.
+     */
+    capabilities: Array<NodeCapabilityView>;
+    /**
+     * The health of each configured data root.
+     */
+    data_roots: Array<ObservedDataRootView>;
+    /**
+     * The firewall enforcement status.
+     */
+    firewall: ObservedFirewallView;
+    /**
+     * The node's health.
+     */
+    health: ObservedHealthView;
+    /**
+     * The observed instance records.
+     */
+    instances: Array<ObservedInstanceStateView>;
+    /**
+     * When the snapshot was observed, RFC 3339.
+     */
+    observed_at: string;
+    /**
+     * The node's monotonic state revision.
+     */
+    revision: number;
+    /**
+     * Software the node reports, keyed by name.
+     */
+    software_versions: {
+        [key: string]: string;
+    };
+    /**
+     * Whether the observation is older than the liveness window.
+     */
+    stale: boolean;
+};
+
+/**
+ * `GET /nodes/{id}/observed-state`: the node's latest observed snapshot.
+ */
+export type ObservedStateResponse = {
+    observed_state?: ObservedSnapshotView | null;
 };
 
 /**
@@ -9339,6 +9566,11 @@ export type PageOfNodeView = {
      */
     data: Array<{
         /**
+         * How long ago the node's latest observation was recorded, in seconds, or
+         * `null`.
+         */
+        age_seconds?: number | null;
+        /**
          * CPU cores allocated to the node's servers.
          */
         allocated_cpu_cores: number;
@@ -9358,6 +9590,11 @@ export type PageOfNodeView = {
          * Whether the daemon sits behind a TLS-terminating proxy.
          */
         behind_proxy: boolean;
+        /**
+         * Each capability's readiness state and reason.
+         */
+        capabilities: Array<NodeCapabilityView>;
+        config?: NodeConfigSummaryView | null;
         /**
          * Total CPU cores; zero means unknown.
          */
@@ -9423,6 +9660,10 @@ export type PageOfNodeView = {
          */
         name: string;
         /**
+         * When the node's latest observation was recorded, RFC 3339, or `null`.
+         */
+        observed_at?: string | null;
+        /**
          * The agent's gRPC port.
          */
         port: number;
@@ -9445,6 +9686,11 @@ export type PageOfNodeView = {
         software_versions: {
             [key: string]: string;
         };
+        /**
+         * Whether the node has no observation or its observation is older than
+         * the liveness window.
+         */
+        stale: boolean;
         /**
          * The derived connection status.
          */
@@ -12424,19 +12670,6 @@ export type RegisterRequest = {
     username?: string | null;
 };
 
-export type RemoteActivityItem = {
-    actor?: string | null;
-    actor_id?: string | null;
-    description?: string | null;
-    event: string;
-    ip?: string | null;
-    metadata?: unknown;
-    properties?: unknown;
-    server?: string | null;
-    server_id?: string | null;
-    timestamp?: string | null;
-};
-
 /**
  * What an owner posts to rename a file.
  */
@@ -12751,10 +12984,6 @@ export type RestoreHostedBackup = {
      * Whether to remove existing files before extracting.
      */
     truncate?: boolean;
-};
-
-export type RestoreReport = {
-    successful?: boolean;
 };
 
 /**
@@ -14244,13 +14473,6 @@ export type SftpLogin = {
     username: string;
 };
 
-export type SftpRequest = {
-    ip?: string | null;
-    password?: string;
-    type?: string;
-    username: string;
-};
-
 /**
  * What a caller posts to mint a signed transfer URL.
  */
@@ -14429,15 +14651,6 @@ export type StartupView = {
     variables: Array<StartupVariableView>;
 };
 
-export type StateChange = {
-    data: StateChangeBody;
-};
-
-export type StateChangeBody = {
-    new_state: string;
-    previous_state?: string;
-};
-
 /**
  * One stats reading on the wire.
  */
@@ -14556,10 +14769,6 @@ export type SucceedTask = {
      * The result payload.
      */
     result: unknown;
-};
-
-export type SuccessFlag = {
-    successful?: boolean;
 };
 
 /**
@@ -14800,24 +15009,6 @@ export type TotpCode = {
      * The six-digit code.
      */
     code: string;
-};
-
-/**
- * What a node reports about a transfer.
- */
-export type TransferReport = {
-    /**
-     * The failure reason, when it failed.
-     */
-    error?: string | null;
-    /**
-     * `old` or `new`.
-     */
-    from: string;
-    /**
-     * Whether the transfer succeeded.
-     */
-    success: boolean;
 };
 
 /**
@@ -16106,29 +16297,25 @@ export type VncPasswordRequest = {
 };
 
 /**
- * One VNC session as the browser attaches to it.
+ * One VNC session as the browser attaches to it directly on the node.
  */
 export type VncSessionView = {
     /**
-     * The host the browser connects to.
+     * The short-lived single-use capability the browser presents to the node.
      */
-    host: string;
+    capability: string;
+    /**
+     * The node's authenticated VNC endpoint.
+     */
+    endpoint: string;
+    /**
+     * When the capability expires.
+     */
+    expires_at: string;
     /**
      * The keymap the session uses.
      */
     keymap: string;
-    /**
-     * The session password.
-     */
-    password: string;
-    /**
-     * The VNC port.
-     */
-    port: number;
-    /**
-     * The websocket path, when the node serves one.
-     */
-    websocket_path?: string | null;
 };
 
 /**
@@ -16389,382 +16576,6 @@ export type AcmeChallengeResponses = {
     /**
      * The challenge response
      */
-    200: unknown;
-};
-
-export type RemotePostActivityData = {
-    body: ActivityEnvelope;
-    path?: never;
-    query?: never;
-    url: '/api/remote/activity';
-};
-
-export type RemotePostActivityErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-};
-
-export type RemotePostActivityResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostActivityResponse = RemotePostActivityResponses[keyof RemotePostActivityResponses];
-
-export type RemoteGetBackupData = {
-    body?: never;
-    path: {
-        /**
-         * The backup id
-         */
-        backup: string;
-    };
-    query?: {
-        size?: number;
-    };
-    url: '/api/remote/backups/{backup}';
-};
-
-export type RemoteGetBackupErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemoteGetBackupResponses = {
-    200: unknown;
-};
-
-export type RemotePostBackupData = {
-    body: unknown;
-    path: {
-        /**
-         * The backup id
-         */
-        backup: string;
-    };
-    query?: never;
-    url: '/api/remote/backups/{backup}';
-};
-
-export type RemotePostBackupErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemotePostBackupResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostBackupResponse = RemotePostBackupResponses[keyof RemotePostBackupResponses];
-
-export type RemotePostRestoreData = {
-    body: RestoreReport;
-    path: {
-        /**
-         * The backup id
-         */
-        backup: string;
-    };
-    query?: never;
-    url: '/api/remote/backups/{backup}/restore';
-};
-
-export type RemotePostRestoreErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemotePostRestoreResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostRestoreResponse = RemotePostRestoreResponses[keyof RemotePostRestoreResponses];
-
-export type RemoteListServersData = {
-    body?: never;
-    path?: never;
-    query?: {
-        page?: number;
-        per_page?: number;
-    };
-    url: '/api/remote/servers';
-};
-
-export type RemoteListServersErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-};
-
-export type RemoteListServersResponses = {
-    200: unknown;
-};
-
-export type RemoteResetNodeData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/remote/servers/reset';
-};
-
-export type RemoteResetNodeErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-};
-
-export type RemoteResetNodeResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemoteResetNodeResponse = RemoteResetNodeResponses[keyof RemoteResetNodeResponses];
-
-export type RemoteGetServerData = {
-    body?: never;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}';
-};
-
-export type RemoteGetServerErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemoteGetServerResponses = {
-    200: unknown;
-};
-
-export type RemotePostArchiveData = {
-    body: SuccessFlag;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}/archive';
-};
-
-export type RemotePostArchiveErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemotePostArchiveResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostArchiveResponse = RemotePostArchiveResponses[keyof RemotePostArchiveResponses];
-
-export type RemotePostStatusData = {
-    body: StateChange;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}/container/status';
-};
-
-export type RemotePostStatusErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemotePostStatusResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostStatusResponse = RemotePostStatusResponses[keyof RemotePostStatusResponses];
-
-export type RemoteGetInstallData = {
-    body?: never;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}/install';
-};
-
-export type RemoteGetInstallErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemoteGetInstallResponses = {
-    200: unknown;
-};
-
-export type RemotePostInstallData = {
-    body: InstallReport;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}/install';
-};
-
-export type RemotePostInstallErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-};
-
-export type RemotePostInstallResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostInstallResponse = RemotePostInstallResponses[keyof RemotePostInstallResponses];
-
-export type RemotePostTransferData = {
-    body?: never;
-    path: {
-        /**
-         * The server id
-         */
-        uuid: string;
-        /**
-         * success or failure
-         */
-        state: string;
-    };
-    query?: never;
-    url: '/api/remote/servers/{uuid}/transfer/{state}';
-};
-
-export type RemotePostTransferErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-    /**
-     * conflict
-     */
-    409: unknown;
-};
-
-export type RemotePostTransferResponses = {
-    /**
-     * recorded
-     */
-    204: void;
-};
-
-export type RemotePostTransferResponse = RemotePostTransferResponses[keyof RemotePostTransferResponses];
-
-export type RemotePostSftpAuthData = {
-    body: SftpRequest;
-    path?: never;
-    query?: never;
-    url: '/api/remote/sftp/auth';
-};
-
-export type RemotePostSftpAuthErrors = {
-    /**
-     * invalid credentials
-     */
-    401: unknown;
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * throttled
-     */
-    429: unknown;
-};
-
-export type RemotePostSftpAuthResponses = {
     200: unknown;
 };
 
@@ -24249,35 +24060,6 @@ export type UpdateNodeResponses = {
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
 
-export type IngestNodeActivityData = {
-    body: NodeActivityBatch;
-    path: {
-        /**
-         * The reporting node id
-         */
-        id: string;
-    };
-    query?: never;
-    url: '/api/v1/nodes/{id}/activity';
-};
-
-export type IngestNodeActivityErrors = {
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * validation
-     */
-    422: unknown;
-};
-
-export type IngestNodeActivityResponses = {
-    200: NodeActivityReport;
-};
-
-export type IngestNodeActivityResponse = IngestNodeActivityResponses[keyof IngestNodeActivityResponses];
-
 export type ListAllocationsData = {
     body?: never;
     path: {
@@ -24418,6 +24200,39 @@ export type BulkNodePowerResponses = {
 };
 
 export type BulkNodePowerResponse = BulkNodePowerResponses[keyof BulkNodePowerResponses];
+
+export type GetNodeConfigStatusData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/nodes/{id}/config-status';
+};
+
+export type GetNodeConfigStatusErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+};
+
+export type GetNodeConfigStatusResponses = {
+    200: NodeConfigStatusView;
+};
+
+export type GetNodeConfigStatusResponse = GetNodeConfigStatusResponses[keyof GetNodeConfigStatusResponses];
 
 export type GetNodeConfigurationData = {
     body?: never;
@@ -24717,6 +24532,39 @@ export type RefreshNodeMediaResponses = {
 };
 
 export type RefreshNodeMediaResponse = RefreshNodeMediaResponses[keyof RefreshNodeMediaResponses];
+
+export type GetNodeObservedStateData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/nodes/{id}/observed-state';
+};
+
+export type GetNodeObservedStateErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+};
+
+export type GetNodeObservedStateResponses = {
+    200: ObservedStateResponse;
+};
+
+export type GetNodeObservedStateResponse = GetNodeObservedStateResponses[keyof GetNodeObservedStateResponses];
 
 export type ListNodeOsImagesData = {
     body?: never;
@@ -30581,10 +30429,11 @@ export type DownloadServerFileErrors = {
 };
 
 export type DownloadServerFileResponses = {
-    200: DownloadedFileView;
+    /**
+     * The file bytes
+     */
+    200: unknown;
 };
-
-export type DownloadServerFileResponse = DownloadServerFileResponses[keyof DownloadServerFileResponses];
 
 export type ChmodServerFileData = {
     body: ChmodFile;
@@ -33449,31 +33298,6 @@ export type StartServerTransferResponses = {
 
 export type StartServerTransferResponse = StartServerTransferResponses[keyof StartServerTransferResponses];
 
-export type ReportServerTransferData = {
-    body: TransferReport;
-    path: {
-        /**
-         * The server id
-         */
-        id: string;
-    };
-    query?: never;
-    url: '/api/v1/servers/{id}/transfer/report';
-};
-
-export type ReportServerTransferErrors = {
-    /**
-     * conflict
-     */
-    409: unknown;
-};
-
-export type ReportServerTransferResponses = {
-    200: TransferView;
-};
-
-export type ReportServerTransferResponse = ReportServerTransferResponses[keyof ReportServerTransferResponses];
-
 export type TransferServerData = {
     body: TransferServer;
     path: {
@@ -33531,49 +33355,6 @@ export type UnsuspendServerResponses = {
 };
 
 export type UnsuspendServerResponse = UnsuspendServerResponses[keyof UnsuspendServerResponses];
-
-export type OpenServerVncData = {
-    body?: never;
-    path: {
-        /**
-         * The server id
-         */
-        id: string;
-    };
-    query?: never;
-    url: '/api/v1/servers/{id}/vnc';
-};
-
-export type OpenServerVncErrors = {
-    /**
-     * not a websocket upgrade
-     */
-    400: unknown;
-    /**
-     * no session
-     */
-    401: unknown;
-    /**
-     * refused
-     */
-    403: unknown;
-    /**
-     * not found
-     */
-    404: unknown;
-    /**
-     * server is not running
-     */
-    409: unknown;
-    /**
-     * not a virtual machine
-     */
-    422: unknown;
-    /**
-     * rate limited
-     */
-    429: unknown;
-};
 
 export type GetServerVncKeymapData = {
     body?: never;
@@ -33699,6 +33480,10 @@ export type OpenServerVncSessionErrors = {
      * unsupported
      */
     422: unknown;
+    /**
+     * node tunnel unavailable
+     */
+    503: unknown;
 };
 
 export type OpenServerVncSessionResponses = {

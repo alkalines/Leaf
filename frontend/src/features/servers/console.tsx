@@ -83,15 +83,24 @@ const VNC_SHORTCUTS: VncShortcut[] = [
 const VNC_RETRY_LIMIT = 10
 const VNC_RETRY_INTERVAL_MS = 3000
 
+/// The node's authenticated VNC endpoint with the single-use capability the
+/// node reads from the websocket query string.
+function vncEndpointUrl(endpoint: string, capability: string): string {
+  const separator = endpoint.includes("?") ? "&" : "?"
+
+  return `${endpoint}${separator}capability=${encodeURIComponent(capability)}`
+}
+
 /// The browser console attached to a server.
 ///
 /// A container or a game server gets the xterm console over the panel's
 /// websocket, plus a command input that submits through the panel's command
 /// endpoint and recalls the server's recent commands with the arrow keys. A VM
-/// defaults to the noVNC client attached to the panel's VNC websocket proxy and
-/// offers a header switch to the serial console, which uses the same xterm path
-/// as the other kinds. The socket is the panel's, and the panel relays it to
-/// the agent, so the browser never reaches a node.
+/// defaults to the noVNC client connected directly to the node's authenticated
+/// VNC endpoint with the short-lived capability the panel issues, and offers a
+/// header switch to the serial console, which uses the same xterm path as the
+/// other kinds. Serial console frames travel on the panel's socket and are
+/// tunneled to the node; VNC bytes never traverse the panel.
 export function Console({
   serverId,
   name,
@@ -270,9 +279,10 @@ export function Console({
     setVncError(null)
   }, [serverId, running, mode])
 
-  // A VM's console is the noVNC client over the panel's VNC websocket proxy.
-  // The session call returns the password the node expects; the proxy itself
-  // opens the node session with the server's stored keymap and password.
+  // A VM's console is the noVNC client connected directly to the node's
+  // authenticated VNC endpoint. The session call returns the endpoint, the
+  // short-lived single-use capability, its expiry, and the keymap; the node
+  // verifies the capability and bridges to the VM's loopback VNC socket.
   useEffect(() => {
     if (!usesVnc || !running || !host.current) {
       return
@@ -319,11 +329,14 @@ export function Console({
         if (disposed || !host.current || !data) {
           return
         }
+        if (Date.parse(data.expires_at) <= Date.now()) {
+          fail("The VNC session expired before it could connect.")
 
-        const url = socketUrl(`/api/v1/servers/${serverId}/vnc`)
-        const client = new RFB(host.current, url, {
-          credentials: { password: data.password },
-        })
+          return
+        }
+
+        const url = vncEndpointUrl(data.endpoint, data.capability)
+        const client = new RFB(host.current, url)
         rfb.current = client
         const connected = () => {
           if (!disposed) {

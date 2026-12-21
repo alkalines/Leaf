@@ -4,6 +4,8 @@
 //! a tonic client, and tests implement it with a fake.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -11,7 +13,465 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
-use crate::config::NodeConfig;
+use crate::config::{NodeConfig, NodePqPublicKey};
+use crate::config_revision::{ConfigApplyReport, DesiredNodeConfig};
+
+/// Closes a node's active channels so the next call dials with fresh
+/// credentials.
+#[async_trait]
+pub trait NodeChannelControl: Send + Sync {
+    /// Drop every cached channel to `node`.
+    async fn evict(&self, node: NodeId);
+}
+
+/// The instance kinds a node can host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceKind {
+    /// An Incus virtual machine.
+    Vm,
+    /// An Incus container.
+    Container,
+    /// A game server hosted by Wings.
+    Game,
+}
+
+impl InstanceKind {
+    /// Every kind, in declaration order.
+    #[must_use]
+    pub fn all() -> [Self; 3] {
+        [Self::Vm, Self::Container, Self::Game]
+    }
+
+    /// The name the protocol and the logs use.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Vm => "vm",
+            Self::Container => "container",
+            Self::Game => "game",
+        }
+    }
+}
+
+impl fmt::Display for InstanceKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for InstanceKind {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "vm" => Ok(Self::Vm),
+            "container" => Ok(Self::Container),
+            "game" => Ok(Self::Game),
+            other => Err(DomainError::validation(
+                "kind",
+                format!("unknown instance kind `{other}`"),
+            )),
+        }
+    }
+}
+
+/// The kind and provider id of one instance on a node.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InstanceRef {
+    kind: InstanceKind,
+    id: String,
+}
+
+impl InstanceRef {
+    /// Build a reference, refusing a blank provider id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when `id` is empty or whitespace.
+    pub fn new(kind: InstanceKind, id: impl Into<String>) -> Result<Self, DomainError> {
+        let id = id.into();
+        if id.trim().is_empty() {
+            return Err(DomainError::validation(
+                "id",
+                "instance id must not be blank",
+            ));
+        }
+        Ok(Self { kind, id })
+    }
+
+    /// Build a reference from a kind name and a provider id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unknown kind or a blank id.
+    pub fn parse(kind: &str, id: &str) -> Result<Self, DomainError> {
+        let kind: InstanceKind = kind.parse()?;
+        Self::new(kind, id)
+    }
+
+    /// The instance kind.
+    #[must_use]
+    pub fn kind(&self) -> InstanceKind {
+        self.kind
+    }
+
+    /// The provider's identifier for the instance.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// Where a capability applies: the node as a whole or one instance kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityScope {
+    /// A node-level operation.
+    Node,
+    /// An operation on instances of one kind.
+    Instance(InstanceKind),
+}
+
+impl CapabilityScope {
+    /// Every scope, in snapshot order.
+    #[must_use]
+    pub fn all() -> [Self; 4] {
+        [
+            Self::Node,
+            Self::Instance(InstanceKind::Vm),
+            Self::Instance(InstanceKind::Container),
+            Self::Instance(InstanceKind::Game),
+        ]
+    }
+
+    /// The stable name the protocol and logs use.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::Instance(kind) => kind.as_str(),
+        }
+    }
+}
+
+impl fmt::Display for CapabilityScope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for CapabilityScope {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "node" {
+            return Ok(Self::Node);
+        }
+        let kind: InstanceKind = text.parse().map_err(|_| {
+            DomainError::validation("scope", format!("unknown capability scope `{text}`"))
+        })?;
+        Ok(Self::Instance(kind))
+    }
+}
+
+/// One operation a capability snapshot reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityOperation {
+    /// Provision a new instance.
+    InstanceCreate,
+    /// Remove an instance.
+    InstanceDelete,
+    /// Power an instance on, off, or restart it.
+    InstancePower,
+    /// Read an instance's state.
+    InstanceStatus,
+    /// Read an instance's resource usage.
+    InstanceStats,
+    /// Attach a live console to an instance.
+    Console,
+    /// Open a VNC session.
+    Vnc,
+    /// List, download, and delete templates and ISOs.
+    Media,
+    /// List the curated OS image catalog.
+    OsImages,
+    /// Pools, volumes, disk resizing, orphans, SMART, and RAID.
+    Storage,
+    /// Rebuild, clone, rescue, resize, and migrate.
+    Lifecycle,
+    /// Firewall, VPC, DHCP, and bandwidth operations.
+    Network,
+    /// USB and PCI passthrough devices.
+    Passthrough,
+    /// Run a non-interactive command inside an instance.
+    Exec,
+    /// Per-instance file operations.
+    Files,
+    /// Backup archives.
+    Backups,
+    /// Export and import an instance.
+    Transfers,
+    /// Node-level per-instance firewall rules.
+    Firewall,
+    /// Node-level dynamic port mappings.
+    DynamicMapping,
+    /// Host system information.
+    SystemInfo,
+    /// Host diagnostics and log lines.
+    Diagnostics,
+}
+
+impl CapabilityOperation {
+    /// Every operation, in snapshot order.
+    #[must_use]
+    pub fn all() -> [Self; 21] {
+        [
+            Self::InstanceCreate,
+            Self::InstanceDelete,
+            Self::InstancePower,
+            Self::InstanceStatus,
+            Self::InstanceStats,
+            Self::Console,
+            Self::Vnc,
+            Self::Media,
+            Self::OsImages,
+            Self::Storage,
+            Self::Lifecycle,
+            Self::Network,
+            Self::Passthrough,
+            Self::Exec,
+            Self::Files,
+            Self::Backups,
+            Self::Transfers,
+            Self::Firewall,
+            Self::DynamicMapping,
+            Self::SystemInfo,
+            Self::Diagnostics,
+        ]
+    }
+
+    /// The stable `snake_case` name the protocol and logs use.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::InstanceCreate => "instance_create",
+            Self::InstanceDelete => "instance_delete",
+            Self::InstancePower => "instance_power",
+            Self::InstanceStatus => "instance_status",
+            Self::InstanceStats => "instance_stats",
+            Self::Console => "console",
+            Self::Vnc => "vnc",
+            Self::Media => "media",
+            Self::OsImages => "os_images",
+            Self::Storage => "storage",
+            Self::Lifecycle => "lifecycle",
+            Self::Network => "network",
+            Self::Passthrough => "passthrough",
+            Self::Exec => "exec",
+            Self::Files => "files",
+            Self::Backups => "backups",
+            Self::Transfers => "transfers",
+            Self::Firewall => "firewall",
+            Self::DynamicMapping => "dynamic_mapping",
+            Self::SystemInfo => "system_info",
+            Self::Diagnostics => "diagnostics",
+        }
+    }
+}
+
+impl fmt::Display for CapabilityOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for CapabilityOperation {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::all()
+            .into_iter()
+            .find(|operation| operation.as_str() == text)
+            .ok_or_else(|| {
+                DomainError::validation(
+                    "operation",
+                    format!("unknown capability operation `{text}`"),
+                )
+            })
+    }
+}
+
+/// What a node can do for one scope and operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityState {
+    /// The node has a handler and reports no obstacle.
+    Ready,
+    /// A handler exists but the operation cannot run right now.
+    Unavailable {
+        /// Why the operation cannot run.
+        reason: String,
+    },
+    /// No handler serves the operation for this scope.
+    Unsupported,
+}
+
+impl CapabilityState {
+    /// Build an unavailable state, refusing a blank reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when `reason` is empty or whitespace.
+    pub fn unavailable(reason: impl Into<String>) -> Result<Self, DomainError> {
+        let reason = reason.into();
+        if reason.trim().is_empty() {
+            return Err(DomainError::validation(
+                "reason",
+                "an unavailable capability needs a reason",
+            ));
+        }
+        Ok(Self::Unavailable { reason })
+    }
+
+    /// Whether the operation can run.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+
+    /// Whether no handler serves the operation.
+    #[must_use]
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Unsupported)
+    }
+
+    /// Why the operation is unavailable, when it is.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Unavailable { reason } => Some(reason),
+            Self::Ready | Self::Unsupported => None,
+        }
+    }
+}
+
+/// The node's capabilities, keyed by scope and operation.
+///
+/// Serializes as a list of entries so the snapshot can be stored as JSON;
+/// deserializing validates every entry through [`NodeCapabilities::from_entries`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeCapabilities {
+    entries: BTreeMap<(CapabilityScope, CapabilityOperation), CapabilityState>,
+}
+
+/// One capability entry in the stored JSON representation.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CapabilityEntry {
+    scope: CapabilityScope,
+    operation: CapabilityOperation,
+    state: CapabilityState,
+}
+
+impl Serialize for NodeCapabilities {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let entries: Vec<CapabilityEntry> = self
+            .entries
+            .iter()
+            .map(|(&(scope, operation), state)| CapabilityEntry {
+                scope,
+                operation,
+                state: state.clone(),
+            })
+            .collect();
+        entries.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NodeCapabilities {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let entries = Vec::<CapabilityEntry>::deserialize(deserializer)?;
+        let mut map = BTreeMap::new();
+        for entry in entries {
+            if map
+                .insert((entry.scope, entry.operation), entry.state)
+                .is_some()
+            {
+                return Err(serde::de::Error::custom("duplicate capability entry"));
+            }
+        }
+        Self::from_entries(map).map_err(serde::de::Error::custom)
+    }
+}
+
+impl NodeCapabilities {
+    /// Build a snapshot from its entries, refusing an unavailable entry with a
+    /// blank reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when an unavailable entry has no
+    /// reason.
+    pub fn from_entries(
+        entries: BTreeMap<(CapabilityScope, CapabilityOperation), CapabilityState>,
+    ) -> Result<Self, DomainError> {
+        for state in entries.values() {
+            if let CapabilityState::Unavailable { reason } = state
+                && reason.trim().is_empty()
+            {
+                return Err(DomainError::validation(
+                    "reason",
+                    "an unavailable capability needs a reason",
+                ));
+            }
+        }
+        Ok(Self { entries })
+    }
+
+    /// The state of one scope and operation.
+    #[must_use]
+    pub fn get(
+        &self,
+        scope: CapabilityScope,
+        operation: CapabilityOperation,
+    ) -> Option<&CapabilityState> {
+        self.entries.get(&(scope, operation))
+    }
+
+    /// Whether the operation is ready for the scope.
+    #[must_use]
+    pub fn is_ready(&self, scope: CapabilityScope, operation: CapabilityOperation) -> bool {
+        self.get(scope, operation)
+            .is_some_and(CapabilityState::is_ready)
+    }
+
+    /// Every entry, ordered by scope and operation.
+    pub fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&(CapabilityScope, CapabilityOperation), &CapabilityState)> {
+        self.entries.iter()
+    }
+
+    /// How many entries the snapshot holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the snapshot has no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
 
 /// What the agent reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,17 +704,35 @@ pub enum ConsoleFrame {
     },
 }
 
-/// Calls the panel makes to a node's agent.
+/// Node-level identity, readings, configuration, and diagnostics.
 #[async_trait]
-pub trait NodeGateway: NodeGatewayParity + Send + Sync {
+pub trait NodeSystemGateway: Send + Sync {
     /// Ask the agent who it is, which doubles as a reachability check.
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError>;
 
     /// Read the node's resource usage.
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError>;
 
+    /// Read the node's capability snapshot.
+    async fn capabilities(&self, node: NodeId) -> Result<NodeCapabilities, DomainError>;
+
     /// Push the node's configuration to its agent.
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
+
+    /// Push a desired configuration revision and return the node's apply report.
+    ///
+    /// `public_key` is the node's verified static post-quantum public key; the
+    /// adapter opens a post-quantum envelope to the node with it. Gateways
+    /// that do not carry the configuration apply call yet inherit
+    /// [`DomainError::Unsupported`], leaving the revision pending on the panel.
+    async fn apply_config(
+        &self,
+        _node: NodeId,
+        _desired: &DesiredNodeConfig,
+        _public_key: &NodePqPublicKey,
+    ) -> Result<ConfigApplyReport, DomainError> {
+        Err(DomainError::unsupported("config apply"))
+    }
 
     /// Read the host's system information.
     async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError>;
@@ -265,51 +743,6 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     /// Collect recent log lines and endpoint information from the node.
     async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError>;
 
-    /// Create the instance a server describes, returning the provider's id.
-    async fn create_instance(
-        &self,
-        node: NodeId,
-        request: &InstanceRequest,
-    ) -> Result<String, DomainError>;
-
-    /// Remove an instance from the node.
-    ///
-    /// `kind` names the instance kind (`vm`, `container`, or `game`) so the
-    /// agent can pick the provider without probing.
-    async fn delete_instance(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        kind: &str,
-    ) -> Result<(), DomainError>;
-
-    /// Apply a power action to an instance.
-    async fn power_instance(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        action: PowerAction,
-    ) -> Result<(), DomainError>;
-
-    /// Read one instance's resource usage.
-    async fn instance_stats(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-    ) -> Result<InstanceStats, DomainError>;
-
-    /// Attach to an instance's console, driving it until either side closes.
-    ///
-    /// The port takes channels rather than returning a stream, so the
-    /// implementation owns the transport task and the caller only moves frames.
-    async fn open_console(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
-        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
-    ) -> Result<(), DomainError>;
-
     /// Drain daemon activity records buffered on the node.
     ///
     /// # Errors
@@ -318,6 +751,65 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     async fn drain_activity(&self, _node: NodeId) -> Result<Vec<NodeActivityRecord>, DomainError> {
         Ok(Vec::new())
     }
+}
+
+/// Instance lifecycle operations, each addressed by kind and provider id.
+#[async_trait]
+pub trait NodeInstanceGateway: Send + Sync {
+    /// Create the instance a server describes, returning the provider's id.
+    async fn create_instance(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+    ) -> Result<String, DomainError>;
+
+    /// Remove an instance from the node.
+    async fn delete_instance(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError>;
+
+    /// Apply a power action to an instance.
+    async fn power_instance(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        action: PowerAction,
+    ) -> Result<(), DomainError>;
+
+    /// Read one instance's resource usage.
+    async fn instance_stats(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<InstanceStats, DomainError>;
+
+    /// Read an instance's state from its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not report
+    /// instance state.
+    async fn instance_state(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<InstanceState, DomainError> {
+        Err(DomainError::unsupported("instance state"))
+    }
+
+    /// Attach to an instance's console, driving it until either side closes.
+    ///
+    /// The port takes channels rather than returning a stream, so the
+    /// implementation owns the transport task and the caller only moves frames.
+    async fn open_console(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
+    ) -> Result<(), DomainError>;
 }
 
 /// One daemon activity record reported by a node agent.
@@ -463,6 +955,57 @@ pub struct FirewallRuleSpec {
     pub ports: String,
 }
 
+/// A temporary port mapping requested for an instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicMappingRequest {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Port exposed on the public address.
+    pub public_port: u16,
+    /// Port on the instance's private address.
+    pub private_port: u16,
+    /// Requested lifetime in seconds.
+    pub ttl_seconds: u32,
+    /// Optional human-readable description.
+    pub description: String,
+}
+
+/// A dynamic port mapping active in the node firewall.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicMapping {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Port exposed on the public address.
+    pub public_port: u16,
+    /// Port on the instance's private address.
+    pub private_port: u16,
+    /// Human-readable description.
+    pub description: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: u64,
+}
+
+/// The firewall state of one instance as the node reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceFirewallState {
+    /// The assigned public IPv4 address, when the instance has one.
+    pub public_ip: Option<String>,
+    /// The assigned individual public IPv6 address, when the instance has one.
+    pub public_ipv6: Option<String>,
+    /// The delegated public IPv6 router prefix, when the instance has one.
+    pub public_ipv6_prefix: Option<String>,
+    /// The instance's private network in CIDR form.
+    pub private_cidr: String,
+    /// The instance's private IPv4 address.
+    pub private_ip: String,
+    /// Whether filtering is enforced; false means bypass mode.
+    pub enabled: bool,
+    /// The configured rules.
+    pub rules: Vec<FirewallRuleSpec>,
+    /// Active dynamic mappings.
+    pub mappings: Vec<DynamicMapping>,
+}
+
 /// Bandwidth counters for one instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BandwidthCounters {
@@ -543,24 +1086,9 @@ pub struct MigrateDiskSpec {
     pub format: Option<String>,
 }
 
-/// Parity operations a node may serve; a gateway that does not implement one
-/// inherits [`DomainError::Unsupported`].
+/// Media, storage, lifecycle, network, passthrough, exec, files, and backups.
 #[async_trait]
-pub trait NodeGatewayParity: Send + Sync {
-    /// Read an instance's state from its node.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not report
-    /// instance state.
-    async fn instance_state(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-    ) -> Result<InstanceState, DomainError> {
-        Err(DomainError::unsupported("instance state"))
-    }
-
+pub trait NodeResourceGateway: Send + Sync {
     /// List templates or ISOs.
     ///
     /// # Errors
@@ -627,7 +1155,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn create_template(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _name: &str,
         _description: &str,
     ) -> Result<(), DomainError> {
@@ -642,7 +1170,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn attach_iso(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _iso_id: &str,
         _slot: &str,
         _boot: bool,
@@ -658,7 +1186,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn detach_iso(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _slot: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("iso detach"))
@@ -725,7 +1253,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn resize_disk(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _disk: &str,
         _size_gb: u64,
         _resize_filesystem: bool,
@@ -780,7 +1308,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn rebuild(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _template: &str,
         _root_password: &str,
         _hostname: Option<&str>,
@@ -796,7 +1324,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn clone(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _spec: &CloneSpec,
     ) -> Result<String, DomainError> {
         Err(DomainError::unsupported("clone"))
@@ -810,7 +1338,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn rescue(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _password: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("rescue"))
@@ -821,7 +1349,11 @@ pub trait NodeGatewayParity: Send + Sync {
     /// # Errors
     ///
     /// Returns [`DomainError::Unsupported`] when the node does not serve rescue.
-    async fn disable_rescue(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
+    async fn disable_rescue(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("rescue disable"))
     }
 
@@ -833,7 +1365,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn resize(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _cores: u32,
         _memory_mb: u64,
         _disk_gb: u64,
@@ -850,7 +1382,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn migrate(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _spec: &MigrateSpec,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("migrate"))
@@ -864,7 +1396,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn migrate_disk(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _spec: &MigrateDiskSpec,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("disk migrate"))
@@ -878,7 +1410,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn set_hostname(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _hostname: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("hostname"))
@@ -892,34 +1424,10 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn set_root_password(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _password: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("root password"))
-    }
-
-    /// Apply firewall rules to an instance.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
-    async fn apply_firewall(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _target: &FirewallTargetSpec,
-        _rules: &[FirewallRuleSpec],
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("firewall apply"))
-    }
-
-    /// Remove firewall rules from an instance.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
-    async fn remove_firewall(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("firewall remove"))
     }
 
     /// Read one instance's bandwidth counters.
@@ -930,7 +1438,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn bandwidth_usage(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
     ) -> Result<BandwidthCounters, DomainError> {
         Err(DomainError::unsupported("bandwidth metering"))
     }
@@ -943,12 +1451,13 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn apply_speed_caps(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _upload_kbps: u64,
         _download_kbps: u64,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("speed caps"))
     }
+
     /// Replace an instance's full configuration; applying the same
     /// configuration twice leaves the instance unchanged.
     ///
@@ -959,7 +1468,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn update_instance_config(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _config: &InstanceConfiguration,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("configuration update"))
@@ -974,7 +1483,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn run_install_script(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("install script"))
     }
@@ -987,7 +1496,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn set_suspended(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _suspended: bool,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("suspension"))
@@ -998,126 +1507,12 @@ pub trait NodeGatewayParity: Send + Sync {
     /// # Errors
     ///
     /// Propagates node or agent failures.
-    async fn install_logs(&self, _node: NodeId, _provider_id: &str) -> Result<String, DomainError> {
+    async fn install_logs(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<String, DomainError> {
         Err(DomainError::unsupported("install logs"))
-    }
-
-    /// Ask a node to transfer an instance to another node.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve
-    /// transfers, or the node's failure.
-    async fn transfer_instance(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _target_node: NodeId,
-        _allocations: &[String],
-        _credential: &str,
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("transfer"))
-    }
-
-    /// Ask a node to cancel an in-progress transfer.
-    ///
-    /// # Errors
-    ///
-    /// Propagates node or agent failures.
-    async fn cancel_transfer(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    /// Open a VNC session.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
-    async fn open_vnc(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _keymap: &str,
-    ) -> Result<VncSessionInfo, DomainError> {
-        Err(DomainError::unsupported("vnc"))
-    }
-
-    /// Set the VNC password.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
-    async fn set_vnc_password(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _password: &str,
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("vnc password"))
-    }
-
-    /// The VNC keymaps the node supports.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
-    async fn vnc_keymaps(&self, _node: NodeId) -> Result<Vec<String>, DomainError> {
-        Err(DomainError::unsupported("vnc keymaps"))
-    }
-
-    /// List passthrough devices.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
-    async fn list_passthrough_devices(
-        &self,
-        _node: NodeId,
-    ) -> Result<Vec<PassthroughDeviceInfo>, DomainError> {
-        Err(DomainError::unsupported("passthrough devices"))
-    }
-
-    /// Attach a passthrough device.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
-    async fn attach_passthrough_device(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _device_id: &str,
-        _kind: &str,
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("passthrough attach"))
-    }
-
-    /// Detach a passthrough device.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
-    async fn detach_passthrough_device(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _device_id: &str,
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("passthrough detach"))
-    }
-
-    /// Restore an instance from a backup archive.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unsupported`] when the node does not serve restores.
-    async fn restore_backup(
-        &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _archive: &str,
-    ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported("restore backup"))
     }
 
     /// Configure a VPC subnet on a node.
@@ -1171,7 +1566,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn exec(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _command: &[String],
     ) -> Result<ExecOutput, DomainError> {
         Err(DomainError::unsupported("exec"))
@@ -1185,7 +1580,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn list_files(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
         Err(DomainError::unsupported("file list"))
@@ -1199,7 +1594,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn search_files(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _pattern: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
@@ -1214,7 +1609,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn read_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _max_bytes: u64,
     ) -> Result<FileContent, DomainError> {
@@ -1229,7 +1624,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn write_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _content: &[u8],
     ) -> Result<FileEntry, DomainError> {
@@ -1244,7 +1639,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn create_directory(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
     ) -> Result<FileEntry, DomainError> {
         Err(DomainError::unsupported("file directory create"))
@@ -1258,7 +1653,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn rename_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _source: &str,
         _destination: &str,
     ) -> Result<FileEntry, DomainError> {
@@ -1273,7 +1668,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn copy_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _source: &str,
         _destination: &str,
     ) -> Result<FileEntry, DomainError> {
@@ -1288,7 +1683,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn delete_files(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _paths: &[String],
     ) -> Result<Vec<String>, DomainError> {
         Err(DomainError::unsupported("file delete"))
@@ -1302,7 +1697,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn chmod_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _permissions: &str,
     ) -> Result<FileEntry, DomainError> {
@@ -1317,7 +1712,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn compress_files(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _destination: &str,
         _sources: &[String],
         _format: &str,
@@ -1333,7 +1728,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn decompress_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _source: &str,
         _destination: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
@@ -1348,7 +1743,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn pull_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _url: &str,
         _directory: &str,
         _filename: &str,
@@ -1365,7 +1760,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn download_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _token: &str,
     ) -> Result<Vec<u8>, DomainError> {
@@ -1380,13 +1775,105 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn upload_file(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _path: &str,
         _content: &[u8],
         _token: &str,
         _max_bytes: u64,
     ) -> Result<FileEntry, DomainError> {
         Err(DomainError::unsupported("file upload"))
+    }
+
+    /// Open a VNC session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn open_vnc(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _keymap: &str,
+    ) -> Result<VncSessionInfo, DomainError> {
+        Err(DomainError::unsupported("vnc"))
+    }
+
+    /// Set the VNC password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn set_vnc_password(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _password: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vnc password"))
+    }
+
+    /// The VNC keymaps the node supports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn vnc_keymaps(&self, _node: NodeId) -> Result<Vec<String>, DomainError> {
+        Err(DomainError::unsupported("vnc keymaps"))
+    }
+
+    /// List passthrough devices.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn list_passthrough_devices(
+        &self,
+        _node: NodeId,
+    ) -> Result<Vec<PassthroughDeviceInfo>, DomainError> {
+        Err(DomainError::unsupported("passthrough devices"))
+    }
+
+    /// Attach a passthrough device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn attach_passthrough_device(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _device_id: &str,
+        _kind: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough attach"))
+    }
+
+    /// Detach a passthrough device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn detach_passthrough_device(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _device_id: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough detach"))
+    }
+
+    /// Restore an instance from a backup archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve restores.
+    async fn restore_backup(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _archive: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("restore backup"))
     }
 
     /// Create a backup archive in the selected store.
@@ -1398,7 +1885,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn create_backup(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _spec: &CreateBackupSpec,
     ) -> Result<BackupArchive, DomainError> {
         Err(DomainError::unsupported("backup create"))
@@ -1413,7 +1900,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn delete_backup(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _backup_id: &str,
         _store: &BackupStore,
     ) -> Result<(), DomainError> {
@@ -1429,7 +1916,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn restore_backup_from_store(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _backup_id: &str,
         _store: &BackupStore,
         _truncate: bool,
@@ -1446,7 +1933,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn restore_backup_from_key(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _store: &BackupStore,
         _truncate: bool,
     ) -> Result<(), DomainError> {
@@ -1462,7 +1949,7 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn restore_backup_from_url(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _url: &str,
         _truncate: bool,
     ) -> Result<(), DomainError> {
@@ -1478,12 +1965,128 @@ pub trait NodeGatewayParity: Send + Sync {
     async fn download_backup(
         &self,
         _node: NodeId,
-        _provider_id: &str,
+        _instance: &InstanceRef,
         _backup_id: &str,
         _store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
         Err(DomainError::unsupported("backup download"))
     }
+}
+
+/// Node-level instance firewall rules and dynamic port mappings.
+#[async_trait]
+pub trait NodeFirewallGateway: Send + Sync {
+    /// Apply firewall rules to an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
+    async fn apply_firewall(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _target: &FirewallTargetSpec,
+        _rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall apply"))
+    }
+
+    /// Remove firewall rules from an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
+    async fn remove_firewall(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall remove"))
+    }
+
+    /// Read one instance's firewall state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
+    async fn get_instance_firewall(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<InstanceFirewallState, DomainError> {
+        Err(DomainError::unsupported("firewall state"))
+    }
+
+    /// Add or replace a dynamic port mapping.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve dynamic
+    /// mappings.
+    async fn add_dynamic_mapping(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _request: &DynamicMappingRequest,
+    ) -> Result<DynamicMapping, DomainError> {
+        Err(DomainError::unsupported("dynamic mapping add"))
+    }
+
+    /// Remove a dynamic port mapping.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve dynamic
+    /// mappings.
+    async fn remove_dynamic_mapping(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+        _protocol: &str,
+        _public_port: u16,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("dynamic mapping remove"))
+    }
+}
+
+/// Instance transfer cancellation.
+#[async_trait]
+pub trait NodeTransferGateway: Send + Sync {
+    /// Ask a node to cancel an in-progress transfer.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn cancel_transfer(
+        &self,
+        _node: NodeId,
+        _instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+}
+
+/// Every node operation, for callers that span the focused gateways.
+pub trait NodeGateway:
+    NodeSystemGateway
+    + NodeInstanceGateway
+    + NodeResourceGateway
+    + NodeFirewallGateway
+    + NodeTransferGateway
+    + Send
+    + Sync
+{
+}
+
+impl<T> NodeGateway for T where
+    T: NodeSystemGateway
+        + NodeInstanceGateway
+        + NodeResourceGateway
+        + NodeFirewallGateway
+        + NodeTransferGateway
+        + Send
+        + Sync
+{
 }
 
 /// The outcome of one command run inside an instance on a node.
@@ -1581,6 +2184,8 @@ pub async fn run_contract(build: impl Fn(NodeId) -> Arc<dyn NodeGateway>) {
     reports_info_for_the_known_node(gateway.as_ref(), known).await;
     reports_stats_for_the_known_node(gateway.as_ref(), known).await;
     reports_system_facts_for_the_known_node(gateway.as_ref(), known).await;
+    reports_capabilities_for_the_known_node(gateway.as_ref(), known).await;
+    runs_instance_operations_for_the_known_node(gateway.as_ref(), known).await;
     fails_for_an_unknown_node(gateway.as_ref(), NodeId::new()).await;
 }
 
@@ -1618,6 +2223,50 @@ async fn reports_system_facts_for_the_known_node(gateway: &dyn NodeGateway, node
     assert_ne!(diagnostics.endpoints.len(), 0);
 }
 
+async fn reports_capabilities_for_the_known_node(gateway: &dyn NodeGateway, node: NodeId) {
+    let capabilities = gateway
+        .capabilities(node)
+        .await
+        .expect("the fake knows the node");
+
+    assert!(
+        capabilities.is_ready(CapabilityScope::Node, CapabilityOperation::SystemInfo),
+        "system info is ready"
+    );
+}
+
+async fn runs_instance_operations_for_the_known_node(gateway: &dyn NodeGateway, node: NodeId) {
+    let request = InstanceRequest {
+        kind: "container".to_owned(),
+        cores: 1,
+        memory_mb: 512,
+        disk_gb: 5,
+        image: "alpine".to_owned(),
+        template_id: None,
+        iso_id: None,
+        skip_install_scripts: false,
+        extras: BTreeMap::new(),
+    };
+    let id = gateway
+        .create_instance(node, &request)
+        .await
+        .expect("the node creates an instance");
+    let reference = InstanceRef::new(InstanceKind::Container, id).expect("a provider id");
+
+    gateway
+        .instance_state(node, &reference)
+        .await
+        .expect("the node owns the instance kind and id");
+    gateway
+        .power_instance(node, &reference, PowerAction::Start)
+        .await
+        .expect("the node powers the instance");
+    gateway
+        .delete_instance(node, &reference)
+        .await
+        .expect("the node removes the instance");
+}
+
 async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
     let error = gateway
         .info(unknown)
@@ -1631,6 +2280,136 @@ async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
         .await
         .expect_err("the fake only knows the node it was built for");
     assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn instance_ref_refuses_a_blank_id() {
+        let error = InstanceRef::new(InstanceKind::Vm, "  ").expect_err("a blank id");
+
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "id"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn instance_kind_rejects_an_unknown_name() {
+        let error = "database"
+            .parse::<InstanceKind>()
+            .expect_err("an unknown kind");
+
+        assert!(error.to_string().contains("database"), "{error}");
+    }
+
+    #[test]
+    fn instance_kinds_round_trip_through_their_names() {
+        for kind in InstanceKind::all() {
+            assert_eq!(
+                kind.as_str().parse::<InstanceKind>().expect("a known kind"),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn capability_scopes_and_operations_round_trip_through_their_names() {
+        for scope in CapabilityScope::all() {
+            assert_eq!(
+                scope
+                    .as_str()
+                    .parse::<CapabilityScope>()
+                    .expect("a known scope"),
+                scope
+            );
+        }
+        for operation in CapabilityOperation::all() {
+            assert_eq!(
+                operation
+                    .as_str()
+                    .parse::<CapabilityOperation>()
+                    .expect("a known operation"),
+                operation
+            );
+        }
+    }
+
+    #[test]
+    fn capability_snapshot_refuses_an_unavailable_entry_without_a_reason() {
+        let entries = BTreeMap::from([(
+            (CapabilityScope::Node, CapabilityOperation::Firewall),
+            CapabilityState::Unavailable {
+                reason: "  ".to_owned(),
+            },
+        )]);
+
+        let error = NodeCapabilities::from_entries(entries).expect_err("a blank reason");
+
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "reason"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn capability_snapshot_reads_back_each_entry() {
+        let entries = BTreeMap::from([
+            (
+                (CapabilityScope::Node, CapabilityOperation::SystemInfo),
+                CapabilityState::Ready,
+            ),
+            (
+                (
+                    CapabilityScope::Instance(InstanceKind::Vm),
+                    CapabilityOperation::InstanceCreate,
+                ),
+                CapabilityState::unavailable("KVM is absent").expect("a reason"),
+            ),
+            (
+                (
+                    CapabilityScope::Instance(InstanceKind::Container),
+                    CapabilityOperation::InstanceCreate,
+                ),
+                CapabilityState::Unsupported,
+            ),
+        ]);
+        let snapshot = NodeCapabilities::from_entries(entries).expect("a valid snapshot");
+
+        assert!(snapshot.is_ready(CapabilityScope::Node, CapabilityOperation::SystemInfo));
+        assert_eq!(
+            snapshot
+                .get(
+                    CapabilityScope::Instance(InstanceKind::Vm),
+                    CapabilityOperation::InstanceCreate
+                )
+                .and_then(CapabilityState::reason),
+            Some("KVM is absent")
+        );
+        assert!(
+            snapshot
+                .get(
+                    CapabilityScope::Instance(InstanceKind::Container),
+                    CapabilityOperation::InstanceCreate
+                )
+                .is_some_and(CapabilityState::is_unsupported)
+        );
+        assert_eq!(snapshot.len(), 3);
+    }
+
+    #[test]
+    fn focused_gateways_are_object_safe() {
+        fn system(_: &dyn NodeSystemGateway) {}
+        fn instances(_: &dyn NodeInstanceGateway) {}
+        fn resources(_: &dyn NodeResourceGateway) {}
+        fn firewall(_: &dyn NodeFirewallGateway) {}
+        fn transfers(_: &dyn NodeTransferGateway) {}
+        fn all(_: &dyn NodeGateway) {}
+
+        let _ = (system, instances, resources, firewall, transfers, all);
+    }
 }
 
 #[cfg(feature = "fakes")]
@@ -1667,5 +2446,36 @@ mod tests {
             gateway.list_os_images(NodeId::new()).await,
             Err(DomainError::NotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn fake_gateway_records_instance_kind_and_id() {
+        let node = NodeId::new();
+        let gateway = FakeNodeGateway::answering_for(node);
+        let reference =
+            InstanceRef::new(InstanceKind::Container, "ct-1").expect("a valid reference");
+
+        gateway
+            .instance_state(node, &reference)
+            .await
+            .expect("known node");
+        gateway
+            .power_instance(node, &reference, PowerAction::Start)
+            .await
+            .expect("known node");
+
+        let recorded = gateway.instance_calls();
+        assert!(
+            recorded.iter().any(
+                |(operation, instance)| operation == "instance_state" && instance == &reference
+            ),
+            "{recorded:?}"
+        );
+        assert!(
+            recorded.iter().any(
+                |(operation, instance)| operation == "power_instance" && instance == &reference
+            ),
+            "{recorded:?}"
+        );
     }
 }

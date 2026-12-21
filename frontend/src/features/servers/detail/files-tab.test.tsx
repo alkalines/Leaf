@@ -195,8 +195,13 @@ describe("the server Files page", () => {
       panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
         json(page([file])),
       )
-      panel.on(`GET /api/v1/servers/${server.id}/files/download`, () =>
-        json({ path: file.path, content: "motd=hi", content_base64: "" }),
+      panel.on(
+        `GET /api/v1/servers/${server.id}/files/download`,
+        () =>
+          new Response("motd=hi", {
+            status: 200,
+            headers: { "Content-Type": "application/octet-stream" },
+          }),
       )
       panel.on(`DELETE /api/v1/servers/${server.id}/files`, () => {
         deleted = true

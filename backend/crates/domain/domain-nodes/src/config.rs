@@ -5,6 +5,7 @@
 //! are never copied into the node record or the pushed document.
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
@@ -125,17 +126,119 @@ impl NodeCredentialGrant {
     }
 }
 
-/// Signs a node's certificate signing request with the panel's CA.
+/// A certificate the CA issued for a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedNodeCertificate {
+    /// The signed certificate, PEM encoded.
+    pub certificate_pem: String,
+    /// The certificate serial number, uppercase hex.
+    pub serial: String,
+    /// The SHA-256 fingerprint of the certificate's DER encoding, lowercase hex.
+    pub fingerprint_sha256: String,
+    /// When the certificate becomes valid.
+    pub not_before: Timestamp,
+    /// When the certificate expires.
+    pub not_after: Timestamp,
+}
+
+/// Signs and tracks node certificates, revocation, and signed PQ public keys.
 #[async_trait]
 pub trait NodeCertificateAuthority: Send + Sync {
-    /// Sign `csr_pem` for `node_name`, returning the certificate PEM.
+    /// Sign `csr_pem` for `node_name` with a bounded lifetime.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the CSR cannot be parsed or
-    /// signed, and the adapter's own failure when the CA is unavailable.
-    async fn sign_node_csr(&self, node_name: &str, csr_pem: &str) -> Result<String, DomainError>;
+    /// Returns [`DomainError::Validation`] when the CSR, identity, or lifetime
+    /// is invalid, and the adapter's own failure when the CA is unavailable.
+    async fn sign_node_csr(
+        &self,
+        node_name: &str,
+        csr_pem: &str,
+        now: Timestamp,
+        ttl_seconds: i64,
+    ) -> Result<IssuedNodeCertificate, DomainError>;
+
+    /// Record `fingerprint_sha256` as revoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the fingerprint is blank and
+    /// the adapter's own failure when the revocation list cannot be written.
+    async fn revoke_certificate(&self, fingerprint_sha256: &str) -> Result<(), DomainError>;
+
+    /// Whether `fingerprint_sha256` has been revoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's own failure when the revocation list cannot be
+    /// read.
+    async fn is_revoked(&self, fingerprint_sha256: &str) -> Result<bool, DomainError>;
+
+    /// Sign a node's static PQ public key as an X.509 object bound to `node_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the key or lifetime is invalid
+    /// and the adapter's own failure when the object cannot be signed.
+    async fn sign_pq_public_key(
+        &self,
+        node_id: &str,
+        pq_public_key: &[u8],
+        now: Timestamp,
+        ttl_seconds: i64,
+    ) -> Result<String, DomainError>;
+
+    /// Verify a signed PQ public key object and return the embedded raw key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the object does not verify,
+    /// names another node, has expired, or has been revoked.
+    async fn verify_pq_public_key(
+        &self,
+        object_pem: &str,
+        expected_node_id: &str,
+        now: Timestamp,
+    ) -> Result<Vec<u8>, DomainError>;
+
+    /// The SHA-256 fingerprint of a PEM certificate, lowercase hex.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the PEM is not a certificate.
+    async fn certificate_fingerprint(&self, certificate_pem: &str) -> Result<String, DomainError>;
 
     /// The CA certificate, PEM encoded, which nodes trust.
     fn ca_pem(&self) -> String;
+}
+
+/// A node's verified static post-quantum public key bytes.
+///
+/// The panel obtains the bytes by verifying the node's CA-signed PQ key object
+/// before opening an envelope to the node; the node never uses a shared secret
+/// in place of this key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodePqPublicKey(Vec<u8>);
+
+impl NodePqPublicKey {
+    /// Build a verified key from its raw bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the key is empty.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, DomainError> {
+        if bytes.is_empty() {
+            return Err(DomainError::validation(
+                "pq_public_key",
+                "must not be empty",
+            ));
+        }
+        Ok(Self(bytes))
+    }
+
+    /// The raw key bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
 }

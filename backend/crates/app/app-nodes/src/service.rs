@@ -1,18 +1,20 @@
 //! `NodeService`: node administration, liveness, configuration, and deployment.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain_audit::{
     AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
 };
-use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemInfo};
+use domain_nodes::gateway::{
+    NodeDiagnostics, NodeGateway, NodeStats, NodeSystemGateway, NodeSystemInfo,
+};
 use domain_nodes::{
-    ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, NODE_CREDENTIAL_PREFIX,
-    NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node, NodeCertificateAuthority, NodeConfig,
-    NodeCredentialGrant, NodeReadings, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE,
+    ConfigApplyOutcome, ConfigApplyReport, ConfigFieldError, ConfigFieldErrorKind,
+    DesiredConfigDraft, ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS,
+    NODE_CREDENTIAL_PREFIX, NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node,
+    NodeCertificateAuthority, NodeChannelControl, NodeConfig, NodeConfigRevision,
+    NodeConfigRevisionRepository, NodeCredentialGrant, NodeObservedState, NodePqPublicKey,
+    NodeReadings, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE, RevisionApplyStatus,
 };
 use domain_servers::ServerRepository;
 use jiff::Timestamp;
@@ -21,6 +23,9 @@ use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// What an administrator supplies to register a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,10 +115,17 @@ pub struct NodeChanges {
 
 /// How long a node may stay silent before it reads offline.
 ///
-/// Two minutes is two heartbeat intervals of the agent's own reporting: long
-/// enough to survive a restart, short enough that a dead node stops accepting
-/// new servers quickly.
 pub const LIVENESS_WINDOW_SECONDS: i64 = 120;
+
+/// How long an issued node certificate stays valid (24 hours).
+pub const NODE_CERTIFICATE_TTL_SECONDS: i64 = 24 * 60 * 60;
+
+/// How early before expiry a node certificate should be rotated: one third of
+/// its lifetime.
+pub const NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS: i64 = NODE_CERTIFICATE_TTL_SECONDS / 3;
+
+/// How long a signed post-quantum public key object stays valid (24 hours).
+pub const NODE_PQ_KEY_TTL_SECONDS: i64 = 24 * 60 * 60;
 
 /// The ports and public URL node configuration and deployment need.
 #[derive(Clone)]
@@ -223,6 +235,14 @@ pub struct EnrollmentResult {
     pub certificate_pem: String,
     /// The CA certificate, PEM encoded.
     pub ca_pem: String,
+    /// The certificate serial number, uppercase hex.
+    pub serial: String,
+    /// The SHA-256 fingerprint of the certificate, lowercase hex.
+    pub fingerprint_sha256: String,
+    /// When the certificate becomes valid.
+    pub not_before: Timestamp,
+    /// When the certificate expires.
+    pub not_after: Timestamp,
 }
 
 /// The outcome of a node update, including any push failure.
@@ -230,6 +250,17 @@ pub struct EnrollmentResult {
 pub struct NodeUpdateOutcome {
     /// The saved node.
     pub node: Node,
+    /// Why the configuration could not be pushed, when it failed.
+    pub push_error: Option<String>,
+}
+
+/// The outcome of saving and pushing a desired configuration revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigUpdateOutcome {
+    /// The node the revision belongs to.
+    pub node: Node,
+    /// The saved revision with its recorded apply status.
+    pub revision: NodeConfigRevision,
     /// Why the configuration could not be pushed, when it failed.
     pub push_error: Option<String>,
 }
@@ -248,14 +279,43 @@ pub struct NodeOverview {
     pub ip_addresses: Vec<String>,
 }
 
+/// A node's stored observed state with the age of its observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedStateReading {
+    state: NodeObservedState,
+    age: Duration,
+}
+
+impl ObservedStateReading {
+    /// The observed snapshot the node reported.
+    #[must_use]
+    pub fn state(&self) -> &NodeObservedState {
+        &self.state
+    }
+
+    /// When the snapshot was observed.
+    #[must_use]
+    pub fn observed_at(&self) -> Timestamp {
+        self.state.observed_at()
+    }
+
+    /// How long ago the snapshot was observed.
+    #[must_use]
+    pub fn age(&self) -> Duration {
+        self.age
+    }
+}
+
 /// Node administration, liveness, configuration, and deployment.
 pub struct NodeService {
     nodes: Arc<dyn NodeRepository>,
     servers: Arc<dyn ServerRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeSystemGateway>,
     clock: Arc<dyn Clock>,
     deployment: Option<NodeDeploymentPorts>,
     audit: Arc<dyn AuditSink>,
+    channels: Option<Arc<dyn NodeChannelControl>>,
+    config_revisions: Option<Arc<dyn NodeConfigRevisionRepository>>,
 }
 
 impl NodeService {
@@ -269,6 +329,7 @@ impl NodeService {
         deployment: NodeDeploymentPorts,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
+        let gateway: Arc<dyn NodeSystemGateway> = gateway;
         Self {
             nodes,
             servers,
@@ -276,6 +337,8 @@ impl NodeService {
             clock,
             deployment: Some(deployment),
             audit,
+            channels: None,
+            config_revisions: None,
         }
     }
 
@@ -288,6 +351,7 @@ impl NodeService {
         clock: Arc<dyn Clock>,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
+        let gateway: Arc<dyn NodeSystemGateway> = gateway;
         Self {
             nodes,
             servers,
@@ -295,9 +359,34 @@ impl NodeService {
             clock,
             deployment: None,
             audit,
+            channels: None,
+            config_revisions: None,
         }
     }
 
+    /// Attach the channel control that evicts a node's active connections when
+    /// its credentials or certificate change.
+    #[must_use]
+    pub fn with_channel_control(mut self, channels: Arc<dyn NodeChannelControl>) -> Self {
+        self.channels = Some(channels);
+        self
+    }
+
+    /// Attach the repository that stores desired configuration revisions.
+    #[must_use]
+    pub fn with_config_revisions(
+        mut self,
+        revisions: Arc<dyn NodeConfigRevisionRepository>,
+    ) -> Self {
+        self.config_revisions = Some(revisions);
+        self
+    }
+
+    async fn evict_channels(&self, id: NodeId) {
+        if let Some(channels) = &self.channels {
+            channels.evict(id).await;
+        }
+    }
     fn deployment_ports(&self) -> Result<&NodeDeploymentPorts, DomainError> {
         self.deployment
             .as_ref()
@@ -387,7 +476,14 @@ impl NodeService {
     ///
     /// Propagates storage failures.
     pub async fn list(&self) -> Result<Vec<Node>, DomainError> {
-        self.nodes.list().await
+        let now = self.clock.now();
+        Ok(self
+            .nodes
+            .list()
+            .await?
+            .into_iter()
+            .map(|node| Self::with_derived_status(node, now))
+            .collect())
     }
 
     /// One node, with its liveness derived from its last report.
@@ -396,15 +492,71 @@ impl NodeService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node.
     pub async fn get(&self, id: NodeId) -> Result<Node, DomainError> {
-        let mut node = self
+        let node = self
             .nodes
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
 
-        self.apply_liveness(&mut node);
+        Ok(Self::with_derived_status(node, self.clock.now()))
+    }
 
-        Ok(node)
+    /// Record a full observed-state snapshot from a node's agent.
+    ///
+    /// The snapshot is stored with its observation time, liveness and the
+    /// capability snapshot refresh, and the node reads online unless it is in
+    /// maintenance. Panel business rules, including server status, are never
+    /// changed by an observed report.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// storage and audit failures.
+    pub async fn record_observed_state(
+        &self,
+        id: NodeId,
+        state: NodeObservedState,
+    ) -> Result<Node, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let previous = node.status();
+        let now = self.clock.now();
+
+        node.record_observed_state(state, now);
+        self.nodes.update(&node).await?;
+        self.audit_status_change(previous, &node, "node-observed-state", "observed-state")
+            .await?;
+
+        Ok(Self::with_derived_status(node, now))
+    }
+
+    /// The node's stored observed state with the age of its observation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// storage failures.
+    pub async fn observed_state(
+        &self,
+        id: NodeId,
+    ) -> Result<Option<ObservedStateReading>, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let Some(state) = node.observed_state() else {
+            return Ok(None);
+        };
+        let age = node.observed_age(self.clock.now()).unwrap_or_default();
+
+        Ok(Some(ObservedStateReading {
+            state: state.clone(),
+            age,
+        }))
     }
 
     /// Change what an administrator may change about a node.
@@ -598,7 +750,225 @@ impl NodeService {
             .err()
             .map(|error| error.to_string());
 
-        Ok(NodeUpdateOutcome { node, push_error })
+        let mut view = node.clone();
+        view.set_status(node.status_at(at, Self::liveness_window()));
+        Ok(NodeUpdateOutcome {
+            node: view,
+            push_error,
+        })
+    }
+
+    /// Save a new desired configuration revision and push it to an online node.
+    ///
+    /// The service assigns the next revision number and computes the document
+    /// digest. A concurrent update that took the same number causes one retry
+    /// with the next free number; a second conflict is returned. While the
+    /// node is offline the revision stays pending and is pushed on reconnect,
+    /// so several offline changes coalesce to the latest revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Unavailable`] when no revision repository is attached,
+    /// [`DomainError::Conflict`] when two saves race twice, and propagates
+    /// storage and audit failures. A push failure is reported in the outcome
+    /// and leaves the revision pending.
+    pub async fn update_desired_config(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+        draft: DesiredConfigDraft,
+    ) -> Result<ConfigUpdateOutcome, DomainError> {
+        let context = actor.into();
+        let node = self.get(id).await?;
+        let at = self.clock.now();
+        let revision = self.save_next_revision(id, &draft, at).await?;
+        let (revision, push_error) = if node.status() == NodeStatus::Online {
+            self.push_revision(&node, revision).await?
+        } else {
+            (revision, None)
+        };
+
+        let draft = node_audit_draft(&context, AuditEvent::AdminNodeUpdated, at, &node)
+            .with_properties(json!({
+                "config_revision": revision.revision(),
+                "config_digest": revision.digest(),
+                "config_status": revision.status().as_str(),
+                "push_error": push_error.clone(),
+            }));
+        self.audit.append(&draft).await?;
+
+        Ok(ConfigUpdateOutcome {
+            node,
+            revision,
+            push_error,
+        })
+    }
+
+    /// Push the latest pending revision to a node.
+    ///
+    /// Only the newest revision is pushed; earlier pending revisions remain as
+    /// history with their applied revision untouched. Returns `None` when the
+    /// node has no pending revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Unavailable`] when no revision repository is attached,
+    /// and propagates storage failures. A push failure is reported in the
+    /// outcome and leaves the revision pending.
+    pub async fn push_pending_config(
+        &self,
+        id: NodeId,
+    ) -> Result<Option<ConfigUpdateOutcome>, DomainError> {
+        let node = self.get(id).await?;
+        let revisions = self.config_revisions.as_ref().ok_or_else(|| {
+            DomainError::unavailable("node configuration revisions are not configured")
+        })?;
+        let Some(latest) = revisions.latest_revision(id).await? else {
+            return Ok(None);
+        };
+        if !latest.status().is_pending() {
+            return Ok(None);
+        }
+
+        let (revision, push_error) = self.push_revision(&node, latest).await?;
+        Ok(Some(ConfigUpdateOutcome {
+            node,
+            revision,
+            push_error,
+        }))
+    }
+
+    /// The newest desired configuration revision stored for a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// storage failures.
+    pub async fn latest_config_revision(
+        &self,
+        id: NodeId,
+    ) -> Result<Option<NodeConfigRevision>, DomainError> {
+        self.ensure_exists(id).await?;
+        let Some(revisions) = &self.config_revisions else {
+            return Ok(None);
+        };
+        revisions.latest_revision(id).await
+    }
+
+    /// Every desired configuration revision stored for a node, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// storage failures.
+    pub async fn config_revisions(
+        &self,
+        id: NodeId,
+    ) -> Result<Vec<NodeConfigRevision>, DomainError> {
+        self.ensure_exists(id).await?;
+        let Some(revisions) = &self.config_revisions else {
+            return Ok(Vec::new());
+        };
+        revisions.list_revisions(id).await
+    }
+
+    /// Save the next numbered revision, retrying once after a CAS conflict.
+    async fn save_next_revision(
+        &self,
+        id: NodeId,
+        draft: &DesiredConfigDraft,
+        at: Timestamp,
+    ) -> Result<NodeConfigRevision, DomainError> {
+        let revisions = self.config_revisions.as_ref().ok_or_else(|| {
+            DomainError::unavailable("node configuration revisions are not configured")
+        })?;
+        for attempt in 0..2 {
+            let latest = revisions.latest_revision(id).await?;
+            let next = latest.map_or(1, |revision| revision.revision().saturating_add(1));
+            let saved = NodeConfigRevision::pending(id, draft.document(next), at);
+            match revisions.save_revision(&saved).await {
+                Ok(()) => return Ok(saved),
+                Err(error) if matches!(error, DomainError::Conflict(_)) && attempt == 0 => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(DomainError::conflict(
+            "concurrent node configuration update",
+        ))
+    }
+
+    /// Push one revision and record the node's apply result or push failure.
+    async fn push_revision(
+        &self,
+        node: &Node,
+        revision: NodeConfigRevision,
+    ) -> Result<(NodeConfigRevision, Option<String>), DomainError> {
+        let revisions = self.config_revisions.as_ref().ok_or_else(|| {
+            DomainError::unavailable("node configuration revisions are not configured")
+        })?;
+        let at = self.clock.now();
+        let pushed = match self.node_pq_public_key(node, at).await {
+            Ok(public_key) => {
+                self.gateway
+                    .apply_config(node.id(), revision.document(), &public_key)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match pushed {
+            Ok(report) => {
+                let (status, applied_revision, last_error) =
+                    apply_report_status(&revision, &report);
+                let updated = revisions
+                    .record_apply_status(
+                        node.id(),
+                        revision.revision(),
+                        status,
+                        applied_revision,
+                        last_error,
+                        at,
+                    )
+                    .await?;
+                Ok((updated, None))
+            }
+            Err(error) => {
+                let message = error.to_string();
+                let updated = revisions
+                    .record_apply_status(
+                        node.id(),
+                        revision.revision(),
+                        RevisionApplyStatus::Pending,
+                        None,
+                        Some(message.clone()),
+                        at,
+                    )
+                    .await?;
+                Ok((updated, Some(message)))
+            }
+        }
+    }
+
+    /// Verify and return the node's static post-quantum public key.
+    ///
+    /// The node's CA-signed object is verified against the node id and the
+    /// current time; an unpublished or invalid key refuses the push instead of
+    /// falling back to a shared secret.
+    async fn node_pq_public_key(
+        &self,
+        node: &Node,
+        now: Timestamp,
+    ) -> Result<NodePqPublicKey, DomainError> {
+        let object = node.pq_key_object().ok_or_else(|| {
+            DomainError::unavailable("the node has no published post-quantum public key")
+        })?;
+        let bytes = self
+            .deployment_ports()?
+            .authority
+            .verify_pq_public_key(object, &node.id().to_string(), now)
+            .await?;
+        NodePqPublicKey::from_bytes(bytes)
     }
 
     /// Nodes that can host a server with the requested resources.
@@ -679,14 +1049,15 @@ impl NodeService {
 
     /// Probe a node's agent and record the report.
     ///
-    /// A node that answers is online, unless an administrator parked it in
-    /// maintenance, and its resource readings refresh. A node that does not
-    /// answer reads offline; maintenance stays until an administrator lifts it.
+    /// A node that answers refreshes its liveness, readings, and capability
+    /// snapshot, unless an administrator parked it in maintenance. A node that
+    /// does not answer stores no offline state: its derived status turns
+    /// offline once the liveness window passes.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node and propagates
-    /// storage failures.
+    /// storage and audit failures.
     pub async fn heartbeat(&self, id: NodeId) -> Result<Node, DomainError> {
         let mut node = self
             .nodes
@@ -695,46 +1066,34 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
         let previous = node.status();
 
-        match self.gateway.info(id).await {
-            Ok(_) => {
-                node.record_report(self.clock.as_ref());
-                if let Ok(stats) = self.gateway.stats(id).await {
-                    node.record_readings(NodeReadings {
-                        load_centi: stats.load_centi,
-                        memory_used_mb: stats.memory_used_mb,
-                        disk_used_gb: stats.disk_used_gb,
-                        storage_pools: stats.storage_pools,
-                        rx_bytes: stats.rx_bytes,
-                        tx_bytes: stats.tx_bytes,
-                    });
-                }
+        if self.gateway.info(id).await.is_ok() {
+            node.record_report(self.clock.as_ref());
+            if let Ok(stats) = self.gateway.stats(id).await {
+                node.record_readings(NodeReadings {
+                    load_centi: stats.load_centi,
+                    memory_used_mb: stats.memory_used_mb,
+                    disk_used_gb: stats.disk_used_gb,
+                    storage_pools: stats.storage_pools,
+                    rx_bytes: stats.rx_bytes,
+                    tx_bytes: stats.tx_bytes,
+                });
             }
-            Err(_) => node.mark_unreachable(),
+            if let Ok(capabilities) = self.gateway.capabilities(id).await {
+                node.record_capabilities(capabilities);
+            }
         }
 
         self.nodes.update(&node).await?;
-        if node.status() != previous {
-            let context = AuditContext::system("node-heartbeat", Some("liveness"));
-            let draft = node_audit_draft(
-                &context,
-                AuditEvent::SystemNodeStatusChanged,
-                self.clock.now(),
-                &node,
-            )
-            .with_changes(vec![FieldChange::new(
-                "status",
-                Some(json!(previous.as_str())),
-                Some(json!(node.status().as_str())),
-            )?])
-            .with_properties(json!({
-                "previous_status": previous.as_str(),
-                "status": node.status().as_str(),
-                "cause": "heartbeat",
-            }));
-            self.audit.append(&draft).await?;
+        self.audit_status_change(previous, &node, "node-heartbeat", "heartbeat")
+            .await?;
+
+        let reported = Self::with_derived_status(node, self.clock.now());
+        // A reconnected node receives only the latest pending desired revision.
+        if reported.status() == NodeStatus::Online && self.config_revisions.is_some() {
+            self.push_pending_config(id).await?;
         }
 
-        Ok(node)
+        Ok(reported)
     }
 
     /// Probe every node once.
@@ -1008,6 +1367,7 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
         let credential = self.issue_credential(&mut node)?;
         self.nodes.update(&node).await?;
+        self.evict_channels(id).await;
 
         Ok(credential)
     }
@@ -1048,31 +1408,16 @@ impl NodeService {
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
         let now = self.clock.now();
-
-        if !token.starts_with(NODE_CREDENTIAL_PREFIX) {
-            return Err(DomainError::Forbidden);
-        }
-        let Some(ciphertext) = node.credential_ciphertext() else {
-            return Err(DomainError::Forbidden);
-        };
-        let Some(expires_at) = node.credential_expires_at() else {
-            return Err(DomainError::Forbidden);
-        };
-        if expires_at <= now {
-            return Err(DomainError::Forbidden);
-        }
-        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
-        if !constant_time_eq(token, &stored) {
-            return Err(DomainError::Forbidden);
-        }
+        self.verify_credential_for(&node, token, now)?;
 
         Ok(NodeCredentialGrant::new(id, NODE_READ_SCOPE))
     }
 
     /// Sign a node's CSR after verifying its one-time enrollment token.
     ///
-    /// A successful enrollment consumes the token; a failed signature leaves it
-    /// usable.
+    /// A successful enrollment consumes the token and records the issued
+    /// certificate's fingerprint and expiry on the node; a failed signature
+    /// leaves the token usable.
     ///
     /// # Errors
     ///
@@ -1109,18 +1454,196 @@ impl NodeService {
             return Err(DomainError::Forbidden);
         }
 
-        let certificate_pem = self
-            .deployment_ports()?
-            .authority
-            .sign_node_csr(node.name(), csr_pem)
-            .await?;
+        let result = self.sign_node_certificate(&mut node, csr_pem, now).await?;
         node.clear_enrollment_token();
         self.nodes.update(&node).await?;
+        self.evict_channels(id).await;
+
+        Ok(result)
+    }
+
+    /// Rotate a node's certificate using its valid credential.
+    ///
+    /// The new certificate replaces the recorded fingerprint, so the previous
+    /// certificate is refused afterwards, and active channels are evicted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Forbidden`] for a missing, mismatched, or expired
+    /// credential, and propagates CA and storage failures.
+    pub async fn rotate_certificate(
+        &self,
+        id: NodeId,
+        credential: &str,
+        csr_pem: &str,
+    ) -> Result<EnrollmentResult, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let now = self.clock.now();
+        self.verify_credential_for(&node, credential, now)?;
+
+        let result = self.sign_node_certificate(&mut node, csr_pem, now).await?;
+        self.nodes.update(&node).await?;
+        self.evict_channels(id).await;
+
+        Ok(result)
+    }
+
+    /// Revoke the node's current certificate and evict its active channels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Conflict`] when the node has no certificate, and
+    /// propagates CA failures.
+    pub async fn revoke_node_certificate(&self, id: NodeId) -> Result<(), DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let fingerprint = node
+            .certificate_fingerprint()
+            .ok_or_else(|| DomainError::conflict("the node has no certificate to revoke"))?
+            .to_owned();
+
+        self.deployment_ports()?
+            .authority
+            .revoke_certificate(&fingerprint)
+            .await?;
+        self.evict_channels(id).await;
+
+        Ok(())
+    }
+
+    /// Publish a node's static post-quantum public key as a signed object.
+    ///
+    /// Replaces any previously published object, records its expiry on the
+    /// node, and evicts active channels so connections use the new key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// CA and storage failures.
+    pub async fn publish_pq_public_key(
+        &self,
+        id: NodeId,
+        public_key: &[u8],
+    ) -> Result<String, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let now = self.clock.now();
+        let object_pem = self
+            .deployment_ports()?
+            .authority
+            .sign_pq_public_key(
+                &node.id().to_string(),
+                public_key,
+                now,
+                NODE_PQ_KEY_TTL_SECONDS,
+            )
+            .await?;
+        let expires_at = expiry_after(now, NODE_PQ_KEY_TTL_SECONDS)?;
+        node.set_pq_key_object(Some(object_pem.clone()), Some(expires_at))?;
+        self.nodes.update(&node).await?;
+        self.evict_channels(id).await;
+
+        Ok(object_pem)
+    }
+
+    /// Check that `presented_cert_pem` is the node's current, unexpired,
+    /// unrevoked certificate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Forbidden`] when the node has no current certificate, the
+    /// presented certificate is another certificate, it has expired, or it has
+    /// been revoked.
+    pub async fn verify_node_certificate(
+        &self,
+        id: NodeId,
+        presented_cert_pem: &str,
+    ) -> Result<(), DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        verify_node_certificate_fingerprint(
+            &node,
+            presented_cert_pem,
+            self.deployment_ports()?.authority.as_ref(),
+            self.clock.now(),
+        )
+        .await
+    }
+
+    /// Sign a CSR for `node`, record the fingerprint and expiry, and return the
+    /// result.
+    async fn sign_node_certificate(
+        &self,
+        node: &mut Node,
+        csr_pem: &str,
+        now: Timestamp,
+    ) -> Result<EnrollmentResult, DomainError> {
+        let ports = self.deployment_ports()?;
+        let issued = ports
+            .authority
+            .sign_node_csr(node.name(), csr_pem, now, NODE_CERTIFICATE_TTL_SECONDS)
+            .await?;
+        if ports
+            .authority
+            .is_revoked(&issued.fingerprint_sha256)
+            .await?
+        {
+            return Err(DomainError::Forbidden);
+        }
+        node.record_certificate(issued.fingerprint_sha256.clone(), issued.not_after)?;
 
         Ok(EnrollmentResult {
-            certificate_pem,
-            ca_pem: self.deployment_ports()?.authority.ca_pem(),
+            certificate_pem: issued.certificate_pem,
+            ca_pem: ports.authority.ca_pem(),
+            serial: issued.serial,
+            fingerprint_sha256: issued.fingerprint_sha256,
+            not_before: issued.not_before,
+            not_after: issued.not_after,
         })
+    }
+
+    /// Verify a node credential against the node's stored credential.
+    fn verify_credential_for(
+        &self,
+        node: &Node,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        if !token.starts_with(NODE_CREDENTIAL_PREFIX) {
+            return Err(DomainError::Forbidden);
+        }
+        let Some(ciphertext) = node.credential_ciphertext() else {
+            return Err(DomainError::Forbidden);
+        };
+        let Some(expires_at) = node.credential_expires_at() else {
+            return Err(DomainError::Forbidden);
+        };
+        if expires_at <= now {
+            return Err(DomainError::Forbidden);
+        }
+        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
+        if !constant_time_eq(token, &stored) {
+            return Err(DomainError::Forbidden);
+        }
+
+        Ok(())
     }
 
     /// Issue and store a new credential for `node`.
@@ -1155,21 +1678,148 @@ impl NodeService {
         }
     }
 
-    /// Downgrade a node whose last report is older than the liveness window.
-    fn apply_liveness(&self, node: &mut Node) {
-        let Some(last_seen) = node.last_seen() else {
-            return;
-        };
+    /// The liveness window as a duration.
+    ///
+    /// A node reads offline once its last report is older than this window.
+    #[must_use]
+    pub fn liveness_window() -> Duration {
+        Duration::from_secs(u64::try_from(LIVENESS_WINDOW_SECONDS).unwrap_or(0))
+    }
 
-        if node.status() != NodeStatus::Online {
-            return;
+    /// The node as the panel reports it at `now`, with offline derived from
+    /// staleness instead of a stored value.
+    fn with_derived_status(mut node: Node, now: Timestamp) -> Node {
+        let status = node.status_at(now, Self::liveness_window());
+        node.set_status(status);
+        node
+    }
+
+    /// Audit a stored status change caused by a node report.
+    async fn audit_status_change(
+        &self,
+        previous: NodeStatus,
+        node: &Node,
+        source: &'static str,
+        cause: &'static str,
+    ) -> Result<(), DomainError> {
+        if node.status() == previous {
+            return Ok(());
         }
+        let context = AuditContext::system(source, Some("liveness"));
+        let draft = node_audit_draft(
+            &context,
+            AuditEvent::SystemNodeStatusChanged,
+            self.clock.now(),
+            node,
+        )
+        .with_changes(vec![FieldChange::new(
+            "status",
+            Some(json!(previous.as_str())),
+            Some(json!(node.status().as_str())),
+        )?])
+        .with_properties(json!({
+            "previous_status": previous.as_str(),
+            "status": node.status().as_str(),
+            "cause": cause,
+        }));
+        self.audit.append(&draft).await?;
+        Ok(())
+    }
+}
 
-        let age = self.clock.now().as_second() - last_seen.as_second();
-        if age > LIVENESS_WINDOW_SECONDS {
-            node.set_status(NodeStatus::Offline);
+/// Derives the revision status, applied revision, and error text from a
+/// node's apply report.
+fn apply_report_status(
+    revision: &NodeConfigRevision,
+    report: &ConfigApplyReport,
+) -> (RevisionApplyStatus, Option<u64>, Option<String>) {
+    let applied_revision = (report.applied_revision() > 0).then_some(report.applied_revision());
+    match report.outcome() {
+        ConfigApplyOutcome::Applied | ConfigApplyOutcome::Unchanged => (
+            RevisionApplyStatus::Applied,
+            Some(revision.revision()),
+            None,
+        ),
+        ConfigApplyOutcome::Rejected { errors } => {
+            let restart_fields = report.restart_required_fields();
+            let all_restart_required = !restart_fields.is_empty()
+                && restart_fields
+                    .iter()
+                    .all(|error| error.kind() == ConfigFieldErrorKind::RestartRequired)
+                && errors
+                    .iter()
+                    .all(|error| error.kind() == ConfigFieldErrorKind::RestartRequired);
+            if all_restart_required {
+                let reason = describe_field_errors(restart_fields);
+                (
+                    RevisionApplyStatus::RestartRequired {
+                        reason: reason.clone(),
+                    },
+                    applied_revision,
+                    Some(reason),
+                )
+            } else {
+                let reason = describe_field_errors(errors);
+                (
+                    RevisionApplyStatus::Failed {
+                        reason: reason.clone(),
+                    },
+                    applied_revision,
+                    Some(reason),
+                )
+            }
+        }
+        ConfigApplyOutcome::Failed {
+            reason, degraded, ..
+        } => {
+            let degraded_reason = report.subsystem_statuses().first_degraded_reason();
+            if !degraded.is_empty() || degraded_reason.is_some() {
+                let reason = degraded_reason.map_or_else(|| reason.clone(), str::to_owned);
+                (
+                    RevisionApplyStatus::Degraded {
+                        reason: reason.clone(),
+                    },
+                    applied_revision,
+                    Some(reason),
+                )
+            } else {
+                (
+                    RevisionApplyStatus::Failed {
+                        reason: reason.clone(),
+                    },
+                    applied_revision,
+                    Some(reason.clone()),
+                )
+            }
+        }
+        ConfigApplyOutcome::Stale {
+            pushed_revision,
+            current_revision,
+        } => {
+            let reason = format!(
+                "stale revision {pushed_revision} rejected; node is at revision {current_revision}"
+            );
+            (
+                RevisionApplyStatus::Failed {
+                    reason: reason.clone(),
+                },
+                Some(*current_revision),
+                Some(reason),
+            )
         }
     }
+}
+
+/// Formats field errors into one human-readable reason.
+fn describe_field_errors(errors: &[ConfigFieldError]) -> String {
+    if errors.is_empty() {
+        return "configuration rejected".to_owned();
+    }
+    errors
+        .iter()
+        .map(|error| format!("{}: {}", error.field(), error.reason()))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A fresh random token with its scope prefix.
@@ -1196,6 +1846,44 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
         diff |= a ^ b;
     }
     diff == 0
+}
+
+/// Check that `presented_cert_pem` is the node's current, unexpired,
+/// unrevoked certificate.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Forbidden`] when the node has no current
+/// certificate, the presented certificate is another certificate, the
+/// certificate has expired, or it has been revoked, and propagates authority
+/// failures.
+pub async fn verify_node_certificate_fingerprint(
+    node: &Node,
+    presented_cert_pem: &str,
+    authority: &dyn NodeCertificateAuthority,
+    now: Timestamp,
+) -> Result<(), DomainError> {
+    let Some(expected) = node.certificate_fingerprint() else {
+        return Err(DomainError::Forbidden);
+    };
+    let Some(not_after) = node.certificate_not_after() else {
+        return Err(DomainError::Forbidden);
+    };
+    if not_after <= now {
+        return Err(DomainError::Forbidden);
+    }
+    let presented = authority
+        .certificate_fingerprint(presented_cert_pem)
+        .await
+        .map_err(|_| DomainError::Forbidden)?;
+    if !constant_time_eq(&presented, expected) {
+        return Err(DomainError::Forbidden);
+    }
+    if authority.is_revoked(&presented).await? {
+        return Err(DomainError::Forbidden);
+    }
+
+    Ok(())
 }
 
 /// Build a node-scoped audit draft carrying the node as its subject.

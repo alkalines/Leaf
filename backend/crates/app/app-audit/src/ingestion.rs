@@ -9,11 +9,13 @@ use domain_audit::{
 use domain_servers::{ServerOwner, ServerRepository};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{AuditEventId, NodeId, ServerId, UserId};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
-/// Turns node-daemon activity batches into operational activity and audit
-/// records through the shared sink.
+/// Turns node activity events into operational activity and audit records
+/// through the shared sink.
 pub struct ActivityIngestionService {
     sink: Arc<dyn AuditSink>,
     servers: Arc<dyn ServerRepository>,
@@ -35,35 +37,37 @@ impl ActivityIngestionService {
         }
     }
 
-    /// Ingest one batch reported by `node_id`, returning the stored activity
-    /// records.
+    /// Ingest one activity event reported by `node_id` under `event_id`,
+    /// returning the stored activity record when the event applies.
     ///
     /// Only `server:` events for servers owned by the reporting node are
-    /// stored. A missing address defaults to loopback, and an unparseable
-    /// timestamp falls back to the clock while preserving the reported value
-    /// in properties. Security- or status-relevant events also append an
-    /// audit entry in the same transaction.
+    /// stored; every other event returns `Ok(None)` so the caller can
+    /// acknowledge it without applying anything. A missing address defaults to
+    /// loopback, and an unparseable timestamp falls back to the clock while
+    /// preserving the reported value in properties.
+    ///
+    /// Delivery is deduplicated by `(node_id, event_id)`: the derived audit
+    /// event id makes a retried delivery return the existing entry instead of
+    /// appending a second one.
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
-    pub async fn ingest_batch(
+    /// Returns [`DomainError::Validation`] for an invalid event id and
+    /// propagates storage failures.
+    pub async fn ingest_event(
         &self,
         node_id: NodeId,
-        records: &[DaemonActivityRecord],
-    ) -> Result<Vec<ActivityEntry>, DomainError> {
-        let mut stored = Vec::new();
-        for record in records {
-            if let Some(entry) = self.ingest_one(node_id, record).await? {
-                stored.push(entry);
-            }
-        }
-        Ok(stored)
+        event_id: &str,
+        record: &DaemonActivityRecord,
+    ) -> Result<Option<ActivityEntry>, DomainError> {
+        let audit_event_id = node_event_id(node_id, event_id)?;
+        self.ingest_one(node_id, audit_event_id, record).await
     }
 
     async fn ingest_one(
         &self,
         node_id: NodeId,
+        audit_event_id: AuditEventId,
         record: &DaemonActivityRecord,
     ) -> Result<Option<ActivityEntry>, DomainError> {
         if !record.event.starts_with("server:") {
@@ -135,7 +139,35 @@ impl ActivityIngestionService {
             draft = draft.with_organization(organization_id);
         }
 
-        let stored = self.sink.append_activity(&draft).await?;
-        Ok(Some(stored))
+        let audit = draft.to_audit_draft().with_event_id(audit_event_id);
+        let stored = self.sink.append(&audit).await?;
+        Ok(Some(ActivityEntry::from(&stored)))
     }
+}
+
+/// Derive the audit idempotency key for one node event.
+///
+/// The node scopes its event ids to itself; hashing the node id with the event
+/// id keeps two nodes that happen to reuse an id from suppressing each other's
+/// activity while remaining deterministic across retries and restarts.
+fn node_event_id(node_id: NodeId, event_id: &str) -> Result<AuditEventId, DomainError> {
+    if event_id.is_empty()
+        || event_id.len() > 128
+        || event_id
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(DomainError::validation("event_id", "invalid event id"));
+    }
+    let mut input = Vec::with_capacity(16 + 1 + event_id.len());
+    input.extend_from_slice(b"leaf.node-event\0");
+    input.extend_from_slice(node_id.as_uuid().as_bytes());
+    input.push(0);
+    input.extend_from_slice(event_id.as_bytes());
+    let digest = Sha256::digest(&input);
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(AuditEventId::from_uuid(Uuid::from_bytes(bytes)))
 }

@@ -119,6 +119,8 @@ const databaseNode = {
   upload_size_bytes: 0,
   public: true,
   tags: [],
+  stale: false,
+  capabilities: [],
 } satisfies NodeView
 
 const auditEntry = {

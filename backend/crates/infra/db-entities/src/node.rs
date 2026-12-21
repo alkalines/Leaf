@@ -16,6 +16,11 @@ pub struct Model {
     pub status: String,
     pub last_seen: Option<DateTimeWithTimeZone>,
     pub certificate_fingerprint: Option<String>,
+    pub certificate_not_after: Option<DateTimeWithTimeZone>,
+    /// The CA-signed X.509 object carrying the node's static PQ public key.
+    pub pq_key_object: Option<String>,
+    /// When the signed PQ public key object expires.
+    pub pq_key_expires_at: Option<DateTimeWithTimeZone>,
     pub credential_ciphertext: Option<String>,
     pub credential_expires_at: Option<DateTimeWithTimeZone>,
     pub enrollment_token_ciphertext: Option<String>,
@@ -54,6 +59,16 @@ pub struct Model {
     pub bandwidth_rx_bytes: i64,
     /// Bytes transmitted by the node's network interfaces.
     pub bandwidth_tx_bytes: i64,
+    /// The latest observed-state snapshot, as jsonb.
+    pub observed_state: Option<Json>,
+    /// When the observed state was observed.
+    pub observed_at: Option<DateTimeWithTimeZone>,
+    /// The boot id of the observed snapshot.
+    pub observed_boot_id: Option<String>,
+    /// The revision of the observed snapshot.
+    pub observed_revision: Option<i64>,
+    /// The latest capability snapshot, as jsonb.
+    pub observed_capabilities: Option<Json>,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

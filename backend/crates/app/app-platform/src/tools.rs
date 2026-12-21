@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use domain_audit::{AuditContext, AuditEvent, AuditSink, AuditSubject};
 pub use domain_nodes::gateway::{FileContent, FileEntry};
+use domain_nodes::gateway::{InstanceRef, NodeGateway, NodeResourceGateway};
 use domain_platform::{
     ApplicationStore, ComposeProject, Container, ContainerStatus, ContainerStore,
     InstalledApplication, RestartPolicy, SftpCredential, SftpCredentialStore, TerminalSession,
@@ -31,7 +32,7 @@ pub struct ToolsService {
     servers: Arc<dyn ServerRepository>,
     cipher: Arc<dyn SecretCipher>,
     clock: Arc<dyn Clock>,
-    gateway: Arc<dyn domain_nodes::NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     jobs: Arc<dyn domain_servers::JobQueue>,
     audit: Arc<dyn AuditSink>,
@@ -57,11 +58,12 @@ impl ToolsService {
         servers: Arc<dyn ServerRepository>,
         cipher: Arc<dyn SecretCipher>,
         clock: Arc<dyn Clock>,
-        gateway: Arc<dyn domain_nodes::NodeGateway>,
+        gateway: Arc<dyn NodeGateway>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
         jobs: Arc<dyn domain_servers::JobQueue>,
         audit: Arc<dyn AuditSink>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             containers,
             sftp,
@@ -492,8 +494,8 @@ impl ToolsService {
     ) -> Result<Vec<FileEntry>, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
-        let entries = self.gateway.list_files(node, &provider_id, &path).await?;
+        let (node, instance) = Self::file_target(&server)?;
+        let entries = self.gateway.list_files(node, &instance, &path).await?;
         self.record_file_activity(
             Some(actor),
             access_token,
@@ -524,10 +526,10 @@ impl ToolsService {
             return Err(DomainError::validation("pattern", "must not be empty"));
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entries = self
             .gateway
-            .search_files(node, &provider_id, &path, pattern)
+            .search_files(node, &instance, &path, pattern)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -556,8 +558,8 @@ impl ToolsService {
     ) -> Result<FileContent, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
-        let file = self.gateway.read_file(node, &provider_id, &path, 0).await?;
+        let (node, instance) = Self::file_target(&server)?;
+        let file = self.gateway.read_file(node, &instance, &path, 0).await?;
         self.record_file_activity(
             Some(actor),
             access_token,
@@ -606,15 +608,15 @@ impl ToolsService {
         let path = normalize_file_path(path)?;
         validate_file_permissions(permissions)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let mut entry = self
             .gateway
-            .write_file(node, &provider_id, &path, data)
+            .write_file(node, &instance, &path, data)
             .await?;
         if entry.permissions != permissions {
             entry = self
                 .gateway
-                .chmod_file(node, &provider_id, &path, permissions)
+                .chmod_file(node, &instance, &path, permissions)
                 .await?;
         }
         self.record_file_activity(
@@ -643,10 +645,10 @@ impl ToolsService {
     ) -> Result<FileEntry, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .create_directory(node, &provider_id, &path)
+            .create_directory(node, &instance, &path)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -702,10 +704,10 @@ impl ToolsService {
             return Err(DomainError::validation("path", "cannot move the root"));
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .rename_file(node, &provider_id, &path, &new_path)
+            .rename_file(node, &instance, &path, &new_path)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -739,10 +741,10 @@ impl ToolsService {
             return Err(DomainError::validation("path", "cannot copy the root"));
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .copy_file(node, &provider_id, &path, &new_path)
+            .copy_file(node, &instance, &path, &new_path)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -783,10 +785,10 @@ impl ToolsService {
             normalized.push(path);
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let deleted = self
             .gateway
-            .delete_files(node, &provider_id, &normalized)
+            .delete_files(node, &instance, &normalized)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -833,10 +835,10 @@ impl ToolsService {
         let path = normalize_file_path(path)?;
         validate_file_permissions(permissions)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .chmod_file(node, &provider_id, &path, permissions)
+            .chmod_file(node, &instance, &path, permissions)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -883,10 +885,10 @@ impl ToolsService {
             normalized.push(normalize_file_path(source)?);
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .compress_files(node, &provider_id, &destination, &normalized, format)
+            .compress_files(node, &instance, &destination, &normalized, format)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -921,10 +923,10 @@ impl ToolsService {
         let source = normalize_file_path(source)?;
         let destination = normalize_file_path(destination)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entries = self
             .gateway
-            .decompress_file(node, &provider_id, &source, &destination)
+            .decompress_file(node, &instance, &source, &destination)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -980,10 +982,10 @@ impl ToolsService {
         };
         let path = normalize_file_path(&joined)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .pull_file(node, &provider_id, url, &directory, filename, header)
+            .pull_file(node, &instance, url, &directory, filename, header)
             .await?;
         self.record_file_activity(
             Some(actor),
@@ -1025,9 +1027,9 @@ impl ToolsService {
             }));
         }
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let (parent, name) = split_parent(&path);
-        let entries = match self.gateway.list_files(node, &provider_id, &parent).await {
+        let entries = match self.gateway.list_files(node, &instance, &parent).await {
             Ok(entries) => entries,
             Err(DomainError::NotFound { .. }) => return Ok(None),
             Err(error) => return Err(error),
@@ -1050,10 +1052,10 @@ impl ToolsService {
     ) -> Result<Vec<u8>, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let content = self
             .gateway
-            .download_file(node, &provider_id, &path, token)
+            .download_file(node, &instance, &path, token)
             .await?;
         self.record_file_activity(
             None,
@@ -1082,10 +1084,10 @@ impl ToolsService {
     ) -> Result<FileEntry, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
-        let (node, provider_id) = Self::file_target(&server)?;
+        let (node, instance) = Self::file_target(&server)?;
         let entry = self
             .gateway
-            .upload_file(node, &provider_id, &path, data, token, 0)
+            .upload_file(node, &instance, &path, data, token, 0)
             .await?;
         self.record_file_activity(
             None,
@@ -1100,12 +1102,14 @@ impl ToolsService {
 
     fn file_target(
         server: &domain_servers::Server,
-    ) -> Result<(leaf_kernel::id::NodeId, String), DomainError> {
+    ) -> Result<(leaf_kernel::id::NodeId, InstanceRef), DomainError> {
         let provider_id = server
             .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
-            .to_owned();
-        Ok((server.node_id(), provider_id))
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;
+        Ok((
+            server.node_id(),
+            InstanceRef::parse(server.kind().as_str(), provider_id)?,
+        ))
     }
 
     async fn record_file_activity(
@@ -1342,9 +1346,10 @@ impl ToolsService {
         let provider_id = server
             .provider_id()
             .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;
-        let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        parity.exec(server.node_id(), provider_id, &command).await
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        self.gateway
+            .exec(server.node_id(), &instance, &command)
+            .await
     }
 
     /// Run one command inside the server on its node and fail on a non-zero

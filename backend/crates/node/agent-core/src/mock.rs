@@ -17,6 +17,7 @@ use crate::backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
     CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
 };
+use crate::capabilities::{CapabilityOperation, ProviderDeclaration};
 use crate::console::{ConsoleProvider, VncSession};
 use crate::exec::{ExecOutput, ExecProvider};
 use crate::files::{
@@ -60,7 +61,7 @@ pub struct MockProvider {
     files: Mutex<BTreeMap<ExternalId, BTreeMap<RootPath, MockFile>>>,
     archives: Mutex<MockArchives>,
     not_editable: Mutex<BTreeSet<(ExternalId, RootPath)>>,
-    backups: Mutex<BTreeMap<(ExternalId, String), MockBackup>>,
+    backups: Arc<Mutex<BTreeMap<(ExternalId, String), MockBackup>>>,
     passthrough: Mutex<Vec<PassthroughDeviceInfo>>,
     vnc_passwords: Mutex<BTreeMap<ExternalId, String>>,
     firewall_rules: Mutex<BTreeMap<ExternalId, Vec<FirewallRuleSpec>>>,
@@ -166,7 +167,7 @@ impl MockProvider {
             files: Mutex::new(BTreeMap::new()),
             archives: Mutex::new(BTreeMap::new()),
             not_editable: Mutex::new(BTreeSet::new()),
-            backups: Mutex::new(BTreeMap::new()),
+            backups: Arc::new(Mutex::new(BTreeMap::new())),
             export_failure: None,
         }
     }
@@ -175,6 +176,13 @@ impl MockProvider {
     #[must_use]
     pub fn every_kind() -> Self {
         Self::serving(&InstanceKind::all())
+    }
+
+    /// The capability operations the mock declares: it simulates every
+    /// operation for every kind it serves.
+    #[must_use]
+    pub fn declaration(&self) -> ProviderDeclaration {
+        ProviderDeclaration::new(self.kinds(), &CapabilityOperation::all())
     }
 
     /// Make every export fail with `reason`, for tests of failure reporting.
@@ -254,6 +262,10 @@ impl MockProvider {
 impl InstanceProvider for MockProvider {
     fn kinds(&self) -> &[InstanceKind] {
         &self.kinds
+    }
+
+    fn declared_operations(&self) -> Vec<CapabilityOperation> {
+        CapabilityOperation::all().to_vec()
     }
 
     async fn create(
@@ -1739,6 +1751,92 @@ impl BackupProvider for MockProvider {
         }
         Ok(())
     }
+
+    async fn stream_backup_download(
+        &self,
+        id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<crate::backups::BackupChunkStream, DomainError> {
+        let payload = self.download_backup(id, request).await?;
+        Ok(Box::pin(futures::stream::iter(vec![Ok(payload)])))
+    }
+
+    async fn stream_backup_upload(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+    ) -> Result<Box<dyn crate::backups::BackupUploadSink>, DomainError> {
+        if !self.lock().contains_key(id) {
+            return Err(DomainError::not_found("instance"));
+        }
+        request.store.require_location()?;
+        Ok(Box::new(MockBackupUpload {
+            backups: Arc::clone(&self.backups),
+            id: id.clone(),
+            request,
+            content: Vec::new(),
+        }))
+    }
+}
+
+struct MockBackupUpload {
+    backups: Arc<Mutex<BTreeMap<(ExternalId, String), MockBackup>>>,
+    id: ExternalId,
+    request: CreateBackupRequest,
+    content: Vec<u8>,
+}
+
+#[async_trait]
+impl crate::backups::BackupUploadSink for MockBackupUpload {
+    async fn write(&mut self, chunk: &[u8]) -> Result<(), DomainError> {
+        self.content.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    async fn commit(self: Box<Self>) -> Result<BackupArchive, DomainError> {
+        use sha2::Digest as _;
+
+        let MockBackupUpload {
+            backups,
+            id,
+            request,
+            content,
+        } = *self;
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(&content);
+        let mut checksum = String::with_capacity(64);
+        for byte in hasher.finalize() {
+            use std::fmt::Write as _;
+            let _ = write!(checksum, "{byte:02x}");
+        }
+        let location = if request.store.location().trim().is_empty() {
+            format!("/backups/{}.tar.gz", request.backup_id)
+        } else {
+            request.store.location().to_owned()
+        };
+        let archive = BackupArchive {
+            backup_id: request.backup_id.clone(),
+            status: BackupStatus::Successful,
+            size_bytes: u64::try_from(content.len()).unwrap_or(u64::MAX),
+            checksum,
+            location,
+            completed_at_unix_ms: now_unix_ms(),
+        };
+        backups
+            .lock()
+            .expect("no task panics while holding it")
+            .insert(
+                (id, request.backup_id),
+                MockBackup {
+                    archive: archive.clone(),
+                    store: request.store,
+                    payload: content,
+                },
+            );
+        Ok(archive)
+    }
+
+    async fn discard(self: Box<Self>) {}
 }
 
 #[async_trait]

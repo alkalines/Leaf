@@ -8,8 +8,9 @@ use domain_firewall::{
     FirewallRule, NodeFirewall, NodeFirewallKind, PlanScope, PortRange, RuleAction, ServerFirewall,
     ServerFirewallRepository,
 };
-use domain_nodes::NodeGateway;
-use domain_nodes::gateway::{FirewallRuleSpec, FirewallTargetSpec, NodeGatewayParity};
+use domain_nodes::gateway::{
+    FirewallRuleSpec, FirewallTargetSpec, InstanceRef, NodeFirewallGateway, NodeGateway,
+};
 use domain_servers::{Server, ServerAddressAllocator, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -32,7 +33,7 @@ pub struct FirewallService {
     plans: Arc<dyn FirewallPlanRepository>,
     firewalls: Arc<dyn ServerFirewallRepository>,
     servers: Arc<dyn ServerRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeFirewallGateway>,
     addresses: Option<Arc<dyn ServerAddressAllocator>>,
 }
 
@@ -45,6 +46,7 @@ impl FirewallService {
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
     ) -> Self {
+        let gateway: Arc<dyn NodeFirewallGateway> = gateway;
         Self {
             plans,
             firewalls,
@@ -202,10 +204,9 @@ impl FirewallService {
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
         firewall.clear();
         if let Some(provider_id) = server.provider_id() {
-            let gateway = Arc::clone(&self.gateway);
-            let parity: &dyn NodeGatewayParity = gateway.as_ref();
-            parity
-                .remove_firewall(server.node_id(), provider_id)
+            let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+            self.gateway
+                .remove_firewall(server.node_id(), &instance)
                 .await?;
         }
         self.firewalls.save_server_firewall(&firewall).await?;
@@ -331,10 +332,9 @@ impl FirewallService {
             public_ipv6,
             public_ipv6_prefix,
         };
-        let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity
-            .apply_firewall(server.node_id(), provider_id, &target, &specs)
+        let instance = InstanceRef::parse(server.kind().as_str(), provider_id)?;
+        self.gateway
+            .apply_firewall(server.node_id(), &instance, &target, &specs)
             .await
     }
 

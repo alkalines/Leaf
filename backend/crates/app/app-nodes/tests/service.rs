@@ -1,13 +1,25 @@
 //! The node use cases: administration and liveness, over fakes.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeDeploymentPorts, NodeService};
+use app_nodes::{
+    LIVENESS_WINDOW_SECONDS, NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS,
+    NODE_CERTIFICATE_TTL_SECONDS, NODE_PQ_KEY_TTL_SECONDS, NewNode, NodeChanges,
+    NodeDeploymentPorts, NodeService,
+};
 use domain_audit::{AuditContext, AuditSink};
-use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
-use domain_nodes::{Node, NodeCertificateAuthority, NodeRepository, NodeScheme, NodeStatus};
+use domain_nodes::fakes::{
+    FakeNodeCertificateAuthority, FakeNodeChannelControl, FakeNodeGateway, InMemoryNodeRepository,
+};
+use domain_nodes::{
+    CapabilityOperation, CapabilityScope, CapabilityState, FirewallEnforcement, InstanceKind, Node,
+    NodeCapabilities, NodeCertificateAuthority, NodeHealth, NodeObservedState, NodeRepository,
+    NodeScheme, NodeStatus, ObservedDataRoot, ObservedInstance, ObservedLifecycle,
+};
 use domain_servers::fakes::InMemoryServerRepository;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec, ServerStatus};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::{FixedClock, ReverseCipher};
@@ -270,26 +282,300 @@ async fn a_heartbeat_refreshes_the_node_readings_from_stats() {
 }
 
 #[tokio::test]
-async fn an_unreachable_agent_marks_the_node_offline() {
-    let (service, gateway, node) = service_with_node("node-a").await;
+async fn an_unreachable_agent_never_stamps_liveness() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, nodes, gateway, node) = service_with_node_store_at("node-a", clock.clone()).await;
     gateway.set_unreachable("connection refused");
 
     let reported = service.heartbeat(node.id()).await.expect("the node exists");
+    let stored = nodes
+        .find_by_id(node.id())
+        .await
+        .expect("the lookup works")
+        .expect("the node exists");
 
     assert_eq!(reported.status(), NodeStatus::Offline);
     assert_eq!(reported.last_seen(), None);
+    assert_eq!(stored.last_seen(), None);
+    assert_eq!(stored.status(), NodeStatus::Offline);
 }
 
 #[tokio::test]
-async fn a_silent_node_reads_offline() {
+async fn a_silent_node_reads_offline_without_a_stored_offline_write() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
-    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
+    let (service, nodes, _, node) = service_with_node_store_at("node-a", clock.clone()).await;
     service.heartbeat(node.id()).await.expect("the node exists");
 
     clock.advance(LIVENESS_WINDOW_SECONDS + 1);
     let stale = service.get(node.id()).await.expect("the node exists");
+    let listed = service.list().await.expect("lists");
+    let stored = nodes
+        .find_by_id(node.id())
+        .await
+        .expect("the lookup works")
+        .expect("the node exists");
 
     assert_eq!(stale.status(), NodeStatus::Offline);
+    assert_eq!(listed[0].status(), NodeStatus::Offline);
+    assert_eq!(
+        stored.status(),
+        NodeStatus::Online,
+        "staleness derives offline without writing an offline status"
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_heartbeat_after_a_report_keeps_the_stored_status() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, nodes, gateway, node) = service_with_node_store_at("node-a", clock.clone()).await;
+    service.heartbeat(node.id()).await.expect("the node exists");
+    clock.advance(LIVENESS_WINDOW_SECONDS + 1);
+    gateway.set_unreachable("connection refused");
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+    let stored = nodes
+        .find_by_id(node.id())
+        .await
+        .expect("the lookup works")
+        .expect("the node exists");
+
+    assert_eq!(reported.status(), NodeStatus::Offline);
+    assert_eq!(stored.status(), NodeStatus::Online);
+}
+
+#[tokio::test]
+async fn recording_observed_state_stamps_liveness_from_absent_then_refreshes() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, nodes, _, node) = service_with_node_store_at("node-a", clock.clone()).await;
+
+    assert_eq!(node.last_seen(), None);
+    let first = service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+
+    assert_eq!(first.last_seen(), Some(clock.now()));
+    assert_eq!(first.status(), NodeStatus::Online);
+    assert_eq!(
+        first.observed_state().map(NodeObservedState::boot_id),
+        Some("boot-1")
+    );
+    assert_eq!(
+        first.observed_state().map(NodeObservedState::revision),
+        Some(7)
+    );
+
+    clock.advance(30);
+    let second = service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+    let stored = nodes
+        .find_by_id(node.id())
+        .await
+        .expect("the lookup works")
+        .expect("the node exists");
+
+    assert_eq!(second.last_seen(), Some(clock.now()));
+    assert_eq!(stored.last_seen(), Some(clock.now()));
+    assert_eq!(stored.status(), NodeStatus::Online);
+}
+
+#[tokio::test]
+async fn observed_state_reading_carries_its_observation_time_and_age() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
+    let observed_at = clock.now();
+
+    assert_eq!(
+        service.observed_state(node.id()).await.expect("reads"),
+        None
+    );
+
+    service
+        .record_observed_state(node.id(), observed_state_at(observed_at))
+        .await
+        .expect("records");
+    clock.advance(45);
+    let reading = service
+        .observed_state(node.id())
+        .await
+        .expect("reads")
+        .expect("stored");
+
+    assert_eq!(reading.observed_at(), observed_at);
+    assert_eq!(reading.age(), Duration::from_secs(45));
+    assert_eq!(reading.state().boot_id(), "boot-1");
+    assert_eq!(reading.state().revision(), 7);
+    assert_eq!(reading.state().observed_at(), observed_at);
+}
+
+#[tokio::test]
+async fn capability_snapshot_exposes_each_state_and_reason() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
+    service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+
+    let read = service.get(node.id()).await.expect("the node exists");
+    let capabilities = read.capabilities();
+
+    assert!(capabilities.is_ready(CapabilityScope::Node, CapabilityOperation::SystemInfo));
+    assert_eq!(
+        capabilities
+            .get(CapabilityScope::Node, CapabilityOperation::Firewall)
+            .and_then(CapabilityState::reason),
+        Some("nft is absent")
+    );
+    assert!(
+        capabilities
+            .get(
+                CapabilityScope::Instance(InstanceKind::Vm),
+                CapabilityOperation::InstanceCreate
+            )
+            .is_some_and(CapabilityState::is_unsupported)
+    );
+    let reading = service
+        .observed_state(node.id())
+        .await
+        .expect("reads")
+        .expect("stored");
+    assert_eq!(reading.state().capabilities(), capabilities);
+}
+
+#[tokio::test]
+async fn stale_observation_shows_age_and_reports_offline() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, nodes, _, node) = service_with_node_store_at("node-a", clock.clone()).await;
+    service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+
+    clock.advance(LIVENESS_WINDOW_SECONDS + 1);
+    let read = service.get(node.id()).await.expect("the node exists");
+    let reading = service
+        .observed_state(node.id())
+        .await
+        .expect("reads")
+        .expect("stored");
+    let stored = nodes
+        .find_by_id(node.id())
+        .await
+        .expect("the lookup works")
+        .expect("the node exists");
+    let window = Duration::from_secs(
+        u64::try_from(LIVENESS_WINDOW_SECONDS).expect("a positive liveness window"),
+    );
+
+    assert_eq!(read.status(), NodeStatus::Offline);
+    assert_eq!(
+        read.observed_age(clock.now()),
+        Some(Duration::from_secs(
+            u64::try_from(LIVENESS_WINDOW_SECONDS + 1).expect("a positive age")
+        ))
+    );
+    assert!(read.is_observation_stale(clock.now(), window));
+    assert_eq!(
+        reading.age(),
+        Duration::from_secs(u64::try_from(LIVENESS_WINDOW_SECONDS + 1).expect("a positive age"))
+    );
+    assert_eq!(stored.status(), NodeStatus::Online);
+}
+
+#[tokio::test]
+async fn record_observed_state_never_changes_server_status() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let node = Node::new(
+        NodeId::new(),
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    nodes.create(&node).await.expect("stored");
+    let mut server = server_on(node.id());
+    server.mark_running().expect("a running server");
+    servers.create(&server).await.expect("stored");
+    let service = NodeService::new(
+        nodes,
+        servers.clone(),
+        Arc::new(FakeNodeGateway::answering_for(node.id())),
+        clock.clone(),
+        deployment_ports(),
+        audit_sink(),
+    );
+
+    service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+
+    let stored = servers
+        .find_by_id(server.id())
+        .await
+        .expect("the lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn heartbeat_refreshes_the_capability_snapshot_from_the_gateway() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
+    service
+        .record_observed_state(node.id(), observed_state_at(clock.now()))
+        .await
+        .expect("records");
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+    let reading = service
+        .observed_state(node.id())
+        .await
+        .expect("reads")
+        .expect("stored");
+
+    assert!(
+        reported
+            .capabilities()
+            .is_ready(CapabilityScope::Node, CapabilityOperation::Diagnostics)
+    );
+    assert!(
+        reading
+            .state()
+            .capabilities()
+            .is_ready(CapabilityScope::Node, CapabilityOperation::Diagnostics)
+    );
+}
+
+#[tokio::test]
+async fn observed_state_for_an_unknown_node_is_not_found() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _) = node_service(clock);
+
+    assert!(matches!(
+        service
+            .observed_state(NodeId::new())
+            .await
+            .expect_err("unknown"),
+        DomainError::NotFound { .. }
+    ));
+    assert!(matches!(
+        service
+            .record_observed_state(
+                NodeId::new(),
+                observed_state_at("2026-12-15T10:00:00Z".parse().expect("a valid instant"))
+            )
+            .await
+            .expect_err("unknown"),
+        DomainError::NotFound { .. }
+    ));
 }
 
 #[tokio::test]
@@ -619,6 +905,83 @@ async fn service_with_node_at(
     );
 
     (service, gateway, node)
+}
+
+async fn service_with_node_store_at(
+    name: &str,
+    clock: Arc<ManualClock>,
+) -> (
+    NodeService,
+    Arc<InMemoryNodeRepository>,
+    Arc<FakeNodeGateway>,
+    Node,
+) {
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let node = Node::new(
+        NodeId::new(),
+        name.to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    nodes.create(&node).await.expect("stored");
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
+    let service = NodeService::new(
+        nodes.clone(),
+        servers,
+        gateway.clone(),
+        clock,
+        deployment_ports(),
+        audit_sink(),
+    );
+
+    (service, nodes, gateway, node)
+}
+
+fn observed_state_at(observed_at: jiff::Timestamp) -> NodeObservedState {
+    let capabilities = NodeCapabilities::from_entries(BTreeMap::from([
+        (
+            (CapabilityScope::Node, CapabilityOperation::SystemInfo),
+            CapabilityState::Ready,
+        ),
+        (
+            (CapabilityScope::Node, CapabilityOperation::Firewall),
+            CapabilityState::unavailable("nft is absent").expect("a reason"),
+        ),
+        (
+            (
+                CapabilityScope::Instance(InstanceKind::Vm),
+                CapabilityOperation::InstanceCreate,
+            ),
+            CapabilityState::Unsupported,
+        ),
+    ]))
+    .expect("a valid snapshot");
+
+    NodeObservedState::new(
+        "boot-1",
+        7,
+        observed_at,
+        NodeHealth::Healthy,
+        BTreeMap::from([("agent".to_owned(), "0.1.0".to_owned())]),
+        capabilities,
+        vec![ObservedDataRoot::new("volumes", true, true, 1_000, 400, None).expect("a valid root")],
+        FirewallEnforcement::Enforced,
+        None,
+        vec![
+            ObservedInstance::new(
+                "vm-1",
+                InstanceKind::Vm,
+                ObservedLifecycle::Running,
+                observed_at,
+            )
+            .expect("a valid instance"),
+        ],
+    )
+    .expect("a valid snapshot")
 }
 
 #[tokio::test]
@@ -1003,4 +1366,355 @@ async fn push_failure_still_saves_the_node_update() {
         .expect("lookup")
         .expect("the node is present");
     assert_eq!(saved.base_directory(), "/srv/updated");
+}
+
+fn with_evictor(service: NodeService) -> (NodeService, FakeNodeChannelControl) {
+    let evictor = FakeNodeChannelControl::new();
+    (
+        service.with_channel_control(Arc::new(evictor.clone())),
+        evictor,
+    )
+}
+
+async fn stored_node(nodes: &Arc<InMemoryNodeRepository>, id: NodeId) -> Node {
+    nodes
+        .find_by_id(id)
+        .await
+        .expect("lookup")
+        .expect("the node is present")
+}
+
+#[tokio::test]
+async fn enrollment_records_the_certificate_fingerprint_expiry_and_evicts_channels() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, nodes) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let (service, evictor) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let token = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+
+    let result = service
+        .enroll(node.id(), &token.token, "csr-pem")
+        .await
+        .expect("enrolled");
+
+    let stored = stored_node(&nodes, node.id()).await;
+    assert_eq!(
+        stored.certificate_fingerprint(),
+        Some(result.fingerprint_sha256.as_str())
+    );
+    assert_eq!(stored.certificate_not_after(), Some(result.not_after));
+    assert_eq!(
+        result.not_after,
+        clock.now() + jiff::SignedDuration::from_secs(NODE_CERTIFICATE_TTL_SECONDS)
+    );
+    assert_eq!(authority.ttls(), vec![NODE_CERTIFICATE_TTL_SECONDS]);
+    assert_eq!(evictor.evicted(), vec![node.id()]);
+    assert!(
+        !stored.certificate_needs_rotation(clock.now(), NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS)
+    );
+}
+
+#[tokio::test]
+async fn certificate_rotation_requires_the_credential_and_rejects_the_old_certificate() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, _) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let (service, evictor) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let credential = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a credential");
+    let token = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+    let first = service
+        .enroll(node.id(), &token.token, "first-csr")
+        .await
+        .expect("enrolled");
+    service
+        .verify_node_certificate(node.id(), &first.certificate_pem)
+        .await
+        .expect("the current certificate is accepted");
+
+    let refused = service
+        .rotate_certificate(node.id(), "leafnode_read_wrong", "second-csr")
+        .await;
+    assert!(matches!(refused, Err(DomainError::Forbidden)));
+
+    let second = service
+        .rotate_certificate(node.id(), &credential, "second-csr")
+        .await
+        .expect("rotated");
+
+    assert_ne!(second.fingerprint_sha256, first.fingerprint_sha256);
+    assert!(matches!(
+        service
+            .verify_node_certificate(node.id(), &first.certificate_pem)
+            .await,
+        Err(DomainError::Forbidden)
+    ));
+    service
+        .verify_node_certificate(node.id(), &second.certificate_pem)
+        .await
+        .expect("the new certificate is accepted");
+    assert_eq!(evictor.evicted(), vec![node.id(), node.id()]);
+}
+
+#[tokio::test]
+async fn an_expired_certificate_is_refused_and_reads_as_needing_rotation() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, nodes) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority,
+    );
+    let (service, _) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let token = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+    let result = service
+        .enroll(node.id(), &token.token, "csr-pem")
+        .await
+        .expect("enrolled");
+
+    clock.advance(NODE_CERTIFICATE_TTL_SECONDS - NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS + 1);
+    let stored = stored_node(&nodes, node.id()).await;
+    assert!(
+        stored.certificate_needs_rotation(clock.now(), NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS)
+    );
+
+    clock.advance(NODE_CERTIFICATE_ROTATION_WINDOW_SECONDS);
+    assert!(matches!(
+        service
+            .verify_node_certificate(node.id(), &result.certificate_pem)
+            .await,
+        Err(DomainError::Forbidden)
+    ));
+}
+
+#[tokio::test]
+async fn revoking_a_certificate_records_it_evicts_and_refuses_the_certificate() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let (service, evictor) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+
+    let error = service
+        .revoke_node_certificate(node.id())
+        .await
+        .expect_err("a node without a certificate cannot be revoked");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    let token = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+    let result = service
+        .enroll(node.id(), &token.token, "csr-pem")
+        .await
+        .expect("enrolled");
+    let evictions_before = evictor.evicted().len();
+
+    service
+        .revoke_node_certificate(node.id())
+        .await
+        .expect("revoked");
+
+    assert_eq!(evictor.evicted().len(), evictions_before + 1);
+    assert!(
+        authority
+            .is_revoked(&result.fingerprint_sha256)
+            .await
+            .expect("the revocation list")
+    );
+    assert!(matches!(
+        service
+            .verify_node_certificate(node.id(), &result.certificate_pem)
+            .await,
+        Err(DomainError::Forbidden)
+    ));
+    assert!(matches!(
+        service.revoke_node_certificate(NodeId::new()).await,
+        Err(DomainError::NotFound { .. })
+    ));
+}
+
+#[tokio::test]
+async fn credential_rotation_evicts_active_channels() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let (service, evictor) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let previous = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a credential");
+    assert_eq!(evictor.evicted(), Vec::new());
+
+    let rotated = service.rotate_credential(node.id()).await.expect("rotated");
+
+    assert_eq!(evictor.evicted(), vec![node.id()]);
+    assert!(matches!(
+        service.verify_credential(node.id(), &previous).await,
+        Err(DomainError::Forbidden)
+    ));
+    service
+        .verify_credential(node.id(), &rotated.token)
+        .await
+        .expect("the new credential is accepted");
+}
+
+#[tokio::test]
+async fn publishing_a_pq_public_key_stores_replaces_and_evicts() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, nodes) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let (service, evictor) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let first_key = vec![1u8; 1184];
+    let second_key = vec![2u8; 1184];
+    let node_identity = node.id().to_string();
+
+    let first = service
+        .publish_pq_public_key(node.id(), &first_key)
+        .await
+        .expect("published");
+
+    let stored = stored_node(&nodes, node.id()).await;
+    assert_eq!(stored.pq_key_object(), Some(first.as_str()));
+    assert_eq!(
+        stored.pq_key_expires_at(),
+        Some(clock.now() + jiff::SignedDuration::from_secs(NODE_PQ_KEY_TTL_SECONDS))
+    );
+    assert_eq!(evictor.evicted(), vec![node.id()]);
+    assert_eq!(
+        authority
+            .verify_pq_public_key(&first, &node_identity, clock.now())
+            .await
+            .expect("the published object verifies"),
+        first_key
+    );
+    assert!(
+        authority
+            .verify_pq_public_key(&first, "another-node", clock.now())
+            .await
+            .is_err(),
+        "a wrong node id is rejected"
+    );
+    assert!(
+        authority
+            .verify_pq_public_key(
+                &first,
+                &node_identity,
+                clock.now() + jiff::SignedDuration::from_secs(NODE_PQ_KEY_TTL_SECONDS + 1),
+            )
+            .await
+            .is_err(),
+        "an expired object is rejected"
+    );
+
+    let second = service
+        .publish_pq_public_key(node.id(), &second_key)
+        .await
+        .expect("replaced");
+
+    assert_ne!(second, first);
+    let stored = stored_node(&nodes, node.id()).await;
+    assert_eq!(stored.pq_key_object(), Some(second.as_str()));
+    assert_eq!(evictor.evicted(), vec![node.id(), node.id()]);
+    assert_eq!(
+        authority
+            .verify_pq_public_key(&second, &node_identity, clock.now())
+            .await
+            .expect("the replacement object verifies"),
+        second_key
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_pq_object_is_rejected() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, _) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let (service, _) = with_evictor(service);
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers");
+    let object = service
+        .publish_pq_public_key(node.id(), &vec![3u8; 1184])
+        .await
+        .expect("published");
+    let fingerprint = authority
+        .certificate_fingerprint(&object)
+        .await
+        .expect("the fingerprint");
+    authority
+        .revoke_certificate(&fingerprint)
+        .await
+        .expect("revoked");
+
+    assert!(
+        authority
+            .verify_pq_public_key(&object, &node.id().to_string(), clock.now())
+            .await
+            .is_err(),
+        "a revoked object is rejected"
+    );
 }

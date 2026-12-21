@@ -5,10 +5,12 @@
 //! provider asks it rather than tracking state of its own.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use agent_core::capabilities::{CapabilityOperation, ProviderDeclaration};
 use agent_core::kind::InstanceKind;
 use agent_core::provider::{
     ConsoleInput, ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
@@ -19,6 +21,7 @@ use agent_core::stats::InstanceStats;
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use leaf_kernel::error::DomainError;
+use node_config::{BootstrapConfig, ConfigHandle, ConfigSnapshot, DataRootPurpose};
 use tokio::sync::mpsc;
 
 use crate::api::{IncusApi, IncusCreate, IncusError, IncusKind, IncusStatus};
@@ -53,10 +56,44 @@ pub(crate) enum TransferKind {
     },
 }
 
+/// Provider settings resolved from the current node configuration snapshot.
+///
+/// The Incus socket comes from `bootstrap.providers.incus_socket` and the
+/// volumes root from the desired data root whose purposes include `volumes`.
+/// Node configuration has no VNC host field, so the host remains the
+/// construction setting supplied to [`IncusProvider::with_vnc_host`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncusSettings {
+    socket_path: PathBuf,
+    volumes_root: Option<PathBuf>,
+    vnc_host: String,
+}
+
+impl IncusSettings {
+    /// The Incus daemon unix socket path.
+    #[must_use]
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+
+    /// The data root serving instance volumes, when one is configured.
+    #[must_use]
+    pub fn volumes_root(&self) -> Option<&Path> {
+        self.volumes_root.as_deref()
+    }
+
+    /// The VNC websocket host the panel connects to.
+    #[must_use]
+    pub fn vnc_host(&self) -> &str {
+        &self.vnc_host
+    }
+}
+
 /// The provider that hosts containers and virtual machines on Incus.
 #[derive(Clone)]
 pub struct IncusProvider {
     api: Arc<IncusApi>,
+    config: ConfigHandle,
     vnc_host: String,
     fetcher: Arc<dyn UrlFetcher>,
     transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
@@ -70,11 +107,73 @@ impl IncusProvider {
     pub fn new(api: Arc<IncusApi>) -> Self {
         Self {
             api,
+            config: ConfigHandle::new(ConfigSnapshot::from_bootstrap(BootstrapConfig::default())),
             vnc_host: "127.0.0.1".to_owned(),
             fetcher: Arc::new(HttpFetcher),
             transfers: Arc::new(Mutex::new(BTreeMap::new())),
             cpu_samples: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    /// Read provider settings from `config` on every operation instead of
+    /// capturing them at construction.
+    #[must_use]
+    pub fn with_config(mut self, config: ConfigHandle) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// The settings resolved from the current configuration snapshot.
+    #[must_use]
+    pub fn settings(&self) -> IncusSettings {
+        let snapshot = self.config.current();
+        let socket_path = snapshot
+            .bootstrap()
+            .providers()
+            .incus_socket()
+            .to_path_buf();
+        let volumes_root = snapshot.desired().and_then(|desired| {
+            desired
+                .data_roots()
+                .iter()
+                .find(|root| root.purposes().contains(&DataRootPurpose::Volumes))
+                .map(|root| root.path().to_path_buf())
+        });
+        IncusSettings {
+            socket_path,
+            volumes_root,
+            vnc_host: self.vnc_host.clone(),
+        }
+    }
+
+    /// The capability operations Incus serves for containers and VMs.
+    ///
+    /// Passthrough is absent because the provider reports it unsupported, and
+    /// the node-level operations (firewall, dynamic mapping, system info,
+    /// diagnostics) are not provider capabilities.
+    #[must_use]
+    pub fn declaration(&self) -> ProviderDeclaration {
+        ProviderDeclaration::new(
+            self.kinds(),
+            &[
+                CapabilityOperation::InstanceCreate,
+                CapabilityOperation::InstanceDelete,
+                CapabilityOperation::InstancePower,
+                CapabilityOperation::InstanceStatus,
+                CapabilityOperation::InstanceStats,
+                CapabilityOperation::Console,
+                CapabilityOperation::Vnc,
+                CapabilityOperation::Media,
+                CapabilityOperation::OsImages,
+                CapabilityOperation::Storage,
+                CapabilityOperation::Lifecycle,
+                CapabilityOperation::Network,
+                CapabilityOperation::Exec,
+                CapabilityOperation::Files,
+                CapabilityOperation::Backups,
+                CapabilityOperation::Transfers,
+            ],
+        )
     }
 
     /// The active transfer state for an instance, when one is running.
@@ -196,6 +295,10 @@ impl InstanceProvider for IncusProvider {
         &[InstanceKind::Container, InstanceKind::Vm]
     }
 
+    fn declared_operations(&self) -> Vec<CapabilityOperation> {
+        self.declaration().operations().to_vec()
+    }
+
     async fn create(
         &self,
         spec: InstanceSpec,
@@ -261,6 +364,7 @@ impl InstanceProvider for IncusProvider {
                 memory_mb: spec.memory_mb(),
                 disk_gb: spec.disk_gb(),
                 network: Some(network.clone()),
+                pool: None,
             })
             .await
         {

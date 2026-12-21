@@ -13,6 +13,9 @@ set positional-arguments
 backend := "backend"
 frontend := "frontend"
 
+
+# The isolated node services started by the node profile.
+node-services := "node-agent firewall-executor incus-executor docker-policy-broker game-executor wings upnp-service host-facts"
 # The docker client every recipe and script uses. Plain `docker` needs the user
 # in the docker group; on a host where that is not wanted, run everything
 # through sudo instead: `LEAF_DOCKER='sudo docker' just verify`, or once per
@@ -49,7 +52,7 @@ build-panel:
 # the cached rust-build stage.
 build-images: build-panel
     {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
-    {{docker-cmd}} compose --profile node build node
+    {{docker-cmd}} compose --profile node build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g)
 
 # Build every Docker image, start the real-node dev stack, and start the
 # frontend dev server.
@@ -122,21 +125,19 @@ dev-up: build-panel
     echo "dev-up: the mock node never came online (status: ${status:-missing}); run just dev-logs" >&2; exit 1
 
 # Build the panel and node images, start the real-node dev stack: Postgres,
-# development certificates, migrations, the node container running the
-# real-provider agent and Wings, and the panel container running the API and
-# job worker. The node is seeded as `node-1` at `node-1:7171` (the panel maps
-# that name to the host) with free allocations, and the mock node is stopped so
-# placement uses Incus. The API is published on host loopback, so Vite (`just
-# web`) proxies to it. `dev-real` waits for the health route and for the worker
+# development certificates, migrations, the isolated node services (agent,
+# executors and Wings), and the panel container running the API and job worker.
+# The node is seeded as `node-1` at `node-1:7171` (the panel maps that name to
+# the host) with free allocations, and the mock node is stopped so placement
+# uses Incus. The API is published on host loopback, so Vite (`just web`)
+# proxies to it. `dev-real` waits for the health route and for the worker
 # heartbeat to bring `node-1` online.
-dev-real: build-panel
-    just node-up
+dev-real: node-up
     {{docker-cmd}} compose up -d --wait postgres
     mkdir -p data/pki data/logs
-    # `pki init` replaces the CA, so both commands run only when their files are
-    # missing. The node certificate is issued for `node-1`, the panel's node id.
-    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
-    [ -f data/pki/node-1.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
+    # `node-up` issued the development CA and the node-1 certificate into
+    # ./data/pki and seeded the node's own PKI volume, so only migrations run
+    # here.
     {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
     # Stop the mock agent so placement cannot pick the mock node, then seed the
     # real node and its free allocations before the panel and worker start.
@@ -167,15 +168,15 @@ dev-real: build-panel
         fi; \
         sleep 1; \
     done; \
-    echo "dev-real: the real node never came online (status: ${status:-missing}); see docker compose logs node and just dev-logs" >&2; exit 1
+    echo "dev-real: the real node never came online (status: ${status:-missing}); see docker compose logs node-agent and just dev-logs" >&2; exit 1
 
-# Follow the stack's logs: panel, mock agent and node.
+# Follow the stack's logs: panel, mock agent and every node service.
 dev-logs:
-    {{docker-cmd}} compose --profile dev --profile node logs -f panel agent node
+    {{docker-cmd}} compose --profile dev --profile node logs -f panel agent {{node-services}}
 
 # Stop the stack. The database, certificates and images survive.
 dev-down:
-    {{docker-cmd}} compose --profile dev --profile node stop panel agent node
+    {{docker-cmd}} compose --profile dev --profile node stop panel agent {{node-services}}
 
 # Create the development certificate authority and the panel client certificate.
 pki-init:
@@ -185,47 +186,50 @@ pki-init:
 agent-issue-cert:
     {{cargo-run-pki}} run -q -p leaf-agent -- --issue-node-cert
 
-# Check that the node container is running the real-provider agent. The node
-# entrypoint starts the agent and Wings together, so this only reports state.
+# Check that the node-agent container is running the real-provider agent.
 agent-real:
-    @if {{docker-cmd}} compose --profile node exec -T node bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
-        echo "agent-real: the real node agent is running in the node container"; \
+    @if {{docker-cmd}} compose --profile node exec -T node-agent bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
+        echo "agent-real: the real node agent is running in the node-agent container"; \
     else \
         echo "agent-real: the node agent is not running; start the node with just node-up" >&2; exit 1; \
     fi
 
-# Bring the node runtime up: check the host sockets, build the image, start the
-# container, and wait for the agent port. Idempotent; the node container mounts
-# the host Incus and Docker sockets and logs both processes to Docker.
-node-up:
+# Bring the node runtime up: check the host sockets, build the images, seed the
+# node certificate into its PKI volume, start the isolated node services, and
+# wait for the agent on port 7171. Idempotent: an existing Incus pool, network,
+# or instance is left untouched, and the node services keep their named
+# config/state volumes.
+node-up: build-panel
     @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
     @{{docker-cmd}} network inspect leaf-install >/dev/null 2>&1 || {{docker-cmd}} network create --driver bridge leaf-install
-    {{docker-cmd}} compose --profile node build node
+    {{docker-cmd}} compose --profile node build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g)
     mkdir -p data/pki
-    {{docker-cmd}} compose --profile node up -d node
-    @cid="$({{docker-cmd}} compose --profile node ps -q node)"; \
-    if [ -z "$cid" ]; then \
-        echo "node-up: the node container is not running" >&2; exit 1; \
-    fi; \
-    for _ in $(seq 1 120); do \
-        if {{docker-cmd}} exec "$cid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
+    # The agent refuses to serve without its own certificate and the CA that
+    # verifies the panel; issue them into ./data/pki when missing, then seed
+    # only the node's own identity into the node-1-pki volume.
+    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    [ -f data/pki/node-1.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
+    {{docker-cmd}} compose --profile node run --rm -T --no-deps --entrypoint /bin/sh -v "$(pwd)/data/pki:/seed:ro" node-agent -c 'mkdir -p /etc/leaf/pki && cp /seed/ca.pem /seed/node-1.pem /seed/node-1-key.pem /etc/leaf/pki/ && if [ -f /seed/grant-verifying-key ]; then cp /seed/grant-verifying-key /etc/leaf/pki/; fi'
+    {{docker-cmd}} compose --profile node up -d --wait
+    @for _ in $(seq 1 120); do \
+        if bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
             echo "node-up: the node runtime is ready"; exit 0; \
         fi; \
-        if [ -z "$({{docker-cmd}} inspect --format '{{"{{"}}.State.Running}}' "$cid" 2>/dev/null | grep true)" ]; then \
-            echo "node-up: the node container is not running; see docker logs $cid" >&2; exit 1; \
+        if [ -z "$({{docker-cmd}} compose --profile node ps -q node-agent)" ]; then \
+            echo "node-up: the node-agent container is not running; run just node-wings" >&2; exit 1; \
         fi; \
         sleep 1; \
     done; \
-    echo "node-up: the node runtime did not become ready within 2 minutes; see docker logs $cid" >&2; exit 1
+    echo "node-up: the node runtime did not become ready within 2 minutes; run just node-wings" >&2; exit 1
 
-# Configure the host Incus daemon the node container uses. Run with sudo.
+# Configure the host Incus daemon, data roots and install network. Run with sudo.
 node-init:
-    bash scripts/setup-host.sh
+    sudo bash scripts/setup-host.sh
 
-# A root shell in the node container.
+# A shell in the node-agent container.
 node-shell:
-    {{docker-cmd}} compose --profile node exec node bash
+    {{docker-cmd}} compose --profile node exec node-agent bash
 
 # Print how to open the host Incus WebUI. The panel's instances live in the
 # host Incus daemon.
@@ -233,18 +237,19 @@ node-webui:
     incus config set core.https_address=:8443
     echo "node-webui: host Incus is configured; run incus webui (or open https://127.0.0.1:8443)"
 
-# Follow the node container's logs (agent and Wings).
+# Follow the isolated node services' logs (agent, executors and Wings).
 node-wings:
-    {{docker-cmd}} compose --profile node logs -f node
+    {{docker-cmd}} compose --profile node logs -f {{node-services}}
 
-# Stop the node container. Host Incus state survives because it lives on the
-# host, not in a container volume.
+# Stop the node services. Host Incus state and the named config/state volumes
+# survive.
 node-down:
-    {{docker-cmd}} compose --profile node stop node
+    {{docker-cmd}} compose --profile node stop {{node-services}}
 
-# Stop and remove the node container. Host Incus instances and state survive.
+# Stop and remove the node service containers. Host Incus instances and the
+# named config/state volumes survive.
 node-clean:
-    {{docker-cmd}} compose --profile node rm --stop --force node
+    {{docker-cmd}} compose --profile node rm --stop --force {{node-services}}
 
 # --- Windows-only fallbacks -----------------------------------------------
 # The WSL2 guest as the node, for a Windows workstation that wants host-native

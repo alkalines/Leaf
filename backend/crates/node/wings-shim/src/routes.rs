@@ -2,6 +2,10 @@
 
 use std::sync::PoisonError;
 
+use agent_core::{
+    ActivityReport, ArchiveCallbackEventPayload, ContainerStatusEventPayload,
+    InstallLogEventPayload, ResetEventPayload, ShimEventKind, TransferStatusEventPayload,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -10,7 +14,6 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::sftp::{SftpFailure, SftpRequest};
 use crate::{InstallScript, ServerState, Shim, TransferStatus, state_from_wings};
 
 pub(crate) fn router(shim: Shim) -> Router {
@@ -37,20 +40,21 @@ pub(crate) fn router(shim: Shim) -> Router {
         )
         .route("/api/remote/backups/{backup}/restore", post(post_restore))
         .route("/api/remote/activity", post(post_activity))
-        .route("/api/remote/sftp/auth", post(post_sftp_auth))
         .fallback(not_implemented)
         .with_state(shim)
+}
+
+async fn emit(shim: &Shim, kind: ShimEventKind, payload: Value) -> Result<(), Failure> {
+    shim.emit(kind, payload)
+        .await
+        .map_err(|error| Failure::Upstream(error.to_string()))
 }
 
 /// A shim answer, in the shape Wings parses.
 #[derive(Debug)]
 enum Failure {
-    /// The SFTP password or key was not a valid pair.
-    Unauthorized,
     /// The node credential or server ownership check refused the request.
     Forbidden,
-    /// Too many failed SFTP logins inside the window.
-    TooManyRequests,
     /// The shim does not know that server.
     NotFound,
     /// The shim does not know that backup or restore.
@@ -76,6 +80,7 @@ impl From<crate::BackupError> for Failure {
                 Self::BadRequest("the backup is not stored on an S3 host".to_owned())
             }
             BackupError::Invalid(detail) => Self::BadRequest(detail),
+            BackupError::AccessUnavailable => Self::Upstream(error.to_string()),
             BackupError::Store(detail) => Self::Upstream(detail),
         }
     }
@@ -84,12 +89,7 @@ impl From<crate::BackupError> for Failure {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let (status, detail) = match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid credentials".to_owned()),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_owned()),
-            Self::TooManyRequests => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many failed attempts".to_owned(),
-            ),
             Self::NotFound => (
                 StatusCode::NOT_FOUND,
                 "the panel does not know that server".to_owned(),
@@ -301,6 +301,14 @@ async fn post_install(
     if let Some(backup) = started_restore {
         shim.record(&format!("restore {uuid}"), &format!("started {backup}"));
     }
+    let payload = serde_json::to_value(InstallLogEventPayload::new(
+        uuid,
+        report.successful,
+        report.reinstall,
+        Some(outcome.to_owned()),
+    ))
+    .map_err(|error| Failure::Upstream(error.to_string()))?;
+    emit(&shim, ShimEventKind::InstallLog, payload).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -328,6 +336,9 @@ async fn post_archive(
             "failure"
         },
     );
+    let payload = serde_json::to_value(ArchiveCallbackEventPayload::new(uuid, flag.successful))
+        .map_err(|error| Failure::Upstream(error.to_string()))?;
+    emit(&shim, ShimEventKind::ArchiveCallback, payload).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -381,11 +392,19 @@ async fn post_transfer(
     }
 
     shim.record(&format!("transfer {uuid}"), &state);
+    let payload = serde_json::to_value(TransferStatusEventPayload::new(
+        uuid,
+        state,
+        success,
+        record.source_node,
+        record.target_node,
+    ))
+    .map_err(|error| Failure::Upstream(error.to_string()))?;
+    emit(&shim, ShimEventKind::TransferCallback, payload).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What Wings posts when a server changes state.
 #[derive(Debug, Deserialize)]
 struct StateChange {
     data: StateChangeBody,
@@ -421,6 +440,14 @@ async fn post_status(
             change.data.previous_state, change.data.new_state
         ),
     );
+    let payload = serde_json::to_value(ContainerStatusEventPayload::new(
+        uuid,
+        change.data.previous_state,
+        change.data.new_state,
+        state.as_str(),
+    ))
+    .map_err(|error| Failure::Upstream(error.to_string()))?;
+    emit(&shim, ShimEventKind::ContainerStatus, payload).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -475,7 +502,9 @@ async fn reset(State(shim): State<Shim>, headers: HeaderMap) -> Result<StatusCod
         shim.record(&what, &outcome);
     }
     shim.record("reset", "success");
-
+    let payload = serde_json::to_value(ResetEventPayload::new(caller))
+        .map_err(|error| Failure::Upstream(error.to_string()))?;
+    emit(&shim, ShimEventKind::Reset, payload).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -511,39 +540,23 @@ async fn post_activity(
         if item.event.is_empty() || item.server.is_empty() {
             continue;
         }
-        shim.record_activity(crate::ActivityEvent {
-            event: item.event,
-            server: item.server,
-            user: item.user.filter(|user| !user.is_empty()),
-            ip: (!item.ip.is_empty()).then_some(item.ip),
-            properties: if item.metadata.is_null() {
-                json!({})
-            } else {
-                item.metadata
-            },
-        });
+        let properties = if item.metadata.is_null() {
+            json!({})
+        } else {
+            item.metadata
+        };
+        let report = ActivityReport::new(item.event, item.server, properties)
+            .with_actor_id(item.user.filter(|user| !user.is_empty()))
+            .with_ip((!item.ip.is_empty()).then_some(item.ip));
+        let payload =
+            serde_json::to_value(&report).map_err(|error| Failure::Upstream(error.to_string()))?;
+        emit(&shim, ShimEventKind::Activity, payload).await?;
     }
     shim.record("activity", "recorded");
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn post_sftp_auth(
-    State(shim): State<Shim>,
-    headers: HeaderMap,
-    Json(request): Json<SftpRequest>,
-) -> Result<Json<Value>, Failure> {
-    let caller = authorize(&shim, &headers)?;
-
-    match shim.authenticate_sftp(&caller, &request) {
-        Ok(response) => Ok(Json(response)),
-        Err(SftpFailure::Throttled) => Err(Failure::TooManyRequests),
-        Err(SftpFailure::InvalidCredentials) => Err(Failure::Unauthorized),
-        Err(SftpFailure::Denied { .. }) => Err(Failure::Forbidden),
-    }
-}
-
-/// The backup parts Wings fetches before an upload or restore.
 #[derive(Debug, Deserialize)]
 struct BackupQuery {
     #[serde(default)]

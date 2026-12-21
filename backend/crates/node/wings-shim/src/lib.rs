@@ -1,26 +1,31 @@
 //! The shim answers the Wings remote contract captured in `ENDPOINTS.md`.
 //!
-//! Wings calls the panel for the server list, one server's configuration, its
+//! Wings calls the shim for the server list, one server's configuration, its
 //! install script, and to report what happened. The shim holds that state in
 //! memory, filled from what the agent received over gRPC, and never reaches the
-//! panel's database. It also answers the daemon-facing SFTP authentication,
-//! state reset, transfer callback, and container status endpoints.
+//! panel's database. It also answers the state reset, transfer callback, and
+//! container status endpoints. Its listener binds loopback or a Unix socket
+//! only, and it no longer authenticates direct SFTP logins.
 
 mod backup;
+mod bind;
+mod credential;
 mod routes;
-mod sftp;
 
 use backup::BackupTracker;
 pub use backup::{
-    BackupError, BackupPart, BackupRecord, BackupReport, BackupSubscription,
+    BackupError, BackupPart, BackupRecord, BackupReport, BackupStorageAccess, BackupSubscription,
     MAX_CONCURRENT_UPLOADS, MAX_PART_SIZE, MAX_PARTS, MIN_PART_SIZE, PART_URL_EXPIRY_SECONDS,
     RestoreRecord, RestoreSubscription, UploadParts,
 };
+pub use bind::{ShimBind, ShimBindError, ShimListener, ShimServeError, serve};
+pub use credential::{CredentialError, NodeLocalCredential, PANEL_CREDENTIAL_PREFIXES};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use agent_core::state::InstanceState;
+use agent_core::{ShimEvent, ShimEventError, ShimEventKind, ShimEventSink};
 use axum::Router;
 use axum::http::HeaderMap;
 use jiff::Timestamp;
@@ -31,57 +36,104 @@ use serde_json::Value;
 /// How long a container status report stays authoritative, in seconds.
 pub const STATUS_FRESHNESS_SECS: i64 = 30;
 
-/// How many failed SFTP logins inside the window trigger throttling.
-pub const SFTP_FAILURE_LIMIT: usize = 5;
-
-/// The window in which failed SFTP logins count toward throttling, in seconds.
-pub const SFTP_FAILURE_WINDOW_SECS: i64 = 60;
-
 /// The identity Wings authenticates with.
 ///
 /// The fork sends `Authorization: Bearer <token_id>.<token>` and repeats both in
-/// the user agent; the shim accepts a credential from its configuration and
-/// refuses anything else with a 4xx, which Wings does not retry. The credential's
-/// token id names the node it belongs to.
+/// the user agent; the shim accepts a validated node-local credential and
+/// refuses anything else with a 4xx, which Wings does not retry. The token id
+/// names the node it belongs to, and the token is distinct from panel-issued
+/// credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credentials {
-    /// The token id, the part before the dot.
-    pub token_id: String,
-    /// The token, the part after the dot.
-    pub token: String,
-    /// When the credential stops being accepted; `None` means it never expires.
-    pub expires_at: Option<Timestamp>,
+    token_id: String,
+    token: NodeLocalCredential,
+    expires_at: Option<Timestamp>,
 }
 
 impl Credentials {
     /// Build a pair that does not expire.
-    #[must_use]
-    pub fn new(token_id: impl Into<String>, token: impl Into<String>) -> Self {
-        Self {
-            token_id: token_id.into(),
-            token: token.into(),
-            expires_at: None,
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the token id is malformed or the token
+    /// is not a valid node-local credential.
+    pub fn new(
+        token_id: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Result<Self, CredentialError> {
+        let credential = NodeLocalCredential::new(token)?;
+        Self::node_local(token_id, credential)
     }
 
     /// Build a short-lived pair that stops being accepted at `expires_at`.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the token id is malformed or the token
+    /// is not a valid node-local credential.
     pub fn expiring(
         token_id: impl Into<String>,
         token: impl Into<String>,
         expires_at: Timestamp,
-    ) -> Self {
-        Self {
-            token_id: token_id.into(),
-            token: token.into(),
-            expires_at: Some(expires_at),
-        }
+    ) -> Result<Self, CredentialError> {
+        let credential = NodeLocalCredential::new(token)?;
+        Self::expiring_node_local(token_id, credential, expires_at)
+    }
+
+    /// Build a pair from an already validated node-local credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the token id is malformed.
+    pub fn node_local(
+        token_id: impl Into<String>,
+        credential: NodeLocalCredential,
+    ) -> Result<Self, CredentialError> {
+        let token_id = validate_token_id(token_id.into())?;
+        Ok(Self {
+            token_id,
+            token: credential,
+            expires_at: None,
+        })
+    }
+
+    /// Build a short-lived pair from an already validated node-local credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the token id is malformed.
+    pub fn expiring_node_local(
+        token_id: impl Into<String>,
+        credential: NodeLocalCredential,
+        expires_at: Timestamp,
+    ) -> Result<Self, CredentialError> {
+        let mut credentials = Self::node_local(token_id, credential)?;
+        credentials.expires_at = Some(expires_at);
+        Ok(credentials)
+    }
+
+    /// The node identity the token id names.
+    #[must_use]
+    pub fn token_id(&self) -> &str {
+        &self.token_id
     }
 
     /// Whether the pair is this credential and has not expired at `now`.
     fn valid(&self, token: &str, now: Timestamp) -> bool {
-        self.token == token && self.expires_at.is_none_or(|at| now < at)
+        self.token.expose_secret() == token && self.expires_at.is_none_or(|at| now < at)
     }
+}
+
+fn validate_token_id(token_id: String) -> Result<String, CredentialError> {
+    if token_id.is_empty()
+        || token_id.len() > 256
+        || token_id.chars().any(|character| {
+            character.is_whitespace() || character.is_control() || character == '.'
+        })
+    {
+        return Err(CredentialError::InvalidTokenId);
+    }
+    Ok(token_id)
 }
 
 /// One server as Wings needs it: an id and the two raw documents it passes to
@@ -229,73 +281,11 @@ pub enum TransferStatus {
     Failed(String),
 }
 
-/// How a user reaches a server over SFTP.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SftpAccess {
-    /// The server's owner, with every permission.
-    Owner,
-    /// A panel administrator, with every permission.
-    Admin,
-    /// A subuser with an explicit permission set.
-    Subuser {
-        /// The `<area>.<action>` permissions the subuser holds.
-        permissions: Vec<String>,
-    },
-}
-
-/// One user's SFTP login for one server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SftpAccount {
-    /// The login username, the part before the dot in `user.server`.
-    pub username: String,
-    /// The server's uuid.
-    pub server: String,
-    /// The password, when password authentication is allowed.
-    pub password: Option<String>,
-    /// The registered SSH public keys, in `authorized_keys` form.
-    pub ssh_keys: Vec<String>,
-    /// The user's relation to the server.
-    pub access: SftpAccess,
-}
-
-/// One activity record the shim keeps for the panel.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityEvent {
-    /// The event name, such as `server:sftp.deny`.
-    pub event: String,
-    /// The server the event concerns.
-    pub server: String,
-    /// The user the event names, when known.
-    pub user: Option<String>,
-    /// The client address, when known.
-    pub ip: Option<String>,
-    /// Event-specific properties.
-    pub properties: Value,
-}
-
-/// One activity record in the shape the agent drains to the panel.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityRecord {
-    /// The user id that performed the action, when known.
-    pub user: Option<String>,
-    /// The server id the event concerns.
-    pub server: Option<String>,
-    /// The event name.
-    pub event: String,
-    /// Event-specific metadata.
-    pub metadata: Value,
-    /// The client address, when reported.
-    pub ip: Option<String>,
-    /// The reported timestamp.
-    pub timestamp: Option<String>,
-}
-
 /// One server the shim answers for, with the daemon state around it.
 #[derive(Debug, Clone)]
 struct ServerEntry {
     record: ServerRecord,
     node: String,
-    short_id: String,
     state: ServerState,
     previous: Option<ServerState>,
     suspended: bool,
@@ -345,14 +335,21 @@ pub struct Shim {
     node: String,
     credentials: Arc<RwLock<BTreeMap<String, Credentials>>>,
     servers: Arc<RwLock<BTreeMap<String, ServerEntry>>>,
-    sftp_accounts: Arc<RwLock<Vec<SftpAccount>>>,
-    sftp_failures: Arc<RwLock<BTreeMap<String, Vec<Timestamp>>>>,
     backups: Arc<RwLock<BTreeMap<String, BackupHolding>>>,
     backup_tracker: Arc<BackupTracker>,
     transfers: Arc<RwLock<BTreeMap<String, TransferEntry>>>,
     reports: Arc<RwLock<Vec<(String, String)>>>,
-    activity: Arc<RwLock<Vec<ActivityEvent>>>,
+    events: Arc<dyn ShimEventSink>,
     clock: Arc<dyn Clock>,
+}
+
+struct NoopEventSink;
+
+#[async_trait::async_trait]
+impl ShimEventSink for NoopEventSink {
+    async fn publish(&self, _event: ShimEvent) -> Result<(), ShimEventError> {
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for Shim {
@@ -369,7 +366,7 @@ impl Shim {
     /// this node.
     #[must_use]
     pub fn new(credentials: Credentials) -> Self {
-        let node = credentials.token_id.clone();
+        let node = credentials.token_id().to_owned();
         let node_id = node.clone();
         let mut credentials_map = BTreeMap::new();
         credentials_map.insert(node.clone(), credentials);
@@ -378,15 +375,40 @@ impl Shim {
             node,
             credentials: Arc::new(RwLock::new(credentials_map)),
             servers: Arc::new(RwLock::new(BTreeMap::new())),
-            sftp_accounts: Arc::new(RwLock::new(Vec::new())),
-            sftp_failures: Arc::new(RwLock::new(BTreeMap::new())),
             backups: Arc::new(RwLock::new(BTreeMap::new())),
             backup_tracker: Arc::new(BackupTracker::new(node_id)),
             transfers: Arc::new(RwLock::new(BTreeMap::new())),
             reports: Arc::new(RwLock::new(Vec::new())),
-            activity: Arc::new(RwLock::new(Vec::new())),
+            events: Arc::new(NoopEventSink),
             clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Deliver shim reports to the node channel event sink.
+    #[must_use]
+    pub fn with_event_sink(mut self, sink: Arc<dyn ShimEventSink>) -> Self {
+        self.events = sink;
+        self
+    }
+
+    /// Replace this node's credential, invalidating the previous token.
+    ///
+    /// The caller also writes the new credential to Wings' file and restarts
+    /// or reloads Wings so it stops presenting the old token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the node id is invalid.
+    pub fn rotate_credential(
+        &self,
+        credential: NodeLocalCredential,
+    ) -> Result<(), CredentialError> {
+        let credentials = Credentials::node_local(self.node.clone(), credential)?;
+        self.credentials
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.node.clone(), credentials);
+        Ok(())
     }
 
     /// Accept another node's credential, so the shim can answer for both ends
@@ -396,7 +418,7 @@ impl Shim {
         self.credentials
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(credentials.token_id.clone(), credentials);
+            .insert(credentials.token_id().to_owned(), credentials);
         self
     }
 
@@ -413,10 +435,11 @@ impl Shim {
         self.backup_tracker.node_id()
     }
 
-    /// Replace the S3 transport the backup endpoints use.
+    /// Replace the panel storage access the backup endpoints ask for
+    /// object-scoped presigned parts.
     #[must_use]
-    pub fn with_s3_transport(self, transport: Arc<dyn agent_core::S3Transport>) -> Self {
-        self.backup_tracker.set_s3_transport(transport);
+    pub fn with_backup_storage_access(self, access: Arc<dyn BackupStorageAccess>) -> Self {
+        self.backup_tracker.set_storage_access(access);
         self
     }
 
@@ -466,7 +489,18 @@ impl Shim {
         backup_id: &str,
         report: BackupReport,
     ) -> Result<(), BackupError> {
-        self.backup_tracker.report_backup(backup_id, report).await
+        let successful = report.successful;
+        self.backup_tracker
+            .report_backup(backup_id, report.clone())
+            .await?;
+        let payload = serde_json::json!({
+            "backup_id": backup_id,
+            "successful": successful,
+            "report": report,
+        });
+        self.emit(ShimEventKind::BackupCallback, payload)
+            .await
+            .map_err(|error| BackupError::Store(error.to_string()))
     }
 
     /// Record Wings' restore report and forward it to the agent.
@@ -481,7 +515,14 @@ impl Shim {
     ) -> Result<(), BackupError> {
         self.backup_tracker
             .report_restore(backup_id, successful)
+            .await?;
+        let payload = serde_json::json!({
+            "backup_id": backup_id,
+            "successful": successful,
+        });
+        self.emit(ShimEventKind::RestoreCallback, payload)
             .await
+            .map_err(|error| BackupError::Store(error.to_string()))
     }
 
     /// Add or replace a server on this shim's node, which is how the agent's
@@ -508,7 +549,6 @@ impl Shim {
 
         let state = ServerState::from_instance(record.state);
         let entry = ServerEntry {
-            short_id: short_id_for(&uuid),
             record,
             node: node.to_owned(),
             state,
@@ -585,28 +625,6 @@ impl Shim {
             .and_then(|entry| entry.install_time)
     }
 
-    /// The short identifier an SFTP login may use for this server.
-    #[must_use]
-    pub fn short_id_of(&self, uuid: &str) -> Option<String> {
-        self.servers
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(uuid)
-            .map(|entry| entry.short_id.clone())
-    }
-
-    /// Override the short identifier an SFTP login may use for this server.
-    pub fn set_short_id(&self, uuid: &str, short_id: impl Into<String>) {
-        if let Some(entry) = self
-            .servers
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(uuid)
-        {
-            entry.short_id = short_id.into();
-        }
-    }
-
     /// Move a server into the installing state, remembering the state to
     /// return to when a reinstall finishes.
     #[must_use]
@@ -664,18 +682,6 @@ impl Shim {
             settings.insert("suspended".to_owned(), Value::Bool(true));
         }
         true
-    }
-
-    /// Register an SFTP login for one server.
-    pub fn put_sftp_account(&self, account: SftpAccount) {
-        let mut accounts = self
-            .sftp_accounts
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        accounts.retain(|existing| {
-            !(existing.username == account.username && existing.server == account.server)
-        });
-        accounts.push(account);
     }
 
     /// Record which node holds one backup of a server.
@@ -751,52 +757,6 @@ impl Shim {
             .clone()
     }
 
-    /// The activity records the shim kept for the panel.
-    #[must_use]
-    pub fn activity(&self) -> Vec<ActivityEvent> {
-        self.activity
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Drain the activity records waiting to be reported to the panel.
-    pub fn take_activity(&self) -> Vec<ActivityEvent> {
-        std::mem::take(
-            &mut *self
-                .activity
-                .write()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
-    }
-
-    /// Put activity records back at the front after a failed report.
-    pub fn requeue_activity(&self, events: Vec<ActivityEvent>) {
-        let mut activity = self
-            .activity
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut combined = events;
-        combined.append(&mut activity);
-        *activity = combined;
-    }
-
-    /// Drain the activity records for the agent to forward to the panel.
-    #[must_use]
-    pub fn drain_activity(&self) -> Vec<ActivityRecord> {
-        self.take_activity()
-            .into_iter()
-            .map(|event| ActivityRecord {
-                user: event.user,
-                server: Some(event.server),
-                event: event.event,
-                metadata: event.properties,
-                ip: event.ip,
-                timestamp: None,
-            })
-            .collect()
-    }
-
     pub(crate) fn record(&self, what: &str, outcome: &str) {
         self.reports
             .write()
@@ -804,11 +764,13 @@ impl Shim {
             .push((what.to_owned(), outcome.to_owned()));
     }
 
-    pub(crate) fn record_activity(&self, event: ActivityEvent) {
-        self.activity
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(event);
+    /// Emit one report to the node channel event sink with a fresh event id.
+    pub(crate) async fn emit(
+        &self,
+        kind: ShimEventKind,
+        payload: Value,
+    ) -> Result<(), ShimEventError> {
+        self.events.publish(ShimEvent::new(kind, payload)).await
     }
 
     pub(crate) fn now(&self) -> Timestamp {
@@ -911,13 +873,6 @@ impl Shim {
     }
 }
 
-fn short_id_for(uuid: &str) -> String {
-    uuid.chars()
-        .filter(|character| *character != '-')
-        .take(8)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -944,11 +899,12 @@ mod tests {
     #[test]
     fn only_the_configured_pair_is_accepted() {
         let now: Timestamp = "2026-12-17T12:00:00Z".parse().expect("a timestamp");
-        let credentials = Credentials::new("leaf-dev-node", "leaf-dev-token");
-        assert!(credentials.valid("leaf-dev-token", now));
+        let secret = "node-local-credential-0123456789abcdef";
+        let credentials = Credentials::new("node-1", secret).expect("valid credentials");
+        assert!(credentials.valid(secret, now));
         assert!(!credentials.valid("wrong", now));
 
-        let expired = Credentials::expiring("leaf-dev-node", "leaf-dev-token", now);
-        assert!(!expired.valid("leaf-dev-token", now));
+        let expired = Credentials::expiring("node-1", secret, now).expect("valid credentials");
+        assert!(!expired.valid(secret, now));
     }
 }

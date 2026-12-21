@@ -989,11 +989,7 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario covers node registration, credential refusals, and batch ingestion"
-)]
-async fn daemon_ingestion_requires_the_node_credential() {
+async fn the_removed_node_activity_route_answers_not_found() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let node = Node::new(
@@ -1019,101 +1015,25 @@ async fn daemon_ingestion_requires_the_node_credential() {
         .await
         .expect("issues a credential")
         .token;
-    let foreign = Node::new(
-        NodeId::new(),
-        "foreign-node".to_owned(),
-        "10.0.0.6".to_owned(),
-        7171,
-        "rack-b".to_owned(),
-        NodeStatus::Offline,
-    )
-    .expect("a valid node");
-    fixture
-        .harness
-        .nodes
-        .create(&foreign)
-        .await
-        .expect("stores the foreign node");
-    let foreign_credential = fixture
-        .harness
-        .state
-        .nodes
-        .rotate_credential(foreign.id())
-        .await
-        .expect("issues a foreign credential")
-        .token;
-    let own = server(fixture.owner_id, fixture.node, "owned-srv");
-    let foreign_server = server(fixture.owner_id, NodeId::new(), "foreign-srv");
-    for server in [&own, &foreign_server] {
-        fixture
-            .harness
-            .state
-            .servers
-            .servers()
-            .create(server)
-            .await
-            .expect("creates the server");
-    }
-    let batch = serde_json::json!({
-        "events": [
-            { "event": "server:file.write", "server": own.id().to_string(), "timestamp": "2026-12-01T00:00:00Z" },
-            { "event": "server:file.write", "server": foreign_server.id().to_string() },
-            { "event": "node:heartbeat", "server": own.id().to_string() },
-            { "event": "server:file.read", "server": own.id().to_string(), "timestamp": "garbage" }
-        ]
-    });
+    let batch = serde_json::json!({ "events": [] });
 
-    let admin_session = call(
+    let with_credential = post_node_activity(
+        &app,
+        fixture.node,
+        Some(&format!("Bearer {credential}")),
+        batch.clone(),
+    )
+    .await;
+    assert_eq!(with_credential.status(), StatusCode::NOT_FOUND);
+    let with_session = call(
         &app,
         "POST",
         &fixture.admin,
         &format!("/api/v1/nodes/{}/activity", fixture.node),
-        Some(batch.clone()),
+        Some(batch),
     )
     .await;
-    assert_eq!(admin_session.status(), StatusCode::FORBIDDEN);
-    let foreign_credential = post_node_activity(
-        &app,
-        fixture.node,
-        Some(&format!("Bearer {foreign_credential}")),
-        batch.clone(),
-    )
-    .await;
-    assert_eq!(foreign_credential.status(), StatusCode::FORBIDDEN);
-    let wrong_credential = post_node_activity(
-        &app,
-        fixture.node,
-        Some("Bearer leafnode_read_wrong"),
-        batch.clone(),
-    )
-    .await;
-    assert_eq!(wrong_credential.status(), StatusCode::FORBIDDEN);
-
-    let response = post_node_activity(
-        &app,
-        fixture.node,
-        Some(&format!("Bearer {credential}")),
-        batch,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(json(response).await["stored"], 2);
-
-    let page = domain_audit::AuditRepository::query_activity(
-        fixture.harness.audit.repository.as_ref(),
-        &domain_audit::ActivityQuery::default(),
-        &domain_audit::ActivityScope::Global,
-    )
-    .await
-    .expect("lists");
-    let records: Vec<_> = page
-        .entries()
-        .iter()
-        .filter(|record| record.event().as_str().starts_with("server:file"))
-        .cloned()
-        .collect();
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].properties()["reported_timestamp"], "garbage");
+    assert_eq!(with_session.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

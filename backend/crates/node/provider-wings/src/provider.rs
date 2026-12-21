@@ -14,6 +14,7 @@ use agent_core::backups::{
     BackupArchive, BackupProgressSink, BackupStatus, CreateBackupRequest, DeleteBackupRequest,
     DownloadBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
 };
+use agent_core::capabilities::{CapabilityOperation, ProviderDeclaration};
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::firewall::PrivateNetwork;
 use agent_core::kind::InstanceKind;
@@ -27,7 +28,7 @@ use agent_core::network::{
 };
 use agent_core::passthrough::{PassthroughDeviceInfo, PassthroughKind, PassthroughProvider};
 use agent_core::provider::{
-    ActivityRecord, ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
+    ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
 };
 use agent_core::spec::InstanceSpec;
 use agent_core::state::InstanceState;
@@ -40,6 +41,7 @@ use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use agent_core::{BackupStoreAdapter, BackupStores, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
+use node_config::{BootstrapConfig, ConfigHandle, ConfigSnapshot, DataRootPurpose};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -68,7 +70,8 @@ const STATE_FILE: &str = ".leaf-servers.json";
 pub struct WingsProvider {
     client: WingsClient,
     shim: Shim,
-    data_directory: PathBuf,
+    config: ConfigHandle,
+    fallback_data_directory: PathBuf,
     fetcher: Arc<dyn UrlFetcher>,
     backup_stores: BackupStores,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
@@ -99,7 +102,8 @@ impl WingsProvider {
         let provider = Self {
             client,
             shim,
-            data_directory: PathBuf::from(DEFAULT_DATA_DIRECTORY),
+            config: ConfigHandle::new(ConfigSnapshot::from_bootstrap(BootstrapConfig::default())),
+            fallback_data_directory: PathBuf::from(DEFAULT_DATA_DIRECTORY),
             fetcher: Arc::new(HttpFetcher),
             backup_stores: BackupStores::new(),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
@@ -108,6 +112,15 @@ impl WingsProvider {
         };
         provider.load_state();
         provider
+    }
+
+    /// Read the game volumes root from `config` on every operation instead of
+    /// capturing it at construction.
+    #[must_use]
+    pub fn with_config(mut self, config: ConfigHandle) -> Self {
+        self.config = config;
+        self.load_state();
+        self
     }
 
     /// Replace the per-container Docker network provisioner.
@@ -120,17 +133,36 @@ impl WingsProvider {
         self
     }
 
-    /// Use `directory` as the parent of every server's base directory.
+    /// Use `directory` as the fallback parent of every server's base directory
+    /// when the configuration snapshot has no volumes data root.
     #[must_use]
     pub fn with_data_directory(mut self, directory: impl Into<PathBuf>) -> Self {
-        self.data_directory = directory.into();
+        self.fallback_data_directory = directory.into();
         self.load_state();
         self
     }
 
+    /// The parent directory of every server's base directory.
+    ///
+    /// The desired data root with the `volumes` purpose wins; without one the
+    /// construction fallback applies.
+    fn data_directory(&self) -> PathBuf {
+        let snapshot = self.config.current();
+        snapshot
+            .desired()
+            .and_then(|desired| {
+                desired
+                    .data_roots()
+                    .iter()
+                    .find(|root| root.purposes().contains(&DataRootPurpose::Volumes))
+                    .map(|root| root.path().to_path_buf())
+            })
+            .unwrap_or_else(|| self.fallback_data_directory.clone())
+    }
+
     /// The file that keeps the provider state across agent restarts.
     fn state_path(&self) -> PathBuf {
-        self.data_directory.join(STATE_FILE)
+        self.data_directory().join(STATE_FILE)
     }
 
     /// Restore the servers persisted by a previous agent process and publish
@@ -155,14 +187,15 @@ impl WingsProvider {
         let Ok(bytes) = serde_json::to_vec(&states) else {
             return;
         };
-        if std::fs::create_dir_all(&self.data_directory).is_err() {
+        let directory = self.data_directory();
+        if std::fs::create_dir_all(&directory).is_err() {
             return;
         }
-        let temporary = self.data_directory.join(format!("{STATE_FILE}.tmp"));
+        let temporary = directory.join(format!("{STATE_FILE}.tmp"));
         if std::fs::write(&temporary, bytes).is_err() {
             return;
         }
-        let _ = std::fs::rename(temporary, self.state_path());
+        let _ = std::fs::rename(temporary, directory.join(STATE_FILE));
     }
 
     /// Replace the HTTP client used to pull remote files into a server.
@@ -177,6 +210,31 @@ impl WingsProvider {
     pub fn with_backup_stores(mut self, stores: BackupStores) -> Self {
         self.backup_stores = stores;
         self
+    }
+
+    /// The capability operations Wings serves for game servers.
+    ///
+    /// Lifecycle is absent: Wings reinstalls and resizes a server but does not
+    /// clone, rescue, or migrate one, so the lifecycle operation group stays
+    /// unsupported. VNC, media, OS images, storage, passthrough, and exec are
+    /// absent because Wings reports them unsupported.
+    #[must_use]
+    pub fn declaration(&self) -> ProviderDeclaration {
+        ProviderDeclaration::new(
+            self.kinds(),
+            &[
+                CapabilityOperation::InstanceCreate,
+                CapabilityOperation::InstanceDelete,
+                CapabilityOperation::InstancePower,
+                CapabilityOperation::InstanceStatus,
+                CapabilityOperation::InstanceStats,
+                CapabilityOperation::Console,
+                CapabilityOperation::Network,
+                CapabilityOperation::Files,
+                CapabilityOperation::Backups,
+                CapabilityOperation::Transfers,
+            ],
+        )
     }
 }
 
@@ -338,7 +396,7 @@ fn split_transfer_archive(
 impl WingsProvider {
     /// The base directory for one server's files.
     pub(crate) fn server_root(&self, id: &ExternalId) -> PathBuf {
-        self.data_directory.join(id.as_str())
+        self.data_directory().join(id.as_str())
     }
 
     /// The bytes used by this server's own files, measured on the node and
@@ -668,20 +726,8 @@ impl InstanceProvider for WingsProvider {
         &[InstanceKind::Game]
     }
 
-    fn drain_activity(&self) -> Vec<ActivityRecord> {
-        self.shim
-            .drain_activity()
-            .into_iter()
-            .map(|record| ActivityRecord {
-                user: record.user,
-                server: record.server,
-                event: record.event,
-                metadata_json: serde_json::to_string(&record.metadata)
-                    .unwrap_or_else(|_| "{}".to_owned()),
-                ip: record.ip,
-                timestamp: record.timestamp,
-            })
-            .collect()
+    fn declared_operations(&self) -> Vec<CapabilityOperation> {
+        self.declaration().operations().to_vec()
     }
 
     async fn create(
@@ -780,7 +826,7 @@ impl InstanceProvider for WingsProvider {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
 
-        if let Err(error) = std::fs::create_dir_all(self.data_directory.join(&uuid)) {
+        if let Err(error) = std::fs::create_dir_all(self.data_directory().join(&uuid)) {
             let error =
                 DomainError::unavailable(format!("cannot create the server directory: {error}"));
             progress.failed(&error).await;
@@ -940,7 +986,6 @@ impl agent_core::BackupProvider for WingsProvider {
                 server_uuid: uuid.to_owned(),
                 node_id: self.shim.node_id().to_owned(),
                 schema: request.store.schema().to_owned(),
-                configuration: request.store.configuration().clone(),
                 location: location.clone(),
             })
             .await;
@@ -1043,7 +1088,7 @@ impl agent_core::BackupProvider for WingsProvider {
             return self.restore_extension_backup(id, request).await;
         }
         let adapter = backup_adapter(request.store.schema())?;
-        let location = request.store.require_location()?;
+        request.store.require_location()?;
         if request.backup_id.is_empty() && request.store.schema() != STORE_S3 {
             return Err(DomainError::validation(
                 "store",
@@ -1051,8 +1096,18 @@ impl agent_core::BackupProvider for WingsProvider {
             ));
         }
         let download_url = if adapter == "s3" {
-            let store = S3BackupStore::from_store(&request.store)?;
-            store.presign_get(location, wings_shim::PART_URL_EXPIRY_SECONDS)?
+            let url = request
+                .store
+                .configuration()
+                .get(agent_core::S3_PRESIGNED_GET_URL)
+                .filter(|url| !url.trim().is_empty())
+                .ok_or_else(|| {
+                    DomainError::validation(
+                        "store",
+                        "an S3 restore needs a panel-issued presigned download URL",
+                    )
+                })?;
+            url.clone()
         } else {
             String::new()
         };
@@ -1093,6 +1148,80 @@ impl agent_core::BackupProvider for WingsProvider {
         let adapter = self.backup_stores.open(&request.store)?;
         adapter.get(request.store.location()).await
     }
+
+    async fn stream_backup_download(
+        &self,
+        id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<agent_core::backups::BackupChunkStream, DomainError> {
+        let bytes = self.download_backup(id, request).await?;
+        let chunks: Vec<Result<Vec<u8>, DomainError>> = bytes
+            .chunks(64 * 1024)
+            .map(|chunk| Ok(chunk.to_vec()))
+            .collect();
+        Ok(Box::pin(futures::stream::iter(chunks)))
+    }
+
+    async fn stream_backup_upload(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+    ) -> Result<Box<dyn agent_core::backups::BackupUploadSink>, DomainError> {
+        let uuid = uuid_of(id);
+        self.client
+            .server(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        request.store.require_location()?;
+        Ok(Box::new(WingsBackupUpload {
+            stores: self.backup_stores.clone(),
+            request,
+            content: Vec::new(),
+        }))
+    }
+}
+
+struct WingsBackupUpload {
+    stores: BackupStores,
+    request: CreateBackupRequest,
+    content: Vec<u8>,
+}
+
+#[async_trait]
+impl agent_core::backups::BackupUploadSink for WingsBackupUpload {
+    async fn write(&mut self, chunk: &[u8]) -> Result<(), DomainError> {
+        self.content.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    async fn commit(self: Box<Self>) -> Result<BackupArchive, DomainError> {
+        use std::fmt::Write as _;
+
+        let WingsBackupUpload {
+            stores,
+            request,
+            content,
+        } = *self;
+        let location = request.store.require_location()?.to_owned();
+        let adapter = stores.open(&request.store)?;
+        adapter.put(&location, &content).await?;
+        let mut hasher = Sha256::new();
+        hasher.update(&content);
+        let mut checksum = String::with_capacity(64);
+        for byte in hasher.finalize() {
+            let _ = write!(checksum, "{byte:02x}");
+        }
+        Ok(BackupArchive {
+            backup_id: request.backup_id,
+            status: BackupStatus::Successful,
+            size_bytes: u64::try_from(content.len()).unwrap_or(u64::MAX),
+            checksum,
+            location,
+            completed_at_unix_ms: now_unix_ms(),
+        })
+    }
+
+    async fn discard(self: Box<Self>) {}
 }
 
 impl WingsProvider {
@@ -1303,7 +1432,9 @@ impl StorageProvider for WingsProvider {
 #[async_trait]
 impl LifecycleProvider for WingsProvider {
     fn supports_lifecycle(&self) -> bool {
-        true
+        // Wings serves part of lifecycle (reinstall, resize) but not clone,
+        // rescue, or migrate, so the lifecycle operation group stays unsupported.
+        false
     }
 
     async fn rebuild(
@@ -1722,7 +1853,9 @@ mod tests {
 
     use super::*;
     use crate::{WingsSink, WingsSocket, WingsStream, WingsTransport};
+    use agent_core::capabilities::{CapabilityOperation, CapabilityScope, CapabilityState};
     use agent_core::provider::RecordingSink;
+    use agent_core::{InstanceRef, NodeRuntime, ProviderRegistry};
 
     /// What the fake fork remembers about the servers it holds.
     #[derive(Default)]
@@ -1955,30 +2088,31 @@ mod tests {
         }
     }
 
-    /// A fake S3 endpoint that answers multipart upload calls.
+    /// A fake panel storage access that returns object-scoped upload parts.
     #[derive(Default)]
-    struct FakeS3 {
-        requests: Mutex<Vec<agent_core::S3Request>>,
+    struct FakeBackupAccess {
+        requests: Mutex<Vec<(String, String, u64)>>,
     }
 
     #[async_trait]
-    impl agent_core::S3Transport for FakeS3 {
-        async fn send(
+    impl wings_shim::BackupStorageAccess for FakeBackupAccess {
+        async fn upload_parts(
             &self,
-            request: agent_core::S3Request,
-        ) -> Result<agent_core::S3Response, String> {
-            let uploads = request.method == "POST" && request.url.contains("uploads=");
-            self.requests.lock().expect("not poisoned").push(request);
-            if uploads {
-                return Ok(agent_core::S3Response {
-                    status: 200,
-                    body: b"<InitiateMultipartUploadResult><UploadId>upload-9</UploadId></InitiateMultipartUploadResult>"
-                        .to_vec(),
-                });
-            }
-            Ok(agent_core::S3Response {
-                status: 200,
-                body: Vec::new(),
+            backup_id: &str,
+            location: &str,
+            size: u64,
+        ) -> Result<wings_shim::UploadParts, DomainError> {
+            self.requests.lock().expect("not poisoned").push((
+                backup_id.to_owned(),
+                location.to_owned(),
+                size,
+            ));
+            Ok(wings_shim::UploadParts {
+                parts: vec![format!(
+                    "https://s3.example/{location}?uploadId=upload-9&partNumber=1&X-Amz-Expires=900&X-Amz-Signature=panel"
+                )],
+                part_size: wings_shim::MIN_PART_SIZE,
+                max_concurrent_uploads: wings_shim::MAX_CONCURRENT_UPLOADS,
             })
         }
     }
@@ -2064,6 +2198,11 @@ mod tests {
         }
     }
 
+    fn test_credentials() -> wings_shim::Credentials {
+        wings_shim::Credentials::new("node-1", "node-local-credential-0123456789abcdef")
+            .expect("valid credentials")
+    }
+
     fn temp_directory(label: &str) -> PathBuf {
         let directory =
             std::env::temp_dir().join(format!("leaf-wings-{label}-{}", uuid::Uuid::new_v4()));
@@ -2074,14 +2213,14 @@ mod tests {
     fn provider_with_directory(fake: FakeFork, directory: PathBuf) -> WingsProvider {
         let transport: Arc<dyn WingsTransport> = Arc::new(fake);
         let client = WingsClient::new(transport);
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         WingsProvider::new(client, shim).with_data_directory(directory)
     }
 
     fn provider(fake: FakeFork) -> WingsProvider {
         let transport: Arc<dyn WingsTransport> = Arc::new(fake);
         let client = WingsClient::new(transport);
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         WingsProvider::new(client, shim)
     }
 
@@ -2098,7 +2237,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_publishes_the_configuration_to_the_shim() {
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
         let directory = temp_directory("create");
         let provider = WingsProvider::new(WingsClient::new(transport), shim.clone())
@@ -2305,7 +2444,7 @@ mod tests {
     #[tokio::test]
     async fn the_backup_contract_holds_over_the_fake_fork() {
         let directory = temp_directory("backup-contract");
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         let fake = FakeFork::with_shim(shim.clone());
         let transport: Arc<dyn WingsTransport> = Arc::new(fake);
         let provider = WingsProvider::new(WingsClient::new(transport), shim)
@@ -2331,9 +2470,8 @@ mod tests {
     #[tokio::test]
     async fn s3_backups_use_presigned_parts_and_restore_urls() {
         let directory = temp_directory("s3-backup");
-        let s3 = Arc::new(FakeS3::default());
-        let shim =
-            Shim::new(wings_shim::Credentials::new("id", "token")).with_s3_transport(s3.clone());
+        let access = Arc::new(FakeBackupAccess::default());
+        let shim = Shim::new(test_credentials()).with_backup_storage_access(access.clone());
         let fake = FakeFork::with_shim(shim.clone());
         let transport: Arc<dyn WingsTransport> = Arc::new(fake.clone());
         let provider = WingsProvider::new(WingsClient::new(transport), shim)
@@ -2359,8 +2497,6 @@ mod tests {
             BTreeMap::from([
                 ("endpoint".to_owned(), "http://127.0.0.1:9000".to_owned()),
                 ("bucket".to_owned(), "leaf-backups".to_owned()),
-                ("access_key".to_owned(), "AKIAEXAMPLE".to_owned()),
-                ("secret_key".to_owned(), "secret-key".to_owned()),
             ])
         };
         let store = agent_core::BackupStore::new(STORE_S3, configuration(), "").expect("a store");
@@ -2383,13 +2519,9 @@ mod tests {
         assert_eq!(archive.size_bytes, 1024);
         assert_eq!(archive.checksum, "abc");
         assert!(archive.location.contains("backup-1"));
-        assert!(
-            s3.requests
-                .lock()
-                .expect("not poisoned")
-                .iter()
-                .any(|request| request.url.contains("uploads="))
-        );
+        assert!(access.requests.lock().expect("not poisoned").iter().any(
+            |(backup_id, location, _)| { backup_id == "backup-1" && location.contains("backup-1") }
+        ));
         {
             let state = fake.state.lock().expect("not poisoned");
             let sent = state.last_backup.as_ref().expect("a backup request");
@@ -2397,9 +2529,17 @@ mod tests {
             assert_eq!(sent["pelican_config"]["name"], "server");
         }
 
-        let restore_store =
-            agent_core::BackupStore::new(STORE_S3, configuration(), archive.location.clone())
-                .expect("a store");
+        let presigned_get = "http://127.0.0.1:9000/leaf-backups/backups/backup-1.tar.gz?X-Amz-Date=20261217T120000Z&X-Amz-Expires=900&X-Amz-Signature=panel".to_owned();
+        let restore_store = agent_core::BackupStore::new(
+            STORE_S3,
+            BTreeMap::from([
+                ("endpoint".to_owned(), "http://127.0.0.1:9000".to_owned()),
+                ("bucket".to_owned(), "leaf-backups".to_owned()),
+                ("presigned_get_url".to_owned(), presigned_get),
+            ]),
+            archive.location.clone(),
+        )
+        .expect("a store");
         agent_core::BackupProvider::restore_backup(
             &provider,
             &id,
@@ -2463,6 +2603,86 @@ mod tests {
             .expect("a valid spec")
     }
 
+    fn config_snapshot(
+        revision: u64,
+        volumes_root: &std::path::Path,
+    ) -> node_config::ConfigSnapshot {
+        use node_config::{
+            BootstrapConfig, ConfigSnapshot, DataRoot, DataRootPurpose, DesiredConfig,
+            FeaturesConfig, FirewallConfig, FirewallToggles, UpnpConfig,
+        };
+
+        let desired = DesiredConfig::new(
+            revision,
+            vec![
+                DataRoot::new(
+                    "volumes",
+                    volumes_root,
+                    vec![DataRootPurpose::Volumes],
+                    None,
+                )
+                .expect("valid data root"),
+            ],
+            Vec::new(),
+            Vec::new(),
+            FirewallConfig::new("eth0", false, FirewallToggles::new(false, false))
+                .expect("valid firewall"),
+            FeaturesConfig::new(UpnpConfig::new(false, 0).expect("valid upnp")),
+        )
+        .expect("valid desired");
+        ConfigSnapshot::from_bootstrap(BootstrapConfig::default()).with_desired(desired)
+    }
+
+    #[tokio::test]
+    async fn config_handle_swaps_the_volumes_root_without_recreating_the_provider() {
+        let first_dir = temp_directory("config-first");
+        let second_dir = temp_directory("config-second");
+        let handle = node_config::ConfigHandle::new(config_snapshot(1, &first_dir));
+        let fake = FakeFork::default();
+        let shim = Shim::new(test_credentials());
+        let provider = WingsProvider::new(WingsClient::new(Arc::new(fake)), shim.clone())
+            .with_config(handle.clone());
+
+        let first = provider
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("first server");
+        assert!(first_dir.join(first.as_str()).is_dir());
+        assert!(first_dir.join(STATE_FILE).exists());
+
+        assert!(handle.replace(config_snapshot(2, &second_dir)));
+        assert!(!handle.replace(config_snapshot(2, &second_dir)));
+
+        let second = provider
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("second server");
+        assert!(
+            second_dir.join(second.as_str()).is_dir(),
+            "the new server uses the swapped volumes root"
+        );
+        assert!(
+            second_dir.join(STATE_FILE).exists(),
+            "provider state is saved under the swapped volumes root"
+        );
+        assert!(
+            shim.state_of(first.as_str()).is_some(),
+            "the existing server record survives the swap"
+        );
+        assert!(shim.state_of(second.as_str()).is_some());
+        assert_eq!(
+            provider.status(&first).await.expect("still tracked"),
+            InstanceState::Running
+        );
+        let _ = std::fs::remove_dir_all(&first_dir);
+        let _ = std::fs::remove_dir_all(&second_dir);
+    }
     #[tokio::test]
     async fn skip_install_scripts_are_reflected_and_skipped() {
         let directory = temp_directory("skip-install");
@@ -2550,7 +2770,7 @@ mod tests {
     async fn state_and_shim_records_survive_a_provider_restart() {
         let directory = temp_directory("restart");
         let fake = FakeFork::default();
-        let first_shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let first_shim = Shim::new(test_credentials());
         let first = WingsProvider::new(WingsClient::new(Arc::new(fake.clone())), first_shim)
             .with_data_directory(directory.clone());
         let id = first
@@ -2562,7 +2782,7 @@ mod tests {
             .expect("created");
         drop(first);
 
-        let second_shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let second_shim = Shim::new(test_credentials());
         let second = WingsProvider::new(WingsClient::new(Arc::new(fake)), second_shim.clone())
             .with_data_directory(directory.clone());
 
@@ -2590,7 +2810,7 @@ mod tests {
             .expect("not poisoned")
             .servers
             .insert("rec-1".to_owned(), "offline".to_owned());
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         let provider = WingsProvider::new(WingsClient::new(Arc::new(fake.clone())), shim.clone())
             .with_data_directory(directory.clone());
         let config = InstanceConfiguration {
@@ -3060,7 +3280,7 @@ mod tests {
     #[tokio::test]
     async fn create_ensures_the_dedicated_docker_network() {
         let networks = Arc::new(FakeNetworks::default());
-        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let shim = Shim::new(test_credentials());
         let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
         let directory = temp_directory("networks");
         let provider = WingsProvider::new(WingsClient::new(transport), shim)
@@ -3103,6 +3323,341 @@ mod tests {
             networks.removed.lock().expect("not poisoned").clone(),
             vec!["ip-10-0-0-20".to_owned()]
         );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn wings_declares_lifecycle_unsupported_for_game_servers() {
+        let provider = provider(FakeFork::default());
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_with_capabilities(Arc::new(provider))
+            .expect("the game kind is free");
+        let snapshot = NodeRuntime::new(Arc::new(registry)).capabilities();
+        let game = CapabilityScope::Instance(InstanceKind::Game);
+
+        assert_eq!(
+            snapshot.get(game, CapabilityOperation::Lifecycle),
+            Some(&CapabilityState::Unsupported),
+            "wings cannot clone, rescue, or migrate a game server"
+        );
+        assert_eq!(
+            snapshot.get(game, CapabilityOperation::Vnc),
+            Some(&CapabilityState::Unsupported)
+        );
+        for operation in [
+            CapabilityOperation::Console,
+            CapabilityOperation::Files,
+            CapabilityOperation::Backups,
+        ] {
+            assert_eq!(
+                snapshot.get(game, operation),
+                Some(&CapabilityState::Ready),
+                "{operation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wings_declaration_lists_only_the_operations_it_serves() {
+        let provider = provider(FakeFork::default());
+        let declaration = provider.declaration();
+
+        assert_eq!(declaration.kinds(), &[InstanceKind::Game]);
+        for operation in [
+            CapabilityOperation::InstanceCreate,
+            CapabilityOperation::InstanceDelete,
+            CapabilityOperation::InstancePower,
+            CapabilityOperation::InstanceStatus,
+            CapabilityOperation::InstanceStats,
+            CapabilityOperation::Console,
+            CapabilityOperation::Network,
+            CapabilityOperation::Files,
+            CapabilityOperation::Backups,
+            CapabilityOperation::Transfers,
+        ] {
+            assert!(declaration.declares(operation), "{operation:?}");
+        }
+        for operation in [
+            CapabilityOperation::Lifecycle,
+            CapabilityOperation::Vnc,
+            CapabilityOperation::Media,
+            CapabilityOperation::OsImages,
+            CapabilityOperation::Storage,
+            CapabilityOperation::Passthrough,
+            CapabilityOperation::Exec,
+            CapabilityOperation::Firewall,
+            CapabilityOperation::DynamicMapping,
+            CapabilityOperation::SystemInfo,
+            CapabilityOperation::Diagnostics,
+        ] {
+            assert!(!declaration.declares(operation), "{operation:?}");
+        }
+        let truth_table = [
+            (
+                agent_core::MediaProvider::supports_media(&provider),
+                CapabilityOperation::Media,
+            ),
+            (
+                agent_core::MediaProvider::supports_os_images(&provider),
+                CapabilityOperation::OsImages,
+            ),
+            (
+                agent_core::StorageProvider::supports_storage(&provider),
+                CapabilityOperation::Storage,
+            ),
+            (
+                agent_core::LifecycleProvider::supports_lifecycle(&provider),
+                CapabilityOperation::Lifecycle,
+            ),
+            (
+                agent_core::NetworkProvider::supports_network(&provider),
+                CapabilityOperation::Network,
+            ),
+            (
+                agent_core::ConsoleProvider::supports_vnc(&provider),
+                CapabilityOperation::Vnc,
+            ),
+            (
+                agent_core::PassthroughProvider::supports_passthrough(&provider),
+                CapabilityOperation::Passthrough,
+            ),
+            (
+                agent_core::ExecProvider::supports_exec(&provider),
+                CapabilityOperation::Exec,
+            ),
+            (
+                agent_core::FileProvider::supports_files(&provider),
+                CapabilityOperation::Files,
+            ),
+            (
+                agent_core::BackupProvider::supports_backups(&provider),
+                CapabilityOperation::Backups,
+            ),
+            (
+                agent_core::TransferProvider::supports_transfers(&provider),
+                CapabilityOperation::Transfers,
+            ),
+        ];
+        for (supported, operation) in truth_table {
+            assert_eq!(declaration.declares(operation), supported, "{operation:?}");
+        }
+    }
+
+    fn declared_wings_runtime(
+        directory: &std::path::Path,
+    ) -> (WingsProvider, Arc<ProviderRegistry>, NodeRuntime) {
+        let provider = provider_with_directory(FakeFork::default(), directory.to_path_buf());
+        let declaration = provider.declaration();
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_declared(Arc::new(Clone::clone(&provider)), declaration)
+            .expect("the game kind is free");
+        let registry = Arc::new(registry);
+        let runtime = NodeRuntime::new(Arc::clone(&registry));
+        (provider, registry, runtime)
+    }
+
+    async fn create_game(provider: &WingsProvider) -> ExternalId {
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::new(),
+        )
+        .expect("a valid spec");
+        provider
+            .create(spec, Box::new(RecordingSink::default()))
+            .await
+            .expect("created")
+    }
+
+    #[tokio::test]
+    async fn wings_snapshot_reports_declared_operations_and_gaps() {
+        let directory = temp_directory("snapshot");
+        let (provider, registry, runtime) = declared_wings_runtime(&directory);
+        let id = create_game(&provider).await;
+
+        let snapshot = runtime.capabilities();
+        let game = CapabilityScope::Instance(InstanceKind::Game);
+        for operation in [
+            CapabilityOperation::Lifecycle,
+            CapabilityOperation::Vnc,
+            CapabilityOperation::Media,
+            CapabilityOperation::OsImages,
+            CapabilityOperation::Storage,
+            CapabilityOperation::Passthrough,
+            CapabilityOperation::Exec,
+        ] {
+            assert_eq!(
+                snapshot.get(game, operation),
+                Some(&CapabilityState::Unsupported),
+                "{operation:?}"
+            );
+        }
+        for operation in [
+            CapabilityOperation::Console,
+            CapabilityOperation::Network,
+            CapabilityOperation::Files,
+            CapabilityOperation::Backups,
+            CapabilityOperation::Transfers,
+        ] {
+            assert_eq!(
+                snapshot.get(game, operation),
+                Some(&CapabilityState::Ready),
+                "{operation:?}"
+            );
+        }
+
+        assert!(matches!(
+            registry.console_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+        assert!(matches!(
+            registry.exec_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+        assert!(matches!(
+            registry.media_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+        assert!(matches!(
+            registry.storage_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+        assert!(matches!(
+            registry.passthrough_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+        assert!(registry.files_for_instance(&id).await.is_ok());
+        assert!(registry.backups_for_instance(&id).await.is_ok());
+        assert!(registry.network_for_instance(&id).await.is_ok());
+        assert!(registry.transfer_for_instance(&id).await.is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn wings_lifecycle_operations_are_refused_through_the_runtime() {
+        let directory = temp_directory("lifecycle-gap");
+        let (provider, _registry, runtime) = declared_wings_runtime(&directory);
+        let id = create_game(&provider).await;
+        let reference = InstanceRef::new(InstanceKind::Game, id).expect("valid ref");
+
+        let rebuild = runtime
+            .resources()
+            .rebuild(
+                reference.clone(),
+                RebuildRequest {
+                    template: "pelican:vanilla".to_owned(),
+                    root_password: "secret".to_owned(),
+                    hostname: None,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await;
+        assert!(
+            matches!(rebuild, Err(DomainError::Unsupported(_))),
+            "{rebuild:?}"
+        );
+
+        let resize = runtime
+            .resources()
+            .resize(
+                reference.clone(),
+                ResizeRequest {
+                    cores: 2,
+                    memory_mb: 1024,
+                    disk_gb: 10,
+                    live: false,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await;
+        assert!(
+            matches!(resize, Err(DomainError::Unsupported(_))),
+            "{resize:?}"
+        );
+
+        let clone = runtime
+            .resources()
+            .clone(
+                reference.clone(),
+                CloneRequest {
+                    name: "copy".to_owned(),
+                    snapshot: false,
+                    include_disks: true,
+                    target_node: None,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await;
+        assert!(
+            matches!(clone, Err(DomainError::Unsupported(_))),
+            "{clone:?}"
+        );
+
+        let rescue = runtime
+            .resources()
+            .rescue(reference.clone(), "secret")
+            .await;
+        assert!(
+            matches!(rescue, Err(DomainError::Unsupported(_))),
+            "{rescue:?}"
+        );
+
+        let migrate = runtime
+            .resources()
+            .migrate(
+                reference,
+                MigrateRequest {
+                    target_node: "node-2".to_owned(),
+                    live: false,
+                    disk_only: false,
+                    pool: None,
+                    format: None,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await;
+        assert!(
+            matches!(migrate, Err(DomainError::Unsupported(_))),
+            "{migrate:?}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn wings_unsupported_capabilities_return_unsupported_from_the_provider() {
+        let directory = temp_directory("provider-gaps");
+        let (provider, _registry, _runtime) = declared_wings_runtime(&directory);
+        let id = create_game(&provider).await;
+
+        let error = provider
+            .open_vnc(&id, "en-us")
+            .await
+            .expect_err("wings has no VNC");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        let error = provider
+            .list_media(agent_core::MediaKind::Template)
+            .await
+            .expect_err("wings has no media");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        let error = provider
+            .list_pools()
+            .await
+            .expect_err("wings has no storage pools");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        let error = agent_core::ExecProvider::exec(&provider, &id, &["true".to_owned()])
+            .await
+            .expect_err("wings has no exec");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        let error = provider
+            .list_passthrough_devices()
+            .await
+            .expect_err("wings has no passthrough");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

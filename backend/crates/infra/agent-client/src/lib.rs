@@ -12,24 +12,66 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
-    ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
-    NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
+    CapabilityOperation, CapabilityScope, CapabilityState, ConsoleFrame, InstanceKind, InstanceRef,
+    InstanceRequest, InstanceState, InstanceStats, NodeCapabilities, NodeDiagnostics, NodeInfo,
+    NodeInstanceGateway, NodeStats, NodeSystemGateway, NodeSystemInfo, PowerAction,
+    StoragePoolReading,
 };
+use domain_nodes::{ConfigApplyReport, DesiredNodeConfig, NodePqPublicKey};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
+use node_transport::{ExporterBinding, TlsMaterial};
 use tokio::sync::Mutex;
+use tonic::transport::Channel;
+mod config;
+mod envelope;
+mod event_channel;
+mod panel_events;
 mod parity;
-use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
+mod session_control;
+mod tunnel;
+pub use envelope::{EnvelopeClient, ObservedStateEvent};
+pub use event_channel::{AgentEventChannel, NodeEventHandler};
+pub use panel_events::PanelNodeEventHandler;
+pub use pq_envelope::NodePublicKey;
+pub use session_control::{AgentSessionControl, SessionValidateHandler};
+pub use tunnel::AgentTunnelTransport;
+
+/// How long a mutating call's operation remains valid on the node.
+const OPERATION_DEADLINE_MILLIS: i64 = 60_000;
+
+/// Build a fresh operation context for one mutating call.
+///
+/// Public methods build it once and clone the request across retries, so every
+/// attempt carries the same id and deadline.
+pub(crate) fn operation_context() -> v1::OperationContext {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        });
+    v1::OperationContext {
+        operation_id: uuid::Uuid::new_v4().to_string(),
+        deadline_unix_ms: now_ms.saturating_add(OPERATION_DEADLINE_MILLIS),
+    }
+}
 
 /// Where the panel's client certificate and the CA live.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PkiMaterial {
-    /// The CA certificate, PEM encoded.
-    pub ca: Certificate,
-    /// The panel's client certificate and key, PEM encoded.
-    pub identity: Identity,
+    ca: String,
+    cert: String,
+    key: String,
+}
+
+impl std::fmt::Debug for PkiMaterial {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PkiMaterial")
+            .finish_non_exhaustive()
+    }
 }
 
 impl PkiMaterial {
@@ -40,20 +82,34 @@ impl PkiMaterial {
     /// Returns [`DomainError::Unavailable`] naming the file when the material is
     /// missing, so the panel never dials a node without a certificate.
     pub fn load(dir: &Path) -> Result<Self, DomainError> {
-        let ca = read(&dir.join("ca.pem"))?;
-        let cert = read(&dir.join("panel.pem"))?;
-        let key = read(&dir.join("panel-key.pem"))?;
-
         Ok(Self {
-            ca: Certificate::from_pem(ca),
-            identity: Identity::from_pem(cert, key),
+            ca: read(&dir.join("ca.pem"))?,
+            cert: read(&dir.join("panel.pem"))?,
+            key: read(&dir.join("panel-key.pem"))?,
         })
+    }
+
+    fn tls_material(&self) -> Result<TlsMaterial, DomainError> {
+        TlsMaterial::from_pem(&self.ca, &self.cert, &self.key)
+            .map_err(|error| DomainError::unavailable(format!("panel TLS material: {error}")))
     }
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, DomainError> {
-    std::fs::read(path)
+fn read(path: &Path) -> Result<String, DomainError> {
+    std::fs::read_to_string(path)
         .map_err(|error| DomainError::unavailable(format!("reading {}: {error}", path.display())))
+}
+
+/// Render an error together with its source chain.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
 }
 
 /// One node's address, as the pool dials it.
@@ -69,15 +125,21 @@ pub struct NodeAddress {
 
 impl NodeAddress {
     /// The URI tonic dials.
+    ///
+    /// The node transport's custom connector performs the hybrid TLS handshake
+    /// itself, so the scheme is only a placeholder; `https` would make tonic
+    /// wrap the connection in a second TLS layer.
     #[must_use]
     pub fn uri(&self) -> String {
-        format!("https://{}:{}", self.host, self.port)
+        format!("http://{}:{}", self.host, self.port)
     }
 }
 
-/// A connected client, kept until a call fails.
+/// A connected client and the exporter of its TLS connection, kept until a
+/// call fails.
 struct Cached {
     client: NodeAgentClient<Channel>,
+    exporter: ExporterBinding,
 }
 
 /// The panel's pooled connection to every node agent.
@@ -121,22 +183,59 @@ impl AgentPool {
     ///
     /// Returns [`DomainError::Unavailable`] when the agent cannot be reached.
     pub async fn client(&self, node: NodeId) -> Result<NodeAgentClient<Channel>, DomainError> {
+        Ok(self.client_and_exporter(node).await?.0)
+    }
+
+    /// The cached client and the TLS exporter binding of its connection.
+    async fn client_and_exporter(
+        &self,
+        node: NodeId,
+    ) -> Result<(NodeAgentClient<Channel>, ExporterBinding), DomainError> {
         let mut connections = self.connections.lock().await;
 
         if let Some(cached) = connections.get(&node) {
-            return Ok(cached.client.clone());
+            return Ok((cached.client.clone(), cached.exporter.clone()));
         }
 
         let address = self.address(node).await?;
-        let client = self.connect(&address).await?;
+        let (client, exporter) = self.connect(&address).await?;
         connections.insert(
             node,
             Cached {
                 client: client.clone(),
+                exporter: exporter.clone(),
             },
         );
 
-        Ok(client)
+        Ok((client, exporter))
+    }
+
+    /// Open an envelope on the node's cached connection.
+    ///
+    /// A tonic channel reconnects on its own after a transport failure, and a
+    /// new connection negotiates a new TLS exporter, so the cached binding no
+    /// longer matches the node's. A failed open forgets the node and dials once
+    /// more so the envelope binds to a fresh exporter. A later envelope failure
+    /// after a transparent reconnect is reported as unavailable for the same
+    /// reason; the next call dials fresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the node cannot be reached or
+    /// the envelope handshake fails.
+    pub async fn envelope(
+        &self,
+        node: NodeId,
+        public_key: &NodePublicKey,
+    ) -> Result<EnvelopeClient, DomainError> {
+        let (client, exporter) = self.client_and_exporter(node).await?;
+        if let Ok(envelope) = EnvelopeClient::open(client, &exporter, public_key).await {
+            Ok(envelope)
+        } else {
+            self.forget(node).await;
+            let (client, exporter) = self.client_and_exporter(node).await?;
+            EnvelopeClient::open(client, &exporter, public_key).await
+        }
     }
 
     /// Forget a node's connection, so the next call dials again.
@@ -152,21 +251,19 @@ impl AgentPool {
     async fn connect(
         &self,
         address: &NodeAddress,
-    ) -> Result<NodeAgentClient<Channel>, DomainError> {
-        let tls = ClientTlsConfig::new()
-            .ca_certificate(self.material.ca.clone())
-            .identity(self.material.identity.clone())
-            .domain_name(address.server_name.clone());
-
-        let channel = Channel::from_shared(address.uri())
-            .map_err(|error| DomainError::unavailable(format!("node address: {error}")))?
-            .tls_config(tls)
-            .map_err(|error| DomainError::unavailable(format!("node TLS: {error}")))?
-            .connect()
-            .await
-            .map_err(|error| DomainError::unavailable(format!("node agent: {error}")))?;
-
-        Ok(NodeAgentClient::new(channel))
+    ) -> Result<(NodeAgentClient<Channel>, ExporterBinding), DomainError> {
+        let material = self.material.tls_material()?;
+        let config = node_transport::client_config(&material, &address.server_name)
+            .map_err(|error| DomainError::unavailable(format!("node TLS: {error}")))?;
+        let endpoint = Channel::from_shared(address.uri())
+            .map_err(|error| DomainError::unavailable(format!("node address: {error}")))?;
+        let (channel, exporter) =
+            node_transport::connect_channel_with_exporter(endpoint, &address.server_name, config)
+                .await
+                .map_err(|error| {
+                    DomainError::unavailable(format!("node agent: {}", describe(&error)))
+                })?;
+        Ok((NodeAgentClient::new(channel), exporter))
     }
 
     /// Run a call, retrying once on a fresh connection.
@@ -245,8 +342,17 @@ pub(crate) fn reported_failure(reason: String) -> DomainError {
     DomainError::unavailable(reason)
 }
 
+/// Credential or certificate changes evict a node's cached channel, so the
+/// next call dials again with fresh material.
 #[async_trait]
-impl NodeGateway for AgentPool {
+impl domain_nodes::NodeChannelControl for AgentPool {
+    async fn evict(&self, node: NodeId) {
+        self.forget(node).await;
+    }
+}
+
+#[async_trait]
+impl NodeSystemGateway for AgentPool {
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
         self.call(node, |mut client| async move {
             client
@@ -373,6 +479,7 @@ impl NodeGateway for AgentPool {
             public: config.public,
             description: config.description.clone().unwrap_or_default(),
             tags: config.tags.clone(),
+            operation: Some(operation_context()),
         };
 
         self.call(node, |mut client| {
@@ -388,13 +495,66 @@ impl NodeGateway for AgentPool {
         .map(|_response| ())
     }
 
+    async fn apply_config(
+        &self,
+        node: NodeId,
+        desired: &DesiredNodeConfig,
+        public_key: &NodePqPublicKey,
+    ) -> Result<ConfigApplyReport, DomainError> {
+        let public_key = NodePublicKey::from_bytes(public_key.as_bytes())
+            .map_err(|error| DomainError::unavailable(format!("node PQ public key: {error}")))?;
+        let mut envelope = self.envelope(node, &public_key).await?;
+        envelope.apply_config(desired).await
+    }
+
+    async fn capabilities(&self, node: NodeId) -> Result<NodeCapabilities, DomainError> {
+        let snapshot = self
+            .call(node, |mut client| async move {
+                client
+                    .get_capabilities(v1::GetCapabilitiesRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+        capabilities_from_proto(snapshot)
+    }
+
+    async fn drain_activity(
+        &self,
+        node: NodeId,
+    ) -> Result<Vec<domain_nodes::NodeActivityRecord>, DomainError> {
+        let response = self
+            .call(node, |mut client| async move {
+                client
+                    .drain_activity(v1::DrainActivityRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+        Ok(response
+            .records
+            .into_iter()
+            .map(|record| domain_nodes::NodeActivityRecord {
+                user: (!record.user.is_empty()).then_some(record.user),
+                server: (!record.server.is_empty()).then_some(record.server),
+                event: record.event,
+                metadata_json: record.metadata_json,
+                ip: (!record.ip.is_empty()).then_some(record.ip),
+                timestamp: (!record.timestamp.is_empty()).then_some(record.timestamp),
+            })
+            .collect())
+    }
+}
+
+#[async_trait]
+impl NodeInstanceGateway for AgentPool {
     async fn create_instance(
         &self,
         node: NodeId,
         request: &InstanceRequest,
     ) -> Result<String, DomainError> {
         let kind = kind_from_name(&request.kind)?;
-        let mut extras = std::collections::HashMap::new();
+        let mut extras = std::collections::BTreeMap::new();
         if request.skip_install_scripts {
             extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
         }
@@ -410,18 +570,21 @@ impl NodeGateway for AgentPool {
             iso_id: request.iso_id.clone().unwrap_or_default(),
         };
 
+        let request = v1::CreateInstanceRequest {
+            server_id: String::new(),
+            spec: Some(spec),
+            operation: Some(operation_context()),
+        };
+
         let mut stream = self
             .call_mapped(
                 node,
                 |mut client| {
-                    let spec = spec.clone();
+                    let request = request.clone();
 
                     async move {
                         client
-                            .create_instance(v1::CreateInstanceRequest {
-                                server_id: String::new(),
-                                spec: Some(spec),
-                            })
+                            .create_instance(request)
                             .await
                             .map(tonic::Response::into_inner)
                     }
@@ -455,21 +618,23 @@ impl NodeGateway for AgentPool {
     async fn delete_instance(
         &self,
         node: NodeId,
-        provider_id: &str,
-        kind: &str,
+        instance: &InstanceRef,
     ) -> Result<(), DomainError> {
-        let provider_id = provider_id.to_owned();
-        let kind = kind.to_owned();
+        let request = v1::DeleteInstanceRequest {
+            provider_id: instance.id().to_owned(),
+            kind: instance.kind().as_str().to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
 
         self.call_mapped(
             node,
             |mut client| {
-                let provider_id = provider_id.clone();
-                let kind = kind.clone();
+                let request = request.clone();
 
                 async move {
                     client
-                        .delete_instance(v1::DeleteInstanceRequest { provider_id, kind })
+                        .delete_instance(request)
                         .await
                         .map(tonic::Response::into_inner)
                 }
@@ -483,23 +648,23 @@ impl NodeGateway for AgentPool {
     async fn power_instance(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         action: PowerAction,
     ) -> Result<(), DomainError> {
-        let provider_id = provider_id.to_owned();
-        let action = power_to_proto(action) as i32;
+        let request = v1::PowerInstanceRequest {
+            provider_id: instance.id().to_owned(),
+            action: power_to_proto(action) as i32,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
 
         self.call_mapped(
             node,
             |mut client| {
-                let provider_id = provider_id.clone();
-
+                let request = request.clone();
                 async move {
                     client
-                        .power_instance(v1::PowerInstanceRequest {
-                            provider_id,
-                            action,
-                        })
+                        .power_instance(request)
                         .await
                         .map(tonic::Response::into_inner)
                 }
@@ -513,9 +678,9 @@ impl NodeGateway for AgentPool {
     async fn instance_stats(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
     ) -> Result<InstanceStats, DomainError> {
-        self.read_instance_stats(node, provider_id).await
+        self.read_instance_stats(node, instance).await
     }
 
     /// Bridge the panel's frame channels onto the agent's console stream.
@@ -526,13 +691,14 @@ impl NodeGateway for AgentPool {
     async fn open_console(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
         output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError> {
         let open = v1::ConsoleInput {
             payload: Some(v1::console_input::Payload::Open(v1::ConsoleOpen {
-                provider_id: provider_id.to_owned(),
+                provider_id: instance.id().to_owned(),
+                instance: Some(instance_ref_to_proto(instance)),
             })),
         };
 
@@ -596,30 +762,46 @@ impl NodeGateway for AgentPool {
         Ok(())
     }
 
-    async fn drain_activity(
+    async fn instance_state(
         &self,
         node: NodeId,
-    ) -> Result<Vec<domain_nodes::NodeActivityRecord>, DomainError> {
+        instance: &InstanceRef,
+    ) -> Result<InstanceState, DomainError> {
+        let provider_id = instance.id();
         let response = self
-            .call(node, |mut client| async move {
-                client
-                    .drain_activity(v1::DrainActivityRequest {})
-                    .await
-                    .map(tonic::Response::into_inner)
-            })
+            .call_mapped(
+                node,
+                |mut client| {
+                    let request = v1::GetInstanceStateRequest {
+                        provider_id: provider_id.to_owned(),
+                        instance: Some(instance_ref_to_proto(instance)),
+                    };
+
+                    async move {
+                        client
+                            .get_instance_state(request)
+                            .await
+                            .map(tonic::Response::into_inner)
+                    }
+                },
+                instance_error,
+            )
             .await?;
-        Ok(response
-            .records
-            .into_iter()
-            .map(|record| domain_nodes::NodeActivityRecord {
-                user: (!record.user.is_empty()).then_some(record.user),
-                server: (!record.server.is_empty()).then_some(record.server),
-                event: record.event,
-                metadata_json: record.metadata_json,
-                ip: (!record.ip.is_empty()).then_some(record.ip),
-                timestamp: (!record.timestamp.is_empty()).then_some(record.timestamp),
-            })
-            .collect())
+        let state = v1::InstanceState::try_from(response.state).map_err(|_| {
+            DomainError::unavailable(format!("unknown instance state {}", response.state))
+        })?;
+        Ok(match state {
+            v1::InstanceState::Provisioning => InstanceState::Provisioning,
+            v1::InstanceState::Running => InstanceState::Running,
+            v1::InstanceState::Stopped => InstanceState::Stopped,
+            v1::InstanceState::Error => InstanceState::Error,
+            v1::InstanceState::Deleting => InstanceState::Deleting,
+            v1::InstanceState::Unspecified => {
+                return Err(DomainError::unavailable(
+                    "the instance state is unspecified".to_owned(),
+                ));
+            }
+        })
     }
 }
 
@@ -628,10 +810,11 @@ impl AgentPool {
     async fn read_instance_stats(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
     ) -> Result<InstanceStats, DomainError> {
         let request = v1::InstanceStatsRequest {
-            provider_id: provider_id.to_owned(),
+            provider_id: instance.id().to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
 
         let mut stream = self
@@ -667,6 +850,64 @@ impl AgentPool {
             guest_ip: (!reading.guest_ip.is_empty()).then_some(reading.guest_ip),
         })
     }
+}
+
+/// The protocol kind a domain instance kind maps to.
+pub(crate) fn domain_kind_to_proto(kind: InstanceKind) -> v1::InstanceKind {
+    match kind {
+        InstanceKind::Vm => v1::InstanceKind::Vm,
+        InstanceKind::Container => v1::InstanceKind::Container,
+        InstanceKind::Game => v1::InstanceKind::Game,
+    }
+}
+
+/// The protocol form of an instance reference.
+pub(crate) fn instance_ref_to_proto(instance: &InstanceRef) -> v1::InstanceRef {
+    v1::InstanceRef {
+        kind: domain_kind_to_proto(instance.kind()) as i32,
+        provider_id: instance.id().to_owned(),
+    }
+}
+
+/// Map the protocol capability snapshot into the domain DTO.
+fn capabilities_from_proto(
+    snapshot: v1::CapabilitySnapshot,
+) -> Result<NodeCapabilities, DomainError> {
+    let mut entries = std::collections::BTreeMap::new();
+    for entry in snapshot.entries {
+        let scope = entry.scope.parse::<CapabilityScope>().map_err(|_| {
+            DomainError::unavailable(format!("unknown capability scope `{}`", entry.scope))
+        })?;
+        let operation = entry
+            .operation
+            .parse::<CapabilityOperation>()
+            .map_err(|_| {
+                DomainError::unavailable(format!(
+                    "unknown capability operation `{}`",
+                    entry.operation
+                ))
+            })?;
+        let state = match v1::CapabilityState::try_from(entry.state) {
+            Ok(v1::CapabilityState::Ready) => CapabilityState::Ready,
+            Ok(v1::CapabilityState::Unavailable) => {
+                let reason = if entry.reason.trim().is_empty() {
+                    "the node reported the operation unavailable".to_owned()
+                } else {
+                    entry.reason
+                };
+                CapabilityState::unavailable(reason)?
+            }
+            Ok(v1::CapabilityState::Unsupported) => CapabilityState::Unsupported,
+            Ok(v1::CapabilityState::Unspecified) | Err(_) => {
+                return Err(DomainError::unavailable(format!(
+                    "unknown capability state {}",
+                    entry.state
+                )));
+            }
+        };
+        entries.insert((scope, operation), state);
+    }
+    NodeCapabilities::from_entries(entries)
 }
 
 /// The protocol kind a panel kind name maps to.

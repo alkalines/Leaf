@@ -242,7 +242,15 @@ fn signs_a_node_csr_into_a_certificate_verifying_against_the_ca() {
         .pem()
         .expect("PEM");
 
-    let cert_pem = ca.sign_node_csr("node-1", &csr).expect("signed");
+    let issued = ca
+        .sign_node_csr(
+            "node-1",
+            &csr,
+            jiff::Timestamp::now(),
+            pki::NODE_CERTIFICATE_TTL_SECONDS,
+        )
+        .expect("signed");
+    let cert_pem = issued.certificate_pem;
     let cert_path = dir.path().join("node-1.pem");
     let key_path = dir.path().join("node-1-key.pem");
     std::fs::write(&cert_path, cert_pem.as_bytes()).expect("cert");
@@ -265,5 +273,13 @@ fn rejects_a_malformed_csr() {
     let dir = dir();
     let ca = CertificateAuthority::init(dir.path()).expect("a new CA");
 
-    assert!(ca.sign_node_csr("node-1", "not a csr").is_err());
+    assert!(
+        ca.sign_node_csr(
+            "node-1",
+            "not a csr",
+            "2026-12-21T10:00:00Z".parse().expect("a valid instant"),
+            pki::NODE_CERTIFICATE_TTL_SECONDS,
+        )
+        .is_err()
+    );
 }

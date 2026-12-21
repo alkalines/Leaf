@@ -22,7 +22,6 @@ import {
   copyServerFile,
   createServerDirectory,
   createSignedFileUrl,
-  type DownloadedFileView,
   decompressServerFile,
   deleteServerFile,
   downloadServerFile,
@@ -57,6 +56,7 @@ import {
 } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
 
+type DownloadedFile = { path: string; content: string | null }
 type ToolKind =
   | "search"
   | "directory"
@@ -664,7 +664,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
   const [chmodPath, setChmodPath] = useState("")
   const [chmodMode, setChmodMode] = useState("0644")
   const [deleting, setDeleting] = useState<FileEntryView | null>(null)
-  const [downloaded, setDownloaded] = useState<DownloadedFileView | null>(null)
+  const [downloaded, setDownloaded] = useState<DownloadedFile | null>(null)
 
   const invalidate = () => {
     void queryClient.invalidateQueries({
@@ -743,10 +743,19 @@ export function FilesPage({ serverId }: { serverId: string }) {
       const { data } = await downloadServerFile({
         path: { id: serverId },
         query: { path: target },
+        parseAs: "arrayBuffer",
         throwOnError: true,
       })
+      let content: string | null = null
+      if (data instanceof ArrayBuffer) {
+        try {
+          content = new TextDecoder("utf-8", { fatal: true }).decode(data)
+        } catch {
+          content = null
+        }
+      }
 
-      return data ?? null
+      return { path: target, content }
     },
     onSuccess: (data) => {
       setDownloaded(data)

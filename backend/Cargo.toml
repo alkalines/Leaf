@@ -4,6 +4,9 @@ members = [
     "crates/shared/kernel",
     "crates/shared/config",
     "crates/shared/telemetry",
+    "crates/shared/pq-envelope",
+    "crates/shared/node-transport",
+    "crates/shared/node-protocol",
     "crates/proto",
     "crates/domain/domain-access",
     "crates/domain/domain-extensions",
@@ -15,6 +18,8 @@ members = [
     "crates/app/app-sso",
     "crates/app/app-auth",
     "crates/app/app-access",
+    "crates/app/app-tunnel",
+    "crates/app/app-sftp",
     "crates/app/app-organizations",
     "crates/app/app-api-keys",
     "crates/app/app-settings",
@@ -42,6 +47,13 @@ members = [
     "crates/http/http-remote",
     "crates/http/http-servers",
     "crates/node/agent-core",
+    "crates/node/node-config",
+    "crates/node/incus-executor",
+    "crates/node/upnp-service",
+    "crates/node/host-facts",
+    "crates/node/docker-policy-broker",
+    "crates/node/game-executor",
+    "crates/node/firewall-executor",
     "crates/node/agent-grpc",
     "crates/node/provider-incus",
     "crates/node/provider-wings",
@@ -131,6 +143,9 @@ leaf-kernel = { path = "crates/shared/kernel" }
 leaf-config = { path = "crates/shared/config" }
 leaf-telemetry = { path = "crates/shared/telemetry" }
 leaf-proto = { path = "crates/proto" }
+pq-envelope = { path = "crates/shared/pq-envelope" }
+node-protocol = { path = "crates/shared/node-protocol" }
+node-transport = { path = "crates/shared/node-transport" }
 domain-users = { path = "crates/domain/domain-users" }
 domain-nodes = { path = "crates/domain/domain-nodes" }
 domain-servers = { path = "crates/domain/domain-servers" }
@@ -181,6 +196,8 @@ app-notifications = { path = "crates/app/app-notifications" }
 http-notifications = { path = "crates/http/http-notifications" }
 domain-installer = { path = "crates/domain/domain-installer" }
 app-installer = { path = "crates/app/app-installer" }
+app-tunnel = { path = "crates/app/app-tunnel" }
+app-sftp = { path = "crates/app/app-sftp" }
 http-installer = { path = "crates/http/http-installer" }
 domain-audit = { path = "crates/domain/domain-audit" }
 app-audit = { path = "crates/app/app-audit" }
@@ -222,6 +239,13 @@ http-nodes = { path = "crates/http/http-nodes" }
 http-remote = { path = "crates/http/http-remote" }
 http-servers = { path = "crates/http/http-servers" }
 agent-core = { path = "crates/node/agent-core" }
+node-config = { path = "crates/node/node-config" }
+incus-executor = { path = "crates/node/incus-executor" }
+docker-policy-broker = { path = "crates/node/docker-policy-broker" }
+game-executor = { path = "crates/node/game-executor" }
+firewall-executor = { path = "crates/node/firewall-executor" }
+upnp-service = { path = "crates/node/upnp-service" }
+host-facts = { path = "crates/node/host-facts" }
 agent-grpc = { path = "crates/node/agent-grpc" }
 provider-incus = { path = "crates/node/provider-incus" }
 provider-wings = { path = "crates/node/provider-wings" }
@@ -261,7 +285,7 @@ tokio-stream = { version = "0.1.17", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
 russh = "0.66"
 russh-sftp = "4.0"
-tonic = { version = "0.14.10", default-features = false, features = ["codegen", "router", "tls-aws-lc", "transport"] }
+tonic = { version = "0.14.10", default-features = false, features = ["codegen", "router", "tls-aws-lc", "tls-connect-info", "transport"] }
 tonic-health = "0.14.10"
 tonic-prost = "0.14.10"
 tonic-prost-build = "0.14.10"
@@ -294,8 +318,23 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls
 sysinfo = "0.40.5"
 instant-acme = "0.8.6"
 time = "0.3.44"
+x509-parser = "0.18.1"
 semver = { version = "1.0.28", features = ["serde"] }
 tempfile = "3.27.0"
 wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
 wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# post-quantum node transport
+aes-gcm = "0.11.1"
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.3"
+hkdf = "0.13.0"
+http = "1.6.0"
+hyper = { version = "1.13.1", features = ["http2", "server"] }
+hyper-util = { version = "0.1.22", features = ["service", "tokio"] }
+ml-kem = { version = "0.3.8", features = ["getrandom", "zeroize"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-pemfile = "2.2.0"
+tokio-rustls = "0.26.6"
+zeroize = { version = "1.9.2", features = ["derive"] }

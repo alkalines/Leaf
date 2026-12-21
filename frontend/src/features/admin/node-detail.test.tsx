@@ -61,6 +61,11 @@ const node = {
   allocated_memory_mb: 1024,
   allocated_disk_gb: 10,
   software_versions: { agent: "1.4.0" },
+  observed_at: "2026-12-21T10:00:00Z",
+  age_seconds: 10,
+  stale: false,
+  capabilities: [],
+  config: null,
 } satisfies NodeView
 
 const hostedServer = {
@@ -159,6 +164,12 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/admin/servers", () => json(page([hostedServer])))
   panel.on("GET /api/v1/nodes", () => json(page([node])))
+  panel.on(`GET /api/v1/nodes/${node.id}/observed-state`, () =>
+    json({ observed_state: null }),
+  )
+  panel.on(`GET /api/v1/nodes/${node.id}/config-status`, () =>
+    json({ revisions: [] }),
+  )
 })
 
 describe("the node detail screen", () => {
@@ -326,6 +337,154 @@ describe("the node detail screen", () => {
       ).toBeInTheDocument()
       expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
       expect(screen.queryByText("203.0.113.10:27015")).toBeNull()
+    },
+  )
+
+  it(
+    "shows observation age, staleness, capability readiness, applied configuration, data roots, and observed instances",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+      panel.on(`GET /api/v1/nodes/${node.id}`, () =>
+        json({
+          ...node,
+          status: "offline",
+          stale: true,
+          age_seconds: 400,
+        }),
+      )
+      panel.on(`GET /api/v1/nodes/${node.id}/observed-state`, () =>
+        json({
+          observed_state: {
+            boot_id: "boot-7",
+            revision: 12,
+            observed_at: "2026-12-21T09:53:20Z",
+            age_seconds: 400,
+            stale: true,
+            health: {
+              state: "degraded",
+              reason: "one provider is unavailable",
+            },
+            software_versions: { agent: "0.2.0" },
+            capabilities: [
+              {
+                scope: "node",
+                operation: "system_info",
+                state: "ready",
+                reason: null,
+              },
+              {
+                scope: "node",
+                operation: "firewall",
+                state: "unavailable",
+                reason: "nft is absent",
+              },
+              {
+                scope: "vm",
+                operation: "instance_create",
+                state: "unsupported",
+                reason: null,
+              },
+            ],
+            data_roots: [
+              {
+                name: "volumes",
+                available: true,
+                writable: true,
+                capacity_bytes: 1_000_000,
+                free_bytes: 400_000,
+                reason: null,
+              },
+              {
+                name: "backups",
+                available: false,
+                writable: false,
+                capacity_bytes: 0,
+                free_bytes: 0,
+                reason: "mount is missing",
+              },
+            ],
+            firewall: { state: "unavailable", reason: "nft is absent" },
+            applied_config: {
+              revision: 3,
+              digest: "digest-3",
+              status: "degraded",
+              reason: "network degraded",
+            },
+            instances: [
+              {
+                provider_id: "vm-1",
+                kind: "vm",
+                lifecycle: "creating",
+                operation_id: "op-1",
+                progress: 40,
+                step: "pulling image",
+                updated_at: "2026-12-21T09:53:20Z",
+              },
+              {
+                provider_id: "ct-1",
+                kind: "container",
+                lifecycle: "running",
+                operation_id: null,
+                progress: null,
+                step: null,
+                updated_at: "2026-12-21T09:53:20Z",
+              },
+            ],
+          },
+        }),
+      )
+      panel.on(`GET /api/v1/nodes/${node.id}/config-status`, () =>
+        json({
+          latest_revision: 5,
+          latest_digest: "digest-5",
+          status: "restart_required",
+          reason: "pools[0].driver requires a restart",
+          applied_revision: 4,
+          last_error: "pools[0].driver requires a restart",
+          revisions: [],
+        }),
+      )
+
+      renderApp(`/admin/nodes/${node.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("offline")).toBeInTheDocument()
+      expect(screen.getByText("Stale")).toBeInTheDocument()
+      expect(screen.getByText("6 minutes ago")).toBeInTheDocument()
+
+      expect(
+        await screen.findByText("one provider is unavailable"),
+      ).toBeInTheDocument()
+      expect(screen.getByText("network degraded")).toBeInTheDocument()
+      expect(screen.getByText("Degraded · revision 3")).toBeInTheDocument()
+      expect(screen.getAllByText("nft is absent")).not.toHaveLength(0)
+
+      expect(await screen.findByText("system_info")).toBeInTheDocument()
+      expect(screen.getByText("instance_create")).toBeInTheDocument()
+      expect(screen.getByText("unsupported")).toBeInTheDocument()
+
+      expect(await screen.findByText("volumes")).toBeInTheDocument()
+      expect(screen.getByText("backups")).toBeInTheDocument()
+      expect(screen.getByText("mount is missing")).toBeInTheDocument()
+      expect(
+        screen.getByText("400000 free of 1000000 bytes"),
+      ).toBeInTheDocument()
+
+      expect(await screen.findByText("vm-1")).toBeInTheDocument()
+      expect(screen.getByText("ct-1")).toBeInTheDocument()
+      expect(screen.getByText("creating")).toBeInTheDocument()
+      expect(screen.getByText("pulling image (40%)")).toBeInTheDocument()
+
+      expect(await screen.findByText("Restart required")).toBeInTheDocument()
+      expect(screen.getByText("5 (applied 4)")).toBeInTheDocument()
+      expect(
+        screen.getByText("pools[0].driver requires a restart"),
+      ).toBeInTheDocument()
     },
   )
 })

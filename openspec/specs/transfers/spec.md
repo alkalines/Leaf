@@ -26,31 +26,43 @@ An administrator SHALL start a transfer of a server to a target node, choosing t
 - **THEN** the request fails and any already-claimed allocations are released
 
 ### Requirement: Transfer callbacks and completion
-The old node SHALL be told to transfer the server to the new node with a short-lived credential scoped to that transfer. On success from the new node, the panel moves the server to the new node and primary allocation, releases old allocations, moves listed backups to the new node, deletes unlisted backups held by the old node, leaves backups on other nodes untouched, and marks the transfer successful. On failure from either node it marks the transfer failed and releases reserved allocations.
+
+The old node SHALL be told to transfer the server to the new node with a panel-signed asymmetric grant scoped to that transfer. On success from the new node, the panel moves the server, releases old allocations, moves listed backups, deletes unlisted local backups, and marks the transfer successful. Failure from either node marks it failed and frees reserved allocations. Callbacks and progress SHALL arrive over the node channel with acknowledgement and deduplication.
 
 #### Scenario: Success from new node
+
 - **WHEN** the new node reports transfer success
 - **THEN** the server points to the new node and allocation, old allocations are free, and the transfer is successful
 
 #### Scenario: Listed backups move
+
 - **WHEN** a transfer lists two backups and the new node reports success
 - **THEN** the listed backups point to the new node and unlisted local backups are removed
 
 #### Scenario: Backup on another node untouched
+
 - **WHEN** a backup is stored on a node other than the old node
 - **THEN** the transfer leaves it unchanged
 
 #### Scenario: Failure releases reservations
+
 - **WHEN** either node reports failure
 - **THEN** the transfer is failed and the target allocations are free
 
 #### Scenario: Success from old node refused
+
 - **WHEN** the old node reports transfer success
 - **THEN** the report is rejected
 
 #### Scenario: Late failure ignored
+
 - **WHEN** a failure report arrives after the transfer succeeded
 - **THEN** the completed transfer is not modified
+
+#### Scenario: Replayed transfer grant refused
+
+- **WHEN** a transfer grant is presented a second time
+- **THEN** the node refuses the second use
 
 ### Requirement: Transfer cancellation
 An administrator SHALL cancel an in-progress transfer. Cancellation SHALL mark the transfer finished and ask the node to stop the transfer; cancelling with no active transfer SHALL fail with 406. A transfer SHALL block power and reinstall actions while active.
@@ -96,3 +108,22 @@ A batch item waiting on a server transfer SHALL time out after the configured ba
 #### Scenario: Batch item times out
 - **WHEN** an item's transfer does not finish within the configured timeout
 - **THEN** the item is marked failed and the batch continues with remaining items
+
+### Requirement: Transfer byte path
+
+Transfer bytes SHALL travel through the panel relay or a panel-issued scoped object-store grant. No direct node-to-node channel SHALL exist.
+
+#### Scenario: Panel relays transfer bytes
+
+- **WHEN** a server transfers between two nodes
+- **THEN** the bytes travel between each node and the panel, not directly between nodes
+
+#### Scenario: Scoped object-store grant
+
+- **WHEN** the panel chooses an object store for a transfer
+- **THEN** each node receives a scoped grant for its part of the transfer
+
+#### Scenario: No direct node-to-node connection
+
+- **WHEN** one node attempts to connect directly to another node for a transfer
+- **THEN** the connection is refused

@@ -32,498 +32,6 @@
         }
       }
     },
-    "/api/remote/activity": {
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/activity`: ingest a batch of daemon activity events.",
-        "description": "# Errors\n\nReturns `403` without a valid node credential.",
-        "operationId": "remotePostActivity",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActivityEnvelope"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          }
-        }
-      }
-    },
-    "/api/remote/backups/{backup}": {
-      "get": {
-        "tags": [
-          "backups"
-        ],
-        "summary": "`GET /api/remote/backups/{backup}`: presigned upload parts for a backup.",
-        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
-        "operationId": "remoteGetBackup",
-        "parameters": [
-          {
-            "name": "backup",
-            "in": "path",
-            "description": "The backup id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "backups"
-        ],
-        "summary": "`POST /api/remote/backups/{backup}`: report a backup outcome.",
-        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
-        "operationId": "remotePostBackup",
-        "parameters": [
-          {
-            "name": "backup",
-            "in": "path",
-            "description": "The backup id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {}
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/backups/{backup}/restore": {
-      "post": {
-        "tags": [
-          "backups"
-        ],
-        "summary": "`POST /api/remote/backups/{backup}/restore`: report a restore outcome.",
-        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
-        "operationId": "remotePostRestore",
-        "parameters": [
-          {
-            "name": "backup",
-            "in": "path",
-            "description": "The backup id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RestoreReport"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/servers": {
-      "get": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`GET /api/remote/servers`: the node's boot list.",
-        "description": "# Errors\n\nReturns `403` without a valid node credential.",
-        "operationId": "remoteListServers",
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "per_page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "403": {
-            "description": "refused"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/reset": {
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/servers/reset`: report a node restart.",
-        "description": "# Errors\n\nReturns `403` without a valid node credential.",
-        "operationId": "remoteResetNode",
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/{uuid}": {
-      "get": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`GET /api/remote/servers/{uuid}`: one server's settings and process\nconfiguration.",
-        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
-        "operationId": "remoteGetServer",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/{uuid}/archive": {
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/servers/{uuid}/archive`: report an archive outcome.",
-        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
-        "operationId": "remotePostArchive",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SuccessFlag"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/{uuid}/container/status": {
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/servers/{uuid}/container/status`: report a container\nstate change.",
-        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
-        "operationId": "remotePostStatus",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StateChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/{uuid}/install": {
-      "get": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`GET /api/remote/servers/{uuid}/install`: the server's install script.",
-        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
-        "operationId": "remoteGetInstall",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/servers/{uuid}/install`: report an install outcome.",
-        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
-        "operationId": "remotePostInstall",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InstallReport"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/remote/servers/{uuid}/transfer/{state}": {
-      "post": {
-        "tags": [
-          "servers"
-        ],
-        "summary": "`POST /api/remote/servers/{uuid}/transfer/{state}`: report a transfer\noutcome.",
-        "description": "# Errors\n\nReturns `400` for an unknown state, `403` for the wrong node, and `409`\nwithout an active transfer.",
-        "operationId": "remotePostTransfer",
-        "parameters": [
-          {
-            "name": "uuid",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "state",
-            "in": "path",
-            "description": "success or failure",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "recorded"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          },
-          "409": {
-            "description": "conflict"
-          }
-        }
-      }
-    },
-    "/api/remote/sftp/auth": {
-      "post": {
-        "tags": [
-          "sftp"
-        ],
-        "summary": "`POST /api/remote/sftp/auth`: authenticate an SFTP login.",
-        "description": "# Errors\n\nReturns `401` for invalid credentials, `403` for a denied login, and `429`\nwhen throttled.",
-        "operationId": "remotePostSftpAuth",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SftpRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "401": {
-            "description": "invalid credentials"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "429": {
-            "description": "throttled"
-          }
-        }
-      }
-    },
     "/api/v1/activity": {
       "get": {
         "tags": [
@@ -11222,54 +10730,6 @@
         }
       }
     },
-    "/api/v1/nodes/{id}/activity": {
-      "post": {
-        "tags": [
-          "activity"
-        ],
-        "summary": "`POST /nodes/{id}/activity`: ingest a daemon activity batch.",
-        "description": "The node authenticates with its own credential, sent as a bearer token; a\npanel session is not accepted here.\n\n# Errors\n\nReturns `403` without a valid node credential for this node and `422` for\na malformed id.",
-        "operationId": "ingestNodeActivity",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The reporting node id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodeActivityBatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeActivityReport"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "refused"
-          },
-          "422": {
-            "description": "validation"
-          }
-        }
-      }
-    },
     "/api/v1/nodes/{id}/allocations": {
       "get": {
         "tags": [],
@@ -11490,6 +10950,45 @@
           },
           "422": {
             "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/config-status": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/config-status`: the node's latest configuration apply\nstatus and revision history.",
+        "description": "# Errors\n\nReturns `403` without node view and `404` for an unknown or invisible node.",
+        "operationId": "getNodeConfigStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeConfigStatusView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
           }
         }
       }
@@ -11845,6 +11344,45 @@
         "responses": {
           "204": {
             "description": "refreshed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/observed-state": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/observed-state`: the node's latest observed snapshot with\nits age and capability readiness.",
+        "description": "# Errors\n\nReturns `403` without node view and `404` for an unknown or invisible node.",
+        "operationId": "getNodeObservedState",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservedStateResponse"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -20306,13 +19844,7 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DownloadedFileView"
-                }
-              }
-            }
+            "description": "The file bytes"
           },
           "401": {
             "description": "no session"
@@ -24450,49 +23982,6 @@
         }
       }
     },
-    "/api/v1/servers/{id}/transfer/report": {
-      "post": {
-        "tags": [],
-        "summary": "`POST /servers/{id}/transfer/report`: handle a node transfer report.",
-        "description": "# Errors\n\nReturns `409` for a success report from the old node.",
-        "operationId": "reportServerTransfer",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TransferReport"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TransferView"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict"
-          }
-        }
-      }
-    },
     "/api/v1/servers/{id}/transfers": {
       "post": {
         "tags": [],
@@ -24573,53 +24062,6 @@
           },
           "404": {
             "description": "not found"
-          }
-        }
-      }
-    },
-    "/api/v1/servers/{id}/vnc": {
-      "get": {
-        "tags": [
-          "console"
-        ],
-        "summary": "`GET /servers/{id}/vnc`: the VNC websocket proxied through the panel.",
-        "description": "The panel opens the VNC session with the node (applying the stored keymap\nand password), connects to the node's VNC websocket, and relays bytes\nbetween the browser's noVNC client and the node.\n\n# Errors\nReturns `404` for a server the caller may not see, `429` when the server\nexceeds its websocket allowance, `409` when the VM is not running, `422`\nfor a non-VM, and `400` for a non-websocket request.",
-        "operationId": "openServerVnc",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The server id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "101": {
-            "description": "WebSocket VNC stream"
-          },
-          "400": {
-            "description": "not a websocket upgrade"
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "404": {
-            "description": "not found"
-          },
-          "409": {
-            "description": "server is not running"
-          },
-          "422": {
-            "description": "not a virtual machine"
-          },
-          "429": {
-            "description": "rate limited"
           }
         }
       }
@@ -24768,7 +24210,7 @@
           "console"
         ],
         "summary": "`POST /servers/{id}/vnc/sessions`: open a VNC session for a running VM.",
-        "description": "# Errors\n\nReturns `404` for an invisible server, `409` when the VM is not running,\nand `422` when the server is not a VM or the node does not serve VNC.",
+        "description": "# Errors\n\nReturns `404` for an invisible server, `409` when the VM is not running,\n`422` when the server is not a VM or the node does not serve VNC, and `503`\nwhen no node tunnel is wired.",
         "operationId": "openServerVncSession",
         "parameters": [
           {
@@ -24802,6 +24244,9 @@
           },
           "422": {
             "description": "unsupported"
+          },
+          "503": {
+            "description": "node tunnel unavailable"
           }
         }
       }
@@ -29778,17 +29223,6 @@
           }
         }
       },
-      "ActivityEnvelope": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RemoteActivityItem"
-            }
-          }
-        }
-      },
       "ActivitySubjectView": {
         "type": "object",
         "description": "One subject of an activity record.",
@@ -34077,6 +33511,16 @@
             ],
             "description": "The egg the server uses, when any."
           },
+          "egg_variables": {
+            "type": "object",
+            "description": "Initial values for the egg's variables, keyed by environment name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "external_id": {
             "type": [
               "string",
@@ -35332,31 +34776,6 @@
             "format": "int32",
             "description": "The default TTL.",
             "minimum": 0
-          }
-        }
-      },
-      "DownloadedFileView": {
-        "type": "object",
-        "description": "One downloaded file as the API renders it.",
-        "required": [
-          "path",
-          "content_base64"
-        ],
-        "properties": {
-          "content": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The file content as UTF-8 text, when it is valid UTF-8."
-          },
-          "content_base64": {
-            "type": "string",
-            "description": "The file content, base64-encoded."
-          },
-          "path": {
-            "type": "string",
-            "description": "The file path."
           }
         }
       },
@@ -37166,17 +36585,6 @@
           }
         }
       },
-      "InstallReport": {
-        "type": "object",
-        "properties": {
-          "reinstall": {
-            "type": "boolean"
-          },
-          "successful": {
-            "type": "boolean"
-          }
-        }
-      },
       "InstallScriptRequest": {
         "type": "object",
         "description": "The install script as a request body.",
@@ -38709,85 +38117,6 @@
           }
         }
       },
-      "NodeActivityBatch": {
-        "type": "object",
-        "description": "A batch of daemon-reported events.",
-        "required": [
-          "events"
-        ],
-        "properties": {
-          "events": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NodeActivityItem"
-            },
-            "description": "The reported events."
-          }
-        }
-      },
-      "NodeActivityItem": {
-        "type": "object",
-        "description": "One daemon-reported activity event.",
-        "required": [
-          "event",
-          "server"
-        ],
-        "properties": {
-          "actor_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reported actor."
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The optional description."
-          },
-          "event": {
-            "type": "string",
-            "description": "The event name."
-          },
-          "ip": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reported client address."
-          },
-          "properties": {
-            "description": "Event-specific properties."
-          },
-          "server": {
-            "type": "string",
-            "description": "The server the event concerns."
-          },
-          "timestamp": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reported timestamp."
-          }
-        }
-      },
-      "NodeActivityReport": {
-        "type": "object",
-        "description": "The result of ingesting a batch.",
-        "required": [
-          "stored"
-        ],
-        "properties": {
-          "stored": {
-            "type": "integer",
-            "description": "How many events were stored.",
-            "minimum": 0
-          }
-        }
-      },
       "NodeAssociation": {
         "type": "object",
         "description": "The body that associates a mount with a node.",
@@ -38798,6 +38127,180 @@
           "node_id": {
             "type": "string",
             "description": "The node id."
+          }
+        }
+      },
+      "NodeCapabilityView": {
+        "type": "object",
+        "description": "One capability entry as the API renders it.",
+        "required": [
+          "scope",
+          "operation",
+          "state"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "The operation name in `snake_case`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the operation is unavailable, when it is."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The capability scope: `node`, `vm`, `container`, or `game`."
+          },
+          "state": {
+            "type": "string",
+            "description": "Readiness: `ready`, `unavailable`, or `unsupported`."
+          }
+        }
+      },
+      "NodeConfigRevisionView": {
+        "type": "object",
+        "description": "One desired configuration revision and its apply status.",
+        "required": [
+          "revision",
+          "digest",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "applied_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The node's applied revision as last reported for this revision.",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the revision was first stored, RFC 3339."
+          },
+          "digest": {
+            "type": "string",
+            "description": "The digest of the desired document."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the revision did not apply cleanly, when it did not."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision number.",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `applied`, `degraded`, `restart_required`, or `failed`."
+          }
+        }
+      },
+      "NodeConfigStatusView": {
+        "type": "object",
+        "description": "A node's configuration apply status and revision history.",
+        "required": [
+          "revisions"
+        ],
+        "properties": {
+          "applied_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The highest applied revision the panel has observed, or `null`.",
+            "minimum": 0
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last push or apply error recorded for the latest revision, or\n`null`."
+          },
+          "latest_digest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digest of the latest revision, or `null`."
+          },
+          "latest_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The latest revision number, or `null` when none is stored.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the latest revision did not apply cleanly, when it did not."
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeConfigRevisionView"
+            },
+            "description": "Every stored revision, oldest first."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The latest revision's apply status, or `null`."
+          }
+        }
+      },
+      "NodeConfigSummaryView": {
+        "type": "object",
+        "description": "A compact summary of a node's desired configuration and apply state.",
+        "required": [
+          "latest_revision",
+          "apply_status"
+        ],
+        "properties": {
+          "applied_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The highest applied revision the panel has observed, or `null`.",
+            "minimum": 0
+          },
+          "apply_status": {
+            "type": "string",
+            "description": "`pending`, `applied`, `degraded`, `restart_required`, or `failed`."
+          },
+          "latest_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The latest revision number.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the latest revision did not apply cleanly, when it did not."
           }
         }
       },
@@ -39291,6 +38794,7 @@
           "port",
           "location",
           "status",
+          "stale",
           "kinds",
           "memory_total_mb",
           "disk_total_gb",
@@ -39310,9 +38814,19 @@
           "base_directory",
           "upload_size_bytes",
           "public",
-          "tags"
+          "tags",
+          "capabilities"
         ],
         "properties": {
+          "age_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long ago the node's latest observation was recorded, in seconds, or\n`null`.",
+            "minimum": 0
+          },
           "allocated_cpu_cores": {
             "type": "integer",
             "format": "int32",
@@ -39338,6 +38852,24 @@
           "behind_proxy": {
             "type": "boolean",
             "description": "Whether the daemon sits behind a TLS-terminating proxy."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeCapabilityView"
+            },
+            "description": "Each capability's readiness state and reason."
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeConfigSummaryView",
+                "description": "The latest desired configuration revision summary, or `null` when none\nis stored."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cpu_cores": {
             "type": "integer",
@@ -39427,6 +38959,13 @@
             "type": "string",
             "description": "Operator-facing name."
           },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the node's latest observation was recorded, RFC 3339, or `null`."
+          },
           "port": {
             "type": "integer",
             "format": "int32",
@@ -39468,6 +39007,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Whether the node has no observation or its observation is older than\nthe liveness window."
           },
           "status": {
             "type": "string",
@@ -39585,6 +39128,283 @@
           "name": {
             "type": "string",
             "description": "The provider slug."
+          }
+        }
+      },
+      "ObservedAppliedConfigView": {
+        "type": "object",
+        "description": "The configuration revision the node reports as applied.",
+        "required": [
+          "revision",
+          "digest",
+          "status"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The digest of the applied revision."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the apply did not fully succeed, when it did not."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The applied revision.",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "`applied`, `degraded`, `failed`, or `restart_required`."
+          }
+        }
+      },
+      "ObservedDataRootView": {
+        "type": "object",
+        "description": "One data root's observed health.",
+        "required": [
+          "name",
+          "available",
+          "writable",
+          "capacity_bytes",
+          "free_bytes"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether the root can accept new placement."
+          },
+          "capacity_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total filesystem capacity in bytes.",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Free filesystem space in bytes.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The configured root name."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the root is unavailable, when it is."
+          },
+          "writable": {
+            "type": "boolean",
+            "description": "Whether the filesystem accepted a write probe."
+          }
+        }
+      },
+      "ObservedFirewallView": {
+        "type": "object",
+        "description": "The firewall enforcement status a node reports.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why enforcement is unavailable, when it is."
+          },
+          "state": {
+            "type": "string",
+            "description": "`enforced` or `unavailable`."
+          }
+        }
+      },
+      "ObservedHealthView": {
+        "type": "object",
+        "description": "The node's health as the API renders it.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the node is degraded or unhealthy, when it is."
+          },
+          "state": {
+            "type": "string",
+            "description": "`healthy`, `degraded`, or `unhealthy`."
+          }
+        }
+      },
+      "ObservedInstanceStateView": {
+        "type": "object",
+        "description": "One instance as the node observes it.",
+        "required": [
+          "provider_id",
+          "kind",
+          "lifecycle",
+          "updated_at"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The instance kind: `vm`, `container`, or `game`."
+          },
+          "lifecycle": {
+            "type": "string",
+            "description": "The observed lifecycle."
+          },
+          "operation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The in-flight operation id, when known."
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The operation progress percentage, when known.",
+            "minimum": 0
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "The provider-assigned instance identifier."
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The operation step, when known."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the observed record last changed, RFC 3339."
+          }
+        }
+      },
+      "ObservedSnapshotView": {
+        "type": "object",
+        "description": "A node's latest observed snapshot with its age and readiness.",
+        "required": [
+          "boot_id",
+          "revision",
+          "observed_at",
+          "age_seconds",
+          "stale",
+          "health",
+          "software_versions",
+          "capabilities",
+          "data_roots",
+          "firewall",
+          "instances"
+        ],
+        "properties": {
+          "age_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long ago the snapshot was observed, in seconds.",
+            "minimum": 0
+          },
+          "applied_config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ObservedAppliedConfigView",
+                "description": "The configuration revision the node reports as applied, or `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "boot_id": {
+            "type": "string",
+            "description": "The node boot the snapshot belongs to."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeCapabilityView"
+            },
+            "description": "Each capability's readiness state and reason."
+          },
+          "data_roots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedDataRootView"
+            },
+            "description": "The health of each configured data root."
+          },
+          "firewall": {
+            "$ref": "#/components/schemas/ObservedFirewallView",
+            "description": "The firewall enforcement status."
+          },
+          "health": {
+            "$ref": "#/components/schemas/ObservedHealthView",
+            "description": "The node's health."
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedInstanceStateView"
+            },
+            "description": "The observed instance records."
+          },
+          "observed_at": {
+            "type": "string",
+            "description": "When the snapshot was observed, RFC 3339."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The node's monotonic state revision.",
+            "minimum": 0
+          },
+          "software_versions": {
+            "type": "object",
+            "description": "Software the node reports, keyed by name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Whether the observation is older than the liveness window."
+          }
+        }
+      },
+      "ObservedStateResponse": {
+        "type": "object",
+        "description": "`GET /nodes/{id}/observed-state`: the node's latest observed snapshot.",
+        "properties": {
+          "observed_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ObservedSnapshotView",
+                "description": "The latest snapshot, or `null` before the node's first report."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -43237,6 +43057,7 @@
                 "port",
                 "location",
                 "status",
+                "stale",
                 "kinds",
                 "memory_total_mb",
                 "disk_total_gb",
@@ -43256,9 +43077,19 @@
                 "base_directory",
                 "upload_size_bytes",
                 "public",
-                "tags"
+                "tags",
+                "capabilities"
               ],
               "properties": {
+                "age_seconds": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "How long ago the node's latest observation was recorded, in seconds, or\n`null`.",
+                  "minimum": 0
+                },
                 "allocated_cpu_cores": {
                   "type": "integer",
                   "format": "int32",
@@ -43284,6 +43115,24 @@
                 "behind_proxy": {
                   "type": "boolean",
                   "description": "Whether the daemon sits behind a TLS-terminating proxy."
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeCapabilityView"
+                  },
+                  "description": "Each capability's readiness state and reason."
+                },
+                "config": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NodeConfigSummaryView",
+                      "description": "The latest desired configuration revision summary, or `null` when none\nis stored."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "cpu_cores": {
                   "type": "integer",
@@ -43373,6 +43222,13 @@
                   "type": "string",
                   "description": "Operator-facing name."
                 },
+                "observed_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When the node's latest observation was recorded, RFC 3339, or `null`."
+                },
                 "port": {
                   "type": "integer",
                   "format": "int32",
@@ -43414,6 +43270,10 @@
                   "propertyNames": {
                     "type": "string"
                   }
+                },
+                "stale": {
+                  "type": "boolean",
+                  "description": "Whether the node has no observation or its observation is older than\nthe liveness window."
                 },
                 "status": {
                   "type": "string",
@@ -47654,61 +47514,6 @@
           }
         }
       },
-      "RemoteActivityItem": {
-        "type": "object",
-        "required": [
-          "event"
-        ],
-        "properties": {
-          "actor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "actor_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "event": {
-            "type": "string"
-          },
-          "ip": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "metadata": {},
-          "properties": {},
-          "server": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "server_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "timestamp": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "RenameFile": {
         "type": "object",
         "description": "What an owner posts to rename a file.",
@@ -48144,14 +47949,6 @@
           "truncate": {
             "type": "boolean",
             "description": "Whether to remove existing files before extracting."
-          }
-        }
-      },
-      "RestoreReport": {
-        "type": "object",
-        "properties": {
-          "successful": {
-            "type": "boolean"
           }
         }
       },
@@ -50282,29 +50079,6 @@
           }
         }
       },
-      "SftpRequest": {
-        "type": "object",
-        "required": [
-          "username"
-        ],
-        "properties": {
-          "ip": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "password": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
-      },
       "SignedUrlRequest": {
         "type": "object",
         "description": "What a caller posts to mint a signed transfer URL.",
@@ -50557,31 +50331,6 @@
           }
         }
       },
-      "StateChange": {
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/StateChangeBody"
-          }
-        }
-      },
-      "StateChangeBody": {
-        "type": "object",
-        "required": [
-          "new_state"
-        ],
-        "properties": {
-          "new_state": {
-            "type": "string"
-          },
-          "previous_state": {
-            "type": "string"
-          }
-        }
-      },
       "StatsMessage": {
         "type": "object",
         "description": "One stats reading on the wire.",
@@ -50751,14 +50500,6 @@
         "properties": {
           "result": {
             "description": "The result payload."
-          }
-        }
-      },
-      "SuccessFlag": {
-        "type": "object",
-        "properties": {
-          "successful": {
-            "type": "boolean"
           }
         }
       },
@@ -51087,31 +50828,6 @@
           "code": {
             "type": "string",
             "description": "The six-digit code."
-          }
-        }
-      },
-      "TransferReport": {
-        "type": "object",
-        "description": "What a node reports about a transfer.",
-        "required": [
-          "from",
-          "success"
-        ],
-        "properties": {
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The failure reason, when it failed."
-          },
-          "from": {
-            "type": "string",
-            "description": "`old` or `new`."
-          },
-          "success": {
-            "type": "boolean",
-            "description": "Whether the transfer succeeded."
           }
         }
       },
@@ -53229,38 +52945,29 @@
       },
       "VncSessionView": {
         "type": "object",
-        "description": "One VNC session as the browser attaches to it.",
+        "description": "One VNC session as the browser attaches to it directly on the node.",
         "required": [
-          "host",
-          "port",
-          "password",
+          "endpoint",
+          "capability",
+          "expires_at",
           "keymap"
         ],
         "properties": {
-          "host": {
+          "capability": {
             "type": "string",
-            "description": "The host the browser connects to."
+            "description": "The short-lived single-use capability the browser presents to the node."
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The node's authenticated VNC endpoint."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the capability expires."
           },
           "keymap": {
             "type": "string",
             "description": "The keymap the session uses."
-          },
-          "password": {
-            "type": "string",
-            "description": "The session password."
-          },
-          "port": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The VNC port.",
-            "minimum": 0
-          },
-          "websocket_path": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The websocket path, when the node serves one."
           }
         }
       },

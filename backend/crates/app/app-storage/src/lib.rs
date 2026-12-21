@@ -5,15 +5,17 @@
 //! node's storage provider. A node that does not serve an operation answers
 //! with [`DomainError::Unsupported`], which the HTTP layer surfaces as `422`.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use domain_nodes::NodeGateway;
-use domain_nodes::gateway::NodeGatewayParity;
+use domain_nodes::gateway::{NodeGateway, NodeResourceGateway};
 use domain_servers::ServerRepository;
 use domain_storage::{
-    DiskRepository, OrphanedDisk, OrphanedDiskId, PoolId, PoolKind, PoolRepository, RaidArray,
-    ServerDisk, SmartReport, StoragePool, StorageServer, StorageServerId, StorageServerKind,
-    StorageServerRepository, Volume, VolumeId, VolumeRepository,
+    DataRoot, DataRootMigrationPort, DataRootMigrationStatus, DiskRepository, NodeDataRoot,
+    OrphanedDisk, OrphanedDiskId, PoolExecutor, PoolId, PoolKind, PoolRepository, PoolRequest,
+    PoolRootBinding, RaidArray, RootMigration, RootPlacement, ServerDisk, SmartReport, StoragePool,
+    StorageServer, StorageServerId, StorageServerKind, StorageServerRepository, Volume, VolumeId,
+    VolumeRepository, validate_pool_binding,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -48,9 +50,13 @@ pub struct StorageService {
     servers: Arc<dyn StorageServerRepository>,
     volumes: Arc<dyn VolumeRepository>,
     disks: Arc<dyn DiskRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     machines: Arc<dyn ServerRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
+    migration: Option<Arc<dyn DataRootMigrationPort>>,
+    pool_executor: Option<Arc<dyn PoolExecutor>>,
+    data_roots: RwLock<Vec<NodeDataRoot>>,
+    placements: RwLock<Vec<RootPlacement>>,
 }
 
 impl StorageService {
@@ -65,6 +71,7 @@ impl StorageService {
         machines: Arc<dyn ServerRepository>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             pools,
             servers,
@@ -73,7 +80,25 @@ impl StorageService {
             gateway,
             machines,
             tasks,
+            migration: None,
+            pool_executor: None,
+            data_roots: RwLock::new(Vec::new()),
+            placements: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Installs the node port that drives migrations between data roots.
+    #[must_use]
+    pub fn with_root_migration(mut self, port: Arc<dyn DataRootMigrationPort>) -> Self {
+        self.migration = Some(port);
+        self
+    }
+
+    /// Installs the node port that creates and removes storage pools.
+    #[must_use]
+    pub fn with_pool_executor(mut self, port: Arc<dyn PoolExecutor>) -> Self {
+        self.pool_executor = Some(port);
+        self
     }
 
     /// Queue and start a task for a volume operation.
@@ -109,15 +134,111 @@ impl StorageService {
         self.tasks.update(&task).await
     }
 
-    /// Register a storage pool.
+    /// Register a storage pool record without contacting a node.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Validation`] when the name is blank.
-    pub async fn create_pool(&self, new: NewPool) -> Result<StoragePool, DomainError> {
+    pub async fn register_pool(&self, new: NewPool) -> Result<StoragePool, DomainError> {
         let pool = StoragePool::new(PoolId::new(), new.name, new.kind, new.path)?;
         self.pools.create(&pool).await?;
         Ok(pool)
+    }
+
+    /// Creates a storage pool bound to a data root on `node_id`.
+    ///
+    /// The binding is validated against the node's recorded data roots, then
+    /// the node's pool executor creates the pool. A driver change on an
+    /// existing pool and an executor that cannot apply the change are refused
+    /// as restart-required; an unreachable executor is reported as
+    /// unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the pool or root name is blank
+    /// or the root is unknown, belongs to another node, or does not serve
+    /// volumes, [`DomainError::NotAcceptable`] when the root's health is
+    /// unknown, unavailable, read-only, or full or when the change requires a
+    /// restart, [`DomainError::Conflict`] when a pool with this name already
+    /// exists on the node, [`DomainError::Unsupported`] when no pool executor
+    /// is installed, and [`DomainError::Unavailable`] when the executor is
+    /// unreachable.
+    pub async fn create_pool(
+        &self,
+        node_id: NodeId,
+        name: &str,
+        driver: PoolKind,
+        root_name: &str,
+    ) -> Result<StoragePool, DomainError> {
+        let binding = PoolRootBinding::new(node_id, root_name)?;
+        let mut pool = {
+            let roots = read_lock(&self.data_roots);
+            let source = lookup_root(&roots, node_id, root_name)
+                .map_or_else(String::new, |root| root.path().to_owned());
+            let pool =
+                StoragePool::new_bound(PoolId::new(), name.to_owned(), driver, source, binding)?;
+            validate_pool_binding(&pool, node_id, &roots)?;
+            pool
+        };
+        if let Some(existing) = self
+            .pools
+            .list_by_node(node_id)
+            .await?
+            .into_iter()
+            .find(|pool| pool.name() == name)
+        {
+            existing.ensure_driver_unchanged(driver)?;
+            return Err(DomainError::conflict(format!(
+                "a pool named `{name}` already exists on this node"
+            )));
+        }
+        let executor = Arc::clone(
+            self.pool_executor
+                .as_ref()
+                .ok_or_else(|| DomainError::unsupported("storage pool executor"))?,
+        );
+        let request = PoolRequest::new(name, driver, root_name, pool.path().to_owned())?;
+        executor
+            .create_pool(node_id, request)
+            .await
+            .map_err(map_pool_executor_error)?;
+        pool.add_node(node_id);
+        self.pools.create(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Removes a pool from `node_id` through the node's pool executor.
+    ///
+    /// The pool is refused while a volume or server disk uses it, matching
+    /// [`Self::delete_pool`]. Placements name data roots, not pools, so a
+    /// workload placed on the bound root does not block removal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the node has no such pool,
+    /// [`DomainError::Conflict`] when in use, [`DomainError::NotAcceptable`]
+    /// when the change requires a restart, [`DomainError::Unsupported`] when
+    /// no pool executor is installed, and [`DomainError::Unavailable`] when
+    /// the executor is unreachable.
+    pub async fn remove_pool(&self, node_id: NodeId, name: &str) -> Result<(), DomainError> {
+        let pool = self
+            .pools
+            .list_by_node(node_id)
+            .await?
+            .into_iter()
+            .find(|pool| pool.name() == name)
+            .ok_or_else(|| DomainError::not_found("pool"))?;
+        self.ensure_pool_unused(&pool).await?;
+        let executor = Arc::clone(
+            self.pool_executor
+                .as_ref()
+                .ok_or_else(|| DomainError::unsupported("storage pool executor"))?,
+        );
+        executor
+            .delete_pool(node_id, name)
+            .await
+            .map_err(map_pool_executor_error)?;
+        self.pools.delete(pool.id()).await
     }
 
     /// Every pool.
@@ -150,15 +271,19 @@ impl StorageService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("pool"))?;
-        let volumes = self.volumes.list_by_pool(id).await?;
-        let mut in_use = !volumes.is_empty();
+        self.ensure_pool_unused(&pool).await?;
+        self.pools.delete(id).await
+    }
+
+    /// Refuses a pool still referenced by a volume or a server disk.
+    async fn ensure_pool_unused(&self, pool: &StoragePool) -> Result<(), DomainError> {
+        let mut in_use = !self.volumes.list_by_pool(pool.id()).await?.is_empty();
         for node in pool.nodes() {
             if !self.disks.list_node_disks(*node).await?.is_empty() {
                 in_use = true;
             }
         }
-        pool.ensure_deletable(in_use)?;
-        self.pools.delete(id).await
+        pool.ensure_deletable(in_use)
     }
 
     /// Refresh pool capacity from every node that serves the pool.
@@ -168,8 +293,7 @@ impl StorageService {
     /// Propagates gateway and storage failures.
     pub async fn refresh_capacity(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        let reported = parity.list_pools(node).await?;
+        let reported = gateway.list_pools(node).await?;
         for info in reported {
             let pools = self.pools.list_by_node(node).await?;
             let Some(mut pool) = pools.into_iter().find(|pool| pool.name() == info.name) else {
@@ -522,8 +646,7 @@ impl StorageService {
             .ok_or_else(|| DomainError::not_found("orphaned disk"))?;
         orphan.ensure_confirmed(confirmed)?;
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity
+        gateway
             .remove_orphaned_disk(orphan.node_id(), orphan.name())
             .await?;
         self.disks.delete_orphan(id).await
@@ -536,8 +659,7 @@ impl StorageService {
     /// Propagates gateway and storage failures.
     pub async fn refresh_orphans(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        for disk in parity.list_orphaned_disks(node).await? {
+        for disk in gateway.list_orphaned_disks(node).await? {
             let pool = self
                 .pools
                 .list_by_node(node)
@@ -565,8 +687,7 @@ impl StorageService {
     /// Propagates gateway and storage failures.
     pub async fn refresh_smart(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        let reports: Vec<SmartReport> = parity
+        let reports: Vec<SmartReport> = gateway
             .list_smart(node)
             .await?
             .into_iter()
@@ -589,8 +710,7 @@ impl StorageService {
     /// Propagates gateway and storage failures.
     pub async fn refresh_raid(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        let arrays: Vec<RaidArray> = parity
+        let arrays: Vec<RaidArray> = gateway
             .list_raid(node)
             .await?
             .into_iter()
@@ -624,4 +744,212 @@ impl StorageService {
     pub async fn raid_arrays(&self, node: NodeId) -> Result<Vec<RaidArray>, DomainError> {
         self.disks.list_raid(node).await
     }
+
+    /// Records the latest data root health report for a node, replacing the
+    /// node's previous roots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a root belongs to another node
+    /// or two roots share a name.
+    pub fn record_data_roots(
+        &self,
+        node_id: NodeId,
+        roots: Vec<NodeDataRoot>,
+    ) -> Result<(), DomainError> {
+        let mut seen = HashSet::new();
+        for root in &roots {
+            if root.node_id() != node_id {
+                return Err(DomainError::validation(
+                    "root",
+                    format!("data root `{}` belongs to another node", root.name()),
+                ));
+            }
+            if !seen.insert(root.name()) {
+                return Err(DomainError::validation(
+                    "root",
+                    format!("duplicate data root `{}`", root.name()),
+                ));
+            }
+        }
+        let mut stored = write_lock(&self.data_roots);
+        stored.retain(|root| root.node_id() != node_id);
+        stored.extend(roots);
+        Ok(())
+    }
+
+    /// The data roots last reported for a node.
+    #[must_use]
+    pub fn data_roots_on(&self, node_id: NodeId) -> Vec<NodeDataRoot> {
+        read_lock(&self.data_roots)
+            .iter()
+            .filter(|root| root.node_id() == node_id)
+            .cloned()
+            .collect()
+    }
+
+    /// The recorded placement of a workload on a node.
+    #[must_use]
+    pub fn placement_for(&self, workload: &str, node_id: NodeId) -> Option<RootPlacement> {
+        read_lock(&self.placements)
+            .iter()
+            .find(|placement| placement.workload() == workload && placement.node_id() == node_id)
+            .cloned()
+    }
+
+    /// Places a workload on a data root of the same node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the workload or root name is
+    /// blank, the root is unknown, belongs to another node, or does not serve
+    /// `purpose`, and [`DomainError::NotAcceptable`] when the root's health is
+    /// unknown, unavailable, read-only, or lacks `required_bytes` of
+    /// unreserved free space.
+    pub fn place_workload(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+        purpose: domain_storage::DataRootPurpose,
+        root_name: &str,
+        required_bytes: u64,
+    ) -> Result<RootPlacement, DomainError> {
+        let placement = RootPlacement::new(workload, node_id, root_name)?;
+        let root = {
+            let roots = read_lock(&self.data_roots);
+            lookup_root(&roots, node_id, root_name).cloned()
+        };
+        DataRoot::validate_placement(root_name, root.as_ref(), node_id, purpose, required_bytes)?;
+        self.replace_placement(placement.clone());
+        Ok(placement)
+    }
+
+    /// Moves a workload's data between two roots of its node.
+    ///
+    /// `progress` receives each progress percentage reported by the node. The
+    /// new placement is committed only after the node reports verification; a
+    /// failed migration keeps the original placement and the source data.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when no migration port is
+    /// installed, [`DomainError::Validation`] or [`DomainError::NotAcceptable`]
+    /// when either root is invalid, [`DomainError::Conflict`] when the workload
+    /// is not placed on `from_root`, and propagates node port failures.
+    pub async fn migrate_between_roots(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+        from_root: &str,
+        to_root: &str,
+        mut progress: impl FnMut(u8) + Send,
+    ) -> Result<RootMigration, DomainError> {
+        let port = Arc::clone(
+            self.migration
+                .as_ref()
+                .ok_or_else(|| DomainError::unsupported("data root migration"))?,
+        );
+        let mut migration = RootMigration::new(workload, node_id, from_root, to_root)?;
+        self.validate_migration_roots(workload, node_id, from_root, to_root)?;
+        port.start_migration(workload, node_id, from_root, to_root)
+            .await?;
+
+        loop {
+            match port.migration_status(workload, node_id).await? {
+                DataRootMigrationStatus::InProgress { progress_percent } => {
+                    migration.report_progress(progress_percent)?;
+                    progress(progress_percent);
+                }
+                DataRootMigrationStatus::Verified => {
+                    migration.verify()?;
+                    migration.commit()?;
+                    self.replace_placement(RootPlacement::new(workload, node_id, to_root)?);
+                    return Ok(migration);
+                }
+                DataRootMigrationStatus::Failed { reason } => {
+                    migration.fail(reason)?;
+                    return Ok(migration);
+                }
+            }
+        }
+    }
+
+    /// Replaces the stored placement for the workload and node.
+    fn replace_placement(&self, placement: RootPlacement) {
+        let mut stored = write_lock(&self.placements);
+        stored.retain(|existing| {
+            !(existing.workload() == placement.workload()
+                && existing.node_id() == placement.node_id())
+        });
+        stored.push(placement);
+    }
+
+    /// Validates both roots and the workload's current placement before a
+    /// migration starts.
+    fn validate_migration_roots(
+        &self,
+        workload: &str,
+        node_id: NodeId,
+        from_root: &str,
+        to_root: &str,
+    ) -> Result<(), DomainError> {
+        let roots = read_lock(&self.data_roots);
+        DataRoot::validate_migration_source(
+            from_root,
+            lookup_root(&roots, node_id, from_root),
+            node_id,
+        )?;
+        DataRoot::validate_migration_target(
+            to_root,
+            lookup_root(&roots, node_id, to_root),
+            node_id,
+        )?;
+        drop(roots);
+
+        let placed_on_source = read_lock(&self.placements).iter().any(|placement| {
+            placement.workload() == workload
+                && placement.node_id() == node_id
+                && placement.root_name() == from_root
+        });
+        if !placed_on_source {
+            return Err(DomainError::conflict(format!(
+                "workload `{workload}` is not placed on data root `{from_root}`"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Finds a root by name, preferring the root on `node_id` so a root with the
+/// same name on another node still reports the node mismatch.
+fn lookup_root<'a>(
+    roots: &'a [NodeDataRoot],
+    node_id: NodeId,
+    root_name: &str,
+) -> Option<&'a NodeDataRoot> {
+    roots
+        .iter()
+        .find(|root| root.node_id() == node_id && root.name() == root_name)
+        .or_else(|| roots.iter().find(|root| root.name() == root_name))
+}
+
+/// Reports an executor that cannot apply a pool change as restart-required;
+/// an unreachable executor stays unavailable.
+fn map_pool_executor_error(error: DomainError) -> DomainError {
+    match error {
+        DomainError::Unsupported(reason) => DomainError::not_acceptable(format!(
+            "applying this pool change requires a restart: {reason}"
+        )),
+        other => other,
+    }
+}
+
+fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

@@ -1,19 +1,25 @@
-//! `NodeGatewayParity` for [`AgentPool`]: media, storage, lifecycle, network,
-//! VNC and passthrough calls over the agent's gRPC protocol.
+//! Focused node gateway implementations for [`AgentPool`]: instance state,
+//! media, storage, lifecycle, network, VNC, passthrough, files, backups,
+//! firewall, and transfer calls over the agent's gRPC protocol.
 
 use async_trait::async_trait;
 use domain_nodes::gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
-    FileContent, FileEntry, FirewallRuleSpec, InstanceConfiguration, InstanceState, MediaEntry,
-    MigrateDiskSpec, MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, OsImage,
-    PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    DynamicMapping, DynamicMappingRequest, FileContent, FileEntry, FirewallRuleSpec,
+    InstanceConfiguration, InstanceFirewallState, InstanceRef, MediaEntry, MigrateDiskSpec,
+    MigrateSpec, NodeFirewallGateway, NodeResourceGateway, NodeTransferGateway, OrphanedDiskInfo,
+    OsImage, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo,
+    VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
 
-use crate::{AgentPool, instance_error, reported_failure, unavailable};
+use crate::{
+    AgentPool, domain_kind_to_proto, instance_error, instance_ref_to_proto, operation_context,
+    reported_failure, unavailable,
+};
 
 /// Run one unary RPC with a retry on a fresh connection.
 macro_rules! parity_call {
@@ -92,38 +98,7 @@ macro_rules! parity_stream_mapped {
 }
 
 #[async_trait]
-impl NodeGatewayParity for AgentPool {
-    async fn instance_state(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-    ) -> Result<InstanceState, DomainError> {
-        let response = parity_call_mapped!(
-            self,
-            node,
-            v1::GetInstanceStateRequest {
-                provider_id: provider_id.to_owned(),
-            },
-            get_instance_state,
-            instance_error
-        )?;
-        let state = v1::InstanceState::try_from(response.state).map_err(|_| {
-            DomainError::unavailable(format!("unknown instance state {}", response.state))
-        })?;
-        Ok(match state {
-            v1::InstanceState::Provisioning => InstanceState::Provisioning,
-            v1::InstanceState::Running => InstanceState::Running,
-            v1::InstanceState::Stopped => InstanceState::Stopped,
-            v1::InstanceState::Error => InstanceState::Error,
-            v1::InstanceState::Deleting => InstanceState::Deleting,
-            v1::InstanceState::Unspecified => {
-                return Err(DomainError::unavailable(
-                    "the instance state is unspecified".to_owned(),
-                ));
-            }
-        })
-    }
-
+impl NodeResourceGateway for AgentPool {
     async fn list_media(&self, node: NodeId, kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
         let media_kind = media_kind_from_name(kind)?;
         let response = parity_call!(
@@ -163,6 +138,7 @@ impl NodeGatewayParity for AgentPool {
         let request = v1::DeleteMediaRequest {
             kind: media_kind,
             id: id.to_owned(),
+            operation: Some(operation_context()),
         };
         parity_call!(self, node, request, delete_media).map(|_response| ())
     }
@@ -185,6 +161,7 @@ impl NodeGatewayParity for AgentPool {
             source: source.to_owned(),
             source_kind: source_kind.to_owned(),
             instance_kind: instance_kind_from_name(image_kind) as i32,
+            operation: Some(operation_context()),
         };
         let mut stream = parity_stream!(self, node, request, download_media)?;
         drain_progress(node, &mut stream).await
@@ -193,14 +170,17 @@ impl NodeGatewayParity for AgentPool {
     async fn create_template(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         name: &str,
         description: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::CreateTemplateRequest {
             provider_id: provider_id.to_owned(),
             name: name.to_owned(),
             description: description.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream!(self, node, request, create_template)?;
         drain_progress(node, &mut stream).await
@@ -209,16 +189,19 @@ impl NodeGatewayParity for AgentPool {
     async fn attach_iso(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         iso_id: &str,
         slot: &str,
         boot: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::AttachIsoRequest {
             provider_id: provider_id.to_owned(),
             iso_id: iso_id.to_owned(),
             slot: slot.to_owned(),
             boot,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call!(self, node, request, attach_iso).map(|_response| ())
     }
@@ -226,12 +209,15 @@ impl NodeGatewayParity for AgentPool {
     async fn detach_iso(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         slot: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::DetachIsoRequest {
             provider_id: provider_id.to_owned(),
             slot: slot.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call!(self, node, request, detach_iso).map(|_response| ())
     }
@@ -261,6 +247,7 @@ impl NodeGatewayParity for AgentPool {
             pool: pool.to_owned(),
             name: name.to_owned(),
             size_gb,
+            operation: Some(operation_context()),
         };
         let response = parity_call!(self, node, request, create_volume)?;
         Ok(volume_from_proto(response.volume))
@@ -270,6 +257,7 @@ impl NodeGatewayParity for AgentPool {
         let request = v1::DeleteVolumeRequest {
             pool: pool.to_owned(),
             name: name.to_owned(),
+            operation: Some(operation_context()),
         };
         parity_call!(self, node, request, delete_volume).map(|_response| ())
     }
@@ -285,6 +273,7 @@ impl NodeGatewayParity for AgentPool {
             pool: pool.to_owned(),
             name: name.to_owned(),
             size_gb,
+            operation: Some(operation_context()),
         };
         let response = parity_call!(self, node, request, resize_volume)?;
         Ok(volume_from_proto(response.volume))
@@ -293,16 +282,19 @@ impl NodeGatewayParity for AgentPool {
     async fn resize_disk(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         disk: &str,
         size_gb: u64,
         resize_filesystem: bool,
     ) -> Result<DiskResizeOutcome, DomainError> {
+        let provider_id = instance.id();
         let request = v1::ResizeDiskRequest {
             provider_id: provider_id.to_owned(),
             disk: disk.to_owned(),
             size_gb,
             resize_filesystem,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, resize_disk, instance_error)?;
         Ok(DiskResizeOutcome {
@@ -337,7 +329,10 @@ impl NodeGatewayParity for AgentPool {
     }
 
     async fn remove_orphaned_disk(&self, node: NodeId, id: &str) -> Result<(), DomainError> {
-        let request = v1::RemoveOrphanedDiskRequest { id: id.to_owned() };
+        let request = v1::RemoveOrphanedDiskRequest {
+            id: id.to_owned(),
+            operation: Some(operation_context()),
+        };
         parity_call!(self, node, request, remove_orphaned_disk).map(|_response| ())
     }
 
@@ -368,16 +363,19 @@ impl NodeGatewayParity for AgentPool {
     async fn rebuild(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         template: &str,
         root_password: &str,
         hostname: Option<&str>,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RebuildRequest {
             provider_id: provider_id.to_owned(),
             template: template.to_owned(),
             root_password: root_password.to_owned(),
             hostname: hostname.unwrap_or_default().to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream_mapped!(self, node, request, rebuild, instance_error)?;
         drain_progress(node, &mut stream).await
@@ -386,15 +384,18 @@ impl NodeGatewayParity for AgentPool {
     async fn clone(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &CloneSpec,
     ) -> Result<String, DomainError> {
+        let provider_id = instance.id();
         let request = v1::CloneRequest {
             provider_id: provider_id.to_owned(),
             name: spec.name.clone(),
             snapshot: spec.snapshot,
             include_disks: spec.include_disks,
             target_node: spec.target_node.clone().unwrap_or_default(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream_mapped!(self, node, request, clone, instance_error)?;
         let mut id = None;
@@ -421,19 +422,29 @@ impl NodeGatewayParity for AgentPool {
     async fn rescue(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         password: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RescueRequest {
             provider_id: provider_id.to_owned(),
             password: password.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, rescue, instance_error).map(|_response| ())
     }
 
-    async fn disable_rescue(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+    async fn disable_rescue(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::DisableRescueRequest {
             provider_id: provider_id.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, disable_rescue, instance_error).map(|_response| ())
     }
@@ -441,18 +452,21 @@ impl NodeGatewayParity for AgentPool {
     async fn resize(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         cores: u32,
         memory_mb: u64,
         disk_gb: u64,
         live: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::ResizeRequest {
             provider_id: provider_id.to_owned(),
             cores,
             memory_mb,
             disk_gb,
             live,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream_mapped!(self, node, request, resize, instance_error)?;
         drain_progress(node, &mut stream).await
@@ -461,9 +475,10 @@ impl NodeGatewayParity for AgentPool {
     async fn migrate(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &MigrateSpec,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::MigrateRequest {
             provider_id: provider_id.to_owned(),
             target_node: spec.target_node.clone(),
@@ -471,6 +486,8 @@ impl NodeGatewayParity for AgentPool {
             disk_only: spec.disk_only,
             pool: spec.pool.clone().unwrap_or_default(),
             format: spec.format.clone().unwrap_or_default(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream_mapped!(self, node, request, migrate, instance_error)?;
         drain_progress(node, &mut stream).await
@@ -479,65 +496,33 @@ impl NodeGatewayParity for AgentPool {
     async fn migrate_disk(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &MigrateDiskSpec,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::MigrateDiskRequest {
             provider_id: provider_id.to_owned(),
             from_pool: spec.from_pool.clone(),
             to_pool: spec.to_pool.clone(),
             format: spec.format.clone().unwrap_or_default(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, migrate_disk, instance_error).map(|_response| ())
-    }
-
-    async fn cancel_transfer(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
-        let request = v1::CancelTransferRequest {
-            provider_id: provider_id.to_owned(),
-        };
-        parity_call_mapped!(self, node, request, cancel_transfer, instance_error)
-            .map(|_response| ())
-    }
-
-    async fn transfer_instance(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        target_node: NodeId,
-        allocations: &[String],
-        credential: &str,
-    ) -> Result<(), DomainError> {
-        let export = v1::ExportInstanceRequest {
-            provider_id: provider_id.to_owned(),
-            source_node: node.to_string(),
-            target_node: target_node.to_string(),
-            allocations: allocations.to_vec(),
-            credential: credential.to_owned(),
-        };
-        let mut stream = parity_stream_mapped!(self, node, export, export_instance, file_error)?;
-        let archive = drain_transfer(node, &mut stream).await?;
-        let import = v1::ImportInstanceRequest {
-            provider_id: provider_id.to_owned(),
-            source_node: node.to_string(),
-            target_node: target_node.to_string(),
-            allocations: allocations.to_vec(),
-            credential: credential.to_owned(),
-            archive,
-        };
-        let mut stream =
-            parity_stream_mapped!(self, target_node, import, import_instance, file_error)?;
-        drain_transfer(target_node, &mut stream).await.map(|_| ())
     }
 
     async fn set_hostname(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         hostname: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::SetHostnameRequest {
             provider_id: provider_id.to_owned(),
             hostname: hostname.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, set_hostname, instance_error).map(|_response| ())
     }
@@ -545,9 +530,10 @@ impl NodeGatewayParity for AgentPool {
     async fn update_instance_config(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         config: &InstanceConfiguration,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::UpdateInstanceConfigRequest {
             provider_id: provider_id.to_owned(),
             cores: config.cores,
@@ -585,14 +571,23 @@ impl NodeGatewayParity for AgentPool {
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, update_instance_config, instance_error)
             .map(|_response| ())
     }
 
-    async fn run_install_script(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+    async fn run_install_script(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RunInstallScriptRequest {
             provider_id: provider_id.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream =
             parity_stream_mapped!(self, node, request, run_install_script, instance_error)?;
@@ -602,20 +597,29 @@ impl NodeGatewayParity for AgentPool {
     async fn set_suspended(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         suspended: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::SetInstanceSuspendedRequest {
             provider_id: provider_id.to_owned(),
             suspended,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, set_instance_suspended, instance_error)
             .map(|_response| ())
     }
 
-    async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
+    async fn install_logs(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<String, DomainError> {
+        let provider_id = instance.id();
         let request = v1::GetInstallLogsRequest {
             provider_id: provider_id.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, get_install_logs, instance_error)?;
         Ok(response.logs)
@@ -624,71 +628,29 @@ impl NodeGatewayParity for AgentPool {
     async fn set_root_password(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         password: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::SetRootPasswordRequest {
             provider_id: provider_id.to_owned(),
             password: password.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, set_root_password, instance_error)
-            .map(|_response| ())
-    }
-
-    async fn apply_firewall(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-        target: &domain_nodes::gateway::FirewallTargetSpec,
-        rules: &[FirewallRuleSpec],
-    ) -> Result<(), DomainError> {
-        let rules = rules
-            .iter()
-            .map(|rule| v1::FirewallRuleSpec {
-                action: rule.action.clone(),
-                protocol: rule.protocol.clone(),
-                source: rule.source.clone(),
-                destination: rule.destination.clone(),
-                ports: rule.ports.clone(),
-            })
-            .collect();
-        let kind = match target.kind.as_str() {
-            "vm" => v1::InstanceKind::Vm,
-            "container" => v1::InstanceKind::Container,
-            "game" => v1::InstanceKind::Game,
-            other => {
-                return Err(DomainError::validation(
-                    "kind",
-                    format!("unknown instance kind `{other}`"),
-                ));
-            }
-        };
-        let request = v1::ApplyFirewallRequest {
-            provider_id: provider_id.to_owned(),
-            rules,
-            kind: kind as i32,
-            public_ip: target.public_ip.clone().unwrap_or_default(),
-            public_ipv6: target.public_ipv6.clone().unwrap_or_default(),
-            public_ipv6_prefix: target.public_ipv6_prefix.clone().unwrap_or_default(),
-        };
-        parity_call_mapped!(self, node, request, apply_firewall, instance_error).map(|_response| ())
-    }
-
-    async fn remove_firewall(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
-        let request = v1::RemoveFirewallRequest {
-            provider_id: provider_id.to_owned(),
-        };
-        parity_call_mapped!(self, node, request, remove_firewall, instance_error)
             .map(|_response| ())
     }
 
     async fn bandwidth_usage(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
     ) -> Result<BandwidthCounters, DomainError> {
+        let provider_id = instance.id();
         let request = v1::GetBandwidthUsageRequest {
             provider_id: provider_id.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response =
             parity_call_mapped!(self, node, request, get_bandwidth_usage, instance_error)?;
@@ -701,14 +663,17 @@ impl NodeGatewayParity for AgentPool {
     async fn apply_speed_caps(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         upload_kbps: u64,
         download_kbps: u64,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::ApplySpeedCapsRequest {
             provider_id: provider_id.to_owned(),
             upload_kbps,
             download_kbps,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, apply_speed_caps, instance_error)
             .map(|_response| ())
@@ -717,12 +682,15 @@ impl NodeGatewayParity for AgentPool {
     async fn open_vnc(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         keymap: &str,
     ) -> Result<VncSessionInfo, DomainError> {
+        let provider_id = instance.id();
         let request = v1::OpenVncRequest {
             provider_id: provider_id.to_owned(),
             keymap: keymap.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, open_vnc, instance_error)?;
         Ok(VncSessionInfo {
@@ -741,12 +709,15 @@ impl NodeGatewayParity for AgentPool {
     async fn set_vnc_password(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         password: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::SetVncPasswordRequest {
             provider_id: provider_id.to_owned(),
             password: password.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, set_vnc_password, instance_error)
             .map(|_response| ())
@@ -788,14 +759,17 @@ impl NodeGatewayParity for AgentPool {
     async fn attach_passthrough_device(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         device_id: &str,
         kind: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::AttachPassthroughDeviceRequest {
             provider_id: provider_id.to_owned(),
             device_id: device_id.to_owned(),
             kind: kind.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(
             self,
@@ -810,12 +784,15 @@ impl NodeGatewayParity for AgentPool {
     async fn detach_passthrough_device(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         device_id: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::DetachPassthroughDeviceRequest {
             provider_id: provider_id.to_owned(),
             device_id: device_id.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(
             self,
@@ -830,9 +807,10 @@ impl NodeGatewayParity for AgentPool {
     async fn restore_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         archive: &str,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RestoreBackupRequest {
             provider_id: provider_id.to_owned(),
             archive: archive.to_owned(),
@@ -840,6 +818,8 @@ impl NodeGatewayParity for AgentPool {
             backup_id: String::new(),
             store: None,
             url: String::new(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call!(self, node, request, restore_backup).map(|_response| ())
     }
@@ -857,6 +837,7 @@ impl NodeGatewayParity for AgentPool {
             cidr: cidr.to_owned(),
             gateway: gateway.to_owned(),
             dhcp,
+            operation: Some(operation_context()),
         };
         parity_call!(self, node, request, configure_vpc_subnet).map(|_response| ())
     }
@@ -874,6 +855,7 @@ impl NodeGatewayParity for AgentPool {
             local_vpc: local_vpc.to_owned(),
             remote_vpc: remote_vpc.to_owned(),
             endpoint: endpoint.to_owned(),
+            operation: Some(operation_context()),
         };
         parity_call!(self, node, request, configure_vpc_tunnel).map(|_response| ())
     }
@@ -881,6 +863,7 @@ impl NodeGatewayParity for AgentPool {
     async fn rebuild_dhcp(&self, node: NodeId, network: &str) -> Result<(), DomainError> {
         let request = v1::RebuildDhcpRequest {
             network: network.to_owned(),
+            operation: Some(operation_context()),
         };
         parity_call!(self, node, request, rebuild_dhcp).map(|_response| ())
     }
@@ -888,12 +871,15 @@ impl NodeGatewayParity for AgentPool {
     async fn exec(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         command: &[String],
     ) -> Result<domain_nodes::gateway::ExecOutput, DomainError> {
+        let provider_id = instance.id();
         let request = v1::ExecInstanceRequest {
             provider_id: provider_id.to_owned(),
             command: command.to_vec(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, exec_instance, instance_error)?;
         Ok(domain_nodes::gateway::ExecOutput {
@@ -906,12 +892,14 @@ impl NodeGatewayParity for AgentPool {
     async fn list_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::ListFilesRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, list_files, file_error)?;
         Ok(response
@@ -924,14 +912,16 @@ impl NodeGatewayParity for AgentPool {
     async fn search_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         pattern: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::SearchFilesRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             pattern: pattern.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, search_files, file_error)?;
         Ok(response
@@ -944,14 +934,16 @@ impl NodeGatewayParity for AgentPool {
     async fn read_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         max_bytes: u64,
     ) -> Result<FileContent, DomainError> {
+        let provider_id = instance.id();
         let request = v1::ReadFileRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             max_bytes,
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, read_file, file_error)?;
         Ok(FileContent {
@@ -963,14 +955,17 @@ impl NodeGatewayParity for AgentPool {
     async fn write_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         content: &[u8],
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::WriteFileRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             content: content.to_vec(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, write_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -979,12 +974,15 @@ impl NodeGatewayParity for AgentPool {
     async fn create_directory(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::CreateDirectoryRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, create_directory, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -993,14 +991,17 @@ impl NodeGatewayParity for AgentPool {
     async fn rename_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::RenameFileRequest {
             provider_id: provider_id.to_owned(),
             source: source.to_owned(),
             destination: destination.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, rename_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1009,14 +1010,17 @@ impl NodeGatewayParity for AgentPool {
     async fn copy_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::CopyFileRequest {
             provider_id: provider_id.to_owned(),
             source: source.to_owned(),
             destination: destination.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, copy_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1025,12 +1029,15 @@ impl NodeGatewayParity for AgentPool {
     async fn delete_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         paths: &[String],
     ) -> Result<Vec<String>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::DeleteFilesRequest {
             provider_id: provider_id.to_owned(),
             paths: paths.to_vec(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, delete_files, file_error)?;
         Ok(response.deleted)
@@ -1039,14 +1046,17 @@ impl NodeGatewayParity for AgentPool {
     async fn chmod_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         permissions: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::ChmodFileRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             permissions: permissions.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, chmod_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1055,16 +1065,19 @@ impl NodeGatewayParity for AgentPool {
     async fn compress_files(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         destination: &str,
         sources: &[String],
         format: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::CompressFilesRequest {
             provider_id: provider_id.to_owned(),
             destination: destination.to_owned(),
             sources: sources.to_vec(),
             format: format.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, compress_files, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1073,14 +1086,17 @@ impl NodeGatewayParity for AgentPool {
     async fn decompress_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         source: &str,
         destination: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::DecompressFileRequest {
             provider_id: provider_id.to_owned(),
             source: source.to_owned(),
             destination: destination.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, decompress_file, file_error)?;
         Ok(response
@@ -1093,18 +1109,21 @@ impl NodeGatewayParity for AgentPool {
     async fn pull_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         url: &str,
         directory: &str,
         filename: &str,
         header: &str,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::PullFileRequest {
             provider_id: provider_id.to_owned(),
             url: url.to_owned(),
             directory: directory.to_owned(),
             filename: filename.to_owned(),
             header: header.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, pull_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1113,14 +1132,16 @@ impl NodeGatewayParity for AgentPool {
     async fn download_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         token: &str,
     ) -> Result<Vec<u8>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::DownloadFileRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             token: token.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, download_file, file_error)?;
         Ok(response.content)
@@ -1129,18 +1150,21 @@ impl NodeGatewayParity for AgentPool {
     async fn upload_file(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         path: &str,
         content: &[u8],
         token: &str,
         max_bytes: u64,
     ) -> Result<FileEntry, DomainError> {
+        let provider_id = instance.id();
         let request = v1::UploadFileRequest {
             provider_id: provider_id.to_owned(),
             path: path.to_owned(),
             token: token.to_owned(),
             content: content.to_vec(),
             max_bytes,
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, upload_file, file_error)?;
         Ok(file_entry_from_proto(response.entry))
@@ -1149,9 +1173,10 @@ impl NodeGatewayParity for AgentPool {
     async fn create_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         spec: &CreateBackupSpec,
     ) -> Result<BackupArchive, DomainError> {
+        let provider_id = instance.id();
         let request = v1::CreateBackupRequest {
             provider_id: provider_id.to_owned(),
             backup_id: spec.backup_id.clone(),
@@ -1160,6 +1185,8 @@ impl NodeGatewayParity for AgentPool {
             include_configuration: spec.include_configuration,
             configuration: spec.configuration.clone(),
             store: Some(store_to_proto(&spec.store)),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let mut stream = parity_stream_mapped!(self, node, request, create_backup, backup_error)?;
         while let Some(message) = stream
@@ -1192,14 +1219,17 @@ impl NodeGatewayParity for AgentPool {
     async fn delete_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::DeleteBackupRequest {
             provider_id: provider_id.to_owned(),
             backup_id: backup_id.to_owned(),
             store: Some(store_to_proto(store)),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, delete_backup, backup_error).map(|_response| ())
     }
@@ -1207,11 +1237,12 @@ impl NodeGatewayParity for AgentPool {
     async fn restore_backup_from_store(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RestoreBackupRequest {
             provider_id: provider_id.to_owned(),
             archive: String::new(),
@@ -1219,6 +1250,8 @@ impl NodeGatewayParity for AgentPool {
             backup_id: backup_id.to_owned(),
             store: Some(store_to_proto(store)),
             url: String::new(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
     }
@@ -1226,10 +1259,11 @@ impl NodeGatewayParity for AgentPool {
     async fn restore_backup_from_key(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         store: &BackupStore,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RestoreBackupRequest {
             provider_id: provider_id.to_owned(),
             archive: String::new(),
@@ -1237,6 +1271,8 @@ impl NodeGatewayParity for AgentPool {
             backup_id: String::new(),
             store: Some(store_to_proto(store)),
             url: String::new(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
     }
@@ -1244,10 +1280,11 @@ impl NodeGatewayParity for AgentPool {
     async fn restore_backup_from_url(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         url: &str,
         truncate: bool,
     ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
         let request = v1::RestoreBackupRequest {
             provider_id: provider_id.to_owned(),
             archive: String::new(),
@@ -1255,6 +1292,8 @@ impl NodeGatewayParity for AgentPool {
             backup_id: String::new(),
             store: None,
             url: url.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
     }
@@ -1262,17 +1301,184 @@ impl NodeGatewayParity for AgentPool {
     async fn download_backup(
         &self,
         node: NodeId,
-        provider_id: &str,
+        instance: &InstanceRef,
         backup_id: &str,
         store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
+        let provider_id = instance.id();
         let request = v1::DownloadBackupRequest {
             provider_id: provider_id.to_owned(),
             backup_id: backup_id.to_owned(),
             store: Some(store_to_proto(store)),
+            instance: Some(instance_ref_to_proto(instance)),
         };
         let response = parity_call_mapped!(self, node, request, download_backup, backup_error)?;
         Ok(response.content)
+    }
+}
+
+#[async_trait]
+impl NodeTransferGateway for AgentPool {
+    async fn cancel_transfer(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        let request = v1::CancelTransferRequest {
+            provider_id: provider_id.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        parity_call_mapped!(self, node, request, cancel_transfer, instance_error)
+            .map(|_response| ())
+    }
+}
+
+#[async_trait]
+impl NodeFirewallGateway for AgentPool {
+    async fn apply_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        target: &domain_nodes::gateway::FirewallTargetSpec,
+        rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        let rules = rules
+            .iter()
+            .map(|rule| v1::FirewallRuleSpec {
+                action: rule.action.clone(),
+                protocol: rule.protocol.clone(),
+                source: rule.source.clone(),
+                destination: rule.destination.clone(),
+                ports: rule.ports.clone(),
+            })
+            .collect();
+        let kind = domain_kind_to_proto(instance.kind());
+        let request = v1::ApplyFirewallRequest {
+            provider_id: provider_id.to_owned(),
+            rules,
+            kind: kind as i32,
+            public_ip: target.public_ip.clone().unwrap_or_default(),
+            public_ipv6: target.public_ipv6.clone().unwrap_or_default(),
+            public_ipv6_prefix: target.public_ipv6_prefix.clone().unwrap_or_default(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        parity_call_mapped!(self, node, request, apply_firewall, instance_error).map(|_response| ())
+    }
+
+    async fn remove_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        let request = v1::RemoveFirewallRequest {
+            provider_id: provider_id.to_owned(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        parity_call_mapped!(self, node, request, remove_firewall, instance_error)
+            .map(|_response| ())
+    }
+
+    async fn get_instance_firewall(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+    ) -> Result<InstanceFirewallState, DomainError> {
+        let provider_id = instance.id();
+        let request = v1::GetInstanceFirewallRequest {
+            provider_id: provider_id.to_owned(),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        let response =
+            parity_call_mapped!(self, node, request, get_instance_firewall, instance_error)?;
+        Ok(instance_firewall_state_from_proto(response))
+    }
+
+    async fn add_dynamic_mapping(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        request: &DynamicMappingRequest,
+    ) -> Result<DynamicMapping, DomainError> {
+        let provider_id = instance.id();
+        let request = v1::AddDynamicMappingRequest {
+            provider_id: provider_id.to_owned(),
+            protocol: request.protocol.clone(),
+            public_port: u32::from(request.public_port),
+            private_port: u32::from(request.private_port),
+            ttl_seconds: request.ttl_seconds,
+            description: request.description.clone(),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        let response =
+            parity_call_mapped!(self, node, request, add_dynamic_mapping, instance_error)?;
+        let mapping = response.mapping.ok_or_else(|| {
+            DomainError::unavailable("the node returned no dynamic mapping".to_owned())
+        })?;
+        Ok(dynamic_mapping_from_proto(mapping))
+    }
+
+    async fn remove_dynamic_mapping(
+        &self,
+        node: NodeId,
+        instance: &InstanceRef,
+        protocol: &str,
+        public_port: u16,
+    ) -> Result<(), DomainError> {
+        let provider_id = instance.id();
+        let request = v1::RemoveDynamicMappingRequest {
+            provider_id: provider_id.to_owned(),
+            protocol: protocol.to_owned(),
+            public_port: u32::from(public_port),
+            operation: Some(operation_context()),
+            instance: Some(instance_ref_to_proto(instance)),
+        };
+        parity_call_mapped!(self, node, request, remove_dynamic_mapping, instance_error)
+            .map(|_response| ())
+    }
+}
+
+fn instance_firewall_state_from_proto(state: v1::InstanceFirewallState) -> InstanceFirewallState {
+    InstanceFirewallState {
+        public_ip: (!state.public_ip.is_empty()).then_some(state.public_ip),
+        public_ipv6: (!state.public_ipv6.is_empty()).then_some(state.public_ipv6),
+        public_ipv6_prefix: (!state.public_ipv6_prefix.is_empty())
+            .then_some(state.public_ipv6_prefix),
+        private_cidr: state.private_cidr,
+        private_ip: state.private_ip,
+        enabled: state.enabled,
+        rules: state
+            .rules
+            .into_iter()
+            .map(|rule| FirewallRuleSpec {
+                action: rule.action,
+                protocol: rule.protocol,
+                source: rule.source,
+                destination: rule.destination,
+                ports: rule.ports,
+            })
+            .collect(),
+        mappings: state
+            .mappings
+            .into_iter()
+            .map(dynamic_mapping_from_proto)
+            .collect(),
+    }
+}
+
+fn dynamic_mapping_from_proto(mapping: v1::DynamicPortMapping) -> DynamicMapping {
+    DynamicMapping {
+        protocol: mapping.protocol,
+        public_port: u16::try_from(mapping.public_port).unwrap_or(0),
+        private_port: u16::try_from(mapping.private_port).unwrap_or(0),
+        description: mapping.description,
+        expires_at_unix_ms: u64::try_from(mapping.expires_at_unix_ms).unwrap_or(0),
     }
 }
 
@@ -1314,31 +1520,6 @@ async fn drain_progress(
         }
     }
     Ok(())
-}
-
-/// Drain a transfer stream, returning the exported archive on completion.
-async fn drain_transfer(
-    node: NodeId,
-    stream: &mut tonic::Streaming<v1::TransferProgress>,
-) -> Result<Vec<u8>, DomainError> {
-    while let Some(message) = stream
-        .message()
-        .await
-        .map_err(|status| unavailable(node, &status))?
-    {
-        match message.event {
-            Some(v1::transfer_progress::Event::Failed(failure)) => {
-                return Err(reported_failure(failure.error));
-            }
-            Some(v1::transfer_progress::Event::Completed(completed)) => {
-                return Ok(completed.archive);
-            }
-            Some(v1::transfer_progress::Event::Step(_)) | None => {}
-        }
-    }
-    Err(DomainError::unavailable(
-        "the transfer stream ended without a result".to_owned(),
-    ))
 }
 
 /// The protocol form of a media image kind (`vm`, `container`, or empty).
@@ -1397,7 +1578,9 @@ fn backup_error(node: NodeId, status: &tonic::Status) -> DomainError {
             DomainError::validation("backup", status.message().to_owned())
         }
         tonic::Code::NotFound => DomainError::not_found("backup"),
-        tonic::Code::FailedPrecondition => DomainError::conflict(status.message().to_owned()),
+        tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition => {
+            DomainError::conflict(status.message().to_owned())
+        }
         tonic::Code::Unimplemented => DomainError::unsupported(status.message().to_owned()),
         _ => unavailable(node, status),
     }
@@ -1489,6 +1672,10 @@ mod tests {
         ));
         assert!(matches!(
             backup_error(node, &tonic::Status::failed_precondition("busy")),
+            DomainError::Conflict(_)
+        ));
+        assert!(matches!(
+            backup_error(node, &tonic::Status::already_exists("operation conflict")),
             DomainError::Conflict(_)
         ));
         assert!(matches!(

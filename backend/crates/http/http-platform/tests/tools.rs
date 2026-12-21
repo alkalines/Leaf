@@ -8,8 +8,8 @@ use axum::response::Response;
 use domain_access::{ServerPermission, ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
+use leaf_kernel::grants::{GrantClaims, GrantInstance};
 use leaf_kernel::id::{NodeId, ServerId, UserId};
-use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -640,10 +640,10 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     )
     .await;
     assert_eq!(downloaded.status(), StatusCode::OK);
-    let downloaded = json(downloaded).await;
-    assert_eq!(downloaded["path"], "/etc/b.txt");
-    assert_eq!(downloaded["content_base64"], "aGVsbG8=");
-    assert_eq!(downloaded["content"], "hello");
+    let body = axum::body::to_bytes(downloaded.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"hello");
 
     let deleted = call(
         &app,
@@ -953,6 +953,10 @@ fn assert_eq_password(password: &str) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the signed URL scenario covers minting, streaming, expiry, traversal, and upload in one flow"
+)]
 async fn signed_file_urls_transfer_without_a_session_and_expire() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
@@ -970,7 +974,14 @@ async fn signed_file_urls_transfer_without_a_session_and_expire() {
     let minted = json(minted).await;
     let url = minted["url"].as_str().expect("a url").to_owned();
     assert!(minted["expires_at"].is_string());
-    assert!(url.starts_with("/api/v1/signed/files/"));
+    assert!(
+        url.starts_with("/api/v1/signed/files/leafgrant1."),
+        "the signed URL carries a panel-signed asymmetric grant: {url}"
+    );
+    assert!(
+        !url.contains("test-transfer-secret"),
+        "the shared HMAC secret must not sign file URLs"
+    );
 
     fixture
         .harness
@@ -1011,16 +1022,27 @@ async fn signed_file_urls_transfer_without_a_session_and_expire() {
     .await;
     assert_eq!(wrong_action.status(), StatusCode::FORBIDDEN);
 
-    let expired = TransferGrant::new(
-        server,
-        "fake-1".to_owned(),
-        "/etc/b.txt".to_owned(),
-        TransferAction::Download,
-        0,
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(server)
+        .await
+        .expect("the server loads")
+        .expect("the server exists");
+    let expired_claims = GrantClaims::new(
+        http_core::NODE_GRANT_AUDIENCE,
+        stored.node_id().to_string(),
+        "file.download",
+        -300,
+        -1,
     )
-    .expect("a valid grant")
-    .mint(b"test-transfer-secret")
-    .expect("minted");
+    .expect("a valid expired grant")
+    .with_instance(GrantInstance::new("container", "fake-1").expect("a valid instance"))
+    .with_resource("/etc/b.txt")
+    .expect("a valid path")
+    .with_max_size(1_024)
+    .single_use();
+    let expired = fixture.harness.sign_grant(&expired_claims);
     let expired = send(
         &app,
         Request::builder()
@@ -1062,6 +1084,125 @@ async fn signed_file_urls_transfer_without_a_session_and_expire() {
 }
 
 #[tokio::test]
+async fn large_file_download_streams_raw_bytes_through_the_tunnel() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+    let content: Vec<u8> = (0..150_000u32).map(|index| (index % 251) as u8).collect();
+    fixture
+        .harness
+        .gateway
+        .seed_file("fake-1", "/big.bin", &content, "644");
+
+    let downloaded = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/big.bin"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(downloaded.status(), StatusCode::OK);
+    assert_eq!(
+        downloaded
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/octet-stream")
+    );
+    let body = axum::body::to_bytes(downloaded.into_body(), 1024 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], content.as_slice());
+}
+
+#[tokio::test]
+async fn large_file_upload_streams_through_the_tunnel() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+    let content: Vec<u8> = (0..150_000u32)
+        .map(|index| b'a' + (index % 26) as u8)
+        .collect();
+    let text = String::from_utf8(content.clone()).expect("the pattern is valid UTF-8");
+    let uploaded = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({
+            "path": "/large-upload.txt",
+            "content": text,
+        })),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+    assert_eq!(
+        fixture
+            .harness
+            .gateway
+            .stored_file("fake-1", "/large-upload.txt"),
+        Some(content),
+        "the streamed upload reaches the node intact"
+    );
+}
+
+#[tokio::test]
+async fn signed_upload_over_the_node_limit_is_refused_without_storing() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+    fixture.harness.set_file_upload_limit(16);
+    let minted = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/limited.txt", "action": "upload" })),
+    )
+    .await;
+    assert_eq!(minted.status(), StatusCode::OK);
+    let url = json(minted).await["url"]
+        .as_str()
+        .expect("a url")
+        .to_owned();
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(&url)
+            .body(Body::from(vec![b'x'; 32]))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fixture
+            .harness
+            .gateway
+            .stored_file("fake-1", "/etc/limited.txt"),
+        None,
+        "an oversized upload stores nothing"
+    );
+}
+
+#[tokio::test]
+async fn file_download_traversal_is_refused_at_the_panel() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+    let refused = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files/download?path=/../secret"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the listing, read, write, and traversal scenario is one end-to-end test"
@@ -1093,9 +1234,10 @@ async fn file_listing_read_write_traversal_and_limits_hold() {
     )
     .await;
     assert_eq!(read.status(), StatusCode::OK);
-    let read = json(read).await;
-    assert_eq!(read["content"], "first text");
-    assert_eq!(read["content_base64"], "Zmlyc3QgdGV4dA==");
+    let body = axum::body::to_bytes(read.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"first text");
 
     let updated = call(
         &app,
@@ -1117,7 +1259,10 @@ async fn file_listing_read_write_traversal_and_limits_hold() {
         None,
     )
     .await;
-    assert_eq!(json(read).await["content"], "second text");
+    let body = axum::body::to_bytes(read.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"second text");
 
     let listed = call(
         &app,
@@ -1488,7 +1633,10 @@ async fn file_operations_rename_copy_wildcard_delete_archive_and_chmod() {
         None,
     )
     .await;
-    assert_eq!(json(one).await["content"], "one");
+    let body = axum::body::to_bytes(one.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"one");
 }
 
 #[tokio::test]

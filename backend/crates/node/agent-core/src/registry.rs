@@ -4,12 +4,13 @@
 //! Dispatch lives here and nowhere else. Adding a provider is registering it;
 //! the service layer asks the registry and never branches on kind or provider.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use leaf_kernel::error::DomainError;
 
 use crate::backups::BackupProvider;
+use crate::capabilities::{CapabilityOperation, ProviderDeclaration};
 use crate::console::ConsoleProvider;
 use crate::exec::ExecProvider;
 use crate::files::FileProvider;
@@ -22,9 +23,10 @@ use crate::provider::{ActivityRecord, ExternalId, InstanceProvider};
 use crate::storage::StorageProvider;
 use crate::transfer::TransferProvider;
 
-/// One registered provider with its capability traits.
-struct Entry {
+/// One registered provider with its capability traits and declared operations.
+pub(crate) struct Entry {
     instance: Arc<dyn InstanceProvider>,
+    declared: BTreeSet<CapabilityOperation>,
     media: Option<Arc<dyn MediaProvider>>,
     storage: Option<Arc<dyn StorageProvider>>,
     lifecycle: Option<Arc<dyn LifecycleProvider>>,
@@ -38,79 +40,151 @@ struct Entry {
 }
 
 impl Entry {
+    pub(crate) fn instance(&self) -> Arc<dyn InstanceProvider> {
+        Arc::clone(&self.instance)
+    }
+
+    /// The capability handler for `operation`, when the declaration and the
+    /// registered trait both serve it.
+    fn handler<T: ?Sized>(
+        &self,
+        operation: CapabilityOperation,
+        provider: Option<&Arc<T>>,
+    ) -> Result<Arc<T>, DomainError> {
+        if !self.supports(operation) {
+            return Err(DomainError::unsupported(operation.as_str()));
+        }
+        provider
+            .cloned()
+            .ok_or_else(|| DomainError::unsupported(operation.as_str()))
+    }
+
+    pub(crate) fn media(&self) -> Result<Arc<dyn MediaProvider>, DomainError> {
+        self.handler(CapabilityOperation::Media, self.media.as_ref())
+    }
+
+    pub(crate) fn storage(&self) -> Result<Arc<dyn StorageProvider>, DomainError> {
+        self.handler(CapabilityOperation::Storage, self.storage.as_ref())
+    }
+
+    pub(crate) fn lifecycle(&self) -> Result<Arc<dyn LifecycleProvider>, DomainError> {
+        self.handler(CapabilityOperation::Lifecycle, self.lifecycle.as_ref())
+    }
+
+    pub(crate) fn transfer(&self) -> Result<Arc<dyn TransferProvider>, DomainError> {
+        self.handler(CapabilityOperation::Transfers, self.transfer.as_ref())
+    }
+
+    pub(crate) fn console(&self) -> Result<Arc<dyn ConsoleProvider>, DomainError> {
+        self.handler(CapabilityOperation::Vnc, self.console.as_ref())
+    }
+
+    pub(crate) fn network(&self) -> Result<Arc<dyn NetworkProvider>, DomainError> {
+        self.handler(CapabilityOperation::Network, self.network.as_ref())
+    }
+
+    pub(crate) fn passthrough(&self) -> Result<Arc<dyn PassthroughProvider>, DomainError> {
+        self.handler(CapabilityOperation::Passthrough, self.passthrough.as_ref())
+    }
+
+    pub(crate) fn exec(&self) -> Result<Arc<dyn ExecProvider>, DomainError> {
+        self.handler(CapabilityOperation::Exec, self.exec.as_ref())
+    }
+
+    pub(crate) fn files(&self) -> Result<Arc<dyn FileProvider>, DomainError> {
+        self.handler(CapabilityOperation::Files, self.files.as_ref())
+    }
+
+    pub(crate) fn backups(&self) -> Result<Arc<dyn BackupProvider>, DomainError> {
+        self.handler(CapabilityOperation::Backups, self.backups.as_ref())
+    }
+
+    /// Whether a registered trait actually handles `operation`.
+    fn handler_present(&self, operation: CapabilityOperation) -> bool {
+        match operation {
+            // The base trait serves these; node-level operations are handled
+            // by the node runtime, not a provider trait, so declaring one says
+            // the provider's kinds support it.
+            CapabilityOperation::InstanceCreate
+            | CapabilityOperation::InstanceDelete
+            | CapabilityOperation::InstancePower
+            | CapabilityOperation::InstanceStatus
+            | CapabilityOperation::InstanceStats
+            | CapabilityOperation::Console
+            | CapabilityOperation::Firewall
+            | CapabilityOperation::DynamicMapping
+            | CapabilityOperation::SystemInfo
+            | CapabilityOperation::Diagnostics => true,
+            CapabilityOperation::Vnc => self
+                .console
+                .as_ref()
+                .is_some_and(|provider| provider.supports_vnc()),
+            CapabilityOperation::Media => self
+                .media
+                .as_ref()
+                .is_some_and(|provider| provider.supports_media()),
+            CapabilityOperation::OsImages => self
+                .media
+                .as_ref()
+                .is_some_and(|provider| provider.supports_os_images()),
+            CapabilityOperation::Storage => self
+                .storage
+                .as_ref()
+                .is_some_and(|provider| provider.supports_storage()),
+            CapabilityOperation::Lifecycle => self
+                .lifecycle
+                .as_ref()
+                .is_some_and(|provider| provider.supports_lifecycle()),
+            CapabilityOperation::Network => self
+                .network
+                .as_ref()
+                .is_some_and(|provider| provider.supports_network()),
+            CapabilityOperation::Passthrough => self
+                .passthrough
+                .as_ref()
+                .is_some_and(|provider| provider.supports_passthrough()),
+            CapabilityOperation::Exec => self
+                .exec
+                .as_ref()
+                .is_some_and(|provider| provider.supports_exec()),
+            CapabilityOperation::Files => self
+                .files
+                .as_ref()
+                .is_some_and(|provider| provider.supports_files()),
+            CapabilityOperation::Backups => self
+                .backups
+                .as_ref()
+                .is_some_and(|provider| provider.supports_backups()),
+            CapabilityOperation::Transfers => self
+                .transfer
+                .as_ref()
+                .is_some_and(|provider| provider.supports_transfers()),
+        }
+    }
+
+    /// Whether the provider declares `operation` and a registered handler
+    /// serves it.
+    pub(crate) fn supports(&self, operation: CapabilityOperation) -> bool {
+        self.declared.contains(&operation) && self.handler_present(operation)
+    }
+
     fn capabilities(&self) -> Vec<&'static str> {
-        let mut capabilities = Vec::new();
-        if self
-            .media
-            .as_ref()
-            .is_some_and(|provider| provider.supports_media())
-        {
-            capabilities.push("media");
-        }
-        if self
-            .storage
-            .as_ref()
-            .is_some_and(|provider| provider.supports_storage())
-        {
-            capabilities.push("storage");
-        }
-        if self
-            .lifecycle
-            .as_ref()
-            .is_some_and(|provider| provider.supports_lifecycle())
-        {
-            capabilities.push("lifecycle");
-        }
-        if self
-            .network
-            .as_ref()
-            .is_some_and(|provider| provider.supports_network())
-        {
-            capabilities.push("network");
-        }
-        if self
-            .console
-            .as_ref()
-            .is_some_and(|provider| provider.supports_vnc())
-        {
-            capabilities.push("vnc");
-        }
-        if self
-            .passthrough
-            .as_ref()
-            .is_some_and(|provider| provider.supports_passthrough())
-        {
-            capabilities.push("passthrough");
-        }
-        if self
-            .exec
-            .as_ref()
-            .is_some_and(|provider| provider.supports_exec())
-        {
-            capabilities.push("exec");
-        }
-        if self
-            .files
-            .as_ref()
-            .is_some_and(|provider| provider.supports_files())
-        {
-            capabilities.push("files");
-        }
-        if self
-            .backups
-            .as_ref()
-            .is_some_and(|provider| provider.supports_backups())
-        {
-            capabilities.push("backups");
-        }
-        if self
-            .transfer
-            .as_ref()
-            .is_some_and(|provider| provider.supports_transfers())
-        {
-            capabilities.push("transfers");
-        }
-        capabilities
+        [
+            CapabilityOperation::Media,
+            CapabilityOperation::Storage,
+            CapabilityOperation::Lifecycle,
+            CapabilityOperation::Network,
+            CapabilityOperation::Vnc,
+            CapabilityOperation::Passthrough,
+            CapabilityOperation::Exec,
+            CapabilityOperation::Files,
+            CapabilityOperation::Backups,
+            CapabilityOperation::Transfers,
+        ]
+        .into_iter()
+        .filter(|operation| self.supports(*operation))
+        .map(|operation| operation.as_str())
+        .collect()
     }
 }
 
@@ -130,6 +204,9 @@ impl ProviderRegistry {
 
     /// Register a provider for every kind it declares.
     ///
+    /// A plain registration advertises only the operations every
+    /// [`InstanceProvider`] serves; capability traits are not attached.
+    ///
     /// # Errors
     ///
     /// Returns [`DomainError::Conflict`] when a kind already has a provider: two
@@ -141,6 +218,7 @@ impl ProviderRegistry {
         let instance: Arc<dyn InstanceProvider> = provider;
         self.insert(Entry {
             instance,
+            declared: CapabilityOperation::base_operations().into_iter().collect(),
             media: None,
             storage: None,
             lifecycle: None,
@@ -155,6 +233,11 @@ impl ProviderRegistry {
     }
 
     /// Register a provider that serves the capability traits as well.
+    ///
+    /// The declaration combines the operations its capability traits report as
+    /// supported with the operations the provider declares explicitly, so a
+    /// provider that only implements the traits keeps its previous capabilities
+    /// while a provider with a declaration advertises it too.
     ///
     /// # Errors
     ///
@@ -174,6 +257,59 @@ impl ProviderRegistry {
             + TransferProvider
             + 'static,
     {
+        let mut operations = supported_operations(provider.as_ref());
+        for operation in provider.declared_operations() {
+            if !operations.contains(&operation) {
+                operations.push(operation);
+            }
+        }
+        let declaration = ProviderDeclaration::new(provider.kinds(), &operations);
+        self.register_declared(provider, declaration)
+    }
+
+    /// Register a provider with the capability operations it declares.
+    ///
+    /// The declaration must name the same kinds the provider serves. The
+    /// registry intersects it with the handlers the provider implements: a
+    /// declared operation without a handler is reported unsupported, and an
+    /// implemented operation left out is not advertised and is refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when a kind already has a provider, and
+    /// [`DomainError::Validation`] when the declaration's kinds differ from the
+    /// provider's kinds.
+    pub fn register_declared<P>(
+        &mut self,
+        provider: Arc<P>,
+        declaration: ProviderDeclaration,
+    ) -> Result<(), DomainError>
+    where
+        P: InstanceProvider
+            + MediaProvider
+            + StorageProvider
+            + LifecycleProvider
+            + NetworkProvider
+            + ConsoleProvider
+            + PassthroughProvider
+            + ExecProvider
+            + FileProvider
+            + BackupProvider
+            + TransferProvider
+            + 'static,
+    {
+        let (mut declared_kinds, operations) = declaration.into_parts();
+        declared_kinds.sort_unstable();
+        let mut provider_kinds = provider.kinds().to_vec();
+        provider_kinds.sort_unstable();
+        if declared_kinds != provider_kinds {
+            return Err(DomainError::validation(
+                "kinds",
+                "the declaration kinds do not match the provider kinds",
+            ));
+        }
+
+        let declared: BTreeSet<CapabilityOperation> = operations.into_iter().collect();
         let instance: Arc<dyn InstanceProvider> = provider.clone();
         let media: Arc<dyn MediaProvider> = provider.clone();
         let storage: Arc<dyn StorageProvider> = provider.clone();
@@ -188,6 +324,7 @@ impl ProviderRegistry {
 
         self.insert(Entry {
             instance,
+            declared,
             media: Some(media),
             storage: Some(storage),
             lifecycle: Some(lifecycle),
@@ -232,6 +369,21 @@ impl ProviderRegistry {
             .get(&kind)
             .map(|entry| Arc::clone(&entry.instance))
             .ok_or_else(|| DomainError::validation("kind", format!("no provider serves {kind}")))
+    }
+
+    /// The entry that serves a kind, without probing instance ids.
+    pub(crate) fn entry_for_kind(&self, kind: InstanceKind) -> Option<Arc<Entry>> {
+        self.providers.get(&kind).map(Arc::clone)
+    }
+
+    /// Whether the provider serving a kind supports an operation.
+    pub(crate) fn supports_instance_operation(
+        &self,
+        kind: InstanceKind,
+        operation: CapabilityOperation,
+    ) -> bool {
+        self.entry_for_kind(kind)
+            .is_some_and(|entry| entry.supports(operation))
     }
 
     /// Every kind some provider serves, in declaration order.
@@ -294,11 +446,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn MediaProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .media
-            .clone()
-            .filter(|provider| provider.supports_media())
-            .ok_or_else(|| DomainError::unsupported("media"))
+        entry.media()
     }
 
     /// The storage provider that owns an instance.
@@ -312,11 +460,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn StorageProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .storage
-            .clone()
-            .filter(|provider| provider.supports_storage())
-            .ok_or_else(|| DomainError::unsupported("storage"))
+        entry.storage()
     }
 
     /// The lifecycle provider that owns an instance.
@@ -330,11 +474,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn LifecycleProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .lifecycle
-            .clone()
-            .filter(|provider| provider.supports_lifecycle())
-            .ok_or_else(|| DomainError::unsupported("lifecycle"))
+        entry.lifecycle()
     }
 
     /// The network provider that owns an instance.
@@ -348,11 +488,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn NetworkProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .network
-            .clone()
-            .filter(|provider| provider.supports_network())
-            .ok_or_else(|| DomainError::unsupported("network"))
+        entry.network()
     }
 
     /// The console provider that owns an instance.
@@ -366,11 +502,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn ConsoleProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .console
-            .clone()
-            .filter(|provider| provider.supports_vnc())
-            .ok_or_else(|| DomainError::unsupported("vnc"))
+        entry.console()
     }
 
     /// The passthrough provider that owns an instance.
@@ -384,11 +516,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn PassthroughProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .passthrough
-            .clone()
-            .filter(|provider| provider.supports_passthrough())
-            .ok_or_else(|| DomainError::unsupported("passthrough"))
+        entry.passthrough()
     }
 
     /// The exec provider that owns an instance.
@@ -402,11 +530,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn ExecProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .exec
-            .clone()
-            .filter(|provider| provider.supports_exec())
-            .ok_or_else(|| DomainError::unsupported("exec"))
+        entry.exec()
     }
 
     /// The file provider that owns an instance.
@@ -420,11 +544,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn FileProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .files
-            .clone()
-            .filter(|provider| provider.supports_files())
-            .ok_or_else(|| DomainError::unsupported("files"))
+        entry.files()
     }
 
     /// The backup provider that owns an instance.
@@ -438,11 +558,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn BackupProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .backups
-            .clone()
-            .filter(|provider| provider.supports_backups())
-            .ok_or_else(|| DomainError::unsupported("backups"))
+        entry.backups()
     }
 
     /// The transfer provider that owns an instance.
@@ -456,11 +572,7 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn TransferProvider>, DomainError> {
         let entry = self.entry_for_instance(id).await?;
-        entry
-            .transfer
-            .clone()
-            .filter(|provider| provider.supports_transfers())
-            .ok_or_else(|| DomainError::unsupported("transfers"))
+        entry.transfer()
     }
 
     /// The transfer provider that can import an instance, which does not exist
@@ -474,17 +586,14 @@ impl ProviderRegistry {
         id: &ExternalId,
     ) -> Result<Arc<dyn TransferProvider>, DomainError> {
         if let Ok(entry) = self.entry_for_instance(id).await
-            && let Some(provider) = entry
-                .transfer
-                .clone()
-                .filter(|provider| provider.supports_transfers())
+            && let Ok(provider) = entry.transfer()
         {
             return Ok(provider);
         }
         self.entries
             .iter()
-            .filter_map(|entry| entry.transfer.clone())
-            .find(|provider| provider.supports_transfers())
+            .find(|entry| entry.supports(CapabilityOperation::Transfers))
+            .and_then(|entry| entry.transfer.clone())
             .ok_or_else(|| DomainError::unsupported("transfers"))
     }
 
@@ -493,8 +602,18 @@ impl ProviderRegistry {
     pub fn media_providers(&self) -> Vec<Arc<dyn MediaProvider>> {
         self.entries
             .iter()
+            .filter(|entry| entry.supports(CapabilityOperation::Media))
             .filter_map(|entry| entry.media.clone())
-            .filter(|provider| provider.supports_media())
+            .collect()
+    }
+
+    /// Every provider that serves the OS image catalog.
+    #[must_use]
+    pub fn os_image_providers(&self) -> Vec<Arc<dyn MediaProvider>> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.supports(CapabilityOperation::OsImages))
+            .filter_map(|entry| entry.media.clone())
             .collect()
     }
 
@@ -503,8 +622,8 @@ impl ProviderRegistry {
     pub fn storage_providers(&self) -> Vec<Arc<dyn StorageProvider>> {
         self.entries
             .iter()
+            .filter(|entry| entry.supports(CapabilityOperation::Storage))
             .filter_map(|entry| entry.storage.clone())
-            .filter(|provider| provider.supports_storage())
             .collect()
     }
 
@@ -513,8 +632,8 @@ impl ProviderRegistry {
     pub fn network_providers(&self) -> Vec<Arc<dyn NetworkProvider>> {
         self.entries
             .iter()
+            .filter(|entry| entry.supports(CapabilityOperation::Network))
             .filter_map(|entry| entry.network.clone())
-            .filter(|provider| provider.supports_network())
             .collect()
     }
 
@@ -523,8 +642,8 @@ impl ProviderRegistry {
     pub fn passthrough_providers(&self) -> Vec<Arc<dyn PassthroughProvider>> {
         self.entries
             .iter()
+            .filter(|entry| entry.supports(CapabilityOperation::Passthrough))
             .filter_map(|entry| entry.passthrough.clone())
-            .filter(|provider| provider.supports_passthrough())
             .collect()
     }
 
@@ -533,9 +652,10 @@ impl ProviderRegistry {
     pub fn vnc_keymaps(&self) -> Vec<String> {
         let mut keymaps: Vec<String> = Vec::new();
         for entry in &self.entries {
-            if let Some(provider) = entry.console.as_ref()
-                && provider.supports_vnc()
-            {
+            if !entry.supports(CapabilityOperation::Vnc) {
+                continue;
+            }
+            if let Some(provider) = entry.console.as_ref() {
                 for keymap in provider.vnc_keymaps() {
                     if !keymaps.contains(&keymap) {
                         keymaps.push(keymap);
@@ -554,6 +674,52 @@ impl ProviderRegistry {
             .flat_map(|entry| entry.instance.drain_activity())
             .collect()
     }
+}
+
+/// Every operation the provider's capability traits report as supported, plus
+/// the operations every [`InstanceProvider`] serves.
+fn supported_operations<P>(provider: &P) -> Vec<CapabilityOperation>
+where
+    P: MediaProvider
+        + StorageProvider
+        + LifecycleProvider
+        + NetworkProvider
+        + ConsoleProvider
+        + PassthroughProvider
+        + ExecProvider
+        + FileProvider
+        + BackupProvider
+        + TransferProvider,
+{
+    let mut operations = CapabilityOperation::base_operations().to_vec();
+    let candidates = [
+        (provider.supports_vnc(), CapabilityOperation::Vnc),
+        (provider.supports_media(), CapabilityOperation::Media),
+        (provider.supports_os_images(), CapabilityOperation::OsImages),
+        (provider.supports_storage(), CapabilityOperation::Storage),
+        (
+            provider.supports_lifecycle(),
+            CapabilityOperation::Lifecycle,
+        ),
+        (provider.supports_network(), CapabilityOperation::Network),
+        (
+            provider.supports_passthrough(),
+            CapabilityOperation::Passthrough,
+        ),
+        (provider.supports_exec(), CapabilityOperation::Exec),
+        (provider.supports_files(), CapabilityOperation::Files),
+        (provider.supports_backups(), CapabilityOperation::Backups),
+        (
+            provider.supports_transfers(),
+            CapabilityOperation::Transfers,
+        ),
+    ];
+    for (supported, operation) in candidates {
+        if supported {
+            operations.push(operation);
+        }
+    }
+    operations
 }
 
 #[cfg(test)]
@@ -648,5 +814,107 @@ mod tests {
             .expect("a free kind");
 
         assert_eq!(registry.capabilities().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_declaration_is_intersected_with_the_handlers_the_provider_implements() {
+        use crate::mock::MockProvider;
+        use crate::provider::{RecordingSink, spec};
+
+        let provider = Arc::new(MockProvider::serving(&[InstanceKind::Vm]));
+        let id = provider
+            .create(spec(InstanceKind::Vm), Box::new(RecordingSink::default()))
+            .await
+            .expect("created");
+        let mut operations = CapabilityOperation::base_operations().to_vec();
+        operations.push(CapabilityOperation::Files);
+        let declaration = ProviderDeclaration::new(&[InstanceKind::Vm], &operations);
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_declared(Arc::clone(&provider), declaration)
+            .expect("free kind");
+
+        assert!(registry.supports_instance_operation(InstanceKind::Vm, CapabilityOperation::Files));
+        assert!(
+            !registry.supports_instance_operation(InstanceKind::Vm, CapabilityOperation::Backups)
+        );
+        assert!(
+            !registry.supports_instance_operation(InstanceKind::Vm, CapabilityOperation::Media)
+        );
+        assert!(registry.files_for_instance(&id).await.is_ok());
+        assert!(matches!(
+            registry.backups_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_declared_operation_without_a_handler_is_unsupported() {
+        use crate::provider::{RecordingSink, spec};
+
+        let provider = Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        let id = provider
+            .create(spec(InstanceKind::Vm), Box::new(RecordingSink::default()))
+            .await
+            .expect("created");
+        let mut operations = CapabilityOperation::base_operations().to_vec();
+        operations.push(CapabilityOperation::Files);
+        operations.push(CapabilityOperation::Vnc);
+        let declaration = ProviderDeclaration::new(&[InstanceKind::Vm], &operations);
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_declared(Arc::clone(&provider), declaration)
+            .expect("free kind");
+
+        assert!(
+            !registry.supports_instance_operation(InstanceKind::Vm, CapabilityOperation::Files)
+        );
+        assert!(!registry.supports_instance_operation(InstanceKind::Vm, CapabilityOperation::Vnc));
+        assert!(
+            registry
+                .supports_instance_operation(InstanceKind::Vm, CapabilityOperation::InstanceCreate)
+        );
+        assert!(matches!(
+            registry.files_for_instance(&id).await,
+            Err(DomainError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn register_declared_refuses_a_declaration_with_other_kinds() {
+        use crate::mock::MockProvider;
+
+        let mut registry = ProviderRegistry::new();
+        let declaration =
+            ProviderDeclaration::new(&[InstanceKind::Game], &CapabilityOperation::all());
+        let error = registry
+            .register_declared(
+                Arc::new(MockProvider::serving(&[InstanceKind::Vm])),
+                declaration,
+            )
+            .expect_err("the kinds do not match");
+
+        assert!(
+            matches!(error, DomainError::Validation { field: "kinds", .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_declared_providers_for_one_kind_are_refused() {
+        use crate::mock::MockProvider;
+
+        let first = Arc::new(MockProvider::serving(&[InstanceKind::Vm]));
+        let second = Arc::new(MockProvider::serving(&[InstanceKind::Vm]));
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_declared(Arc::clone(&first), first.declaration())
+            .expect("a free kind");
+
+        let error = registry
+            .register_declared(Arc::clone(&second), second.declaration())
+            .expect_err("the kind is taken");
+
+        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
     }
 }

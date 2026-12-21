@@ -7,6 +7,14 @@ publish.workspace = true
 
 [dependencies]
 domain-nodes.workspace = true
+domain-audit.workspace = true
+domain-servers.workspace = true
+app-audit.workspace = true
+app-servers.workspace = true
+app-tunnel.workspace = true
+node-protocol.workspace = true
+node-transport.workspace = true
+pq-envelope.workspace = true
 leaf-proto.workspace = true
 pki.workspace = true
 leaf-kernel.workspace = true
@@ -14,6 +22,8 @@ tonic.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 serde.workspace = true
+futures.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 uuid.workspace = true
@@ -21,6 +31,15 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3.20.0"
-
+rustls.workspace = true
+base64.workspace = true
+ed25519-dalek.workspace = true
+domain-audit = { workspace = true, features = ["fakes"] }
+domain-servers = { workspace = true, features = ["fakes"] }
+domain-nodes = { workspace = true, features = ["fakes"] }
+domain-backups = { workspace = true, features = ["fakes"] }
+leaf-kernel = { workspace = true, features = ["fakes"] }
+app-notifications.workspace = true
+jiff.workspace = true
 [lints]
 workspace = true

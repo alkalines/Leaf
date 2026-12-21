@@ -28,8 +28,9 @@ use domain_platform::{
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
-    Allocation, FeatureLimits, PowerAction, PowerActionStatus, Server, ServerConfiguration,
-    ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
+    Allocation, FeatureLimits, ObservedInstanceState, ObservedLifecycle, PowerAction,
+    PowerActionStatus, Server, ServerConfiguration, ServerKind, ServerOwner, ServerRepository,
+    ServerSpec, ServerStatus,
 };
 use domain_users::fakes::InMemoryUserRepository;
 use domain_users::{PasswordHash, User, UserRepository as _};
@@ -37,6 +38,37 @@ use leaf_kernel::cipher::SecretCipher as _;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::RecordingMailer;
 use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
+
+/// A fake panel relay that records every request it receives.
+#[derive(Default)]
+struct RecordingRelay {
+    requests: std::sync::Mutex<Vec<app_servers::transfer_relay::TransferRelayRequest>>,
+}
+
+impl RecordingRelay {
+    fn requests(&self) -> Vec<app_servers::transfer_relay::TransferRelayRequest> {
+        self.requests
+            .lock()
+            .expect("the relay lock is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl app_servers::transfer_relay::TransferRelay for RecordingRelay {
+    async fn relay(
+        &self,
+        request: app_servers::transfer_relay::TransferRelayRequest,
+        _cancel: app_servers::transfer_relay::TransferCancel,
+        _progress: Box<dyn app_servers::transfer_relay::TransferProgressSink>,
+    ) -> Result<(), DomainError> {
+        self.requests
+            .lock()
+            .expect("the relay lock is not poisoned")
+            .push(request);
+        Ok(())
+    }
+}
 
 fn spec() -> ServerSpec {
     ServerSpec::builder()
@@ -3428,11 +3460,7 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),
-        Arc::new(leaf_kernel::transfer::TransferSigner::new(
-            b"test-transfer-secret".to_vec(),
-            Arc::new(leaf_kernel::clock::SystemClock),
-            900,
-        )),
+        Arc::new(RecordingRelay::default()),
     );
     let admin_actor = admin();
     let batch = transfers
@@ -3484,7 +3512,7 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
 }
 
 #[tokio::test]
-async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
+async fn starting_a_transfer_relays_through_the_panel_bound_to_the_instance() {
     let fixture = fixture(NodeStatus::Online).await;
     let source = fixture.nodes.list().await.expect("lists")[0].id();
     let target = Node::new(
@@ -3500,11 +3528,7 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
     let actor = owner();
     let server = provisioned(actor.user_id, source);
     fixture.servers.create(&server).await.expect("stored");
-    let signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        b"test-transfer-secret".to_vec(),
-        Arc::new(leaf_kernel::clock::SystemClock),
-        900,
-    ));
+    let relay = Arc::new(RecordingRelay::default());
     let batches = Arc::new(domain_servers::fakes::InMemoryTransferBatchRepository::default());
     let transfers = app_servers::transfer::TransferService::new(
         fixture.servers.clone(),
@@ -3516,11 +3540,11 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),
-        signer.clone(),
+        relay.clone(),
     );
     let admin_actor = admin();
 
-    transfers
+    let transfer = transfers
         .start(
             &admin_actor,
             server.id(),
@@ -3538,20 +3562,19 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
         }
     }
 
-    let calls = fixture.gateway.calls();
-    let call = calls
-        .iter()
-        .find(|call| call.starts_with("transfer_instance "))
-        .expect("the source node is told");
-    let credential = call.rsplit(' ').next().expect("the credential is recorded");
-    let grant = signer
-        .verify_instance_transfer(credential)
-        .expect("the credential is signed");
-    assert_eq!(grant.instance(), "fake-container");
-    assert_eq!(grant.source_node(), source.to_string());
-    assert_eq!(grant.target_node(), target.id().to_string());
-    assert_eq!(grant.server_id(), server.id());
-    assert!(grant.expires_at() > 0);
+    let requests = relay.requests();
+    let request = requests
+        .first()
+        .expect("the panel relay is asked to move the instance");
+    assert_eq!(request.transfer_id(), transfer.id());
+    assert_eq!(request.instance().kind().as_str(), "container");
+    assert_eq!(request.instance().id(), "fake-container");
+    assert_eq!(request.source_node(), source);
+    assert_eq!(request.target_node(), target.id());
+    assert_eq!(
+        request.path(),
+        &app_servers::transfer_relay::TransferBytePath::PanelRelay
+    );
 }
 fn game_server(owner: UserId, node: NodeId) -> Server {
     let mut server = Server::new(
@@ -4434,4 +4457,84 @@ async fn the_worker_restores_a_legacy_destination_backup_from_its_store() {
         .expect("lookup")
         .expect("present");
     assert_eq!(restored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn provisioning_progress_comes_from_observed_state_by_operation_id() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let updated = "2026-12-15T09:59:00Z"
+        .parse::<jiff::Timestamp>()
+        .expect("a valid instant");
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(UserId::new()),
+        node,
+        "mine".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("a valid server");
+    let observed = ObservedInstanceState::new(ObservedLifecycle::Installing, updated, updated)
+        .expect("a valid observation")
+        .with_operation("op-1", Some(45), Some("extracting"))
+        .expect("valid operation fields");
+    server.record_observed_instance(observed);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let progress = fixture
+        .provisioning
+        .observed_progress(server.id())
+        .await
+        .expect("progress read")
+        .expect("observed progress");
+    assert_eq!(progress.operation_id(), "op-1");
+    assert_eq!(progress.progress(), 45);
+    assert_eq!(progress.step(), Some("extracting"));
+    assert_eq!(progress.lifecycle(), ObservedLifecycle::Installing);
+
+    let observed = ObservedInstanceState::new(ObservedLifecycle::Installing, updated, updated)
+        .expect("a valid observation")
+        .with_operation("op-2", Some(80), Some("configuring"))
+        .expect("valid operation fields");
+    server.record_observed_instance(observed);
+    fixture.servers.update(&server).await.expect("updated");
+    let progress = fixture
+        .provisioning
+        .observed_progress(server.id())
+        .await
+        .expect("progress read")
+        .expect("observed progress");
+    assert_eq!(progress.operation_id(), "op-2");
+    assert_eq!(progress.progress(), 80);
+    assert_eq!(progress.step(), Some("configuring"));
+
+    server.mark_running().expect("provisioning servers run");
+    fixture.servers.update(&server).await.expect("updated");
+    assert_eq!(
+        fixture
+            .provisioning
+            .observed_progress(server.id())
+            .await
+            .expect("progress read"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn powering_a_missing_server_is_refused() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.mark_missing(jiff::Timestamp::now());
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .power(actor, server.id(), PowerAction::Start)
+        .await
+        .expect_err("a missing instance refuses power");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 }

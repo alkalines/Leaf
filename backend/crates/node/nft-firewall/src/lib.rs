@@ -8,5 +8,5 @@ pub mod state;
 
 pub use command::{CommandOutput, CommandRunner, SystemCommandRunner};
 pub use manager::NftFirewallManager;
-pub use render::{TABLE, render, restore_script};
+pub use render::{TABLE, render, restore_script, validate_uplink};
 pub use state::{FirewallState, InstanceEntry};

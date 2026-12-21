@@ -12,8 +12,7 @@ use domain_media::{
     MediaSource, MediaStatus, Template, TemplateDownloadMode, TemplateFormat, TemplateId,
     TemplateKind, TemplateRepository,
 };
-use domain_nodes::NodeGateway;
-use domain_nodes::gateway::NodeGatewayParity;
+use domain_nodes::gateway::{NodeGateway, NodeResourceGateway};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -65,7 +64,7 @@ pub struct MediaService {
     templates: Arc<dyn TemplateRepository>,
     isos: Arc<dyn IsoRepository>,
     groups: Arc<dyn MediaGroupRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    gateway: Arc<dyn NodeResourceGateway>,
     nodes: Arc<dyn domain_nodes::NodeRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
 }
@@ -81,6 +80,7 @@ impl MediaService {
         nodes: Arc<dyn domain_nodes::NodeRepository>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
     ) -> Self {
+        let gateway: Arc<dyn NodeResourceGateway> = gateway;
         Self {
             templates,
             isos,
@@ -173,11 +173,11 @@ impl MediaService {
             self.tasks.update(&task).await?;
             let nodes = self.nodes.list().await?;
             let gateway = Arc::clone(&self.gateway);
-            let parity: &dyn NodeGatewayParity = gateway.as_ref();
+            let gateway = gateway.as_ref();
             let mut confirmed = Vec::new();
             let mut failure = None;
             for node in nodes {
-                match parity
+                match gateway
                     .download_media(
                         node.id(),
                         "template",
@@ -325,9 +325,9 @@ impl MediaService {
             return;
         };
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        let gateway = gateway.as_ref();
         for node in nodes {
-            let _ = parity.delete_media(node.id(), kind, name).await;
+            let _ = gateway.delete_media(node.id(), kind, name).await;
         }
     }
 
@@ -338,8 +338,8 @@ impl MediaService {
     /// Propagates storage and gateway failures.
     pub async fn refresh_availability(&self, node: NodeId) -> Result<(), DomainError> {
         let gateway = Arc::clone(&self.gateway);
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        let entries = parity.list_media(node, "template").await?;
+        let gateway = gateway.as_ref();
+        let entries = gateway.list_media(node, "template").await?;
         for entry in entries {
             let Some(mut template) = self.templates.find_by_name(&entry.name).await? else {
                 continue;
@@ -352,7 +352,7 @@ impl MediaService {
             self.templates.update(&template).await?;
         }
 
-        let entries = parity.list_media(node, "iso").await?;
+        let entries = gateway.list_media(node, "iso").await?;
         for entry in entries {
             let isos = self.isos.list().await?;
             let Some(mut iso) = isos.into_iter().find(|iso| iso.name() == entry.name) else {

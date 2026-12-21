@@ -9,10 +9,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
+use agent_client::{
+    AgentEventChannel, AgentPool, AgentSessionControl, AgentTunnelTransport, NodeAddress,
+    NodeLookup, PanelNodeEventHandler, PkiMaterial, SessionValidateHandler,
+};
 use anyhow::{Context, bail};
 use app_access::{AccessService, ClientFeatures, SubuserService};
 use app_api_keys::ApiKeyService;
+use app_audit::ActivityIngestionService;
 use app_auth::{AuthPorts, AuthService, RegisterInput};
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
@@ -30,16 +34,19 @@ use app_operations::OperationsService;
 use app_ops::{HealthPorts, HealthService, LogPorts, LogService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
-use app_servers::{ScheduleService, ServerService, StartupService};
+use app_servers::transfer_relay::{PanelTransferRelay, TransferEventChannel};
+use app_servers::{NodePqKeySource, ScheduleService, ServerService, StartupService};
 use app_settings::{SettingsEnvironment, SettingsService};
 use app_sso::{SsoPorts, SsoService};
 use app_storage::StorageService;
+use app_tunnel::{OpenRateLimit, TunnelConfig, TunnelKind as AppTunnelKind, TunnelSessionManager};
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use axum::response::IntoResponse;
 use crypto::{AeadCipher, Argon2Hasher, TotpCode};
 use domain_access::{AccessEvent, AccessEvents};
 use domain_audit::{AuditRepository, AuditSink, AuditUnitOfWork};
+use domain_nodes::{NodeCertificateAuthority, NodeGrantSigner, NodePqPublicKey};
 use domain_notifications::Notifier;
 use domain_ops::HealthConfig;
 use domain_users::{ProfilePreferences, User};
@@ -50,7 +57,9 @@ use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
 use leaf_kernel::error::DomainError;
+use leaf_kernel::grants::{GrantClaims, GrantInstance};
 use leaf_kernel::id::{NodeId, RoleId, UserId};
+use node_protocol::session_auth::{SessionValidatePayload, SessionValidateResultPayload};
 use panel_adapters::{
     AcmeChallenges, CertificateService, FilePanelLogStore, HttpEggCatalogSource,
     HttpEggUpdateSource, HttpLogUploader, HttpUpdateSource, LdapDirectoryAuthenticator,
@@ -809,13 +818,14 @@ async fn build_state(
     ));
     let authority = CertificateAuthority::load(&config.pki_dir)
         .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
+    let node_authority: Arc<dyn NodeCertificateAuthority> = Arc::new(NodePki::new(authority));
     let node_service = Arc::new(NodeService::new(
         nodes.clone(),
         servers.clone(),
         gateway.clone(),
         Arc::clone(&clock),
         app_nodes::NodeDeploymentPorts {
-            authority: Arc::new(NodePki::new(authority)),
+            authority: Arc::clone(&node_authority),
             cipher: cipher.clone(),
             panel_url: config.mail.public_url.clone(),
         },
@@ -837,27 +847,10 @@ async fn build_state(
         )
         .with_template_mailer(notifications.clone()),
     );
-    let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        config.signed_url_secret.clone().into_bytes(),
-        Arc::clone(&clock),
-        config.signed_url_ttl_seconds,
-    ));
     let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
         Arc::new(persistence::PgTransferRepository::new(connection.clone()));
     let batch_repo: Arc<dyn domain_servers::TransferBatchRepository> =
         Arc::new(PgTransferBatchRepository::new(connection.clone()));
-    let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
-        servers.clone(),
-        nodes.clone(),
-        transfer_repo.clone(),
-        batch_repo,
-        gateway.clone(),
-        audit_sink.clone(),
-        Arc::new(PgBackupRepository::new(connection.clone())),
-        Arc::clone(&clock),
-        queue.clone(),
-        transfer_signer.clone(),
-    ));
     let egg_repo = Arc::new(PgEggRepository::new(connection.clone()));
     let egg_variables = Arc::new(PgEggVariableRepository::new(connection.clone()));
     let eggs = Arc::new(EggService::new(
@@ -913,6 +906,108 @@ async fn build_state(
         .with_clock(Arc::clone(&clock))
         .with_template_mailer(notifications.clone()),
     );
+    let grant_key = pki::GrantSigningKey::load_or_init(&config.pki_dir)
+        .context("loading the panel grant signing key")?;
+    let grant_public = grant_key.public_key();
+    let grant_signer: Arc<dyn NodeGrantSigner> = Arc::new(PkiGrantSigner { key: grant_key });
+    let mut origins = config.cors_origins.clone();
+    if !config.mail.public_url.trim().is_empty() {
+        origins.push(config.mail.public_url.clone());
+    }
+    let tunnel_config = TunnelConfig::new(
+        origins,
+        60,
+        3_600,
+        600,
+        OpenRateLimit::new(30, 60).context("building the tunnel open rate limit")?,
+    )
+    .context("building the tunnel policy")?;
+    let tunnel_transport: Arc<dyn app_tunnel::TunnelTransport> =
+        Arc::new(AgentTunnelTransport::new(gateway.clone()));
+    let validation_manager: Arc<std::sync::OnceLock<Arc<TunnelSessionManager>>> =
+        Arc::new(std::sync::OnceLock::new());
+    let validate_handler = Arc::new(PanelSessionValidator {
+        manager: Arc::clone(&validation_manager),
+    });
+    let session_control = Arc::new(AgentSessionControl::new(gateway.clone(), validate_handler));
+    let tunnel_manager = Arc::new(
+        TunnelSessionManager::new(
+            Arc::clone(&tunnel_transport),
+            Arc::clone(&grant_signer),
+            Arc::clone(&clock),
+            tunnel_config,
+        )
+        .context("building the tunnel session manager")?
+        .with_revocation_notifier(session_control.clone()),
+    );
+    let _ = validation_manager.set(Arc::clone(&tunnel_manager));
+    let node_keys: Arc<dyn app_servers::NodePqKeySource> = Arc::new(NodeTunnelKeys {
+        nodes: nodes.clone() as Arc<dyn domain_nodes::NodeRepository>,
+        authority: Arc::clone(&node_authority),
+        clock: Arc::clone(&clock),
+    });
+    let node_events_slot: Arc<std::sync::OnceLock<Arc<app_servers::transfer::TransferService>>> =
+        Arc::new(std::sync::OnceLock::new());
+    let activity_ingestion = Arc::new(ActivityIngestionService::new(
+        audit_sink.clone(),
+        servers.clone(),
+        Arc::clone(&clock),
+    ));
+    let event_channel = Arc::new(AgentEventChannel::new(
+        gateway.clone(),
+        Arc::new(PanelNodeEventHandler::new(
+            activity_ingestion,
+            server_service.reports(),
+            Arc::clone(&node_events_slot),
+        )),
+    ));
+    let transfer_relay = Arc::new(
+        PanelTransferRelay::new(
+            Arc::clone(&tunnel_transport),
+            Arc::clone(&grant_signer),
+            Arc::clone(&node_keys),
+            Arc::clone(&clock),
+            config.signed_url_ttl_seconds,
+        )
+        .context("building the transfer relay")?
+        .with_event_channel(Arc::new(PanelTransferEvents {
+            channel: Arc::clone(&event_channel),
+        })),
+    );
+    let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
+        servers.clone(),
+        nodes.clone(),
+        transfer_repo.clone(),
+        batch_repo.clone(),
+        gateway.clone(),
+        audit_sink.clone(),
+        Arc::new(PgBackupRepository::new(connection.clone())),
+        Arc::clone(&clock),
+        queue.clone(),
+        transfer_relay,
+    ));
+    let _ = node_events_slot.set(Arc::clone(&transfer_service));
+    tokio::spawn({
+        let nodes = nodes.clone();
+        let node_keys = Arc::clone(&node_keys);
+        let event_channel = Arc::clone(&event_channel);
+        async move { node_event_loop(nodes, node_keys, event_channel).await }
+    });
+    let file_tunnels = Arc::new(
+        http_core::FileTunnelService::new(
+            Arc::clone(&tunnel_transport),
+            Arc::clone(&grant_signer),
+            grant_public,
+            Arc::clone(&node_keys),
+            Arc::clone(&clock),
+            config.signed_url_ttl_seconds,
+        )
+        .context("building the file tunnel service")?,
+    );
+    server_service.install_tunnel(tunnel_manager, Arc::clone(&node_keys));
+    server_service.install_session_control(Arc::new(PanelSessionControl {
+        control: session_control,
+    }));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
     let rate_limiter = Arc::new(app_access::RateLimiter::new(
@@ -1026,6 +1121,16 @@ async fn build_state(
         Arc::clone(&clock),
         config.signed_url_ttl_seconds,
     ));
+    let backup_tunnel = app_backups::NodeBackupTunnel::new(
+        Arc::clone(&tunnel_transport),
+        Arc::clone(&grant_signer),
+        Arc::new(BackupNodeKeys {
+            keys: Arc::clone(&node_keys),
+        }),
+        Arc::clone(&clock),
+        config.signed_url_ttl_seconds,
+    )
+    .context("building the backup tunnel")?;
     let backups = Arc::new(
         BackupService::new(
             Arc::new(PgBackupServerRepository::new(connection.clone())),
@@ -1044,7 +1149,8 @@ async fn build_state(
             Arc::clone(&clock),
             Arc::new(PgPendingUploadRepository::new(connection.clone())),
         )
-        .with_archive_transport(Arc::new(panel_adapters::S3BackupTransport))
+        .with_backup_storage_access(Arc::new(panel_adapters::S3BackupTransport))
+        .with_backup_tunnel(Arc::new(backup_tunnel))
         .with_notifier(notifications.clone())
         .with_extension_points(Arc::clone(&extensions))
         .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver))
@@ -1235,7 +1341,7 @@ async fn build_state(
         cipher,
         features: ClientFeatures::default(),
         rate_limiter,
-        transfer_signer,
+        file_tunnels,
         access,
         organizations: organization_service,
         settings: settings_service,
@@ -1550,6 +1656,118 @@ where
     }))
 }
 
+/// Signs node grants with the panel's Ed25519 grant key.
+struct PkiGrantSigner {
+    key: pki::GrantSigningKey,
+}
+
+#[async_trait::async_trait]
+impl NodeGrantSigner for PkiGrantSigner {
+    async fn sign_grant(&self, claims: &GrantClaims) -> Result<String, DomainError> {
+        self.key
+            .sign(claims)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+}
+
+/// Verifies a node's published post-quantum public key for tunnel opens.
+struct NodeTunnelKeys {
+    nodes: Arc<dyn domain_nodes::NodeRepository>,
+    authority: Arc<dyn NodeCertificateAuthority>,
+    clock: Arc<dyn Clock>,
+}
+
+/// Resolves node tunnel keys for the backup tunnel adapter.
+struct BackupNodeKeys {
+    keys: Arc<dyn app_servers::NodePqKeySource>,
+}
+
+#[async_trait::async_trait]
+impl app_backups::BackupNodeKeys for BackupNodeKeys {
+    async fn public_key(&self, node: NodeId) -> Result<NodePqPublicKey, DomainError> {
+        self.keys.public_key(node).await
+    }
+}
+
+#[async_trait::async_trait]
+impl app_servers::NodePqKeySource for NodeTunnelKeys {
+    async fn public_key(&self, node: NodeId) -> Result<NodePqPublicKey, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let object = node.pq_key_object().ok_or_else(|| {
+            DomainError::unavailable("the node has no published post-quantum public key")
+        })?;
+        let bytes = self
+            .authority
+            .verify_pq_public_key(object, &node.id().to_string(), self.clock.now())
+            .await?;
+        NodePqPublicKey::from_bytes(bytes)
+    }
+}
+
+/// Answers the node's direct-session validation requests from panel state.
+struct PanelSessionValidator {
+    manager: Arc<std::sync::OnceLock<Arc<TunnelSessionManager>>>,
+}
+
+#[async_trait::async_trait]
+impl SessionValidateHandler for PanelSessionValidator {
+    async fn validate(
+        &self,
+        request: SessionValidatePayload,
+    ) -> Result<SessionValidateResultPayload, DomainError> {
+        let request_id = request.request_id().to_owned();
+        let result = if request.kind() != node_protocol::tunnel::TunnelKind::Vnc {
+            SessionValidateResultPayload::new(
+                request_id,
+                false,
+                Some("unsupported direct session kind"),
+            )
+        } else if let Some(manager) = self.manager.get() {
+            let instance = request
+                .instance()
+                .and_then(|instance| GrantInstance::new(instance.kind(), instance.id()).ok());
+            match manager.validate_direct_session(
+                request.capability_id(),
+                AppTunnelKind::Vnc,
+                instance.as_ref(),
+            ) {
+                Ok(()) => SessionValidateResultPayload::new(request_id, true, None),
+                Err(_) => SessionValidateResultPayload::new(
+                    request_id,
+                    false,
+                    Some("the session capability is no longer valid"),
+                ),
+            }
+        } else {
+            SessionValidateResultPayload::new(
+                request_id,
+                false,
+                Some("the tunnel manager is not ready"),
+            )
+        };
+        result.map_err(|error| DomainError::validation("session", error.to_string()))
+    }
+}
+
+/// Opens the node's direct-session control channel through the session control
+/// adapter.
+struct PanelSessionControl {
+    control: Arc<AgentSessionControl>,
+}
+
+#[async_trait::async_trait]
+impl app_servers::DirectSessionControl for PanelSessionControl {
+    async fn ensure(&self, node: NodeId, public_key: &NodePqPublicKey) -> Result<(), DomainError> {
+        let key = agent_client::NodePublicKey::from_bytes(public_key.as_bytes())
+            .map_err(|error| DomainError::validation("pq_public_key", error.to_string()))?;
+        self.control.ensure(node, &key).await
+    }
+}
+
 /// Resolve a node id to the address its agent listens on.
 ///
 /// The lookup reads the node record on every dial, so a node whose address an
@@ -1611,6 +1829,45 @@ impl app_organizations::OrganizationResources for PgOrganizationResources {
     }
 }
 
+/// Keep the node event channel open for every node with a published PQ key.
+async fn node_event_loop(
+    nodes: Arc<PgNodeRepository>,
+    node_keys: Arc<dyn NodePqKeySource>,
+    channel: Arc<AgentEventChannel>,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        let Ok(node_list) = domain_nodes::NodeRepository::list(nodes.as_ref()).await else {
+            continue;
+        };
+        for node in node_list {
+            let Ok(key) = node_keys.public_key(node.id()).await else {
+                continue;
+            };
+            let Ok(public) = agent_client::NodePublicKey::from_bytes(key.as_bytes()) else {
+                continue;
+            };
+            if let Err(error) = channel.ensure(node.id(), &public).await {
+                tracing::debug!(%error, node = %node.id(), "opening the node event channel failed");
+            }
+        }
+    }
+}
+
+/// Opens the node event channel for a transfer's callbacks.
+struct PanelTransferEvents {
+    channel: Arc<AgentEventChannel>,
+}
+
+#[async_trait::async_trait]
+impl TransferEventChannel for PanelTransferEvents {
+    async fn ensure(&self, node: NodeId, key: &NodePqPublicKey) -> Result<(), DomainError> {
+        let public = agent_client::NodePublicKey::from_bytes(key.as_bytes())
+            .map_err(|error| DomainError::validation("pq_public_key", error.to_string()))?;
+        self.channel.ensure(node, &public).await
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

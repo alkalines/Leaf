@@ -8,8 +8,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use leaf_kernel::clock::{Clock, SystemClock};
-use leaf_kernel::transfer::{InstanceTransferGrant, TransferAction, TransferGrant};
 
 use crate::kind::InstanceKind;
 use crate::provider::{ExternalId, InstanceProvider, RecordingSink, spec};
@@ -216,130 +214,6 @@ pub fn validate_permissions(permissions: &str) -> Result<(), FileError> {
         return Err(FileError::InvalidPermissions(permissions.to_owned()));
     }
     Ok(())
-}
-
-/// Verifies signed file transfer tokens minted by the panel and enforces the
-/// node's upload size limit.
-pub struct TransferVerifier {
-    key: Vec<u8>,
-    clock: Arc<dyn Clock>,
-    upload_limit_bytes: u64,
-}
-
-impl TransferVerifier {
-    /// Build a verifier over the shared signing key, a clock, and the node's
-    /// upload size limit. A zero limit falls back to the node default.
-    #[must_use]
-    pub fn new(key: impl Into<Vec<u8>>, clock: Arc<dyn Clock>, upload_limit_bytes: u64) -> Self {
-        Self {
-            key: key.into(),
-            clock,
-            upload_limit_bytes: if upload_limit_bytes == 0 {
-                DEFAULT_UPLOAD_LIMIT_BYTES
-            } else {
-                upload_limit_bytes
-            },
-        }
-    }
-
-    /// Build a verifier that reads the host clock.
-    #[must_use]
-    pub fn system(key: impl Into<Vec<u8>>, upload_limit_bytes: u64) -> Self {
-        Self::new(key, Arc::new(SystemClock), upload_limit_bytes)
-    }
-
-    /// Verify a download token for one instance and path.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileError::TransferRefused`] when the token is malformed,
-    /// altered, expired, or scoped to another instance, path, or action.
-    pub fn verify_download(
-        &self,
-        instance: &str,
-        path: &RootPath,
-        token: &str,
-    ) -> Result<TransferGrant, FileError> {
-        self.verify(instance, path, token, TransferAction::Download)
-    }
-
-    /// Verify an upload token for one instance and path.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileError::TransferRefused`] when the token is malformed,
-    /// altered, expired, or scoped to another instance, path, or action.
-    pub fn verify_upload(
-        &self,
-        instance: &str,
-        path: &RootPath,
-        token: &str,
-    ) -> Result<TransferGrant, FileError> {
-        self.verify(instance, path, token, TransferAction::Upload)
-    }
-
-    /// Verify a transfer credential for one instance, source node, target
-    /// node, and allocation set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileError::TransferRefused`] when the credential is
-    /// malformed, altered, expired, or scoped to another transfer.
-    pub fn verify_instance_transfer(
-        &self,
-        instance: &str,
-        source_node: &str,
-        target_node: &str,
-        allocations: &[String],
-        token: &str,
-    ) -> Result<InstanceTransferGrant, FileError> {
-        InstanceTransferGrant::verify_for(
-            token,
-            &self.key,
-            self.clock.now(),
-            instance,
-            source_node,
-            target_node,
-            allocations,
-        )
-        .map_err(|_| {
-            FileError::TransferRefused(
-                "the transfer credential is invalid, expired, or scoped elsewhere".to_owned(),
-            )
-        })
-    }
-
-    fn verify(
-        &self,
-        instance: &str,
-        path: &RootPath,
-        token: &str,
-        action: TransferAction,
-    ) -> Result<TransferGrant, FileError> {
-        let grant =
-            TransferGrant::verify_for(token, &self.key, self.clock.now(), action, path.as_str())
-                .map_err(|_| {
-                    FileError::TransferRefused(
-                        "the transfer token is invalid, expired, or scoped elsewhere".to_owned(),
-                    )
-                })?;
-        if grant.instance() != instance {
-            return Err(FileError::TransferRefused(
-                "the transfer token names another instance".to_owned(),
-            ));
-        }
-        Ok(grant)
-    }
-
-    /// Check an upload size against the node limit and any lower request
-    /// limit, returning the effective limit in bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileError::TooLarge`] when `size` exceeds the effective limit.
-    pub fn check_upload_size(&self, requested_limit: u64, size: u64) -> Result<u64, FileError> {
-        check_upload_size(self.upload_limit_bytes, requested_limit, size)
-    }
 }
 
 /// Check an upload size against a node limit and any lower requested limit,
@@ -855,151 +729,21 @@ async fn assert_wildcards_pull_and_transfers(files: &Arc<dyn FileProvider>, id: 
 }
 
 #[cfg(test)]
-mod transfer_tests {
-    use std::sync::Arc;
-
-    use leaf_kernel::clock::SystemClock;
-    use leaf_kernel::id::ServerId;
-    use leaf_kernel::transfer::{TransferAction, TransferSigner};
-
+mod upload_limit_tests {
     use super::*;
-
-    const KEY: &[u8] = b"test-transfer-secret";
-
-    fn verifier() -> TransferVerifier {
-        TransferVerifier::system(KEY.to_vec(), 1024)
-    }
-
-    fn signer(ttl_seconds: i64) -> TransferSigner {
-        TransferSigner::new(KEY.to_vec(), Arc::new(SystemClock), ttl_seconds)
-    }
-
-    fn token(
-        signer: &TransferSigner,
-        instance: &str,
-        path: &str,
-        action: TransferAction,
-    ) -> String {
-        signer
-            .mint(
-                ServerId::new(),
-                instance.to_owned(),
-                path.to_owned(),
-                action,
-            )
-            .expect("a panel-minted token")
-            .0
-    }
-
-    #[test]
-    fn a_panel_minted_download_token_is_verified_by_the_agent() {
-        let verifier = verifier();
-        let path = RootPath::parse("/world.zip").expect("a valid path");
-        let token = token(
-            &signer(900),
-            "instance-1",
-            "/world.zip",
-            TransferAction::Download,
-        );
-
-        let grant = verifier
-            .verify_download("instance-1", &path, &token)
-            .expect("the agent accepts a live download token");
-        assert_eq!(grant.action(), TransferAction::Download);
-        assert_eq!(grant.instance(), "instance-1");
-        assert_eq!(grant.path(), "/world.zip");
-    }
-
-    #[test]
-    fn an_expired_transfer_token_is_refused() {
-        let verifier = verifier();
-        let path = RootPath::parse("/world.zip").expect("a valid path");
-        let expired = token(
-            &signer(0),
-            "instance-1",
-            "/world.zip",
-            TransferAction::Download,
-        );
-
-        let error = verifier
-            .verify_download("instance-1", &path, &expired)
-            .expect_err("a token past its configured expiry is refused");
-        assert!(matches!(error, FileError::TransferRefused(_)), "{error}");
-    }
-
-    #[test]
-    fn a_token_is_refused_for_another_action_path_or_instance() {
-        let verifier = verifier();
-        let path = RootPath::parse("/world.zip").expect("a valid path");
-        let upload = token(
-            &signer(900),
-            "instance-1",
-            "/world.zip",
-            TransferAction::Upload,
-        );
-        let other_path = token(
-            &signer(900),
-            "instance-1",
-            "/other.zip",
-            TransferAction::Download,
-        );
-        let other_instance = token(
-            &signer(900),
-            "instance-2",
-            "/world.zip",
-            TransferAction::Download,
-        );
-
-        for refused in [
-            verifier.verify_download("instance-1", &path, &upload),
-            verifier.verify_download("instance-1", &path, &other_path),
-            verifier.verify_download("instance-1", &path, &other_instance),
-        ] {
-            let error = refused.expect_err("the token is scoped elsewhere");
-            assert!(matches!(error, FileError::TransferRefused(_)), "{error}");
-        }
-    }
-
-    #[test]
-    fn an_altered_token_is_refused() {
-        let verifier = verifier();
-        let path = RootPath::parse("/world.zip").expect("a valid path");
-        let token = token(
-            &signer(900),
-            "instance-1",
-            "/world.zip",
-            TransferAction::Download,
-        );
-        let mut altered = token.into_bytes();
-        let last = altered.last_mut().expect("a non-empty token");
-        *last = if *last == b'A' { b'B' } else { b'A' };
-        let altered = String::from_utf8(altered).expect("ascii");
-
-        let error = verifier
-            .verify_download("instance-1", &path, &altered)
-            .expect_err("an altered signature is refused");
-        assert!(matches!(error, FileError::TransferRefused(_)), "{error}");
-    }
 
     #[test]
     fn uploads_are_capped_by_the_node_upload_limit() {
-        let verifier = verifier();
-
         assert_eq!(
-            verifier
-                .check_upload_size(0, 1024)
-                .expect("a size at the node limit is accepted"),
+            check_upload_size(1024, 0, 1024).expect("a size at the node limit is accepted"),
             1024
         );
         assert_eq!(
-            verifier
-                .check_upload_size(512, 512)
-                .expect("a lower request limit is honored"),
+            check_upload_size(1024, 512, 512).expect("a lower request limit is honored"),
             512
         );
         for (requested, size) in [(0, 1025), (512, 513), (4096, 1025)] {
-            let error = verifier
-                .check_upload_size(requested, size)
+            let error = check_upload_size(1024, requested, size)
                 .expect_err("an oversized upload is refused");
             assert!(matches!(error, FileError::TooLarge(_)), "{error}");
         }
