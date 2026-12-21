@@ -40,6 +40,7 @@ struct FakeIncus {
     instance: Arc<Mutex<serde_json::Value>>,
     backups: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     missing_instances: Arc<Mutex<Vec<String>>>,
+    images: Arc<Mutex<Vec<serde_json::Value>>>,
     export_started: Option<Arc<tokio::sync::Notify>>,
     export_release: Option<Arc<tokio::sync::Notify>>,
 }
@@ -53,6 +54,11 @@ impl Default for FakeIncus {
             }))),
             backups: Arc::default(),
             missing_instances: Arc::default(),
+            images: Arc::new(Mutex::new(vec![serde_json::json!({
+                "fingerprint": "abc",
+                "aliases": [{ "name": "alpine" }],
+                "size": 1024,
+            })])),
             export_started: None,
             export_release: None,
         }
@@ -78,6 +84,18 @@ impl FakeIncus {
             .lock()
             .expect("not poisoned")
             .push(name.to_owned());
+        self
+    }
+
+    fn with_image_alias(self, alias: &str, fingerprint: &str) -> Self {
+        self.images
+            .lock()
+            .expect("not poisoned")
+            .push(serde_json::json!({
+                "fingerprint": fingerprint,
+                "aliases": [{ "name": alias }],
+                "size": 1024,
+            }));
         self
     }
 
@@ -298,7 +316,7 @@ impl IncusTransport for FakeIncus {
                 Ok(serde_json::json!({ "metadata": {} }))
             }
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
-                "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
+                "metadata": self.images.lock().expect("not poisoned").clone(),
             })),
             ("POST", "/images") => Ok(serde_json::json!({
                 "metadata": { "fingerprint": "abc" },
@@ -644,6 +662,7 @@ async fn template_download_creates_the_alias_with_the_image() {
                 name: "ubuntu-24.qcow2".to_owned(),
                 source: "https://example.invalid/ubuntu.qcow2".to_owned(),
                 source_kind: "url".to_owned(),
+                instance_kind: None,
             },
             Box::new(RecordingSink::default()),
         )
@@ -679,6 +698,7 @@ async fn template_download_pulls_an_incus_image_alias() {
                 name: "debian-12".to_owned(),
                 source: "debian/12".to_owned(),
                 source_kind: "incus".to_owned(),
+                instance_kind: None,
             },
             Box::new(RecordingSink::default()),
         )
@@ -704,6 +724,71 @@ async fn template_download_pulls_an_incus_image_alias() {
             },
         })
     );
+}
+
+#[tokio::test]
+async fn a_vm_template_download_requests_the_virtual_machine_image() {
+    use agent_core::InstanceKind;
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("alpine-3.22"),
+                name: "alpine-3.22".to_owned(),
+                source: "alpine/3.22".to_owned(),
+                source_kind: "incus".to_owned(),
+                instance_kind: Some(InstanceKind::Vm),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["source"]["alias"], "alpine/3.22");
+    assert_eq!(body["source"]["image_type"], "virtual-machine");
+}
+
+#[tokio::test]
+async fn a_container_template_download_requests_the_container_image() {
+    use agent_core::InstanceKind;
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("alpine-3.22-rootfs"),
+                name: "alpine-3.22-rootfs".to_owned(),
+                source: "alpine/3.22".to_owned(),
+                source_kind: "incus".to_owned(),
+                instance_kind: Some(InstanceKind::Container),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["source"]["image_type"], "container");
 }
 
 #[tokio::test]
@@ -737,6 +822,51 @@ async fn the_lifecycle_network_console_and_passthrough_contracts_hold() {
         provider
     })
     .await;
+}
+
+#[tokio::test]
+async fn deleting_a_template_removes_the_image_behind_its_alias() {
+    use agent_core::media::{MediaKind, MediaProvider};
+    use agent_core::provider::ExternalId;
+
+    let fake = FakeIncus::default().with_image_alias("Ubuntu 22.04", "def456");
+    let provider = provider_with(fake.clone());
+
+    provider
+        .delete_media(MediaKind::Template, &ExternalId::new("Ubuntu 22.04"))
+        .await
+        .expect("the template is removed by its alias");
+
+    let recorded = fake.recorded();
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "DELETE" && path == "/images/def456"),
+        "the image behind the alias is deleted: {recorded:?}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_unknown_template_is_not_found() {
+    use agent_core::media::{MediaKind, MediaProvider};
+    use agent_core::provider::ExternalId;
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let error = provider
+        .delete_media(MediaKind::Template, &ExternalId::new("missing-template"))
+        .await
+        .expect_err("no image carries that alias");
+
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error:?}");
+    assert!(
+        !fake
+            .recorded()
+            .iter()
+            .any(|(method, path, _)| method == "DELETE" && path.starts_with("/images/")),
+        "nothing is deleted for an unknown template"
+    );
 }
 
 #[tokio::test]

@@ -216,8 +216,15 @@ fn retryable(status: &tonic::Status) -> bool {
     )
 }
 
-pub(crate) fn unavailable(node: NodeId, status: &tonic::Status) -> DomainError {
-    DomainError::unavailable(format!("node {node}: {}", status.message()))
+pub(crate) fn unavailable(_node: NodeId, status: &tonic::Status) -> DomainError {
+    DomainError::unavailable(status.message().to_owned())
+}
+
+/// The failure a node reported, as the domain error the panel records: the
+/// node's own message is the reason, without the node id (the server record
+/// already names its node).
+pub(crate) fn reported_failure(reason: String) -> DomainError {
+    DomainError::unavailable(reason)
 }
 
 #[async_trait]
@@ -260,7 +267,7 @@ impl NodeGateway for AgentPool {
             .message()
             .await
             .map_err(|status| unavailable(node, &status))?
-            .ok_or_else(|| DomainError::unavailable(format!("node {node}: no reading")))?;
+            .ok_or_else(|| DomainError::unavailable("no reading".to_owned()))?;
 
         Ok(NodeStats {
             load_centi: percent_to_centi(reading.cpu_percent),
@@ -412,19 +419,14 @@ impl NodeGateway for AgentPool {
                     provider_id = Some(success.provider_id);
                 }
                 Some(v1::provision_progress::Event::Failure(failure)) => {
-                    return Err(DomainError::unavailable(format!(
-                        "node {node}: {}",
-                        failure.error
-                    )));
+                    return Err(reported_failure(failure.error));
                 }
                 Some(v1::provision_progress::Event::Step(_)) | None => {}
             }
         }
 
         provider_id.ok_or_else(|| {
-            DomainError::unavailable(format!(
-                "node {node}: the progress stream ended without success"
-            ))
+            DomainError::unavailable("the progress stream ended without success".to_owned())
         })
     }
 
@@ -619,7 +621,7 @@ impl AgentPool {
             .message()
             .await
             .map_err(|status| unavailable(node, &status))?
-            .ok_or_else(|| DomainError::unavailable(format!("node {node}: no reading")))?;
+            .ok_or_else(|| DomainError::unavailable("no reading".to_owned()))?;
 
         Ok(InstanceStats {
             cpu_centi: percent_to_centi(reading.cpu_percent),

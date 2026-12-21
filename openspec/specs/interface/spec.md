@@ -477,3 +477,14 @@ The IPv6 subnet sheet SHALL present the subnet mode as a single choice field usi
 
 - **WHEN** an administrator opens Edit on a mixed-mode IPv6 subnet
 - **THEN** the sheet lists its allocated router prefixes, offers a server select, and grants a prefix to the selected server through the router-prefix endpoint
+
+### Requirement: Failure reason in the server sidebar
+The server-scoped sidebar SHALL show the server's recorded failure reason as destructive status text below the name and status and above the power button group whenever the server carries one, and SHALL show no failure-reason text when it carries none.
+
+#### Scenario: Failure reason shown in the sidebar
+- **WHEN** a user opens a server that carries a failure reason
+- **THEN** the sidebar shows that reason below the name and status and above the power button group
+
+#### Scenario: No failure reason shown when absent
+- **WHEN** a user opens a server that carries no failure reason
+- **THEN** the sidebar shows no failure-reason text

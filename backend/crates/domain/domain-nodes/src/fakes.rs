@@ -1075,9 +1075,18 @@ impl NodeGatewayParity for FakeNodeGateway {
         name: &str,
         source: &str,
         _source_kind: &str,
+        image_kind: &str,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
-        self.record(format!("download_media {kind} {id} {name} {source}"));
+        self.record(format!(
+            "download_media {kind} {id} {name} {source} {image_kind}"
+        ));
+        Ok(())
+    }
+
+    async fn delete_media(&self, node: NodeId, kind: &str, id: &str) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("delete_media {kind} {id}"));
         Ok(())
     }
 

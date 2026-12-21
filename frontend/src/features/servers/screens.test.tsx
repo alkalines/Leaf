@@ -187,6 +187,33 @@ describe("the server list", () => {
     )
   })
 
+  it("shows why a failed server failed", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/templates", () => json(page([vmTemplate])))
+    panel.on("GET /api/v1/servers", () =>
+      json(
+        page([
+          {
+            ...server("error"),
+            error_reason:
+              "node agent could not create the instance: unsupported image format",
+          },
+        ]),
+      ),
+    )
+
+    renderApp("/servers")
+
+    expect(
+      await screen.findByText(
+        "node agent could not create the instance: unsupported image format",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it("creates a container from an egg", async () => {
     const egg = {
       id: "6a1c1f1e-0000-4000-8000-0000000000e1",
@@ -522,6 +549,37 @@ describe("the server detail", () => {
     expect(
       within(sidebar).getByRole("button", { name: "Start" }),
     ).toBeInTheDocument()
+  })
+
+  it("shows why a failed server failed in the sidebar", async () => {
+    const failed = {
+      ...server("error"),
+      error_reason: "no free port allocation is available on node agent",
+    }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${failed.id}`, () => json(failed))
+
+    renderApp(`/servers/${failed.id}`)
+
+    const sidebar = await screen.findByRole("complementary")
+    expect(
+      await within(sidebar).findByText(
+        "no free port allocation is available on node agent",
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it("shows no failure reason for a healthy server", async () => {
+    const stopped = server("stopped")
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${stopped.id}`, () => json(stopped))
+
+    renderApp(`/servers/${stopped.id}`)
+
+    const sidebar = await screen.findByRole("complementary")
+    await waitFor(() => {
+      expect(within(sidebar).queryByRole("alert")).not.toBeInTheDocument()
+    })
   })
 
   it("shows the server details, usage, and primary address on the Console page", async () => {

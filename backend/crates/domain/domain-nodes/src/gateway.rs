@@ -591,11 +591,18 @@ pub trait NodeGatewayParity: Send + Sync {
     /// alias onto the node.
     ///
     /// `source_kind` names where the source lives: `url`, `file`, or `incus`.
+    /// `image_kind` is the virtualization kind the media must back (`vm`,
+    /// `container`, or empty when the media serves no single kind, such as an
+    /// ISO), so a source that publishes both kinds stores the right image.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Unsupported`] when the node does not serve media
     /// downloads.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the gateway mirrors the node protocol's download request fields one to one"
+    )]
     async fn download_media(
         &self,
         _node: NodeId,
@@ -604,6 +611,7 @@ pub trait NodeGatewayParity: Send + Sync {
         _name: &str,
         _source: &str,
         _source_kind: &str,
+        _image_kind: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("media download"))
     }

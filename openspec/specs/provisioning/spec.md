@@ -7,7 +7,7 @@ The asynchronous path that takes a server from requested to running (or failed),
 ## Requirements
 
 ### Requirement: Provisioning drives a server to running
-Requesting a server SHALL create it in the provisioning state, enqueue provisioning work, and drive it through the node's provider: the assigned node is called to create the instance from the selected template or ISO, progress is recorded, the provider id is stored, and the server becomes running on success. On failure the server becomes error with the reason recorded.
+Requesting a server SHALL create it in the provisioning state, enqueue provisioning work, and drive it through the node's provider: the assigned node is called to create the instance from the selected template or ISO, progress is recorded, the provider id is stored, and the server becomes running on success. On failure the server becomes error with the node's failure message recorded as the reason, without node identifiers or a duplicated status suffix.
 
 #### Scenario: Successful provisioning
 - **WHEN** a server is requested with an available template and the node's provider creates the instance
@@ -20,6 +20,10 @@ Requesting a server SHALL create it in the provisioning state, enqueue provision
 #### Scenario: VM image without Secure Boot support
 - **WHEN** a VM is requested from an image that is not signed for UEFI Secure Boot
 - **THEN** the node creates it with Secure Boot disabled and the server ends running
+
+#### Scenario: Reason reads as the node's message
+- **WHEN** the node reports a provisioning failure with its own message
+- **THEN** the recorded reason carries that message without a node id and without a repeated status word
 
 ### Requirement: Deletion removes the instance
 Requesting deletion of a server SHALL mark it deleting, enqueue deletion work, call the node's provider to remove the instance and its volumes, and remove the server record once the provider confirms. A deletion whose provider call fails SHALL leave the server in error with the reason. Deletion SHALL release the server's IPs and VPC attachments.

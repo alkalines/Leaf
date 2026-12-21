@@ -159,6 +159,57 @@ async fn a_template_in_use_needs_force_to_delete() {
 }
 
 #[tokio::test]
+async fn deleting_a_template_removes_it_from_each_node() {
+    let (_node, service, gateway, _tasks) = service_on_registered_node().await;
+    let template = service
+        .create_template(new_template("alpine-3.22"))
+        .await
+        .expect("template");
+
+    service
+        .delete_template(template.id(), &[], true)
+        .await
+        .expect("deleted");
+
+    assert!(
+        gateway
+            .calls()
+            .iter()
+            .any(|call| call == "delete_media template alpine-3.22"),
+        "{:?}",
+        gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_iso_removes_it_from_each_node() {
+    let (_node, service, gateway, _tasks) = service_on_registered_node().await;
+    let iso = service
+        .create_iso(NewIso {
+            name: "tools.iso".to_owned(),
+            source: MediaSource::url("https://example.test/tools.iso".to_owned())
+                .expect("valid url"),
+            distribution: "tools".to_owned(),
+            architecture: Architecture::X86_64,
+            owner: None,
+            media_group: None,
+        })
+        .await
+        .expect("iso");
+
+    service.delete_iso(iso.id(), &[]).await.expect("deleted");
+
+    assert!(
+        gateway
+            .calls()
+            .iter()
+            .any(|call| call == "delete_media iso tools.iso"),
+        "{:?}",
+        gateway.calls()
+    );
+}
+
+#[tokio::test]
 async fn a_personal_iso_is_visible_only_to_its_owner() {
     let (service, _) = service();
     let owner = UserId::new();
@@ -274,7 +325,7 @@ async fn adding_a_template_url_downloads_it_onto_each_node() {
 
     assert!(
         gateway.calls().iter().any(|call| call
-            .starts_with("download_media template ubuntu-24.qcow2 ubuntu-24.qcow2 https://example.test/alpine.qcow2")),
+            .starts_with("download_media template ubuntu-24.qcow2 ubuntu-24.qcow2 https://example.test/alpine.qcow2 vm")),
         "{:?}",
         gateway.calls()
     );
@@ -286,6 +337,25 @@ async fn adding_a_template_url_downloads_it_onto_each_node() {
     assert!(
         template.is_available_on(node),
         "the node confirms the downloaded template"
+    );
+}
+
+#[tokio::test]
+async fn a_container_template_download_carries_the_container_kind() {
+    let (_node, service, gateway, _tasks) = service_on_registered_node().await;
+    let mut template = new_template("alpine-rootfs.tar");
+    template.kind = TemplateKind::Container;
+    template.format = TemplateFormat::Tar;
+    template.source = MediaSource::incus("alpine/3.22".to_owned()).expect("valid alias");
+
+    service.create_template(template).await.expect("template");
+
+    assert!(
+        gateway.calls().iter().any(|call| call.starts_with(
+            "download_media template alpine-rootfs.tar alpine-rootfs.tar alpine/3.22 container"
+        )),
+        "{:?}",
+        gateway.calls()
     );
 }
 

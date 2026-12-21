@@ -415,6 +415,8 @@ message DownloadMediaRequest {
   string source = 4;
   // Where the source comes from: `url`, `file`, or `incus`.
   string source_kind = 5;
+  // The instance kind the media must back; unspecified for ISOs.
+  InstanceKind instance_kind = 6;
 }
 
 message DeleteMediaRequest {

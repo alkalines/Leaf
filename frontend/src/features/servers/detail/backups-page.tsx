@@ -29,7 +29,6 @@ import { useServer } from "./server"
 const backupsKey = (serverId: string) =>
   ["server", serverId, "backups"] as const
 
-
 /// The server Backups page: backup history, restore, and manual backup creation.
 export function BackupsPage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)

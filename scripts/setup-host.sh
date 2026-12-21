@@ -31,7 +31,7 @@ if [ ! -S /var/lib/incus/unix.socket ]; then
     exit 1
 fi
 
-if ! incus storage list --format csv 2>/dev/null | grep -q .; then
+if ! incus storage list --format csv 2>/dev/null | cut -d, -f1 | grep -qx leaf; then
     incus storage create leaf dir
 fi
 if ! incus network list --format csv 2>/dev/null | cut -d, -f1 | grep -qx incusbr0; then

@@ -55,6 +55,17 @@ An administrator SHALL add a template from a URL or an existing file, edit its m
 - **WHEN** an administrator adds a template without a virtualization kind
 - **THEN** the response is 422
 
+### Requirement: Node media removal on delete
+Deleting a template SHALL remove its image and aliases from each node, and deleting an ISO SHALL remove its volume from each node. A node that cannot be reached or does not serve media SHALL NOT prevent the deletion from completing.
+
+#### Scenario: Delete removes the node image
+- **WHEN** an administrator deletes a template that was downloaded to a node
+- **THEN** the node's image and its alias are removed, and a template with the same name can be added again
+
+#### Scenario: Delete survives an unreachable node
+- **WHEN** an administrator deletes a template while a node is unreachable
+- **THEN** the template is removed from the panel
+
 ### Requirement: Distributions
 An administrator SHALL manage distributions (name, short name, description, logo, screenshot) and associate templates with them. The distribution artwork SHALL be used automatically for its templates in the Operating Systems grid, with a generic fallback when absent. A distribution referenced by a template SHALL NOT be deleted.
 
@@ -102,3 +113,14 @@ Every template SHALL record its virtualization kind, `vm` or `container`, defaul
 #### Scenario: Template list filters by kind
 - **WHEN** a caller lists templates with `kind=container`
 - **THEN** only container templates are returned and each template carries its kind
+
+### Requirement: Downloaded image matches the template kind
+A node downloading a template from an Incus image alias SHALL request the image of the template's virtualization kind: a VM template downloads the virtual-machine image and a container template downloads the container image, so an alias published for both kinds stores the image the template promises.
+
+#### Scenario: Shared alias stores the virtual-machine image
+- **WHEN** a VM template is downloaded from an Incus alias that publishes both a container and a virtual-machine image
+- **THEN** the node stores the virtual-machine image under the template
+
+#### Scenario: Container template stores the container image
+- **WHEN** a container template is downloaded from an Incus alias
+- **THEN** the node stores the container image under the template

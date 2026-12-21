@@ -1,6 +1,7 @@
 //! A compute node that hosts server instances.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::net::IpAddr;
 
 use jiff::Timestamp;
@@ -265,6 +266,57 @@ impl Node {
         self.disk_overallocate_percent = disk_overallocate_percent;
         Ok(())
     }
+    /// Each resource of a request this node cannot fit given the allocated
+    /// resources, honoring overallocation; empty when the request fits.
+    ///
+    /// An unknown capacity (zero) or an unlimited overallocation (`-1`) never
+    /// reports a shortage, matching [`Self::viable_for`].
+    #[must_use]
+    pub fn capacity_shortages(
+        &self,
+        cpu_cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+        allocated_cpu: u32,
+        allocated_memory_mb: u64,
+        allocated_disk_gb: u64,
+    ) -> Vec<CapacityShortage> {
+        let mut shortages = Vec::new();
+        if let Some(allowed) =
+            allowed_capacity(u64::from(self.cpu_cores), self.cpu_overallocate_percent)
+        {
+            let available = allowed.saturating_sub(u64::from(allocated_cpu));
+            if u64::from(cpu_cores) > available {
+                shortages.push(CapacityShortage::Cores {
+                    requested: cpu_cores,
+                    available: u32::try_from(available).unwrap_or(u32::MAX),
+                });
+            }
+        }
+        if let Some(allowed) =
+            allowed_capacity(self.memory_total_mb, self.memory_overallocate_percent)
+        {
+            let available = allowed.saturating_sub(allocated_memory_mb);
+            if memory_mb > available {
+                shortages.push(CapacityShortage::MemoryMb {
+                    requested: memory_mb,
+                    available,
+                });
+            }
+        }
+        if let Some(allowed) = allowed_capacity(self.disk_total_gb, self.disk_overallocate_percent)
+        {
+            let available = allowed.saturating_sub(allocated_disk_gb);
+            if disk_gb > available {
+                shortages.push(CapacityShortage::DiskGb {
+                    requested: disk_gb,
+                    available,
+                });
+            }
+        }
+        shortages
+    }
+
     /// Whether a new server fits on this node given the allocated resources.
     #[must_use]
     pub fn viable_for(
@@ -725,13 +777,72 @@ impl Node {
     }
 }
 
-fn fits(capacity: u64, overallocate_percent: i32, requested: u64) -> bool {
+/// A resource of a server request that exceeds a node's capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacityShortage {
+    /// CPU cores requested against the cores still available.
+    Cores {
+        /// Cores the server needs.
+        requested: u32,
+        /// Cores the node can still assign.
+        available: u32,
+    },
+    /// Memory requested against the memory still available.
+    MemoryMb {
+        /// Memory the server needs, in megabytes.
+        requested: u64,
+        /// Memory the node can still assign, in megabytes.
+        available: u64,
+    },
+    /// Disk requested against the disk still available.
+    DiskGb {
+        /// Disk the server needs, in gigabytes.
+        requested: u64,
+        /// Disk the node can still assign, in gigabytes.
+        available: u64,
+    },
+}
+
+impl fmt::Display for CapacityShortage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cores {
+                requested,
+                available,
+            } => write!(
+                formatter,
+                "cores {requested} requested, {available} available"
+            ),
+            Self::MemoryMb {
+                requested,
+                available,
+            } => write!(
+                formatter,
+                "memory {requested} MB requested, {available} MB available"
+            ),
+            Self::DiskGb {
+                requested,
+                available,
+            } => write!(
+                formatter,
+                "disk {requested} GB requested, {available} GB available"
+            ),
+        }
+    }
+}
+
+/// The capacity a node may assign after overallocation, or `None` when the
+/// capacity is unknown or overallocation is unlimited.
+fn allowed_capacity(capacity: u64, overallocate_percent: i32) -> Option<u64> {
     if overallocate_percent == -1 || capacity == 0 {
-        return true;
+        return None;
     }
     let percent = u64::try_from(100_i64 + i64::from(overallocate_percent.max(0))).unwrap_or(100);
-    let allowed = capacity.saturating_mul(percent) / 100;
-    requested <= allowed
+    Some(capacity.saturating_mul(percent) / 100)
+}
+
+fn fits(capacity: u64, overallocate_percent: i32, requested: u64) -> bool {
+    allowed_capacity(capacity, overallocate_percent).is_none_or(|allowed| requested <= allowed)
 }
 
 /// The instance kinds a node serves when none is configured.
@@ -976,6 +1087,102 @@ mod tests {
         node.record_readings(readings.clone());
 
         assert_eq!(node.readings(), &readings);
+    }
+
+    #[test]
+    fn capacity_shortages_name_each_resource_that_does_not_fit() {
+        let mut node = node();
+        node.set_capacity_details(4, 2048, 20, 0, 0, 0)
+            .expect("valid capacity");
+
+        let shortages = node.capacity_shortages(6, 4096, 10, 0, 1024, 0);
+
+        assert_eq!(
+            shortages,
+            vec![
+                CapacityShortage::Cores {
+                    requested: 6,
+                    available: 4,
+                },
+                CapacityShortage::MemoryMb {
+                    requested: 4096,
+                    available: 1024,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn capacity_shortages_are_empty_when_the_request_fits() {
+        let mut node = node();
+        node.set_capacity_details(4, 2048, 20, 0, 0, 0)
+            .expect("valid capacity");
+
+        assert_eq!(
+            node.capacity_shortages(2, 1024, 10, 1, 1024, 10),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn capacity_shortages_honor_overallocation() {
+        let mut node = node();
+        node.set_capacity_details(4, 1000, 20, 0, 50, 0)
+            .expect("valid capacity");
+
+        // 50% memory overallocation allows 1500 MB; 1000 MB is allocated, so
+        // only 500 MB is available.
+        let shortages = node.capacity_shortages(1, 600, 1, 0, 1000, 0);
+
+        assert_eq!(
+            shortages,
+            vec![CapacityShortage::MemoryMb {
+                requested: 600,
+                available: 500,
+            }]
+        );
+    }
+
+    #[test]
+    fn unlimited_overallocation_never_reports_a_shortage() {
+        let mut node = node();
+        node.set_capacity_details(4, 2048, 20, -1, -1, -1)
+            .expect("valid capacity");
+
+        assert_eq!(node.capacity_shortages(64, 65536, 500, 0, 0, 0), Vec::new());
+    }
+
+    #[test]
+    fn unknown_capacity_never_reports_a_shortage() {
+        assert_eq!(node().capacity_shortages(64, 65536, 500, 0, 0, 0), []);
+    }
+
+    #[test]
+    fn capacity_shortage_reads_as_requested_and_available() {
+        assert_eq!(
+            CapacityShortage::Cores {
+                requested: 6,
+                available: 4,
+            }
+            .to_string(),
+            "cores 6 requested, 4 available"
+        );
+        assert_eq!(
+            CapacityShortage::MemoryMb {
+                requested: 4096,
+                available: 1024,
+            }
+            .to_string(),
+            "memory 4096 MB requested, 1024 MB available"
+        );
+        assert_eq!(
+            CapacityShortage::DiskGb {
+                requested: 30,
+                available: 20,
+            }
+            .to_string(),
+            "disk 30 GB requested, 20 GB available"
+        );
     }
 
     #[test]

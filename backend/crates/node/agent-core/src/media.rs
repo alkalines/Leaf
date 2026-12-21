@@ -10,6 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 
+use crate::kind::InstanceKind;
 use crate::provider::{ExternalId, ProgressSink};
 
 /// Which kind of media record an operation addresses.
@@ -79,6 +80,9 @@ pub struct MediaDownload {
     pub source: String,
     /// Where the source comes from: `url`, `file`, or `incus`.
     pub source_kind: String,
+    /// The instance kind the media must back, when the source serves more than
+    /// one (an Incus alias can publish both a container and a VM image).
+    pub instance_kind: Option<InstanceKind>,
 }
 
 /// Media operations a provider may serve.
@@ -227,6 +231,7 @@ pub async fn run_media_contract(build: impl Fn() -> Arc<dyn MediaProvider>) {
                 name: "contract.iso".to_owned(),
                 source: "https://example.invalid/contract.iso".to_owned(),
                 source_kind: "url".to_owned(),
+                instance_kind: None,
             },
             progress,
         )

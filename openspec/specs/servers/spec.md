@@ -133,7 +133,7 @@ Reading, changing, powering, or deleting a server SHALL be allowed only to its o
 - **THEN** the action is accepted
 
 ### Requirement: A server needs a live node
-Creating a server SHALL require choosing a node that is online. A request naming an offline or unknown node SHALL be rejected.
+Creating a server SHALL require choosing a node that is online, with room for the requested resources and a free port allocation. A request naming an offline or unknown node SHALL be rejected. A request the node cannot fit SHALL be rejected with a conflict whose detail names the node and each resource that does not fit, with the requested and available amounts. A node without a free port allocation SHALL be rejected with a conflict whose detail names the node.
 
 #### Scenario: Online node accepted
 - **WHEN** a server is created on an online node
@@ -141,7 +141,15 @@ Creating a server SHALL require choosing a node that is online. A request naming
 
 #### Scenario: Offline node rejected
 - **WHEN** a server is created naming an offline node
-- **THEN** the request is rejected with a conflict
+- **THEN** the request is rejected with a conflict naming the node and its state
+
+#### Scenario: Capacity refusal names the resource
+- **WHEN** a server is created whose memory request exceeds the node's free memory
+- **THEN** the request is rejected with a conflict whose detail names the node and the memory requested and available
+
+#### Scenario: Allocation refusal names the node
+- **WHEN** a server is created on a node with no free port allocation
+- **THEN** the request is rejected with a conflict whose detail names the node
 
 ### Requirement: Server endpoints
 `GET /servers` SHALL list the caller's servers (personal and organization-owned); administrators see all and may filter by owner, organization, tag, kind, and state. Create, read, update, and delete follow API conventions, with creation and deletion returning 202. The server detail SHALL expose rebuild, clone, resize, migrate, rescue, lock, hostname, root password, notes, tags, volumes, ISOs, and firewall as subresources governed by their capabilities.
@@ -181,7 +189,7 @@ Creating a server SHALL require choosing a node that is online. A request naming
 - **THEN** the connection is refused
 
 ### Requirement: Server list and creation
-The interface SHALL list the user's servers with their state in a virtual machines list and a containers list, and offer a creation dialog that names the node and resources for the list's kind. A created server appears in the list in the provisioning state and updates to running as provisioning completes.
+The interface SHALL list the user's servers with their state in a virtual machines list and a containers list, and offer a creation dialog that names the node and resources for the list's kind. A created server appears in the list in the provisioning state and updates to running as provisioning completes. A server whose creation or provisioning failed SHALL show its recorded failure reason in the list under its status badge.
 
 #### Scenario: Create through the interface
 - **WHEN** the user fills the creation dialog and submits it
@@ -190,6 +198,14 @@ The interface SHALL list the user's servers with their state in a virtual machin
 #### Scenario: Only own servers listed
 - **WHEN** a regular user opens a server list
 - **THEN** only their servers appear
+
+#### Scenario: Creation refusal shows the reason
+- **WHEN** the creation request is refused by the API
+- **THEN** the dialog shows the API's detail message
+
+#### Scenario: Failed provisioning shows the reason
+- **WHEN** a server in the list carries a failure reason
+- **THEN** the list shows that reason under the server's status badge
 
 ### Requirement: Server detail with power and charts
 The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page; the sidebar SHALL show the power group below the name and above the usage tiles. State follows the API, never a client-side guess.

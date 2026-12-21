@@ -628,7 +628,8 @@ impl ServerService {
 
         if node.status() != NodeStatus::Online {
             return Err(DomainError::conflict(format!(
-                "the node is {}",
+                "node {} is {}",
+                node.name(),
                 node.status()
             )));
         }
@@ -636,15 +637,24 @@ impl ServerService {
         let allocated_cpu: u32 = allocated.iter().map(|s| s.spec().cores()).sum();
         let allocated_memory: u64 = allocated.iter().map(|s| s.spec().memory_mb()).sum();
         let allocated_disk: u64 = allocated.iter().map(|s| s.spec().disk_gb()).sum();
-        if !node.viable_for(
+        let shortages = node.capacity_shortages(
             new.spec.cores(),
             new.spec.memory_mb(),
             new.spec.disk_gb(),
             allocated_cpu,
             allocated_memory,
             allocated_disk,
-        ) {
-            return Err(DomainError::conflict("no capacity left on the node"));
+        );
+        if !shortages.is_empty() {
+            let details = shortages
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(DomainError::conflict(format!(
+                "node {} cannot fit the server: {details}",
+                node.name()
+            )));
         }
         let allocation = self
             .servers
@@ -653,7 +663,12 @@ impl ServerService {
             .into_iter()
             .filter(domain_servers::Allocation::is_free)
             .min_by_key(domain_servers::Allocation::port)
-            .ok_or_else(|| DomainError::conflict("no free allocation is available on the node"))?;
+            .ok_or_else(|| {
+                DomainError::conflict(format!(
+                    "no free port allocation is available on node {}",
+                    node.name()
+                ))
+            })?;
 
         let mut server = Server::new(
             ServerId::new(),

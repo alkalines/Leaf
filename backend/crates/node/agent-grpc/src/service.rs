@@ -25,8 +25,8 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
-    kind_to_proto, power_from_proto, spec_from_proto, state_to_proto, status_from_error,
-    status_from_file_error,
+    failure_message, kind_to_proto, power_from_proto, spec_from_proto, state_to_proto,
+    status_from_error, status_from_file_error,
 };
 
 /// The node identity the agent answers with.
@@ -297,7 +297,7 @@ impl NodeAgentService {
                     .send(Ok(v1::ProvisionProgress {
                         event: Some(v1::provision_progress::Event::Failure(
                             v1::provision_progress::Failure {
-                                error: error.to_string(),
+                                error: failure_message(&error),
                             },
                         )),
                     }))
@@ -347,7 +347,7 @@ impl ProgressSink for ProtoProgressSink {
     async fn failed(&mut self, error: &DomainError) {
         self.send(v1::provision_progress::Event::Failure(
             v1::provision_progress::Failure {
-                error: error.to_string(),
+                error: failure_message(error),
             },
         ))
         .await;

@@ -185,6 +185,7 @@ impl MediaService {
                         template.name(),
                         template.source().location(),
                         template.source().kind(),
+                        template.kind().as_str(),
                     )
                     .await
                 {
@@ -309,7 +310,25 @@ impl MediaService {
             .await?
             .ok_or_else(|| DomainError::not_found("template"))?;
         template.ensure_deletable(used_by, force)?;
-        self.templates.delete(id).await
+        let name = template.name().to_owned();
+        self.templates.delete(id).await?;
+        self.remove_node_media("template", &name).await;
+        Ok(())
+    }
+
+    /// Remove a deleted template or ISO from every node, best-effort: the
+    /// panel's record is gone, so an unreachable node or a provider without
+    /// media leaves the deletion intact and the node's copy to an
+    /// administrator.
+    async fn remove_node_media(&self, kind: &str, name: &str) {
+        let Ok(nodes) = self.nodes.list().await else {
+            return;
+        };
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        for node in nodes {
+            let _ = parity.delete_media(node.id(), kind, name).await;
+        }
     }
 
     /// Record which templates and ISOs a node reports present.
@@ -406,7 +425,10 @@ impl MediaService {
             .await?
             .ok_or_else(|| DomainError::not_found("iso"))?;
         iso.ensure_deletable(attached_to)?;
-        self.isos.delete(id).await
+        let name = iso.name().to_owned();
+        self.isos.delete(id).await?;
+        self.remove_node_media("iso", &name).await;
+        Ok(())
     }
 
     /// Create a media group.

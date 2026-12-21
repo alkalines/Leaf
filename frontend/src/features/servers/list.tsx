@@ -68,9 +68,16 @@ const serverColumns: ColumnDef<DataGridFeatures, ServerView>[] =
       id: "status",
       title: "Status",
       cell: (row) => (
-        <StatusBadge tone={serverStatusTone(row.status)}>
-          {row.status}
-        </StatusBadge>
+        <div className="flex flex-col gap-1">
+          <StatusBadge tone={serverStatusTone(row.status)}>
+            {row.status}
+          </StatusBadge>
+          {row.error_reason ? (
+            <span className="max-w-xs text-xs text-destructive">
+              {row.error_reason}
+            </span>
+          ) : null}
+        </div>
       ),
       resizable: true,
       sorting: true,

@@ -13,7 +13,7 @@ use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
 
-use crate::{AgentPool, unavailable};
+use crate::{AgentPool, reported_failure, unavailable};
 
 /// Run one unary RPC with a retry on a fresh connection.
 macro_rules! parity_call {
@@ -107,10 +107,7 @@ impl NodeGatewayParity for AgentPool {
             get_instance_state
         )?;
         let state = v1::InstanceState::try_from(response.state).map_err(|_| {
-            DomainError::unavailable(format!(
-                "node {node}: unknown instance state {}",
-                response.state
-            ))
+            DomainError::unavailable(format!("unknown instance state {}", response.state))
         })?;
         Ok(match state {
             v1::InstanceState::Provisioning => InstanceState::Provisioning,
@@ -119,9 +116,9 @@ impl NodeGatewayParity for AgentPool {
             v1::InstanceState::Error => InstanceState::Error,
             v1::InstanceState::Deleting => InstanceState::Deleting,
             v1::InstanceState::Unspecified => {
-                return Err(DomainError::unavailable(format!(
-                    "node {node}: the instance state is unspecified"
-                )));
+                return Err(DomainError::unavailable(
+                    "the instance state is unspecified".to_owned(),
+                ));
             }
         })
     }
@@ -177,6 +174,7 @@ impl NodeGatewayParity for AgentPool {
         name: &str,
         source: &str,
         source_kind: &str,
+        image_kind: &str,
     ) -> Result<(), DomainError> {
         let media_kind = media_kind_from_name(kind)?;
         let request = v1::DownloadMediaRequest {
@@ -185,6 +183,7 @@ impl NodeGatewayParity for AgentPool {
             name: name.to_owned(),
             source: source.to_owned(),
             source_kind: source_kind.to_owned(),
+            instance_kind: instance_kind_from_name(image_kind) as i32,
         };
         let mut stream = parity_stream!(self, node, request, download_media)?;
         drain_progress(node, &mut stream).await
@@ -408,18 +407,13 @@ impl NodeGatewayParity for AgentPool {
                     id = Some(success.provider_id);
                 }
                 Some(v1::provision_progress::Event::Failure(failure)) => {
-                    return Err(DomainError::unavailable(format!(
-                        "node {node}: {}",
-                        failure.error
-                    )));
+                    return Err(reported_failure(failure.error));
                 }
                 Some(v1::provision_progress::Event::Step(_)) | None => {}
             }
         }
         id.ok_or_else(|| {
-            DomainError::unavailable(format!(
-                "node {node}: the clone stream ended without success"
-            ))
+            DomainError::unavailable("the clone stream ended without success".to_owned())
         })
     }
 
@@ -1156,17 +1150,14 @@ impl NodeGatewayParity for AgentPool {
                     });
                 }
                 Some(v1::backup_progress::Event::Failed(failure)) => {
-                    return Err(DomainError::unavailable(format!(
-                        "node {node}: {}",
-                        failure.error
-                    )));
+                    return Err(reported_failure(failure.error));
                 }
                 Some(v1::backup_progress::Event::Step(_)) | None => {}
             }
         }
-        Err(DomainError::unavailable(format!(
-            "node {node}: the backup stream ended without an outcome"
-        )))
+        Err(DomainError::unavailable(
+            "the backup stream ended without an outcome".to_owned(),
+        ))
     }
 
     async fn delete_backup(
@@ -1290,10 +1281,7 @@ async fn drain_progress(
         .map_err(|status| unavailable(node, &status))?
     {
         if let Some(v1::provision_progress::Event::Failure(failure)) = message.event {
-            return Err(DomainError::unavailable(format!(
-                "node {node}: {}",
-                failure.error
-            )));
+            return Err(reported_failure(failure.error));
         }
     }
     Ok(())
@@ -1311,10 +1299,7 @@ async fn drain_transfer(
     {
         match message.event {
             Some(v1::transfer_progress::Event::Failed(failure)) => {
-                return Err(DomainError::unavailable(format!(
-                    "node {node}: {}",
-                    failure.error
-                )));
+                return Err(reported_failure(failure.error));
             }
             Some(v1::transfer_progress::Event::Completed(completed)) => {
                 return Ok(completed.archive);
@@ -1322,9 +1307,18 @@ async fn drain_transfer(
             Some(v1::transfer_progress::Event::Step(_)) | None => {}
         }
     }
-    Err(DomainError::unavailable(format!(
-        "node {node}: the transfer stream ended without a result"
-    )))
+    Err(DomainError::unavailable(
+        "the transfer stream ended without a result".to_owned(),
+    ))
+}
+
+/// The protocol form of a media image kind (`vm`, `container`, or empty).
+fn instance_kind_from_name(kind: &str) -> v1::InstanceKind {
+    match kind {
+        "vm" => v1::InstanceKind::Vm,
+        "container" => v1::InstanceKind::Container,
+        _ => v1::InstanceKind::Unspecified,
+    }
 }
 
 fn volume_from_proto(volume: Option<v1::VolumeInfo>) -> VolumeInfo {
@@ -1497,6 +1491,16 @@ mod tests {
                 vm: true,
                 container: true,
             }
+        );
+    }
+
+    #[test]
+    fn a_reported_failure_keeps_the_nodes_message_without_the_node_id() {
+        let error = reported_failure("the operation ended as Failure: boom".to_owned());
+
+        assert_eq!(
+            error.to_string(),
+            "the operation ended as Failure: boom unavailable"
         );
     }
 }

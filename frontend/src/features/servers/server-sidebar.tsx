@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import type { ServerView } from "@/client"
 import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
+import { ErrorText } from "@/components/interface/primitives"
 import {
   SidebarHeading,
   SidebarLink,
@@ -177,6 +178,11 @@ export function ServerSidebar({
               {server.status}
             </StatusBadge>
           </SidebarHeading>
+          {server.error_reason ? (
+            <ErrorText className="px-2 text-xs">
+              {server.error_reason}
+            </ErrorText>
+          ) : null}
           <ServerPowerActions server={server} className="w-full" />
           <SidebarUsage serverId={serverId} />
         </SidebarSection>

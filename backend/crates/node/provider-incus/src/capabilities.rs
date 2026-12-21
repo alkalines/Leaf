@@ -5,6 +5,7 @@
 //! so a fake transport can assert the exact requests a provider sends. An
 //! operation Incus does not expose answers [`DomainError::Unsupported`].
 
+use agent_core::InstanceKind;
 use agent_core::backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
     CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
@@ -39,6 +40,31 @@ use sha2::{Digest, Sha256};
 use crate::api::{IncusError, image_source};
 use crate::catalog::{IMAGES_SERVER, simplestreams_arch};
 use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
+
+/// The Incus image type an instance kind downloads; a shared catalog alias
+/// publishes both a container and a virtual-machine image under one name.
+fn image_type(kind: InstanceKind) -> &'static str {
+    match kind {
+        InstanceKind::Vm => "virtual-machine",
+        InstanceKind::Container | InstanceKind::Game => "container",
+    }
+}
+
+/// Whether an image entry answers to the id: its fingerprint or one of its
+/// aliases.
+fn image_matches(entry: &Value, id: &str) -> bool {
+    if entry.get("fingerprint").and_then(Value::as_str) == Some(id) {
+        return true;
+    }
+    entry
+        .get("aliases")
+        .and_then(Value::as_array)
+        .is_some_and(|aliases| {
+            aliases
+                .iter()
+                .any(|alias| alias.get("name").and_then(Value::as_str) == Some(id))
+        })
+}
 
 /// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
 fn domain_error(error: &IncusError) -> DomainError {
@@ -248,19 +274,27 @@ impl MediaProvider for IncusProvider {
         let incus_image = request.source_kind == "incus";
         progress.step("requesting the image", Some(10)).await;
         let (path, body) = match request.kind {
-            MediaKind::Template if incus_image => (
-                "/images",
-                json!({
-                    "aliases": [{ "name": request.name }],
-                    "source": {
-                        "type": "image",
-                        "mode": "pull",
-                        "protocol": "simplestreams",
-                        "server": IMAGES_SERVER,
-                        "alias": request.source,
-                    },
-                }),
-            ),
+            MediaKind::Template if incus_image => {
+                let mut source = json!({
+                    "type": "image",
+                    "mode": "pull",
+                    "protocol": "simplestreams",
+                    "server": IMAGES_SERVER,
+                    "alias": request.source,
+                });
+                if let Some(kind) = request.instance_kind
+                    && let Some(object) = source.as_object_mut()
+                {
+                    object.insert("image_type".to_owned(), json!(image_type(kind)));
+                }
+                (
+                    "/images",
+                    json!({
+                        "aliases": [{ "name": request.name }],
+                        "source": source,
+                    }),
+                )
+            }
             MediaKind::Template => (
                 "/images",
                 json!({
@@ -295,7 +329,26 @@ impl MediaProvider for IncusProvider {
 
     async fn delete_media(&self, kind: MediaKind, id: &ExternalId) -> Result<(), DomainError> {
         let path = match kind {
-            MediaKind::Template => format!("/images/{}", id.as_str()),
+            // Incus addresses images by fingerprint; the panel knows a
+            // template by the alias name it created at download.
+            MediaKind::Template => {
+                let response = self
+                    .api()
+                    .request("GET", "/images?recursion=1", None)
+                    .await
+                    .map_err(|error| domain_error(&error))?;
+                let fingerprint = metadata_array(&response)
+                    .into_iter()
+                    .find(|entry| image_matches(entry, id.as_str()))
+                    .and_then(|entry| {
+                        entry
+                            .get("fingerprint")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .ok_or_else(|| DomainError::not_found("image"))?;
+                format!("/images/{fingerprint}")
+            }
             MediaKind::Iso => format!("/storage-pools/leaf/volumes/custom/{}", id.as_str()),
         };
         self.api()

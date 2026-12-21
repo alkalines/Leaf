@@ -29,9 +29,9 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
-    backup_completed_to_proto, backup_store_from_proto, file_entry_to_proto,
+    backup_completed_to_proto, backup_store_from_proto, failure_message, file_entry_to_proto,
     instance_configuration_from_proto, kind_from_proto, kind_to_proto as instance_kind_to_proto,
-    status_from_error, status_from_file_error,
+    optional_kind_from_proto, status_from_error, status_from_file_error,
 };
 use crate::service::NodeAgentService;
 use agent_core::backups::{
@@ -92,7 +92,7 @@ impl NodeAgentService {
                         .send(Ok(v1::ProvisionProgress {
                             event: Some(v1::provision_progress::Event::Failure(
                                 v1::provision_progress::Failure {
-                                    error: error.to_string(),
+                                    error: failure_message(&error),
                                 },
                             )),
                         }))
@@ -130,7 +130,7 @@ impl NodeAgentService {
                         .send(Ok(v1::TransferProgress {
                             event: Some(v1::transfer_progress::Event::Failed(
                                 v1::transfer_progress::Failed {
-                                    error: error.to_string(),
+                                    error: failure_message(&error),
                                 },
                             )),
                         }))
@@ -241,6 +241,7 @@ impl NodeAgentService {
             name: request.name,
             source: request.source,
             source_kind: request.source_kind,
+            instance_kind: optional_kind_from_proto(request.instance_kind),
         };
         let stream = Self::spawn_progress(move |progress| async move {
             provider.download_media(download, progress).await.map(Some)
