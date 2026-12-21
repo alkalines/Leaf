@@ -5,9 +5,9 @@ import { Button } from "@/components/ui/button"
 import { useList } from "@/features/admin/kit"
 import { MediaGroupsDialog } from "./groups-dialog"
 import { AdminMediaIsosSections } from "./isos"
-import { AdminMediaTemplatesSections } from "./templates"
+import { AdminMediaLocalTemplatesSection } from "./templates"
 
-/// Operating Systems: OS templates, ISOs, and the media group dialog.
+/// Operating Systems: Local templates, ISOs, and the media group dialog.
 export function AdminOperatingSystemsScreen() {
   const [groupsOpen, setGroupsOpen] = useState(false)
   const groups = useList(["media", "groups"], async () => {
@@ -20,7 +20,7 @@ export function AdminOperatingSystemsScreen() {
     <div className="flex flex-col gap-8">
       <AdminPageHeader
         title="Operating Systems"
-        description="OS templates, ISOs, and media groups."
+        description="Local templates, ISOs, and media groups."
         actions={
           <Button
             variant="outline"
@@ -31,7 +31,7 @@ export function AdminOperatingSystemsScreen() {
           </Button>
         }
       />
-      <AdminMediaTemplatesSections groups={groups.data ?? []} />
+      <AdminMediaLocalTemplatesSection groups={groups.data ?? []} />
       <AdminMediaIsosSections groups={groups.data ?? []} />
       <MediaGroupsDialog open={groupsOpen} onOpenChange={setGroupsOpen} />
     </div>

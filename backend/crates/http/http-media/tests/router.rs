@@ -1,10 +1,10 @@
-//! Router tests for the media library: templates, ISOs, media groups, and
-//! distributions.
+//! Router tests for the media library: templates, ISOs, and media groups.
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::RoleRepository as _;
 use domain_media::IsoId;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
@@ -178,6 +178,9 @@ async fn templates_are_admin_managed_and_refuse_duplicates_and_bad_fields() {
     assert_eq!(template["available"], false);
     assert_eq!(template["kind"], "vm");
     assert_null_field(&template, "media_group", "no media group by default");
+    assert_eq!(template["variant"], "");
+    assert_null_field(&template, "alias", "no alias for a URL source");
+    assert_eq!(template["download_mode"], "all_nodes");
     let id = template["id"].as_str().expect("an id");
 
     let duplicate = call(
@@ -266,6 +269,133 @@ async fn templates_are_admin_managed_and_refuse_duplicates_and_bad_fields() {
     )
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn incus_sourced_templates_carry_variant_and_alias() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let mut body = template_body("debian-12-cloud");
+    body["distribution"] = "debian".into();
+    body["version"] = "12".into();
+    body["variant"] = "cloud".into();
+    body["source_kind"] = "incus".into();
+    body["source"] = "images:debian/12/cloud".into();
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(body),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    assert_eq!(created["variant"], "cloud");
+    assert_eq!(created["alias"], "images:debian/12/cloud");
+    assert_eq!(created["download_mode"], "all_nodes");
+    let id = created["id"].as_str().expect("an id");
+
+    let updated = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/templates/{id}"),
+        Some(serde_json::json!({ "variant": "default" })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = json(updated).await;
+    assert_eq!(updated["variant"], "default");
+    assert_eq!(updated["alias"], "images:debian/12/cloud");
+
+    let mut blank_alias = template_body("blank-alias");
+    blank_alias["source_kind"] = "incus".into();
+    blank_alias["source"] = " ".into();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/templates",
+            Some(blank_alias)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
+async fn dynamic_incus_templates_are_available_everywhere_and_invalid_modes_are_rejected() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let mut dynamic = template_body("debian-12-dynamic");
+    dynamic["distribution"] = "debian".into();
+    dynamic["version"] = "12".into();
+    dynamic["variant"] = "cloud".into();
+    dynamic["source_kind"] = "incus".into();
+    dynamic["source"] = "debian/12/cloud".into();
+    dynamic["download_mode"] = "dynamic".into();
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(dynamic),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    assert_eq!(created["download_mode"], "dynamic");
+    assert_eq!(created["alias"], "debian/12/cloud");
+    assert_eq!(created["status"], "available");
+    assert_eq!(created["available"], true);
+
+    let mut empty_mode = template_body("ubuntu-empty-mode.qcow2");
+    empty_mode["download_mode"] = "".into();
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(empty_mode),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(json(created).await["download_mode"], "all_nodes");
+
+    let mut dynamic_url = template_body("dynamic-url.qcow2");
+    dynamic_url["download_mode"] = "dynamic".into();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/templates",
+            Some(dynamic_url)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let mut bad_mode = template_body("bad-mode.qcow2");
+    bad_mode["download_mode"] = "sometimes".into();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/templates",
+            Some(bad_mode)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 }
 
 #[tokio::test]
@@ -517,7 +647,7 @@ async fn an_iso_attached_to_a_server_cannot_be_deleted() {
 }
 
 #[tokio::test]
-async fn media_groups_and_distributions_are_admin_managed() {
+async fn media_groups_are_admin_managed() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
 
@@ -532,7 +662,6 @@ async fn media_groups_and_distributions_are_admin_managed() {
     assert_eq!(group.status(), StatusCode::CREATED);
     let group = json(group).await;
     assert_eq!(group["member_count"], 0);
-    assert_null_field(&group, "artwork", "no artwork by default");
     let group_id = group["id"].as_str().expect("an id");
 
     let blank_group = call(
@@ -566,67 +695,6 @@ async fn media_groups_and_distributions_are_admin_managed() {
     )
     .await;
     assert_eq!(deleted_group.status(), StatusCode::NO_CONTENT);
-
-    let distribution = call(
-        &app,
-        "POST",
-        &fixture.admin,
-        "/api/v1/distributions",
-        Some(serde_json::json!({
-            "name": "Debian",
-            "version": "13",
-            "family": "linux",
-            "architecture": "x86_64"
-        })),
-    )
-    .await;
-    assert_eq!(distribution.status(), StatusCode::CREATED);
-    let distribution = json(distribution).await;
-    assert_eq!(distribution["family"], "linux");
-    let distribution_id = distribution["id"].as_str().expect("an id");
-
-    let bad_distribution = call(
-        &app,
-        "POST",
-        &fixture.admin,
-        "/api/v1/distributions",
-        Some(serde_json::json!({
-            "name": "Debian",
-            "version": "13",
-            "family": "linux",
-            "architecture": "sparc"
-        })),
-    )
-    .await;
-    assert_eq!(bad_distribution.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let refused_distribution = call(
-        &app,
-        "POST",
-        &fixture.owner,
-        "/api/v1/distributions",
-        Some(serde_json::json!({
-            "name": "Debian",
-            "version": "13",
-            "family": "linux",
-            "architecture": "x86_64"
-        })),
-    )
-    .await;
-    assert_eq!(refused_distribution.status(), StatusCode::FORBIDDEN);
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/distributions", None).await).await;
-    assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
-
-    let deleted = call(
-        &app,
-        "DELETE",
-        &fixture.admin,
-        &format!("/api/v1/distributions/{distribution_id}"),
-        None,
-    )
-    .await;
-    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -703,82 +771,6 @@ async fn a_list_permission_reads_media_groups_but_cannot_create_them() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn media_group_artwork_can_be_created_updated_listed_and_cleared() {
-    let fixture = fixture().await;
-    let app = app(&fixture.harness);
-
-    let created = call(
-        &app,
-        "POST",
-        &fixture.admin,
-        "/api/v1/media-groups",
-        Some(serde_json::json!({
-            "name": "staff",
-            "artwork": "https://example.test/staff.png"
-        })),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let created = json(created).await;
-    assert_eq!(created["artwork"], "https://example.test/staff.png");
-    let group_id = created["id"].as_str().expect("an id");
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
-    assert_eq!(
-        listed["data"][0]["artwork"],
-        "https://example.test/staff.png"
-    );
-
-    let updated = call(
-        &app,
-        "PUT",
-        &fixture.admin,
-        &format!("/api/v1/media-groups/{group_id}"),
-        Some(serde_json::json!({
-            "name": "support",
-            "artwork": "https://example.test/support.png"
-        })),
-    )
-    .await;
-    assert_eq!(updated.status(), StatusCode::OK);
-    let updated = json(updated).await;
-    assert_eq!(updated["name"], "support");
-    assert_eq!(updated["artwork"], "https://example.test/support.png");
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
-    assert_eq!(listed["data"][0]["name"], "support");
-    assert_eq!(
-        listed["data"][0]["artwork"],
-        "https://example.test/support.png"
-    );
-
-    let refused = call(
-        &app,
-        "PUT",
-        &fixture.owner,
-        &format!("/api/v1/media-groups/{group_id}"),
-        Some(serde_json::json!({ "name": "mine" })),
-    )
-    .await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-
-    let cleared = call(
-        &app,
-        "PUT",
-        &fixture.admin,
-        &format!("/api/v1/media-groups/{group_id}"),
-        Some(serde_json::json!({ "name": "support" })),
-    )
-    .await;
-    assert_eq!(cleared.status(), StatusCode::OK);
-    let cleared = json(cleared).await;
-    assert_null_field(&cleared, "artwork", "artwork is cleared");
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
-    assert_null_field(&listed["data"][0], "artwork", "listed artwork is cleared");
 }
 
 #[tokio::test]
@@ -877,4 +869,181 @@ async fn media_groups_can_be_assigned_to_templates_and_isos() {
 
     let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/isos", None).await).await;
     assert_eq!(listed["data"][0]["media_group"], group_id.as_str());
+}
+
+fn os_image(
+    alias: &str,
+    distribution: &str,
+    release: &str,
+    variant: &str,
+    vm: bool,
+    container: bool,
+) -> domain_nodes::gateway::OsImage {
+    domain_nodes::gateway::OsImage {
+        alias: alias.to_owned(),
+        distribution: distribution.to_owned(),
+        release: release.to_owned(),
+        variant: variant.to_owned(),
+        architecture: "amd64".to_owned(),
+        vm,
+        container,
+    }
+}
+
+#[tokio::test]
+async fn node_os_images_are_listed_searched_filtered_and_paginated() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    fixture.harness.gateway.set_os_images(vec![
+        os_image("debian/12", "debian", "bookworm", "default", true, true),
+        os_image(
+            "ubuntu/24.04/cloud",
+            "ubuntu",
+            "noble",
+            "cloud",
+            true,
+            false,
+        ),
+        os_image("alpine/3.22", "alpine", "3.22", "default", false, true),
+    ]);
+
+    let listed = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/os-images", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = json(listed).await;
+    assert_eq!(body["meta"]["total"], 3);
+    assert_eq!(body["data"][0]["alias"], "debian/12");
+    assert_eq!(body["data"][0]["distribution"], "debian");
+    assert_eq!(body["data"][0]["release"], "bookworm");
+    assert_eq!(body["data"][0]["variant"], "default");
+    assert_eq!(body["data"][0]["architecture"], "amd64");
+    assert_eq!(body["data"][0]["vm"], true);
+    assert_eq!(body["data"][0]["container"], true);
+
+    let searched = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/os-images?search=noble", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(searched.status(), StatusCode::OK);
+    let body = json(searched).await;
+    assert_eq!(body["meta"]["total"], 1);
+    assert_eq!(body["data"][0]["alias"], "ubuntu/24.04/cloud");
+
+    let filtered = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!(
+            "/api/v1/nodes/{}/os-images?filter=%7B%22combinator%22%3A%22and%22%2C%22rules%22%3A%5B%7B%22field%22%3A%22distribution%22%2C%22op%22%3A%22eq%22%2C%22value%22%3A%22alpine%22%7D%5D%7D",
+            fixture.node
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(filtered.status(), StatusCode::OK);
+    let body = json(filtered).await;
+    assert_eq!(body["meta"]["total"], 1);
+    assert_eq!(body["data"][0]["alias"], "alpine/3.22");
+
+    let paged = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/os-images?page=2&per_page=1", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(paged.status(), StatusCode::OK);
+    let body = json(paged).await;
+    assert_eq!(body["meta"]["page"], 2);
+    assert_eq!(body["meta"]["per_page"], 1);
+    assert_eq!(body["meta"]["total"], 3);
+    assert_eq!(body["data"][0]["alias"], "ubuntu/24.04/cloud");
+}
+
+#[tokio::test]
+async fn node_os_images_require_media_list_and_node_visibility() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    fixture.harness.gateway.set_os_images(vec![os_image(
+        "debian/12",
+        "debian",
+        "bookworm",
+        "default",
+        true,
+        true,
+    )]);
+
+    let refused = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/nodes/{}/os-images", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let malformed = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/nodes/not-a-node/os-images",
+        None,
+    )
+    .await;
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/os-images", NodeId::new()),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let restricted = fixture
+        .harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    let role = domain_access::Role::new(
+        leaf_kernel::id::RoleId::new(),
+        "media-viewer".to_owned(),
+        std::collections::BTreeSet::from([domain_access::Permission::MediaList]),
+        Some(std::collections::BTreeSet::from([NodeId::new()])),
+    )
+    .expect("a valid role");
+    fixture.harness.roles.create(&role).await.expect("stored");
+    fixture
+        .harness
+        .roles
+        .assign(restricted.id(), role.id())
+        .await
+        .expect("assigned");
+    let restricted_cookie = login(&app, "restricted@example.com", "pw").await;
+
+    let invisible = call(
+        &app,
+        "GET",
+        &restricted_cookie,
+        &format!("/api/v1/nodes/{}/os-images", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(invisible.status(), StatusCode::NOT_FOUND);
 }

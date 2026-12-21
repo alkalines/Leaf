@@ -1,4 +1,4 @@
-//! `MediaService`: templates, ISOs, media groups, and distributions.
+//! `MediaService`: templates, ISOs, and media groups.
 //!
 //! Node availability is reported through the node gateway's `list_media`
 //! operation. A template or ISO becomes usable on a node only after the node
@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use domain_media::{
-    Architecture, Distribution, DistributionId, DistributionRepository, Iso, IsoId, IsoRepository,
-    MediaGroup, MediaGroupId, MediaGroupRepository, MediaSource, MediaStatus, Template,
-    TemplateFormat, TemplateId, TemplateKind, TemplateRepository,
+    Architecture, Iso, IsoId, IsoRepository, MediaGroup, MediaGroupId, MediaGroupRepository,
+    MediaSource, MediaStatus, Template, TemplateDownloadMode, TemplateFormat, TemplateId,
+    TemplateKind, TemplateRepository,
 };
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::NodeGatewayParity;
@@ -26,6 +26,8 @@ pub struct NewTemplate {
     pub distribution: String,
     /// The version string.
     pub version: String,
+    /// The image variant, empty when the distribution has only one.
+    pub variant: String,
     /// The target architecture.
     pub architecture: Architecture,
     /// The image format.
@@ -34,12 +36,12 @@ pub struct NewTemplate {
     pub kind: TemplateKind,
     /// Where the image comes from.
     pub source: MediaSource,
+    /// How the image is made available to nodes.
+    pub download_mode: TemplateDownloadMode,
     /// The optional description.
     pub description: String,
     /// The optional media group.
     pub media_group: Option<MediaGroupId>,
-    /// The optional distribution record.
-    pub distribution_id: Option<DistributionId>,
 }
 
 /// What a caller supplies to register an ISO.
@@ -63,7 +65,6 @@ pub struct MediaService {
     templates: Arc<dyn TemplateRepository>,
     isos: Arc<dyn IsoRepository>,
     groups: Arc<dyn MediaGroupRepository>,
-    distributions: Arc<dyn DistributionRepository>,
     gateway: Arc<dyn NodeGateway>,
     nodes: Arc<dyn domain_nodes::NodeRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
@@ -76,7 +77,6 @@ impl MediaService {
         templates: Arc<dyn TemplateRepository>,
         isos: Arc<dyn IsoRepository>,
         groups: Arc<dyn MediaGroupRepository>,
-        distributions: Arc<dyn DistributionRepository>,
         gateway: Arc<dyn NodeGateway>,
         nodes: Arc<dyn domain_nodes::NodeRepository>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
@@ -85,7 +85,6 @@ impl MediaService {
             templates,
             isos,
             groups,
-            distributions,
             gateway,
             nodes,
             tasks,
@@ -150,13 +149,18 @@ impl MediaService {
         )?;
         template.set_description(new.description);
         template.set_media_group(new.media_group);
-        template.set_distribution_id(new.distribution_id);
+        template.set_variant(new.variant);
+        template.set_download_mode(new.download_mode)?;
         self.templates.create(&template).await?;
 
-        // A URL source downloads onto every node as a task; the template
-        // becomes usable there as soon as the node accepts the download. A node
-        // that does not serve downloads leaves the template pending for it.
-        if template.source().is_download() {
+        // An all-nodes download source (URL or Incus image) downloads onto
+        // every node as a task; the template becomes usable there as soon as
+        // the node accepts the download. A node that does not serve downloads
+        // leaves the template pending for it. Dynamic Incus templates resolve
+        // on each node and need no download.
+        if template.source().is_download()
+            && template.download_mode() == TemplateDownloadMode::AllNodes
+        {
             let mut task = domain_operations::Task::queued(
                 domain_operations::TaskId::new(),
                 domain_operations::TaskType::TemplateDownload,
@@ -180,6 +184,8 @@ impl MediaService {
                         template.name(),
                         template.name(),
                         template.source().location(),
+                        template.source().kind(),
+                        template.kind().as_str(),
                     )
                     .await
                 {
@@ -218,7 +224,10 @@ impl MediaService {
             self.tasks.create(&task).await?;
             task.start(now)?;
             task.succeed(
-                serde_json::json!({ "template": template.id().to_string() }),
+                serde_json::json!({
+                    "template": template.id().to_string(),
+                    "download_mode": template.download_mode().as_str(),
+                }),
                 now,
             )?;
             self.tasks.update(&task).await?;
@@ -232,6 +241,10 @@ impl MediaService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown template and
     /// [`DomainError::Validation`] for a blank field.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "editing a template takes its full metadata in one call"
+    )]
     pub async fn edit_template(
         &self,
         id: TemplateId,
@@ -240,13 +253,21 @@ impl MediaService {
         distribution: String,
         version: String,
         architecture: Architecture,
+        variant: String,
     ) -> Result<Template, DomainError> {
         let mut template = self
             .templates
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("template"))?;
-        template.edit(name, description, distribution, version, architecture)?;
+        template.edit(
+            name,
+            description,
+            distribution,
+            version,
+            architecture,
+            variant,
+        )?;
         self.templates.update(&template).await?;
         Ok(template)
     }
@@ -289,7 +310,25 @@ impl MediaService {
             .await?
             .ok_or_else(|| DomainError::not_found("template"))?;
         template.ensure_deletable(used_by, force)?;
-        self.templates.delete(id).await
+        let name = template.name().to_owned();
+        self.templates.delete(id).await?;
+        self.remove_node_media("template", &name).await;
+        Ok(())
+    }
+
+    /// Remove a deleted template or ISO from every node, best-effort: the
+    /// panel's record is gone, so an unreachable node or a provider without
+    /// media leaves the deletion intact and the node's copy to an
+    /// administrator.
+    async fn remove_node_media(&self, kind: &str, name: &str) {
+        let Ok(nodes) = self.nodes.list().await else {
+            return;
+        };
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        for node in nodes {
+            let _ = parity.delete_media(node.id(), kind, name).await;
+        }
     }
 
     /// Record which templates and ISOs a node reports present.
@@ -386,7 +425,10 @@ impl MediaService {
             .await?
             .ok_or_else(|| DomainError::not_found("iso"))?;
         iso.ensure_deletable(attached_to)?;
-        self.isos.delete(id).await
+        let name = iso.name().to_owned();
+        self.isos.delete(id).await?;
+        self.remove_node_media("iso", &name).await;
+        Ok(())
     }
 
     /// Create a media group.
@@ -394,18 +436,13 @@ impl MediaService {
     /// # Errors
     ///
     /// Returns [`DomainError::Validation`] when the name is blank.
-    pub async fn create_group(
-        &self,
-        name: String,
-        artwork: Option<String>,
-    ) -> Result<MediaGroup, DomainError> {
-        let mut group = MediaGroup::new(MediaGroupId::new(), name)?;
-        group.set_artwork(artwork);
+    pub async fn create_group(&self, name: String) -> Result<MediaGroup, DomainError> {
+        let group = MediaGroup::new(MediaGroupId::new(), name)?;
         self.groups.create(&group).await?;
         Ok(group)
     }
 
-    /// Edit a media group's name and artwork.
+    /// Rename a media group.
     ///
     /// # Errors
     ///
@@ -415,7 +452,6 @@ impl MediaService {
         &self,
         id: MediaGroupId,
         name: String,
-        artwork: Option<String>,
     ) -> Result<MediaGroup, DomainError> {
         let mut group = self
             .groups
@@ -423,7 +459,6 @@ impl MediaService {
             .await?
             .ok_or_else(|| DomainError::not_found("media group"))?;
         group.rename(name)?;
-        group.set_artwork(artwork);
         self.groups.update(&group).await?;
         Ok(group)
     }
@@ -466,55 +501,6 @@ impl MediaService {
         self.groups.delete(id).await
     }
 
-    /// Create a distribution.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] when a required field is blank.
-    pub async fn create_distribution(
-        &self,
-        name: String,
-        version: String,
-        family: String,
-        architecture: Architecture,
-    ) -> Result<Distribution, DomainError> {
-        let distribution =
-            Distribution::new(DistributionId::new(), name, version, family, architecture)?;
-        self.distributions.create(&distribution).await?;
-        Ok(distribution)
-    }
-
-    /// Every distribution.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn list_distributions(&self) -> Result<Vec<Distribution>, DomainError> {
-        self.distributions.list().await
-    }
-
-    /// Delete a distribution, refusing one a template references.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown distribution and
-    /// [`DomainError::Conflict`] when referenced.
-    pub async fn delete_distribution(&self, id: DistributionId) -> Result<(), DomainError> {
-        let distribution = self
-            .distributions
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| DomainError::not_found("distribution"))?;
-        let referenced = self
-            .templates
-            .list()
-            .await?
-            .iter()
-            .any(|template| template.distribution_id() == Some(id));
-        distribution.ensure_deletable(referenced)?;
-        self.distributions.delete(id).await
-    }
-
     /// The groups a user belongs to.
     async fn groups_for(&self, user: UserId) -> Result<Vec<MediaGroupId>, DomainError> {
         Ok(self
@@ -541,6 +527,22 @@ impl MediaService {
             .filter(|template| template.status() == &MediaStatus::Available)
             .map(|template| template.name().to_owned())
             .collect())
+    }
+
+    /// The operating system image catalog a node's provider publishes.
+    ///
+    /// Reads the curated Incus catalog filtered to the node's architecture and
+    /// propagates node failures unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// the node's failure when the catalog cannot be read.
+    pub async fn list_os_images(
+        &self,
+        node: NodeId,
+    ) -> Result<Vec<domain_nodes::gateway::OsImage>, DomainError> {
+        self.gateway.list_os_images(node).await
     }
 
     /// The groups a user belongs to, for visibility checks.

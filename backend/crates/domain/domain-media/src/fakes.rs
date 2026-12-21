@@ -6,13 +6,10 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
-use crate::distribution::Distribution;
 use crate::group::MediaGroup;
-use crate::ids::{DistributionId, IsoId, MediaGroupId, TemplateId};
+use crate::ids::{IsoId, MediaGroupId, TemplateId};
 use crate::iso::Iso;
-use crate::ports::{
-    DistributionRepository, IsoRepository, MediaGroupRepository, TemplateRepository,
-};
+use crate::ports::{IsoRepository, MediaGroupRepository, TemplateRepository};
 use crate::template::Template;
 
 /// A [`TemplateRepository`] that keeps records in memory.
@@ -184,62 +181,6 @@ impl MediaGroupRepository for InMemoryMediaGroupRepository {
     }
 
     async fn list(&self) -> Result<Vec<MediaGroup>, DomainError> {
-        Ok(self.lock().clone())
-    }
-}
-
-/// A [`DistributionRepository`] that keeps records in memory.
-#[derive(Debug, Default)]
-pub struct InMemoryDistributionRepository {
-    distributions: Mutex<Vec<Distribution>>,
-}
-
-impl InMemoryDistributionRepository {
-    fn lock(&self) -> MutexGuard<'_, Vec<Distribution>> {
-        self.distributions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-#[async_trait]
-impl DistributionRepository for InMemoryDistributionRepository {
-    async fn create(&self, distribution: &Distribution) -> Result<(), DomainError> {
-        let mut distributions = self.lock();
-        if distributions
-            .iter()
-            .any(|stored| stored.id() == distribution.id())
-        {
-            return Err(DomainError::conflict("distribution already exists"));
-        }
-        distributions.push(distribution.clone());
-        Ok(())
-    }
-
-    async fn find_by_id(&self, id: DistributionId) -> Result<Option<Distribution>, DomainError> {
-        Ok(self
-            .lock()
-            .iter()
-            .find(|distribution| distribution.id() == id)
-            .cloned())
-    }
-
-    async fn update(&self, distribution: &Distribution) -> Result<(), DomainError> {
-        let mut distributions = self.lock();
-        let stored = distributions
-            .iter_mut()
-            .find(|stored| stored.id() == distribution.id())
-            .ok_or_else(|| DomainError::not_found("distribution"))?;
-        *stored = distribution.clone();
-        Ok(())
-    }
-
-    async fn delete(&self, id: DistributionId) -> Result<(), DomainError> {
-        self.lock().retain(|distribution| distribution.id() != id);
-        Ok(())
-    }
-
-    async fn list(&self) -> Result<Vec<Distribution>, DomainError> {
         Ok(self.lock().clone())
     }
 }

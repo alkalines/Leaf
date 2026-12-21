@@ -28,7 +28,7 @@ use crate::lifecycle::{
     CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
     RebuildRequest, ResizeRequest,
 };
-use crate::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+use crate::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider, OsImage};
 use crate::network::{
     BandwidthUsage, FirewallRuleSpec, NetworkProvider, VpcSubnetConfig, VpcTunnelConfig,
 };
@@ -344,6 +344,7 @@ impl InstanceProvider for MockProvider {
             disk_used_bytes: instance.spec.disk_gb() / 2 * 1024 * 1024 * 1024,
             rx_bytes: 1_024,
             tx_bytes: 2_048,
+            guest_ip: None,
         })
     }
 
@@ -394,6 +395,42 @@ impl InstanceProvider for MockProvider {
 impl MediaProvider for MockProvider {
     fn supports_media(&self) -> bool {
         true
+    }
+
+    fn supports_os_images(&self) -> bool {
+        true
+    }
+
+    async fn list_os_images(&self) -> Result<Vec<OsImage>, DomainError> {
+        Ok(vec![
+            OsImage {
+                alias: "debian/12".to_owned(),
+                distribution: "Debian".to_owned(),
+                release: "bookworm".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            },
+            OsImage {
+                alias: "ubuntu/24.04/cloud".to_owned(),
+                distribution: "Ubuntu".to_owned(),
+                release: "noble".to_owned(),
+                variant: "cloud".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            },
+            OsImage {
+                alias: "alpine/3.22".to_owned(),
+                distribution: "Alpine".to_owned(),
+                release: "3.22".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            },
+        ])
     }
 
     async fn list_media(&self, kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
@@ -2103,4 +2140,53 @@ fn terminal_newlines(bytes: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn mock_provider(kinds: &[InstanceKind]) -> Arc<MockProvider> {
     Arc::new(MockProvider::serving(kinds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mock_provider_lists_the_curated_os_image_catalog() {
+        let provider = MockProvider::every_kind();
+        assert!(provider.supports_os_images());
+
+        let images = provider
+            .list_os_images()
+            .await
+            .expect("the mock serves OS images");
+
+        assert_eq!(
+            images,
+            vec![
+                OsImage {
+                    alias: "debian/12".to_owned(),
+                    distribution: "Debian".to_owned(),
+                    release: "bookworm".to_owned(),
+                    variant: "default".to_owned(),
+                    architecture: "amd64".to_owned(),
+                    vm: true,
+                    container: true,
+                },
+                OsImage {
+                    alias: "ubuntu/24.04/cloud".to_owned(),
+                    distribution: "Ubuntu".to_owned(),
+                    release: "noble".to_owned(),
+                    variant: "cloud".to_owned(),
+                    architecture: "amd64".to_owned(),
+                    vm: true,
+                    container: true,
+                },
+                OsImage {
+                    alias: "alpine/3.22".to_owned(),
+                    distribution: "Alpine".to_owned(),
+                    release: "3.22".to_owned(),
+                    variant: "default".to_owned(),
+                    architecture: "amd64".to_owned(),
+                    vm: true,
+                    container: true,
+                },
+            ]
+        );
+    }
 }

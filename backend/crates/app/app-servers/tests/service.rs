@@ -679,6 +679,9 @@ async fn creating_on_an_offline_node_is_a_conflict() {
         .expect_err("the node is offline");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("node-a"), "{message}");
+    assert!(message.contains("offline"), "{message}");
     assert!(fixture.jobs.enqueued().is_empty(), "nothing was enqueued");
 }
 
@@ -707,12 +710,39 @@ async fn creating_without_a_free_allocation_is_a_conflict() {
         .expect_err("no free allocation exists on the node");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
-    assert!(error.to_string().contains("allocation"), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("node-b"), "{message}");
+    assert!(message.contains("allocation"), "{message}");
     assert!(
         fixture.servers.list().await.expect("lists").is_empty(),
         "no server record is created"
     );
     assert!(fixture.jobs.enqueued().is_empty(), "nothing is enqueued");
+}
+
+#[tokio::test]
+async fn capacity_conflict_names_the_node_and_the_blocking_resource() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let mut node = fixture.nodes.list().await.expect("lists")[0].clone();
+    node.set_capacity(512, 10);
+    fixture.nodes.update(&node).await.expect("updated");
+
+    let error = fixture
+        .service
+        .create(owner(), new_server(node.id()))
+        .await
+        .expect_err("the node cannot fit the memory request");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("node-a"), "{message}");
+    assert!(message.contains("memory"), "{message}");
+    assert!(message.contains("1024 MB"), "{message}");
+    assert!(message.contains("512 MB"), "{message}");
+    assert!(
+        fixture.servers.list().await.expect("lists").is_empty(),
+        "no server record is created"
+    );
 }
 
 #[tokio::test]
@@ -2086,6 +2116,8 @@ async fn rebuilding_a_stopped_server_returns_it_stopped() {
         .expect("lookup succeeds")
         .expect("the server is present");
     assert_eq!(done.status(), ServerStatus::Stopped);
+    assert_eq!(done.spec().image(), "alpine");
+    assert_eq!(done.template_id(), None);
 }
 
 #[tokio::test]

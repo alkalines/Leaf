@@ -7,8 +7,13 @@
 //! and leave as `UNIMPLEMENTED` so the panel surfaces a `422`.
 
 use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 
+use agent_core::firewall::{
+    DynamicMapping, DynamicMappingRequest, InstanceFirewallState as CoreInstanceFirewallState,
+    InstanceFirewallTarget, Ipv6Prefix,
+};
 use agent_core::lifecycle::{
     CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
     ResizeRequest,
@@ -24,8 +29,9 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
-    backup_completed_to_proto, backup_store_from_proto, file_entry_to_proto,
-    instance_configuration_from_proto, status_from_error, status_from_file_error,
+    backup_completed_to_proto, backup_store_from_proto, failure_message, file_entry_to_proto,
+    instance_configuration_from_proto, kind_from_proto, kind_to_proto as instance_kind_to_proto,
+    optional_kind_from_proto, status_from_error, status_from_file_error,
 };
 use crate::service::NodeAgentService;
 use agent_core::backups::{
@@ -86,7 +92,7 @@ impl NodeAgentService {
                         .send(Ok(v1::ProvisionProgress {
                             event: Some(v1::provision_progress::Event::Failure(
                                 v1::provision_progress::Failure {
-                                    error: error.to_string(),
+                                    error: failure_message(&error),
                                 },
                             )),
                         }))
@@ -124,7 +130,7 @@ impl NodeAgentService {
                         .send(Ok(v1::TransferProgress {
                             event: Some(v1::transfer_progress::Event::Failed(
                                 v1::transfer_progress::Failed {
-                                    error: error.to_string(),
+                                    error: failure_message(&error),
                                 },
                             )),
                         }))
@@ -175,6 +181,45 @@ impl NodeAgentService {
         Ok(tonic::Response::new(v1::ListMediaResponse { entries }))
     }
 
+    /// List the curated OS images the node's media providers publish.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UNIMPLEMENTED` when no provider serves OS images, or the
+    /// provider's failure mapped to a gRPC status.
+    pub async fn parity_list_os_images(
+        &self,
+        _request: v1::ListOsImagesRequest,
+    ) -> Result<tonic::Response<v1::ListOsImagesResponse>, tonic::Status> {
+        let mut providers = Vec::new();
+        for provider in self.registry_ref().media_providers() {
+            if provider.supports_os_images() {
+                providers.push(provider);
+            }
+        }
+        if providers.is_empty() {
+            return Err(status_from_error(&DomainError::unsupported("os images")));
+        }
+
+        let mut images = Vec::new();
+        for provider in providers {
+            let listed = provider
+                .list_os_images()
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            images.extend(listed.into_iter().map(|image| v1::OsImage {
+                alias: image.alias,
+                distribution: image.distribution,
+                release: image.release,
+                variant: image.variant,
+                architecture: image.architecture,
+                vm: image.vm,
+                container: image.container,
+            }));
+        }
+        Ok(tonic::Response::new(v1::ListOsImagesResponse { images }))
+    }
+
     /// Download a template or ISO, streaming progress.
     ///
     /// # Errors
@@ -195,6 +240,8 @@ impl NodeAgentService {
             id: ExternalId::new(request.id),
             name: request.name,
             source: request.source,
+            source_kind: request.source_kind,
+            instance_kind: optional_kind_from_proto(request.instance_kind),
         };
         let stream = Self::spawn_progress(move |progress| async move {
             provider.download_media(download, progress).await.map(Some)
@@ -1029,22 +1076,34 @@ impl NodeAgentService {
         &self,
         request: v1::ApplyFirewallRequest,
     ) -> Result<tonic::Response<v1::ApplyFirewallResponse>, tonic::Status> {
+        if let Some(firewall) = self.firewall_ref() {
+            if request.provider_id.trim().is_empty() {
+                return Err(tonic::Status::invalid_argument("provider_id is required"));
+            }
+            let kind = kind_from_proto(request.kind).map_err(|error| status_from_error(&error))?;
+            let public_ip = parse_public_ip(&request.public_ip)?;
+            let public_ipv6 = parse_public_ipv6(&request.public_ipv6)?;
+            let public_ipv6_prefix = parse_public_ipv6_prefix(&request.public_ipv6_prefix)?;
+            let rules = firewall_rules_from_proto(request.rules);
+            let target = InstanceFirewallTarget {
+                provider_id: request.provider_id,
+                kind,
+                public_ip,
+                public_ipv6,
+                public_ipv6_prefix,
+            };
+            firewall
+                .apply_rules(&target, &rules)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            return Ok(tonic::Response::new(v1::ApplyFirewallResponse {}));
+        }
         let provider = self
             .registry_ref()
             .network_for_instance(&ExternalId::new(request.provider_id.clone()))
             .await
             .map_err(|error| status_from_error(&error))?;
-        let rules: Vec<FirewallRuleSpec> = request
-            .rules
-            .into_iter()
-            .map(|rule| FirewallRuleSpec {
-                action: rule.action,
-                protocol: rule.protocol,
-                source: rule.source,
-                destination: rule.destination,
-                ports: rule.ports,
-            })
-            .collect();
+        let rules = firewall_rules_from_proto(request.rules);
         provider
             .apply_firewall(&ExternalId::new(request.provider_id), &rules)
             .await
@@ -1061,6 +1120,14 @@ impl NodeAgentService {
         &self,
         request: v1::RemoveFirewallRequest,
     ) -> Result<tonic::Response<v1::RemoveFirewallResponse>, tonic::Status> {
+        if let Some(firewall) = self.firewall_ref() {
+            match firewall.bypass(&request.provider_id).await {
+                Ok(()) | Err(DomainError::NotFound { .. }) => {
+                    return Ok(tonic::Response::new(v1::RemoveFirewallResponse {}));
+                }
+                Err(error) => return Err(status_from_error(&error)),
+            }
+        }
         let provider = self
             .registry_ref()
             .network_for_instance(&ExternalId::new(request.provider_id.clone()))
@@ -1071,6 +1138,80 @@ impl NodeAgentService {
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::RemoveFirewallResponse {}))
+    }
+
+    /// Read one instance's firewall state.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UNIMPLEMENTED` when the agent has no node firewall, or the
+    /// firewall's failure mapped to a gRPC status.
+    pub async fn parity_get_instance_firewall(
+        &self,
+        request: v1::GetInstanceFirewallRequest,
+    ) -> Result<tonic::Response<v1::InstanceFirewallState>, tonic::Status> {
+        let firewall = self
+            .firewall_ref()
+            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
+        let state = firewall
+            .state(&request.provider_id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(instance_firewall_to_proto(&state)))
+    }
+
+    /// Add or replace a dynamic port mapping.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UNIMPLEMENTED` without a node firewall, or the firewall's
+    /// failure mapped to a gRPC status.
+    pub async fn parity_add_dynamic_mapping(
+        &self,
+        request: v1::AddDynamicMappingRequest,
+    ) -> Result<tonic::Response<v1::AddDynamicMappingResponse>, tonic::Status> {
+        let firewall = self
+            .firewall_ref()
+            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
+        let public_port = port_from_u32(request.public_port)?;
+        let private_port = port_from_u32(request.private_port)?;
+        let mapping = firewall
+            .add_mapping(
+                &request.provider_id,
+                &DynamicMappingRequest {
+                    protocol: request.protocol,
+                    public_port,
+                    private_port,
+                    ttl_seconds: request.ttl_seconds,
+                    description: request.description,
+                },
+            )
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::AddDynamicMappingResponse {
+            mapping: Some(dynamic_mapping_to_proto(&mapping)),
+        }))
+    }
+
+    /// Remove a dynamic port mapping.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UNIMPLEMENTED` without a node firewall, or the firewall's
+    /// failure mapped to a gRPC status.
+    pub async fn parity_remove_dynamic_mapping(
+        &self,
+        request: v1::RemoveDynamicMappingRequest,
+    ) -> Result<tonic::Response<v1::RemoveDynamicMappingResponse>, tonic::Status> {
+        let firewall = self
+            .firewall_ref()
+            .ok_or_else(|| status_from_error(&DomainError::unsupported("instance firewall")))?;
+        let public_port = port_from_u32(request.public_port)?;
+        firewall
+            .remove_mapping(&request.provider_id, &request.protocol, public_port)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::RemoveDynamicMappingResponse {}))
     }
 
     /// Configure a VPC subnet.
@@ -2040,4 +2181,103 @@ impl BackupProgressSink for BackupStreamSink {
 /// Parse a wire path and confine it to the instance root.
 fn root_path(path: &str) -> Result<RootPath, tonic::Status> {
     RootPath::parse(path).map_err(|error| status_from_file_error(&error))
+}
+
+fn parse_public_ip(text: &str) -> Result<Option<Ipv4Addr>, tonic::Status> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<Ipv4Addr>()
+        .map(Some)
+        .map_err(|_| tonic::Status::invalid_argument(format!("invalid public_ip `{trimmed}`")))
+}
+
+fn parse_public_ipv6(text: &str) -> Result<Option<Ipv6Addr>, tonic::Status> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<Ipv6Addr>()
+        .map(Some)
+        .map_err(|_| tonic::Status::invalid_argument(format!("invalid public_ipv6 `{trimmed}`")))
+}
+
+fn parse_public_ipv6_prefix(text: &str) -> Result<Option<Ipv6Prefix>, tonic::Status> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    Ipv6Prefix::parse(trimmed).map(Some).map_err(|_| {
+        tonic::Status::invalid_argument(format!("invalid public_ipv6_prefix `{trimmed}`"))
+    })
+}
+
+fn port_from_u32(port: u32) -> Result<u16, tonic::Status> {
+    u16::try_from(port)
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| tonic::Status::invalid_argument("port must be between 1 and 65535"))
+}
+
+fn firewall_rules_from_proto(rules: Vec<v1::FirewallRuleSpec>) -> Vec<FirewallRuleSpec> {
+    rules
+        .into_iter()
+        .map(|rule| FirewallRuleSpec {
+            action: rule.action,
+            protocol: rule.protocol,
+            source: rule.source,
+            destination: rule.destination,
+            ports: rule.ports,
+        })
+        .collect()
+}
+
+fn firewall_rule_to_proto(rule: &FirewallRuleSpec) -> v1::FirewallRuleSpec {
+    v1::FirewallRuleSpec {
+        action: rule.action.clone(),
+        protocol: rule.protocol.clone(),
+        source: rule.source.clone(),
+        destination: rule.destination.clone(),
+        ports: rule.ports.clone(),
+    }
+}
+
+fn dynamic_mapping_to_proto(mapping: &DynamicMapping) -> v1::DynamicPortMapping {
+    v1::DynamicPortMapping {
+        protocol: mapping.protocol.clone(),
+        public_port: u32::from(mapping.public_port),
+        private_port: u32::from(mapping.private_port),
+        description: mapping.description.clone(),
+        expires_at_unix_ms: i64::try_from(mapping.expires_at_unix_ms).unwrap_or(i64::MAX),
+    }
+}
+
+fn instance_firewall_to_proto(state: &CoreInstanceFirewallState) -> v1::InstanceFirewallState {
+    v1::InstanceFirewallState {
+        provider_id: state.provider_id.clone(),
+        kind: instance_kind_to_proto(state.kind) as i32,
+        public_ip: state
+            .public_ip
+            .map_or_default(|address| address.to_string()),
+        private_cidr: state.network.cidr(),
+        private_ip: state.network.address().to_string(),
+        enabled: state.enabled,
+        rules: state.rules.iter().map(firewall_rule_to_proto).collect(),
+        mappings: state
+            .mappings
+            .iter()
+            .map(dynamic_mapping_to_proto)
+            .collect(),
+        public_ipv6: state
+            .public_ipv6
+            .map_or_default(|address| address.to_string()),
+        public_ipv6_prefix: state
+            .public_ipv6_prefix
+            .map_or_default(|prefix| prefix.cidr()),
+        private_cidr_v6: state.network.v6_cidr(),
+        private_ip_v6: state.network.v6_address().to_string(),
+    }
 }

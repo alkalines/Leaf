@@ -5,6 +5,7 @@
 //! so a fake transport can assert the exact requests a provider sends. An
 //! operation Incus does not expose answers [`DomainError::Unsupported`].
 
+use agent_core::InstanceKind;
 use agent_core::backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
     CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
@@ -16,7 +17,7 @@ use agent_core::lifecycle::{
     CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
     RebuildRequest, ResizeRequest,
 };
-use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider, OsImage};
 use agent_core::network::{
     BandwidthUsage, FirewallRuleSpec, NetworkProvider, VpcSubnetConfig, VpcTunnelConfig,
 };
@@ -36,8 +37,34 @@ use leaf_kernel::error::DomainError;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::api::IncusError;
+use crate::api::{IncusError, image_source};
+use crate::catalog::{IMAGES_SERVER, simplestreams_arch};
 use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
+
+/// The Incus image type an instance kind downloads; a shared catalog alias
+/// publishes both a container and a virtual-machine image under one name.
+fn image_type(kind: InstanceKind) -> &'static str {
+    match kind {
+        InstanceKind::Vm => "virtual-machine",
+        InstanceKind::Container | InstanceKind::Game => "container",
+    }
+}
+
+/// Whether an image entry answers to the id: its fingerprint or one of its
+/// aliases.
+fn image_matches(entry: &Value, id: &str) -> bool {
+    if entry.get("fingerprint").and_then(Value::as_str) == Some(id) {
+        return true;
+    }
+    entry
+        .get("aliases")
+        .and_then(Value::as_array)
+        .is_some_and(|aliases| {
+            aliases
+                .iter()
+                .any(|alias| alias.get("name").and_then(Value::as_str) == Some(id))
+        })
+}
 
 /// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
 fn domain_error(error: &IncusError) -> DomainError {
@@ -185,6 +212,28 @@ impl MediaProvider for IncusProvider {
         true
     }
 
+    fn supports_os_images(&self) -> bool {
+        true
+    }
+
+    async fn list_os_images(&self) -> Result<Vec<OsImage>, DomainError> {
+        let info = self.api().request("GET", "", None).await.map_err(|error| {
+            DomainError::unavailable(format!("cannot read the incus environment: {error}"))
+        })?;
+        let architecture =
+            crate::catalog::node_architecture(&info).unwrap_or(std::env::consts::ARCH);
+        let architecture = simplestreams_arch(architecture);
+        let body = self
+            .fetcher()
+            .fetch(&format!("{IMAGES_SERVER}/streams/v1/images.json"), "")
+            .await
+            .map_err(|reason| {
+                DomainError::unavailable(format!("cannot fetch the incus image catalog: {reason}"))
+            })?;
+
+        crate::catalog::parse_images(&body, architecture).map_err(DomainError::unavailable)
+    }
+
     async fn list_media(&self, kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
         let (path, media_kind) = match kind {
             MediaKind::Template => ("/images?recursion=1", MediaKind::Template),
@@ -222,8 +271,30 @@ impl MediaProvider for IncusProvider {
         request: MediaDownload,
         mut progress: Box<dyn ProgressSink>,
     ) -> Result<ExternalId, DomainError> {
+        let incus_image = request.source_kind == "incus";
         progress.step("requesting the image", Some(10)).await;
         let (path, body) = match request.kind {
+            MediaKind::Template if incus_image => {
+                let mut source = json!({
+                    "type": "image",
+                    "mode": "pull",
+                    "protocol": "simplestreams",
+                    "server": IMAGES_SERVER,
+                    "alias": request.source,
+                });
+                if let Some(kind) = request.instance_kind
+                    && let Some(object) = source.as_object_mut()
+                {
+                    object.insert("image_type".to_owned(), json!(image_type(kind)));
+                }
+                (
+                    "/images",
+                    json!({
+                        "aliases": [{ "name": request.name }],
+                        "source": source,
+                    }),
+                )
+            }
             MediaKind::Template => (
                 "/images",
                 json!({
@@ -258,7 +329,26 @@ impl MediaProvider for IncusProvider {
 
     async fn delete_media(&self, kind: MediaKind, id: &ExternalId) -> Result<(), DomainError> {
         let path = match kind {
-            MediaKind::Template => format!("/images/{}", id.as_str()),
+            // Incus addresses images by fingerprint; the panel knows a
+            // template by the alias name it created at download.
+            MediaKind::Template => {
+                let response = self
+                    .api()
+                    .request("GET", "/images?recursion=1", None)
+                    .await
+                    .map_err(|error| domain_error(&error))?;
+                let fingerprint = metadata_array(&response)
+                    .into_iter()
+                    .find(|entry| image_matches(entry, id.as_str()))
+                    .and_then(|entry| {
+                        entry
+                            .get("fingerprint")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .ok_or_else(|| DomainError::not_found("image"))?;
+                format!("/images/{fingerprint}")
+            }
             MediaKind::Iso => format!("/storage-pools/leaf/volumes/custom/{}", id.as_str()),
         };
         self.api()
@@ -531,6 +621,36 @@ impl StorageProvider for IncusProvider {
     }
 }
 
+impl IncusProvider {
+    /// Set the root password, waiting for a VM's guest agent to answer.
+    ///
+    /// A VM's agent only starts once the guest boots, so a freshly started VM
+    /// can refuse exec for a short window. Containers answer immediately.
+    async fn set_root_password_when_ready(
+        &self,
+        id: &ExternalId,
+        is_vm: bool,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        if !is_vm {
+            return self.set_root_password(id, password).await;
+        }
+        let attempts = 30;
+        let mut last = None;
+        for attempt in 0..attempts {
+            match self.set_root_password(id, password).await {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    last = Some(error);
+                    if attempt + 1 < attempts {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| DomainError::unavailable("the guest agent did not answer")))
+    }
+}
 #[async_trait]
 impl LifecycleProvider for IncusProvider {
     fn supports_lifecycle(&self) -> bool {
@@ -556,37 +676,42 @@ impl LifecycleProvider for IncusProvider {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        // The root password and hostname are applied inside the guest, which
-        // Incus only allows through exec on a running instance. A stopped VM
-        // cannot run exec without a guest agent, so refuse before touching it.
+        // A VM hostname is set inside the guest, which Incus only allows
+        // through exec; refuse before touching the instance.
         if is_vm && request.hostname.is_some() {
             return Err(DomainError::unsupported(
                 "hostname change on a virtual machine",
             ));
         }
-        if is_vm && status != "Running" {
-            return Err(DomainError::unsupported(
-                "root password change on a stopped virtual machine",
-            ));
+        let was_running = status == "Running";
+        // Incus rebuilds only a stopped instance.
+        if was_running {
+            self.api()
+                .force_stop(&instance)
+                .await
+                .map_err(|error| domain_error(&error))?;
         }
         progress.step("reinstalling the image", Some(30)).await;
         self.api()
             .request(
                 "POST",
                 &format!("/instances/{instance}/rebuild"),
-                Some(json!({
-                    "source": { "type": "image", "alias": request.template },
-                })),
+                Some(json!({ "source": image_source(&request.template) })),
             )
             .await
             .map_err(|error| domain_error(&error))?;
-        if !is_vm {
-            self.ensure_running(&instance).await?;
-        }
+        self.ensure_running(&instance).await?;
         if let Some(hostname) = request.hostname {
             self.set_hostname(id, &hostname).await?;
         }
-        self.set_root_password(id, &request.root_password).await?;
+        self.set_root_password_when_ready(id, is_vm, &request.root_password)
+            .await?;
+        if !was_running {
+            self.api()
+                .force_stop(&instance)
+                .await
+                .map_err(|error| domain_error(&error))?;
+        }
         progress.step("reinstalled", Some(100)).await;
         Ok(())
     }
@@ -739,7 +864,11 @@ impl LifecycleProvider for IncusProvider {
 
     async fn set_root_password(&self, id: &ExternalId, password: &str) -> Result<(), DomainError> {
         let body = json!({
-            "command": ["chpasswd"],
+            "command": [
+                "sh",
+                "-c",
+                r#"printf '%s\n' "$INPUT" | chpasswd"#,
+            ],
             "environment": { "INPUT": format!("root:{password}") },
             "wait-for-completion": true,
         });
@@ -1078,7 +1207,22 @@ impl ConsoleProvider for IncusProvider {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let running = metadata.get("status").and_then(Value::as_str) == Some("Running");
-        let password = stored_password.unwrap_or_else(crate::vnc::fresh_password);
+        let password = if let Some(password) = stored_password {
+            password
+        } else {
+            let generated = crate::vnc::fresh_password();
+            self.api()
+                .request(
+                    "PATCH",
+                    &format!("/instances/{name}"),
+                    Some(json!({
+                        "config": { "user.leaf.vnc_password": generated },
+                    })),
+                )
+                .await
+                .map_err(|error| domain_error(&error))?;
+            generated
+        };
 
         // The keymap and websocket binding are QEMU command-line flags: they
         // can only change while the VM is stopped.

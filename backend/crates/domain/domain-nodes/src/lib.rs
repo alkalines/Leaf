@@ -22,7 +22,7 @@ pub use gateway::{
     NodeStats, NodeSystemInfo, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo,
     SmartDiskInfo, StoragePoolReading, VncSessionInfo, VolumeInfo,
 };
-pub use node::{Node, NodeReadings};
+pub use node::{CapacityShortage, Node, NodeReadings};
 pub use repository::NodeRepository;
 pub use scheme::NodeScheme;
 pub use status::NodeStatus;

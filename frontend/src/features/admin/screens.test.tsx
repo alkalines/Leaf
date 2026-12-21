@@ -102,6 +102,56 @@ const page = <T,>(items: T[]) => ({
   meta: { page: 1, per_page: 20, total: items.length },
 })
 
+const server = {
+  id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+  name: "alpha",
+  kind: "container",
+  cores: 2,
+  memory_mb: 1024,
+  disk_gb: 10,
+  image: "images:alpine/3.22",
+  node_id: node.id,
+  owner_id: admin.id,
+  owner_type: "user",
+  organization_id: null,
+  status: "running",
+  advanced: {
+    boot_order: [],
+    cpu_mode: "host-passthrough",
+    cpu_pinning: [],
+    disk_cache: "none",
+    io_mode: "threads",
+    mac_anti_spoofing: false,
+    memory_overcommit_percent: 100,
+    numa: false,
+  },
+  bandwidth_limit_gb: 0,
+  bandwidth_suspended: false,
+  bandwidth_used_bytes: 0,
+  locked: false,
+  notes: "",
+  reinstall_count: 0,
+  reinstall_limit: 0,
+  rescue_enabled: false,
+  speed_cap_download_mbps: 0,
+  speed_cap_interface_mbps: 0,
+  speed_cap_upload_mbps: 0,
+  suspended: false,
+  tags: [],
+  vnc_keymap: "en-us",
+  short_id: "alpha001",
+  skip_install_scripts: false,
+  installed: true,
+  docker_labels: {},
+  swap_mb: 0,
+  io_weight: 500,
+  cpu_percent: 0,
+  oom_killer: true,
+  database_limit: 0,
+  allocation_limit: 0,
+  backup_limit: 0,
+} satisfies ServerView
+
 /// The reads every authenticated layout makes for branding and organizations.
 function mockLayoutReads() {
   panel.on("GET /api/v1/branding", () => json(branding))
@@ -1019,11 +1069,10 @@ describe("the admin organizations screen", () => {
 })
 
 describe("the admin operating systems screen", () => {
-  it("combines templates and ISOs with artwork and a media groups dialog", async () => {
+  it("lists local templates and ISOs with artwork and visibility media groups", async () => {
     const group = {
       id: "group-1",
       name: "Staff",
-      artwork: "https://example.com/art.png",
       member_count: 1,
     } satisfies MediaGroupView
     const template = {
@@ -1032,6 +1081,8 @@ describe("the admin operating systems screen", () => {
       description: "",
       distribution: "Ubuntu",
       version: "24.04",
+      variant: "default",
+      alias: null,
       architecture: "x86_64",
       format: "qcow2",
       kind: "vm",
@@ -1039,14 +1090,20 @@ describe("the admin operating systems screen", () => {
       enabled: true,
       available: true,
       media_group: null,
+      download_mode: "dynamic",
     } satisfies TemplateView
     const customTemplate = {
       ...template,
       id: "t2",
       name: "Custom",
       distribution: "Unknown",
+      version: "1.0",
+      variant: "minimal",
+      alias: "custom/1.0",
+      format: "tar",
       kind: "container",
       media_group: group.id,
+      download_mode: "all_nodes",
     } satisfies TemplateView
     const iso = {
       id: "i1",
@@ -1064,7 +1121,6 @@ describe("the admin operating systems screen", () => {
       json(page([template, customTemplate])),
     )
     panel.on("GET /api/v1/isos", () => json(page([iso])))
-    panel.on("GET /api/v1/distributions", () => json(page([])))
     panel.on("GET /api/v1/media-groups", () => json(page([group])))
 
     renderApp("/admin/servers/operating-systems")
@@ -1073,35 +1129,114 @@ describe("the admin operating systems screen", () => {
       await screen.findByRole("heading", { name: "Operating Systems" }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "OS Templates" }),
+      screen.getByRole("heading", { name: "Local templates" }),
     ).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "ISOs" })).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "OS Templates" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Distributions" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Incus images" }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
     await waitFor(
       () => {
         expect(screen.getByAltText("Ubuntu artwork")).toBeInTheDocument()
-        expect(screen.getByAltText("Media group artwork")).toHaveAttribute(
-          "src",
-          "https://example.com/art.png",
-        )
+        expect(
+          screen.getByAltText("Generic operating system"),
+        ).toBeInTheDocument()
         expect(screen.getByAltText("Debian artwork")).toBeInTheDocument()
       },
       { timeout: 3000 },
     )
+    expect(screen.getByText("custom/1.0")).toBeInTheDocument()
+    expect(screen.getByText("minimal")).toBeInTheDocument()
+    expect(screen.getByText("Staff")).toBeInTheDocument()
+    expect(screen.queryByText("Media group artwork")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("columnheader", { name: "Download" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("Dynamic")).toBeInTheDocument()
+    expect(screen.getByText("All nodes")).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Media groups" }))
     const dialog = await screen.findByRole("dialog")
     expect(
       within(dialog).getByRole("heading", { name: "Media groups" }),
     ).toBeInTheDocument()
+    expect(within(dialog).queryByText("Artwork")).not.toBeInTheDocument()
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add group" }),
+    )
+    expect(within(dialog).getByLabelText("Name")).toBeInTheDocument()
+    expect(
+      within(dialog).queryByLabelText("Artwork URL"),
+    ).not.toBeInTheDocument()
   })
 
-  it("asks the template kind when adding a template and sends it", async () => {
+  it("deletes a local template from its row action after confirmation", async () => {
+    const template = {
+      id: "t1",
+      name: "Ubuntu 24.04",
+      description: "",
+      distribution: "Ubuntu",
+      version: "24.04",
+      variant: "default",
+      alias: null,
+      architecture: "x86_64",
+      format: "qcow2",
+      kind: "vm",
+      status: "ready",
+      enabled: true,
+      available: true,
+      media_group: null,
+      download_mode: "dynamic",
+    } satisfies TemplateView
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([template])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    panel.on(
+      "DELETE /api/v1/templates/t1",
+      () => new Response(null, { status: 204 }),
+    )
+
+    renderApp("/admin/servers/operating-systems")
+
+    await screen.findByText("Ubuntu 24.04")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Ubuntu 24.04" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
+    const confirm = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Delete" }),
+    )
+
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "DELETE" && call.url.endsWith("/api/v1/templates/t1"),
+      ),
+    ).toBe(true)
+  })
+
+  it("adds a local template from a URL with manual metadata", async () => {
+    const group = {
+      id: "group-1",
+      name: "Staff",
+      member_count: 1,
+    } satisfies MediaGroupView
+
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/templates", () => json(page([])))
     panel.on("GET /api/v1/isos", () => json(page([])))
-    panel.on("GET /api/v1/distributions", () => json(page([])))
-    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([group])))
+    panel.on("GET /api/v1/nodes/placement", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/templates", async (request) => {
       body = (await request.json()) as Record<string, unknown>
@@ -1113,13 +1248,16 @@ describe("the admin operating systems screen", () => {
           description: "",
           distribution: "Alpine",
           version: "3.22",
+          variant: "default",
+          alias: null,
           architecture: "x86_64",
           format: "tar",
           kind: "container",
           status: "pending",
           enabled: true,
           available: false,
-          media_group: null,
+          media_group: group.id,
+          download_mode: "all_nodes",
         },
         201,
       )
@@ -1128,28 +1266,52 @@ describe("the admin operating systems screen", () => {
     renderApp("/admin/servers/operating-systems")
 
     await screen.findByRole("heading", { name: "Operating Systems" })
-    await userEvent.click(screen.getByRole("button", { name: "Add template" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add local template" }),
+    )
     const sheet = await screen.findByRole("dialog")
+    expect(
+      within(sheet).getByRole("heading", { name: "Add local template" }),
+    ).toBeInTheDocument()
+    expect(within(sheet).queryByLabelText("Name")).not.toBeInTheDocument()
+    await userEvent.click(within(sheet).getByRole("button", { name: "URL" }))
+    expect(within(sheet).getByLabelText("Distribution")).toBeInTheDocument()
     await userEvent.type(
       within(sheet).getByLabelText("Name"),
       "alpine-rootfs.tar",
     )
     await userEvent.type(within(sheet).getByLabelText("Distribution"), "Alpine")
-    await userEvent.type(within(sheet).getByLabelText("Version"), "3.22")
-    await userEvent.clear(within(sheet).getByLabelText("Format"))
-    await userEvent.type(within(sheet).getByLabelText("Format"), "tar")
+    await userEvent.type(within(sheet).getByLabelText("Release"), "3.22")
+    await userEvent.type(within(sheet).getByLabelText("Variant"), "default")
     await userEvent.type(
-      within(sheet).getByLabelText("Source"),
+      within(sheet).getByLabelText("Source URL"),
       "https://example.test/alpine.tar",
     )
+    await userEvent.clear(within(sheet).getByLabelText("Format"))
+    await userEvent.type(within(sheet).getByLabelText("Format"), "tar")
     await userEvent.click(within(sheet).getByLabelText("Kind"))
     await userEvent.click(
       await screen.findByRole("option", { name: "Container" }),
     )
+    await userEvent.click(within(sheet).getByLabelText("Media group"))
+    await userEvent.click(await screen.findByRole("option", { name: "Staff" }))
     await userEvent.click(within(sheet).getByRole("button", { name: "Add" }))
 
     await waitFor(() => {
-      expect(body.kind).toBe("container")
+      expect(body.name).toBe("alpine-rootfs.tar")
+    })
+    expect(body).toEqual({
+      name: "alpine-rootfs.tar",
+      distribution: "Alpine",
+      version: "3.22",
+      variant: "default",
+      architecture: "x86_64",
+      format: "tar",
+      kind: "container",
+      source: "https://example.test/alpine.tar",
+      source_kind: "url",
+      download_mode: "all_nodes",
+      media_group: "group-1",
     })
   })
 
@@ -1157,13 +1319,324 @@ describe("the admin operating systems screen", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/templates", () => json(page([])))
     panel.on("GET /api/v1/isos", () => json(page([])))
-    panel.on("GET /api/v1/distributions", () => json(page([])))
     panel.on("GET /api/v1/media-groups", () => json(page([])))
 
     renderApp("/admin/media/templates")
 
     expect(
       await screen.findByRole("heading", { name: "Operating Systems" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Local templates" }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "ISOs" })).toBeInTheDocument()
+  })
+
+  it("auto-fills and posts a local template from an Incus image", async () => {
+    const offlineNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-0000000000a1",
+      name: "offline-node",
+      status: "offline",
+    }
+    const onlineNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-0000000000a2",
+      name: "online-node",
+      status: "online",
+    }
+    const debian = {
+      alias: "debian/12",
+      distribution: "Debian",
+      release: "bookworm",
+      variant: "default",
+      architecture: "amd64",
+      vm: true,
+      container: true,
+    }
+    const alpine = {
+      alias: "alpine/3.22",
+      distribution: "Alpine",
+      release: "3.22",
+      variant: "minimal",
+      architecture: "arm64",
+      vm: false,
+      container: true,
+    }
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([offlineNode, onlineNode])),
+    )
+    panel.on(`GET /api/v1/nodes/${onlineNode.id}/os-images`, () =>
+      json(page([debian, alpine])),
+    )
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/templates", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "t4",
+          name: "debian/12",
+          description: "",
+          distribution: "Debian",
+          version: "bookworm",
+          variant: "cloud",
+          alias: "debian/12",
+          architecture: "x86_64",
+          format: "qcow2",
+          kind: "vm",
+          status: "pending",
+          enabled: true,
+          available: false,
+          media_group: null,
+          download_mode: "dynamic",
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/servers/operating-systems")
+
+    await screen.findByRole("heading", { name: "Operating Systems" })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add local template" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    expect(within(sheet).queryByLabelText("Name")).not.toBeInTheDocument()
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Incus Image" }),
+    )
+    const picker = await screen.findByRole("dialog", {
+      name: "Choose an Incus image",
+    })
+    await waitFor(() => {
+      expect(
+        within(picker).getByRole("combobox", { name: "Node" }),
+      ).toHaveTextContent("online-node")
+    })
+    expect(
+      panel.calls.some((call) => {
+        const url = new URL(call.url)
+
+        return (
+          url.pathname === `/api/v1/nodes/${onlineNode.id}/os-images` &&
+          url.searchParams.get("per_page") === "200"
+        )
+      }),
+    ).toBe(true)
+
+    await userEvent.type(
+      within(picker).getByLabelText("Search images"),
+      "alpine",
+    )
+    expect(
+      within(picker).queryByRole("button", { name: /Debian bookworm/ }),
+    ).not.toBeInTheDocument()
+    await userEvent.click(
+      within(picker).getByRole("button", { name: /Alpine 3.22/ }),
+    )
+    expect(
+      screen.queryByRole("dialog", { name: "Choose an Incus image" }),
+    ).not.toBeInTheDocument()
+    expect(within(sheet).getByText("Alpine 3.22")).toBeInTheDocument()
+    expect(
+      within(sheet).getByRole("button", { name: "Change image" }),
+    ).toBeInTheDocument()
+    expect(
+      within(sheet).queryByLabelText("Distribution"),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Advanced settings" }),
+    )
+    expect(within(sheet).getByLabelText("Distribution")).toHaveValue("Alpine")
+    expect(within(sheet).getByLabelText("Release")).toHaveValue("3.22")
+    expect(within(sheet).getByLabelText("Variant")).toHaveValue("minimal")
+    expect(within(sheet).getByLabelText("Architecture")).toHaveValue("aarch64")
+    expect(within(sheet).getByLabelText("Format")).toHaveValue("tar")
+    expect(within(sheet).getByLabelText("Kind")).toHaveTextContent("Container")
+    expect(within(sheet).getByLabelText("Source")).toHaveValue("alpine/3.22")
+
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Change image" }),
+    )
+    const reopened = await screen.findByRole("dialog", {
+      name: "Choose an Incus image",
+    })
+    await userEvent.click(
+      await within(reopened).findByRole("button", {
+        name: /Debian bookworm/,
+      }),
+    )
+    expect(
+      screen.queryByRole("dialog", { name: "Choose an Incus image" }),
+    ).not.toBeInTheDocument()
+    expect(within(sheet).getByText("Debian bookworm")).toBeInTheDocument()
+    expect(within(sheet).getByLabelText("Name")).toHaveValue("debian/12")
+    expect(within(sheet).getByLabelText("Distribution")).toHaveValue("Debian")
+    expect(within(sheet).getByLabelText("Release")).toHaveValue("bookworm")
+    expect(within(sheet).getByLabelText("Variant")).toHaveValue("default")
+    expect(within(sheet).getByLabelText("Architecture")).toHaveValue("x86_64")
+    expect(within(sheet).getByLabelText("Format")).toHaveValue("qcow2")
+    expect(within(sheet).getByLabelText("Kind")).toHaveTextContent("VM")
+    expect(within(sheet).getByLabelText("Source")).toHaveValue("debian/12")
+    expect(within(sheet).getByLabelText("Download behavior")).toHaveTextContent(
+      "Pull dynamically",
+    )
+
+    await userEvent.clear(within(sheet).getByLabelText("Variant"))
+    await userEvent.type(within(sheet).getByLabelText("Variant"), "cloud")
+    await userEvent.click(within(sheet).getByRole("button", { name: "Add" }))
+
+    await waitFor(() => {
+      expect(body.name).toBe("debian/12")
+    })
+    expect(body).toEqual({
+      name: "debian/12",
+      distribution: "Debian",
+      version: "bookworm",
+      variant: "cloud",
+      architecture: "x86_64",
+      format: "qcow2",
+      kind: "vm",
+      source: "debian/12",
+      source_kind: "incus",
+      download_mode: "dynamic",
+      media_group: null,
+    })
+  })
+
+  it("downloads an Incus local template to all nodes when chosen", async () => {
+    const onlineNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-0000000000a2",
+      name: "online-node",
+      status: "online",
+    }
+    const debian = {
+      alias: "debian/12",
+      distribution: "Debian",
+      release: "bookworm",
+      variant: "default",
+      architecture: "amd64",
+      vm: true,
+      container: true,
+    }
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    panel.on("GET /api/v1/nodes/placement", () => json(page([onlineNode])))
+    panel.on(`GET /api/v1/nodes/${onlineNode.id}/os-images`, () =>
+      json(page([debian])),
+    )
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/templates", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "t5",
+          name: "debian/12",
+          description: "",
+          distribution: "Debian",
+          version: "bookworm",
+          variant: "default",
+          alias: "debian/12",
+          architecture: "x86_64",
+          format: "qcow2",
+          kind: "vm",
+          status: "pending",
+          enabled: true,
+          available: false,
+          media_group: null,
+          download_mode: "all_nodes",
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/servers/operating-systems")
+
+    await screen.findByRole("heading", { name: "Operating Systems" })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add local template" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Incus Image" }),
+    )
+    const picker = await screen.findByRole("dialog", {
+      name: "Choose an Incus image",
+    })
+    await waitFor(() => {
+      expect(
+        within(picker).getByRole("combobox", { name: "Node" }),
+      ).toHaveTextContent("online-node")
+    })
+    await userEvent.click(
+      await within(picker).findByRole("button", { name: /Debian bookworm/ }),
+    )
+    await userEvent.click(within(sheet).getByLabelText("Download behavior"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Download to all nodes" }),
+    )
+    await userEvent.click(within(sheet).getByRole("button", { name: "Add" }))
+
+    await waitFor(() => {
+      expect(body.name).toBe("debian/12")
+    })
+    expect(body).toMatchObject({
+      source_kind: "incus",
+      download_mode: "all_nodes",
+    })
+  })
+
+  it("shows an unavailable catalog error in the Incus image popup", async () => {
+    const onlineNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-0000000000a2",
+      name: "online-node",
+      status: "online",
+    }
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    panel.on("GET /api/v1/nodes/placement", () => json(page([onlineNode])))
+    panel.on(`GET /api/v1/nodes/${onlineNode.id}/os-images`, () =>
+      problem(503, "Node agent is unreachable"),
+    )
+
+    renderApp("/admin/servers/operating-systems")
+
+    await screen.findByRole("heading", { name: "Operating Systems" })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add local template" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Incus Image" }),
+    )
+    const picker = await screen.findByRole("dialog", {
+      name: "Choose an Incus image",
+    })
+    expect(await within(picker).findByRole("alert")).toHaveTextContent(
+      "Node agent is unreachable",
+    )
+    expect(
+      within(picker).getByRole("heading", { name: "Choose an Incus image" }),
+    ).toBeInTheDocument()
+    await userEvent.click(within(picker).getByRole("button", { name: "Close" }))
+    expect(
+      await screen.findByRole("heading", { name: "Add local template" }),
     ).toBeInTheDocument()
   })
 })
@@ -1238,56 +1711,6 @@ describe("the admin eggs screen", () => {
 
 describe("the admin servers screen", () => {
   it("lists every server with its owner and state", async () => {
-    const server = {
-      id: "6a1c1f1e-0000-4000-8000-0000000000e1",
-      name: "alpha",
-      kind: "container",
-      cores: 2,
-      memory_mb: 1024,
-      disk_gb: 10,
-      image: "images:alpine/3.22",
-      node_id: node.id,
-      owner_id: admin.id,
-      owner_type: "user",
-      organization_id: null,
-      status: "running",
-      advanced: {
-        boot_order: [],
-        cpu_mode: "host-passthrough",
-        cpu_pinning: [],
-        disk_cache: "none",
-        io_mode: "threads",
-        mac_anti_spoofing: false,
-        memory_overcommit_percent: 100,
-        numa: false,
-      },
-      bandwidth_limit_gb: 0,
-      bandwidth_suspended: false,
-      bandwidth_used_bytes: 0,
-      locked: false,
-      notes: "",
-      reinstall_count: 0,
-      reinstall_limit: 0,
-      rescue_enabled: false,
-      speed_cap_download_mbps: 0,
-      speed_cap_interface_mbps: 0,
-      speed_cap_upload_mbps: 0,
-      suspended: false,
-      tags: [],
-      vnc_keymap: "en-us",
-      short_id: "alpha001",
-      skip_install_scripts: false,
-      installed: true,
-      docker_labels: {},
-      swap_mb: 0,
-      io_weight: 500,
-      cpu_percent: 0,
-      oom_killer: true,
-      database_limit: 0,
-      allocation_limit: 0,
-      backup_limit: 0,
-    } satisfies ServerView
-
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/admin/servers", () => json(page([server])))
 
@@ -1298,6 +1721,85 @@ describe("the admin servers screen", () => {
     ).toBeInTheDocument()
     expect(await screen.findByText("alpha")).toBeInTheDocument()
     expect(screen.getByText("running")).toBeInTheDocument()
+  })
+
+  it("removes or force deletes a VM from the row menu", async () => {
+    const operator = {
+      ...plain,
+      permissions: ["server list", "server delete"],
+    } satisfies UserView
+    const deletions: URL[] = []
+
+    panel.on("GET /api/v1/users/me", () => json(operator))
+    panel.on("GET /api/v1/admin/servers", () => json(page([server])))
+    panel.on(`DELETE /api/v1/servers/${server.id}`, (request) => {
+      const url = new URL(request.url)
+      deletions.push(url)
+      if (url.searchParams.get("force") === "true") {
+        return json({ ...server, node_error: "node agent is unreachable" }, 202)
+      }
+
+      return json(server, 202)
+    })
+
+    renderApp("/admin/servers/vms")
+
+    expect(await screen.findByText("alpha")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for alpha" }),
+    )
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("menuitem", { name: "Force delete" }),
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }))
+    const removeDialog = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(removeDialog).getByRole("button", { name: "Remove" }),
+    )
+    await waitFor(() => {
+      expect(deletions).toHaveLength(1)
+    })
+    expect(deletions[0]?.searchParams.has("force")).toBe(false)
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for alpha" }),
+    )
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Force delete" }),
+    )
+    const forceDialog = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(forceDialog).getByRole("button", { name: "Force delete" }),
+    )
+    await waitFor(() => {
+      expect(deletions).toHaveLength(2)
+    })
+    expect(deletions[1]?.searchParams.get("force")).toBe("true")
+    expect(
+      await screen.findByText(/node agent is unreachable/),
+    ).toBeInTheDocument()
+  })
+
+  it("hides row actions without the server delete permission", async () => {
+    const viewer = {
+      ...plain,
+      permissions: ["server list"],
+    } satisfies UserView
+
+    panel.on("GET /api/v1/users/me", () => json(viewer))
+    panel.on("GET /api/v1/admin/servers", () => json(page([server])))
+
+    renderApp("/admin/servers/vms")
+
+    expect(await screen.findByText("alpha")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Actions for alpha" }),
+    ).not.toBeInTheDocument()
   })
 
   it("shows inert placeholders for containers and Docker images", async () => {
@@ -1719,9 +2221,7 @@ describe("the admin authentication screen", () => {
       const panelOnly =
         new URL(request.url).searchParams.get("panel") === "true"
 
-      return json(
-        page(panelOnly ? [github] : [github, organizationProvider]),
-      )
+      return json(page(panelOnly ? [github] : [github, organizationProvider]))
     })
     panel.on("GET /api/v1/security/ldap", () => json(null))
 
@@ -2665,11 +3165,13 @@ describe("the admin network screen", () => {
     cidr: "2001:db8:1::/64",
     gateway: "2001:db8:1::1",
     netmask: "ffff:ffff:ffff:ffff::",
+    mode: "address",
     dns_servers: ["2606:4700:4700::1111"],
     nodes: [node.id],
     node_groups: ["group-1"],
     allocated: 1,
     addresses: ["2001:db8:1::2"],
+    router_prefixes: [],
   } satisfies Ipv6SubnetView
   const nodeGroup = {
     id: "group-1",
@@ -2996,6 +3498,7 @@ describe("the admin network screen", () => {
       name: "public-v6",
       cidr: "2001:db8:1::/64",
       gateway: "2001:db8:1::1",
+      mode: "address",
       dns_servers: ["2606:4700:4700::1111"],
       nodes: [node.id],
       node_groups: ["group-1"],
@@ -3033,9 +3536,105 @@ describe("the admin network screen", () => {
     })
     expect(updateBody).toEqual({
       name: "renamed-v6",
+      mode: "address",
       dns_servers: ["2606:4700:4700::1111"],
       nodes: [node.id],
       node_groups: ["group-1"],
     })
+  })
+
+  it("shows the subnet mode and grants a router prefix to a server", async () => {
+    let grantBody: Record<string, unknown> | undefined
+    const mixed = {
+      ...subnet,
+      cidr: "2001:db8:1::/56",
+      mode: "mixed",
+      router_prefixes: ["2001:db8:1:1::/64"],
+    } satisfies Ipv6SubnetView
+    const host = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+      name: "alpha",
+      kind: "container",
+      cores: 2,
+      memory_mb: 1024,
+      disk_gb: 10,
+      image: "images:alpine/3.22",
+      node_id: node.id,
+      owner_id: admin.id,
+      owner_type: "user",
+      organization_id: null,
+      status: "running",
+      advanced: {
+        boot_order: [],
+        cpu_mode: "host-passthrough",
+        cpu_pinning: [],
+        disk_cache: "none",
+        io_mode: "threads",
+        mac_anti_spoofing: false,
+        memory_overcommit_percent: 100,
+        numa: false,
+      },
+      bandwidth_limit_gb: 0,
+      bandwidth_suspended: false,
+      bandwidth_used_bytes: 0,
+      locked: false,
+      notes: "",
+      reinstall_count: 0,
+      reinstall_limit: 0,
+      rescue_enabled: false,
+      speed_cap_download_mbps: 0,
+      speed_cap_interface_mbps: 0,
+      speed_cap_upload_mbps: 0,
+      suspended: false,
+      tags: [],
+      vnc_keymap: "en-us",
+      short_id: "alpha001",
+      skip_install_scripts: false,
+      installed: true,
+      docker_labels: {},
+      swap_mb: 0,
+      io_weight: 500,
+      cpu_percent: 0,
+      oom_killer: true,
+      database_limit: 0,
+      allocation_limit: 0,
+      backup_limit: 0,
+    } satisfies ServerView
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/ip-pools", () => json(page([pool])))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([mixed])))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on("GET /api/v1/node-groups", () => json(page([nodeGroup])))
+    panel.on("GET /api/v1/servers", () => json(page([host])))
+    panel.on(
+      "POST /api/v1/ipv6-subnets/subnet-1/router-prefixes",
+      async (request) => {
+        grantBody = (await request.json()) as Record<string, unknown>
+        return json(
+          { prefix: "2001:db8:1:2::/64", router: "2001:db8:1:2::1" },
+          201,
+        )
+      },
+    )
+
+    renderApp("/admin/network")
+
+    expect(await screen.findByText("Both")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for public-v6" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("2001:db8:1:1::/64")).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByLabelText("Server"))
+    await userEvent.click(await screen.findByRole("option", { name: "alpha" }))
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Grant prefix" }),
+    )
+    await waitFor(() => {
+      expect(grantBody).toBeDefined()
+    })
+    expect(grantBody).toEqual({ server_id: host.id })
   })
 })

@@ -26,6 +26,8 @@ futures.workspace = true
 tokio-tungstenite.workspace = true
 wings-shim.workspace = true
 provider-wings.workspace = true
+nft-firewall.workspace = true
+upnp-igd.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 # Incus is a unix-socket service; the provider does not build on Windows.

@@ -3536,142 +3536,6 @@
         }
       }
     },
-    "/api/v1/distributions": {
-      "get": {
-        "tags": [],
-        "summary": "`GET /distributions`: every OS distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator.",
-        "operationId": "listDistributions",
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "description": "The 1-based page number.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "per_page",
-            "in": "query",
-            "description": "Items per page, at most 200.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Case-insensitive text matched against the resource's label fields.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "description": "URL-encoded JSON describing a [`FilterGroup`].",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOf_DistributionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          }
-        }
-      },
-      "post": {
-        "tags": [],
-        "summary": "`POST /distributions`: create an OS distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator and `422` for invalid fields.",
-        "operationId": "createDistribution",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateDistribution"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DistributionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "422": {
-            "description": "validation"
-          }
-        }
-      }
-    },
-    "/api/v1/distributions/{id}": {
-      "delete": {
-        "tags": [],
-        "summary": "`DELETE /distributions/{id}`: delete a distribution.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown distribution,\nand `409` when a template references it.",
-        "operationId": "deleteDistribution",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The distribution id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "deleted"
-          },
-          "401": {
-            "description": "no session"
-          },
-          "403": {
-            "description": "refused"
-          },
-          "409": {
-            "description": "in use"
-          }
-        }
-      }
-    },
     "/api/v1/dns-plans": {
       "get": {
         "tags": [
@@ -8740,6 +8604,61 @@
         }
       }
     },
+    "/api/v1/ipv6-subnets/{id}/router-prefixes": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /ipv6-subnets/{id}/router-prefixes`: grant a router prefix to a\nserver.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown subnet or\nserver, `409` when the server already has a prefix or no `/64` block\nremains, and `422` for a mode or node-scope mismatch.",
+        "operationId": "allocateIpv6RouterPrefix",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The subnet id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRouterPrefix"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ipv6PrefixView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/isos": {
       "get": {
         "tags": [],
@@ -11926,6 +11845,85 @@
         "responses": {
           "204": {
             "description": "refreshed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/os-images": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/os-images`: the curated Incus images for a node.",
+        "description": "# Errors\n\nReturns `403` for a caller without media list, `404` for an unknown or\ninvisible node, and propagates the node's failure when the catalog cannot\nbe read.",
+        "operationId": "listNodeOsImages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_OsImageView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -16777,6 +16775,24 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Remove the panel record even when the node is unreachable; the response then carries any `node_error`",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "keep_backups",
+            "in": "query",
+            "description": "Keep successful backups when removing the record",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -33235,34 +33251,6 @@
           }
         }
       },
-      "CreateDistribution": {
-        "type": "object",
-        "description": "What an administrator posts to create a distribution.",
-        "required": [
-          "name",
-          "version",
-          "family",
-          "architecture"
-        ],
-        "properties": {
-          "architecture": {
-            "type": "string",
-            "description": "The architecture."
-          },
-          "family": {
-            "type": "string",
-            "description": "The OS family."
-          },
-          "name": {
-            "type": "string",
-            "description": "The display name."
-          },
-          "version": {
-            "type": "string",
-            "description": "The version."
-          }
-        }
-      },
       "CreateDnsPlan": {
         "type": "object",
         "description": "What an administrator posts to create a DNS plan.",
@@ -33704,6 +33692,10 @@
             "type": "string",
             "description": "The gateway address."
           },
+          "mode": {
+            "type": "string",
+            "description": "The allocation mode: `address`, `router`, or `mixed`; defaults to\n`address`."
+          },
           "name": {
             "type": "string",
             "description": "The subnet name."
@@ -33760,7 +33752,7 @@
           },
           "source_kind": {
             "type": "string",
-            "description": "Whether the source is a URL (`url`) or a file (`file`)."
+            "description": "Whether the source is a URL (`url`), a file (`file`), or an Incus\nimage (`incus`)."
           }
         }
       },
@@ -33806,13 +33798,6 @@
           "name"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id."
-          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -34362,6 +34347,13 @@
             "type": "string",
             "description": "The distribution name."
           },
+          "download_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the image is made available to nodes: `all_nodes` (default) or\n`dynamic`."
+          },
           "format": {
             "type": "string",
             "description": "The image format."
@@ -34387,7 +34379,11 @@
           },
           "source_kind": {
             "type": "string",
-            "description": "Whether the source is a URL (`url`) or a file (`file`)."
+            "description": "Whether the source is a URL (`url`), a file (`file`), or an Incus\nimage (`incus`)."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
           },
           "version": {
             "type": "string",
@@ -35155,39 +35151,6 @@
               "null"
             ],
             "description": "The provider id, when the organization has SSO."
-          }
-        }
-      },
-      "DistributionView": {
-        "type": "object",
-        "description": "One distribution as the API renders it.",
-        "required": [
-          "id",
-          "name",
-          "version",
-          "family",
-          "architecture"
-        ],
-        "properties": {
-          "architecture": {
-            "type": "string",
-            "description": "The architecture."
-          },
-          "family": {
-            "type": "string",
-            "description": "The OS family."
-          },
-          "id": {
-            "type": "string",
-            "description": "The distribution id."
-          },
-          "name": {
-            "type": "string",
-            "description": "The display name."
-          },
-          "version": {
-            "type": "string",
-            "description": "The version."
           }
         }
       },
@@ -36675,6 +36638,19 @@
           }
         }
       },
+      "GrantRouterPrefix": {
+        "type": "object",
+        "description": "What an administrator posts to grant a router prefix to a server.",
+        "required": [
+          "server_id"
+        ],
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "The server receiving the delegated prefix."
+          }
+        }
+      },
       "GrantSupportAccess": {
         "type": "object",
         "description": "What an administrator posts to grant support access.",
@@ -37568,6 +37544,24 @@
           }
         }
       },
+      "Ipv6PrefixView": {
+        "type": "object",
+        "description": "One delegated IPv6 router prefix.",
+        "required": [
+          "prefix",
+          "router"
+        ],
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "description": "The delegated prefix CIDR."
+          },
+          "router": {
+            "type": "string",
+            "description": "The router address inside the prefix."
+          }
+        }
+      },
       "Ipv6SubnetView": {
         "type": "object",
         "description": "One IPv6 subnet as the API renders it.",
@@ -37577,11 +37571,13 @@
           "cidr",
           "gateway",
           "netmask",
+          "mode",
           "dns_servers",
           "nodes",
           "node_groups",
           "allocated",
-          "addresses"
+          "addresses",
+          "router_prefixes"
         ],
         "properties": {
           "addresses": {
@@ -37615,6 +37611,10 @@
             "type": "string",
             "description": "The subnet id."
           },
+          "mode": {
+            "type": "string",
+            "description": "How the subnet hands public addresses to servers."
+          },
           "name": {
             "type": "string",
             "description": "The subnet name."
@@ -37636,6 +37636,13 @@
               "type": "string"
             },
             "description": "Associated node ids."
+          },
+          "router_prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Delegated router prefixes."
           }
         }
       },
@@ -38326,13 +38333,6 @@
           "member_count"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id, when set."
-          },
           "id": {
             "type": "string",
             "description": "The group id."
@@ -39755,6 +39755,49 @@
             "format": "int64",
             "description": "Size in gigabytes.",
             "minimum": 0
+          }
+        }
+      },
+      "OsImageView": {
+        "type": "object",
+        "description": "One operating system image as the API renders it.",
+        "required": [
+          "alias",
+          "distribution",
+          "release",
+          "variant",
+          "architecture",
+          "vm",
+          "container"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "The canonical catalog alias."
+          },
+          "architecture": {
+            "type": "string",
+            "description": "The target architecture."
+          },
+          "container": {
+            "type": "boolean",
+            "description": "Whether the image runs a container."
+          },
+          "distribution": {
+            "type": "string",
+            "description": "The distribution name."
+          },
+          "release": {
+            "type": "string",
+            "description": "The release name."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
+          },
+          "vm": {
+            "type": "boolean",
+            "description": "Whether the image boots a virtual machine."
           }
         }
       },
@@ -41378,57 +41421,6 @@
           }
         }
       },
-      "PageOf_DistributionView": {
-        "type": "object",
-        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
-        "required": [
-          "data",
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "One distribution as the API renders it.",
-              "required": [
-                "id",
-                "name",
-                "version",
-                "family",
-                "architecture"
-              ],
-              "properties": {
-                "architecture": {
-                  "type": "string",
-                  "description": "The architecture."
-                },
-                "family": {
-                  "type": "string",
-                  "description": "The OS family."
-                },
-                "id": {
-                  "type": "string",
-                  "description": "The distribution id."
-                },
-                "name": {
-                  "type": "string",
-                  "description": "The display name."
-                },
-                "version": {
-                  "type": "string",
-                  "description": "The version."
-                }
-              }
-            },
-            "description": "The items on this page."
-          },
-          "meta": {
-            "$ref": "#/components/schemas/PageMeta",
-            "description": "Where this page sits in the whole."
-          }
-        }
-      },
       "PageOf_DnsPlanView": {
         "type": "object",
         "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
@@ -42735,11 +42727,13 @@
                 "cidr",
                 "gateway",
                 "netmask",
+                "mode",
                 "dns_servers",
                 "nodes",
                 "node_groups",
                 "allocated",
-                "addresses"
+                "addresses",
+                "router_prefixes"
               ],
               "properties": {
                 "addresses": {
@@ -42773,6 +42767,10 @@
                   "type": "string",
                   "description": "The subnet id."
                 },
+                "mode": {
+                  "type": "string",
+                  "description": "How the subnet hands public addresses to servers."
+                },
                 "name": {
                   "type": "string",
                   "description": "The subnet name."
@@ -42794,6 +42792,13 @@
                     "type": "string"
                   },
                   "description": "Associated node ids."
+                },
+                "router_prefixes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Delegated router prefixes."
                 }
               }
             },
@@ -43017,13 +43022,6 @@
                 "member_count"
               ],
               "properties": {
-                "artwork": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The artwork override URL or asset id, when set."
-                },
                 "id": {
                   "type": "string",
                   "description": "The group id."
@@ -43634,6 +43632,67 @@
                   "format": "int64",
                   "description": "Size in gigabytes.",
                   "minimum": 0
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_OsImageView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One operating system image as the API renders it.",
+              "required": [
+                "alias",
+                "distribution",
+                "release",
+                "variant",
+                "architecture",
+                "vm",
+                "container"
+              ],
+              "properties": {
+                "alias": {
+                  "type": "string",
+                  "description": "The canonical catalog alias."
+                },
+                "architecture": {
+                  "type": "string",
+                  "description": "The target architecture."
+                },
+                "container": {
+                  "type": "boolean",
+                  "description": "Whether the image runs a container."
+                },
+                "distribution": {
+                  "type": "string",
+                  "description": "The distribution name."
+                },
+                "release": {
+                  "type": "string",
+                  "description": "The release name."
+                },
+                "variant": {
+                  "type": "string",
+                  "description": "The image variant."
+                },
+                "vm": {
+                  "type": "boolean",
+                  "description": "Whether the image boots a virtual machine."
                 }
               }
             },
@@ -44644,7 +44703,8 @@
               "required": [
                 "address",
                 "primary",
-                "ipv6"
+                "ipv6",
+                "router"
               ],
               "properties": {
                 "address": {
@@ -44665,6 +44725,10 @@
                 "primary": {
                   "type": "boolean",
                   "description": "Whether it is the server's primary IPv4 address."
+                },
+                "router": {
+                  "type": "boolean",
+                  "description": "Whether the allocation is a delegated IPv6 router prefix."
                 }
               }
             },
@@ -45462,6 +45526,8 @@
                 "description",
                 "distribution",
                 "version",
+                "variant",
+                "download_mode",
                 "architecture",
                 "format",
                 "kind",
@@ -45470,6 +45536,13 @@
                 "available"
               ],
               "properties": {
+                "alias": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The Incus image alias when the source is an Incus image."
+                },
                 "architecture": {
                   "type": "string",
                   "description": "The target architecture."
@@ -45485,6 +45558,10 @@
                 "distribution": {
                   "type": "string",
                   "description": "The distribution name."
+                },
+                "download_mode": {
+                  "type": "string",
+                  "description": "How the image is made available to nodes: `all_nodes` or `dynamic`."
                 },
                 "enabled": {
                   "type": "boolean",
@@ -45516,6 +45593,10 @@
                 "status": {
                   "type": "string",
                   "description": "The status."
+                },
+                "variant": {
+                  "type": "string",
+                  "description": "The image variant."
                 },
                 "version": {
                   "type": "string",
@@ -45855,7 +45936,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "description": "One VPC as the API renders it.",
               "required": [
                 "id",
                 "name",
@@ -49108,7 +49188,8 @@
         "required": [
           "address",
           "primary",
-          "ipv6"
+          "ipv6",
+          "router"
         ],
         "properties": {
           "address": {
@@ -49129,6 +49210,10 @@
           "primary": {
             "type": "boolean",
             "description": "Whether it is the server's primary IPv4 address."
+          },
+          "router": {
+            "type": "boolean",
+            "description": "Whether the allocation is a delegated IPv6 router prefix."
           }
         }
       },
@@ -50522,6 +50607,13 @@
             "description": "Disk in use, in bytes.",
             "minimum": 0
           },
+          "guest_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The guest IP address, when the provider reports one."
+          },
           "memory_limit_display": {
             "type": "string",
             "description": "Memory the instance may use, in the configured display units."
@@ -50821,6 +50913,8 @@
           "description",
           "distribution",
           "version",
+          "variant",
+          "download_mode",
           "architecture",
           "format",
           "kind",
@@ -50829,6 +50923,13 @@
           "available"
         ],
         "properties": {
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Incus image alias when the source is an Incus image."
+          },
           "architecture": {
             "type": "string",
             "description": "The target architecture."
@@ -50844,6 +50945,10 @@
           "distribution": {
             "type": "string",
             "description": "The distribution name."
+          },
+          "download_mode": {
+            "type": "string",
+            "description": "How the image is made available to nodes: `all_nodes` or `dynamic`."
           },
           "enabled": {
             "type": "boolean",
@@ -50875,6 +50980,10 @@
           "status": {
             "type": "string",
             "description": "The status."
+          },
+          "variant": {
+            "type": "string",
+            "description": "The image variant."
           },
           "version": {
             "type": "string",
@@ -51551,6 +51660,13 @@
             },
             "description": "DNS servers handed to servers in the subnet; at most two."
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The allocation mode: `address`, `router`, or `mixed`; absent keeps the\ncurrent mode."
+          },
           "name": {
             "type": "string",
             "description": "The subnet name."
@@ -51578,13 +51694,6 @@
           "name"
         ],
         "properties": {
-          "artwork": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The artwork override URL or asset id, or `null` to clear it."
-          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -52531,6 +52640,13 @@
             ],
             "description": "A new name."
           },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new image variant."
+          },
           "version": {
             "type": [
               "string",
@@ -53228,7 +53344,6 @@
       },
       "VpcView": {
         "type": "object",
-        "description": "One VPC as the API renders it.",
         "required": [
           "id",
           "name",

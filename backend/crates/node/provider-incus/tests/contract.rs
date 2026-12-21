@@ -12,8 +12,9 @@ use agent_core::state::InstanceState;
 use async_trait::async_trait;
 use provider_incus::{
     IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
-    IncusStatus, IncusTransport,
+    IncusStatus, IncusTransport, IncusWebSocket,
 };
+type NetworkRequest = (String, String, Option<serde_json::Value>);
 
 /// The usage the fake daemon reports for its instances.
 #[derive(Clone, Default)]
@@ -30,6 +31,7 @@ struct FakeUsage {
 struct FakeIncus {
     instances: Arc<Mutex<Vec<IncusInstance>>>,
     created: Arc<Mutex<Vec<IncusCreateRequest>>>,
+    networks: Arc<Mutex<Vec<NetworkRequest>>>,
     usage: Arc<Mutex<FakeUsage>>,
 }
 
@@ -157,6 +159,41 @@ impl IncusTransport for FakeIncus {
             self.set_state(name, action).await?;
             return Ok(serde_json::json!({}));
         }
+        if method == "GET" && path.starts_with("/instances/") && !path.ends_with("/state") {
+            return Ok(serde_json::json!({
+                "metadata": {
+                    "status": "Running",
+                    "config": { "limits.memory": "1024MiB" },
+                }
+            }));
+        }
+        if method == "POST" && path == "/networks" {
+            self.networks.lock().expect("not poisoned").push((
+                method.to_owned(),
+                path.to_owned(),
+                body,
+            ));
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
+        if method == "DELETE" && path.starts_with("/networks/") {
+            self.networks.lock().expect("not poisoned").push((
+                method.to_owned(),
+                path.to_owned(),
+                body,
+            ));
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
+        if method == "POST" && path.ends_with("/console") {
+            return Ok(serde_json::json!({
+                "operation": "/1.0/operations/op-console",
+                "metadata": {
+                    "class": "websocket",
+                    "metadata": {
+                        "fds": { "0": "data-secret", "control": "control-secret" }
+                    }
+                }
+            }));
+        }
 
         if method == "GET" && path.ends_with("/state") {
             let name = path
@@ -183,6 +220,13 @@ impl IncusTransport for FakeIncus {
                             },
                         },
                         "eth0": {
+                            "addresses": [
+                                {
+                                    "family": "inet",
+                                    "address": "10.210.0.10",
+                                    "scope": "global",
+                                },
+                            ],
                             "counters": {
                                 "bytes_received": usage.rx_bytes,
                                 "bytes_sent": usage.tx_bytes,
@@ -196,6 +240,26 @@ impl IncusTransport for FakeIncus {
         Err(IncusError::Refused {
             status: 501,
             detail: "the fake does not serve this operation".to_owned(),
+        })
+    }
+
+    async fn websocket(&self, _path: &str) -> Result<IncusWebSocket, IncusError> {
+        let (input, mut input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        let (output, output_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        tokio::spawn(async move {
+            while let Some(bytes) = input_rx.recv().await {
+                let text = String::from_utf8_lossy(&bytes).replace('\n', "\r\n");
+                if output.send(text.into_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(IncusWebSocket {
+            input,
+            output: Box::pin(futures::stream::unfold(
+                output_rx,
+                |mut receiver| async move { receiver.recv().await.map(|bytes| (bytes, receiver)) },
+            )),
         })
     }
 }
@@ -253,6 +317,66 @@ async fn a_container_is_created_under_the_panels_prefix() {
 }
 
 #[tokio::test]
+async fn an_instance_gets_its_own_network_and_removes_it() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake.clone()) as Arc<dyn IncusTransport>
+    )));
+
+    let id = provider
+        .create(
+            agent_core::provider::spec(InstanceKind::Vm),
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect("created");
+
+    let created = fake.created.lock().expect("not poisoned").clone();
+    let network = created[0]
+        .network
+        .clone()
+        .expect("the instance attaches to a network");
+    assert!(network.starts_with("leaf-"));
+    let networks = fake.networks.lock().expect("not poisoned").clone();
+    let (_, _, body) = networks
+        .iter()
+        .find(|(method, _, _)| method == "POST")
+        .expect("the network was created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["type"], "bridge");
+    assert_eq!(body["config"]["ipv4.nat"], "false");
+    assert!(
+        body["config"]["ipv4.address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("10.100."))
+    );
+    assert!(
+        body["config"]["ipv4.dhcp.ranges"]
+            .as_str()
+            .is_some_and(|range| range.ends_with("-10.100.") || range.contains(".2-10.100."))
+    );
+    assert_eq!(body["config"]["ipv6.nat"], "false");
+    assert_eq!(body["config"]["ipv6.dhcp"], "true");
+    assert_eq!(body["config"]["ipv6.dhcp.stateful"], "true");
+    assert!(
+        body["config"]["ipv6.address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("fd64:") && address.ends_with("/64"))
+    );
+    assert!(
+        body["config"]["ipv6.dhcp.ranges"]
+            .as_str()
+            .is_some_and(|range| range.starts_with("fd64:") && range.contains("-fd64:"))
+    );
+
+    provider.delete(&id).await.expect("deleted");
+    let networks = fake.networks.lock().expect("not poisoned").clone();
+    assert!(networks.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == &format!("/networks/{network}")
+    }));
+}
+
+#[tokio::test]
 async fn stats_report_the_instances_own_usage() {
     let fake = FakeIncus::default();
     fake.set_usage(FakeUsage {
@@ -282,6 +406,7 @@ async fn stats_report_the_instances_own_usage() {
     assert_eq!(stats.rx_bytes, 4_096);
     assert_eq!(stats.tx_bytes, 2_048);
     assert_eq!(stats.cpu_percent, 0.0, "the first reading has no delta");
+    assert_eq!(stats.guest_ip.as_deref(), Some("10.210.0.10"));
 }
 
 #[tokio::test]

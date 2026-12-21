@@ -137,7 +137,7 @@ Reading, changing, powering, or deleting a server SHALL be allowed only to its o
 - **THEN** the action is accepted
 
 ### Requirement: A server needs a live node
-Creating a server SHALL require choosing a node that is online. A request naming an offline or unknown node SHALL be rejected.
+Creating a server SHALL require choosing a node that is online, with room for the requested resources and a free port allocation. A request naming an offline or unknown node SHALL be rejected. A request the node cannot fit SHALL be rejected with a conflict whose detail names the node and each resource that does not fit, with the requested and available amounts. A node without a free port allocation SHALL be rejected with a conflict whose detail names the node.
 
 #### Scenario: Online node accepted
 - **WHEN** a server is created on an online node
@@ -145,7 +145,15 @@ Creating a server SHALL require choosing a node that is online. A request naming
 
 #### Scenario: Offline node rejected
 - **WHEN** a server is created naming an offline node
-- **THEN** the request is rejected with a conflict
+- **THEN** the request is rejected with a conflict naming the node and its state
+
+#### Scenario: Capacity refusal names the resource
+- **WHEN** a server is created whose memory request exceeds the node's free memory
+- **THEN** the request is rejected with a conflict whose detail names the node and the memory requested and available
+
+#### Scenario: Allocation refusal names the node
+- **WHEN** a server is created on a node with no free port allocation
+- **THEN** the request is rejected with a conflict whose detail names the node
 
 ### Requirement: Server endpoints
 `GET /servers` SHALL list the caller's servers (personal and organization-owned); administrators see all and may filter by owner, organization, tag, kind, and state. Create, read, update, and delete follow API conventions, with creation and deletion returning 202. The server detail SHALL expose rebuild, clone, resize, migrate, rescue, lock, hostname, root password, notes, tags, volumes, ISOs, and firewall as subresources governed by their capabilities.
@@ -185,7 +193,7 @@ Creating a server SHALL require choosing a node that is online. A request naming
 - **THEN** the connection is refused
 
 ### Requirement: Server list and creation
-The interface SHALL list the user's servers with their state in a virtual machines list and a containers list, and offer a creation dialog that names the node and resources for the list's kind. A created server appears in the list in the provisioning state and updates to running as provisioning completes.
+The interface SHALL list the user's servers with their state in a virtual machines list and a containers list, and offer a creation dialog that names the node and resources for the list's kind. A created server appears in the list in the provisioning state and updates to running as provisioning completes. A server whose creation or provisioning failed SHALL show its recorded failure reason in the list under its status badge.
 
 #### Scenario: Create through the interface
 - **WHEN** the user fills the creation dialog and submits it
@@ -194,6 +202,14 @@ The interface SHALL list the user's servers with their state in a virtual machin
 #### Scenario: Only own servers listed
 - **WHEN** a regular user opens a server list
 - **THEN** only their servers appear
+
+#### Scenario: Creation refusal shows the reason
+- **WHEN** the creation request is refused by the API
+- **THEN** the dialog shows the API's detail message
+
+#### Scenario: Failed provisioning shows the reason
+- **WHEN** a server in the list carries a failure reason
+- **THEN** the list shows that reason under the server's status badge
 
 ### Requirement: Server detail with power and charts
 The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page. State follows the API, never a client-side guess.
@@ -712,6 +728,35 @@ Advanced mode in the Firewall section SHALL show Action, Source, Destination, Po
 #### Scenario: Advanced mode stages adds and removes until Save
 - **WHEN** an administrator chooses Edit, adds or removes rules, and chooses Save
 - **THEN** no rule request is sent before Save and the table reflects the saved list after Save
+
+### Requirement: Kind-specific server pages and VM guest address
+
+A virtual machine's server sidebar and routes SHALL omit container-only Startup, Databases, and Network allocation pages, and the Server settings page SHALL omit the Wings SFTP credentials card for a virtual machine. A running VM's Console page SHALL show its guest IP address without a port, read from the node provider; it SHALL NOT show the panel allocation IP or allocation port.
+
+#### Scenario: VM pages omit container-only entries
+
+- **WHEN** a user opens a virtual machine
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Access Control, Files, Schedules, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Startup, Databases, or Network
+
+#### Scenario: VM route guards redirect container-only pages
+
+- **WHEN** a user opens a VM at the Startup, Databases, or Network route
+- **THEN** the server's Console opens instead
+
+#### Scenario: Container pages remain available
+
+- **WHEN** a user opens a container or game server
+- **THEN** Startup, Databases, and Network remain available according to the caller's permissions
+
+#### Scenario: VM Console page shows guest IP without a port
+
+- **WHEN** the owner opens the Console page of a running VM with an Incus guest address
+- **THEN** the Address field shows only the guest IP and no allocation port
+
+#### Scenario: VM without a guest address
+
+- **WHEN** the owner opens the Console page of a VM whose provider reports no guest address
+- **THEN** the Address field shows a dash instead of the panel allocation IP
 
 ### Requirement: Server allocation display address
 Server allocation views SHALL show the node's hostname instead of an unspecified allocation IP (`0.0.0.0` or `::`), appending the port unless port display is disabled.

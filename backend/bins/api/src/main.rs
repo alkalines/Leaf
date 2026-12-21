@@ -63,13 +63,13 @@ use persistence::{
     PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
     PgBackupSettingsRepository, PgBaremetalRepository, PgChallengeStore,
     PgConsoleSessionRepository, PgContainerRepository, PgDatabaseHostRepository, PgDiskRepository,
-    PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository, PgDnsZoneRepository,
-    PgDomainForwardingRepository, PgEggCatalogCache, PgEggRepository, PgEggUsage,
-    PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository, PgEmailTemplateRepository,
-    PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
-    PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
-    PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
-    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
+    PgDnsPlanRepository, PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository,
+    PgEggCatalogCache, PgEggRepository, PgEggUsage, PgEggVariableRepository, PgEmailChangeLog,
+    PgEmailChangeRepository, PgEmailTemplateRepository, PgFirewallPlanRepository,
+    PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
+    PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
+    PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
+    PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
     PgPasskeyRepository, PgPassthroughDeviceRepository, PgPendingUploadRepository,
@@ -999,7 +999,6 @@ async fn build_state(
         Arc::new(PgTemplateRepository::new(connection.clone())),
         Arc::new(PgIsoRepository::new(connection.clone())),
         Arc::new(PgMediaGroupRepository::new(connection.clone())),
-        Arc::new(PgDistributionRepository::new(connection.clone())),
         gateway.clone(),
         nodes.clone(),
         audited_tasks(),
@@ -1013,12 +1012,15 @@ async fn build_state(
         servers.clone(),
         audited_tasks(),
     ));
-    let firewall = Arc::new(FirewallService::new(
-        Arc::new(PgFirewallPlanRepository::new(connection.clone())),
-        Arc::new(PgServerFirewallRepository::new(connection.clone())),
-        servers.clone(),
-        gateway.clone(),
-    ));
+    let firewall = Arc::new(
+        FirewallService::new(
+            Arc::new(PgFirewallPlanRepository::new(connection.clone())),
+            Arc::new(PgServerFirewallRepository::new(connection.clone())),
+            servers.clone(),
+            gateway.clone(),
+        )
+        .with_addresses(networking.clone()),
+    );
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
         config.signed_url_secret.clone().into_bytes(),
         Arc::clone(&clock),

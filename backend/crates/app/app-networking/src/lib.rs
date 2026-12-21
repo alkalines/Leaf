@@ -16,10 +16,10 @@ use std::sync::Arc;
 
 use domain_networking::{
     BandwidthRecord, BandwidthSample, IpAddressId, IpLogAction, IpLogEntry, IpPool, IpPoolId,
-    IpPoolRepository, Ipv4Cidr, Ipv6Cidr, Ipv6Subnet, Ipv6SubnetId, Ipv6SubnetRepository,
-    NatGateway, NatGatewayId, NetworkOperationsRepository, NodeGroupId, Peering, PeeringId, PoolIp,
-    SecurityGroup, SecurityGroupId, SecurityGroupRepository, SecurityRule, ServerGroupId, Vpc,
-    VpcId, VpcRepository, VpcSubnet, VpcSubnetId,
+    IpPoolRepository, Ipv4Cidr, Ipv6Allocation, Ipv6Cidr, Ipv6Mode, Ipv6Subnet, Ipv6SubnetId,
+    Ipv6SubnetRepository, NatGateway, NatGatewayId, NetworkOperationsRepository, NodeGroupId,
+    Peering, PeeringId, PoolIp, SecurityGroup, SecurityGroupId, SecurityGroupRepository,
+    SecurityRule, ServerGroupId, Vpc, VpcId, VpcRepository, VpcSubnet, VpcSubnetId, router_address,
 };
 use domain_nodes::NodeGateway;
 use domain_platform::TemplateMailer;
@@ -77,6 +77,8 @@ pub struct NewIpv6Subnet {
     pub nodes: Vec<NodeId>,
     /// Node groups whose member nodes the subnet serves.
     pub node_groups: Vec<NodeGroupId>,
+    /// How the subnet hands public addresses to servers.
+    pub mode: Ipv6Mode,
 }
 
 /// What a caller supplies to update an IPv6 subnet's editable settings.
@@ -90,6 +92,9 @@ pub struct UpdateIpv6Subnet {
     pub nodes: Vec<NodeId>,
     /// Node groups whose member nodes the subnet serves.
     pub node_groups: Vec<NodeGroupId>,
+    /// How the subnet hands public addresses to servers; absent keeps the
+    /// current mode.
+    pub mode: Option<Ipv6Mode>,
 }
 
 /// The most addresses one range request may add.
@@ -522,6 +527,43 @@ impl NetworkingService {
                 self.audit.append(&draft).await?;
             }
         }
+        for mut subnet in self.ipv6.list().await? {
+            let released = subnet.release_server(server);
+            if released.is_empty() {
+                continue;
+            }
+            self.ipv6.update(&subnet).await?;
+            for allocation in released {
+                let (log_address, text) = ipv6_allocation_text(&allocation);
+                self.operations
+                    .append_ip_log(&IpLogEntry::new(
+                        domain_networking::IpLogId::new(),
+                        Some(server),
+                        log_address,
+                        log_actor,
+                        IpLogAction::Release,
+                        now,
+                    ))
+                    .await?;
+                let changes: Vec<FieldChange> = [
+                    FieldChange::diff("state", Some(json!("assigned")), Some(json!("free"))),
+                    FieldChange::diff("server_id", Some(json!(server.to_string())), None),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                self.audit_ipv6(
+                    &context,
+                    server,
+                    &subnet,
+                    &text,
+                    AuditEvent::IpAllocationReleased,
+                    changes,
+                    now,
+                )
+                .await?;
+            }
+        }
         Ok(())
     }
 
@@ -603,6 +645,7 @@ impl NetworkingService {
         ensure_dns_limit(&new.dns_servers)?;
         let cidr = Ipv6Cidr::parse(&new.cidr)?;
         let mut subnet = Ipv6Subnet::new(Ipv6SubnetId::new(), new.name, cidr, new.gateway)?;
+        subnet.set_mode(new.mode)?;
         subnet.set_dns_servers(new.dns_servers);
         subnet.set_nodes(new.nodes);
         subnet.set_node_groups(new.node_groups);
@@ -610,15 +653,15 @@ impl NetworkingService {
         Ok(subnet)
     }
 
-    /// Update an IPv6 subnet's name, DNS servers, nodes, and node groups.
+    /// Update an IPv6 subnet's name, mode, DNS servers, nodes, and node groups.
     ///
     /// The network, gateway, and allocations stay unchanged.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown subnet and
-    /// [`DomainError::Validation`] for a blank name or more than two DNS
-    /// servers.
+    /// [`DomainError::Validation`] for a blank name, more than two DNS
+    /// servers, or a mode incompatible with the subnet or its allocations.
     pub async fn update_ipv6(
         &self,
         id: Ipv6SubnetId,
@@ -631,6 +674,9 @@ impl NetworkingService {
             .await?
             .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
         subnet.rename(update.name)?;
+        if let Some(mode) = update.mode {
+            subnet.set_mode(mode)?;
+        }
         subnet.set_dns_servers(update.dns_servers);
         subnet.set_nodes(update.nodes);
         subnet.set_node_groups(update.node_groups);
@@ -683,6 +729,175 @@ impl NetworkingService {
             }));
         self.audit.append(&draft).await?;
         Ok(address)
+    }
+
+    /// Grant a delegated `/64` router prefix from a subnet to an existing
+    /// server on one of the subnet's nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown subnet or server,
+    /// [`DomainError::Validation`] when the subnet does not serve the server's
+    /// node or its mode does not allocate router prefixes, and
+    /// [`DomainError::Conflict`] when the server already has a prefix or the
+    /// subnet has no free `/64` block.
+    pub async fn allocate_router_prefix(
+        &self,
+        id: Ipv6SubnetId,
+        server: ServerId,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Ipv6Cidr, DomainError> {
+        let context: AuditContext = actor.into();
+        let now = jiff::Timestamp::now();
+        let mut subnet = self
+            .ipv6
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
+        let record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if !self.subnet_serves_node(&subnet, record.node_id()).await? {
+            return Err(DomainError::validation(
+                "server",
+                "the server is not on a node this subnet serves",
+            ));
+        }
+        let prefix = subnet.allocate_router_prefix(server)?;
+        self.ipv6.update(&subnet).await?;
+        let (log_address, text) = ipv6_allocation_text(&Ipv6Allocation::Router(prefix));
+        self.operations
+            .append_ip_log(&IpLogEntry::new(
+                domain_networking::IpLogId::new(),
+                Some(server),
+                log_address,
+                context.user_id(),
+                IpLogAction::Allocate,
+                now,
+            ))
+            .await?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff("state", None, Some(json!("assigned"))),
+            FieldChange::diff("server_id", None, Some(json!(server.to_string()))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.audit_ipv6(
+            &context,
+            server,
+            &subnet,
+            &text,
+            AuditEvent::IpAllocationCreated,
+            changes,
+            now,
+        )
+        .await?;
+        Ok(prefix)
+    }
+
+    async fn subnet_serves_node(
+        &self,
+        subnet: &Ipv6Subnet,
+        node: NodeId,
+    ) -> Result<bool, DomainError> {
+        if subnet.nodes().contains(&node) {
+            return Ok(true);
+        }
+        let groups = self.node_group_ids_of(node).await?;
+        Ok(subnet
+            .node_groups()
+            .iter()
+            .any(|group| groups.contains(group)))
+    }
+
+    async fn allocate_ipv6_for(
+        &self,
+        id: Ipv6SubnetId,
+        server: ServerId,
+        actor: UserId,
+        now: jiff::Timestamp,
+    ) -> Result<Ipv6Allocation, DomainError> {
+        let context: AuditContext = actor.into();
+        let mut subnet = self
+            .ipv6
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
+        let allocation = if subnet.mode().allows_address() {
+            Ipv6Allocation::Address(subnet.allocate_address_for(server)?)
+        } else {
+            Ipv6Allocation::Router(subnet.allocate_router_prefix(server)?)
+        };
+        self.ipv6.update(&subnet).await?;
+        let (log_address, text) = ipv6_allocation_text(&allocation);
+        self.operations
+            .append_ip_log(&IpLogEntry::new(
+                domain_networking::IpLogId::new(),
+                Some(server),
+                log_address,
+                context.user_id(),
+                IpLogAction::Allocate,
+                now,
+            ))
+            .await?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff("state", None, Some(json!("assigned"))),
+            FieldChange::diff("server_id", None, Some(json!(server.to_string()))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.audit_ipv6(
+            &context,
+            server,
+            &subnet,
+            &text,
+            AuditEvent::IpAllocationCreated,
+            changes,
+            now,
+        )
+        .await?;
+        Ok(allocation)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the audit draft needs the context, server, subnet, address, event, changes, and time"
+    )]
+    async fn audit_ipv6(
+        &self,
+        context: &AuditContext,
+        server: ServerId,
+        subnet: &Ipv6Subnet,
+        address: &str,
+        event: AuditEvent,
+        changes: Vec<FieldChange>,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let record = self.servers.find_by_id(server).await?;
+        let subject = AuditSubject::new(
+            SubjectType::IpAllocation,
+            address.to_owned(),
+            Some(subnet.name().to_owned()),
+        )?;
+        let draft = scoped_to_server(
+            context
+                .draft(event, now)
+                .with_outcome(AuditOutcome::Success)
+                .with_server(server)
+                .with_subject(subject)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "subnet_id": subnet.id().to_string(),
+                    "address": address,
+                    "server_id": server.to_string(),
+                })),
+            record.as_ref(),
+        );
+        self.audit.append(&draft).await.map(|_| ())
     }
 
     /// Create a VPC.
@@ -1194,18 +1409,16 @@ impl domain_servers::ServerAddressAllocator for NetworkingService {
                 pool_id: Some(pool_id.to_string()),
                 primary: ip.is_primary(),
                 ipv6: false,
+                router: false,
             });
         }
         if ipv6 {
             let subnets = self.subnets_on(node).await?;
             if let Some(subnet) = subnets.first() {
-                let address = self.allocate_ipv6(subnet.id(), actor).await?;
-                allocated.push(domain_servers::ServerAddress {
-                    address: address.to_string(),
-                    pool_id: None,
-                    primary: false,
-                    ipv6: true,
-                });
+                let allocation = self
+                    .allocate_ipv6_for(subnet.id(), server, actor, jiff::Timestamp::now())
+                    .await?;
+                allocated.push(server_address(&allocation));
             }
         }
         Ok(allocated)
@@ -1228,7 +1441,13 @@ impl domain_servers::ServerAddressAllocator for NetworkingService {
                     pool_id: Some(pool.id().to_string()),
                     primary: ip.is_primary(),
                     ipv6: false,
+                    router: false,
                 });
+            }
+        }
+        for subnet in self.ipv6.list().await? {
+            for allocation in subnet.allocations_for(server) {
+                addresses.push(server_address(&allocation));
             }
         }
         Ok(addresses)
@@ -1251,4 +1470,33 @@ fn scoped_to_server(mut draft: AuditDraft, server: Option<&domain_servers::Serve
         }
     }
     draft
+}
+
+fn server_address(allocation: &Ipv6Allocation) -> domain_servers::ServerAddress {
+    match allocation {
+        Ipv6Allocation::Address(address) => domain_servers::ServerAddress {
+            address: address.to_string(),
+            pool_id: None,
+            primary: false,
+            ipv6: true,
+            router: false,
+        },
+        Ipv6Allocation::Router(prefix) => domain_servers::ServerAddress {
+            address: format!("{}/{}", prefix.network(), prefix.prefix()),
+            pool_id: None,
+            primary: false,
+            ipv6: true,
+            router: true,
+        },
+    }
+}
+
+fn ipv6_allocation_text(allocation: &Ipv6Allocation) -> (IpAddr, String) {
+    match allocation {
+        Ipv6Allocation::Address(address) => (IpAddr::V6(*address), address.to_string()),
+        Ipv6Allocation::Router(prefix) => (
+            IpAddr::V6(router_address(*prefix)),
+            format!("{}/{}", prefix.network(), prefix.prefix()),
+        ),
+    }
 }

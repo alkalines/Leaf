@@ -46,6 +46,8 @@ members = [
     "crates/node/provider-incus",
     "crates/node/provider-wings",
     "crates/node/wings-shim",
+    "crates/node/nft-firewall",
+    "crates/node/upnp-igd",
     "crates/e2e",
     "crates/workspace-hack",
     "bins/api",
@@ -158,7 +160,9 @@ app-platform = { path = "crates/app/app-platform" }
 http-media = { path = "crates/http/http-media" }
 http-storage = { path = "crates/http/http-storage" }
 http-networking = { path = "crates/http/http-networking" }
+nft-firewall = { path = "crates/node/nft-firewall" }
 http-firewall = { path = "crates/http/http-firewall" }
+upnp-igd = { path = "crates/node/upnp-igd" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
 http-extensions = { path = "crates/http/http-extensions" }

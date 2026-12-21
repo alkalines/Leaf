@@ -88,12 +88,7 @@ export function AdminMediaIsosSections({
           title: "Name",
           cell: (row) => (
             <div className="flex items-center gap-2">
-              <OsArtwork
-                distribution={row.distribution}
-                mediaGroupArtwork={
-                  groups.find((group) => group.id === row.media_group)?.artwork
-                }
-              />
+              <OsArtwork distribution={row.distribution} />
               <span className="font-medium">{row.name}</span>
             </div>
           ),

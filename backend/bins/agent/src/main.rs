@@ -10,7 +10,7 @@ mod providers;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_core::{MockProvider, ProviderRegistry, TransferVerifier};
+use agent_core::{InstanceFirewallProvider, MockProvider, ProviderRegistry, TransferVerifier};
 use agent_grpc::{NodeAgentService, NodeIdentity};
 use anyhow::{Context, bail};
 use leaf_config::AgentConfig;
@@ -65,7 +65,28 @@ fn issue_node_cert(config: &AgentConfig) -> anyhow::Result<()> {
 async fn serve(config: AgentConfig, logs: Arc<leaf_telemetry::LogBuffer>) -> anyhow::Result<()> {
     let material = CertificateMaterial::load(&config)?;
     let registry = registry_for(&config)?;
-
+    let firewall = firewall_for(&config);
+    if config.upnp_enabled {
+        let ssdp_bind = config
+            .upnp_ssdp_bind
+            .parse()
+            .context("parsing AGENT_UPNP_SSDP_BIND")?;
+        let http_bind = config
+            .upnp_http_bind
+            .parse()
+            .context("parsing AGENT_UPNP_HTTP_BIND")?;
+        let gateway = Arc::new(upnp_igd::UpnpGateway::new(
+            Arc::clone(&firewall),
+            config.upnp_max_ttl_seconds,
+        ));
+        let location_host = config.upnp_location_host.clone();
+        tokio::spawn(async move {
+            if let Err(error) = upnp_igd::serve(gateway, ssdp_bind, http_bind, &location_host).await
+            {
+                tracing::error!(%error, "upnp gateway stopped");
+            }
+        });
+    }
     let service = NodeAgentService::new(
         Arc::new(registry),
         NodeIdentity {
@@ -77,6 +98,7 @@ async fn serve(config: AgentConfig, logs: Arc<leaf_telemetry::LogBuffer>) -> any
         Arc::new(node_stats),
         Arc::new(host::HostSystem::new(&config, logs)),
     )
+    .with_firewall(firewall)
     .with_transfer_verifier(Arc::new(TransferVerifier::system(
         config.signed_url_secret.clone().into_bytes(),
         config.upload_limit_bytes,
@@ -173,6 +195,19 @@ fn registry_for(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     }
 
     Ok(registry)
+}
+
+/// The node firewall for this agent: deterministic in mock mode, nftables for
+/// the real provider.
+fn firewall_for(config: &AgentConfig) -> Arc<dyn InstanceFirewallProvider> {
+    match config.provider.as_str() {
+        "mock" => Arc::new(agent_core::MockInstanceFirewall::default()),
+        _ => Arc::new(
+            nft_firewall::NftFirewallManager::system(Arc::new(nft_firewall::SystemCommandRunner))
+                .with_uplink(config.firewall_uplink.clone())
+                .with_state_path(config.firewall_state_path.clone()),
+        ),
+    }
 }
 
 /// A node-level reading, from the host's own `/proc`.

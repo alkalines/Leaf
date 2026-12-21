@@ -22,7 +22,7 @@ The local Docker development workflow: images built from source inside Docker, a
 
 ### Requirement: Dev stack runs prebuilt binaries
 
-`just dev-up` SHALL start the dev stack from the built panel image: Postgres, migrations, the development certificates when missing, the panel API, the mock agent and the job worker, and SHALL NOT compile source inside any container. Starting a container SHALL run its already-built binary. `just dev-up` SHALL reconcile the mock node `agent` record so it points at the compose agent on port `7171`, and SHALL wait until the worker heartbeat reports that node online.
+`just dev-up` SHALL start the dev stack from the built panel image: Postgres, migrations, the development certificates when missing, the panel API, the mock agent and the job worker, and SHALL NOT compile source inside any container. Starting a container SHALL run its already-built binary.
 
 #### Scenario: Stack starts without compiling
 
@@ -34,24 +34,56 @@ The local Docker development workflow: images built from source inside Docker, a
 - **WHEN** `just dev-up` runs on a clean database with no certificates
 - **THEN** it applies the migrations and issues the development certificates before starting the panel, agent and worker services
 
+### Requirement: Mock node is ready to host a server
+
+Before starting the services, `just dev-up` SHALL reconcile the mock node `agent` record so it points at the compose agent on port `7171` and SHALL seed free port allocations on that node, so a server can be created without adding an allocation by hand. `just dev-up` SHALL wait until the worker heartbeat reports that node online.
+
 #### Scenario: Stale mock node record is repaired
 
 - **WHEN** `just dev-up` runs against a database where the `agent` node points at a loopback address or another hostname
-- **THEN** the seed updates the record to hostname `agent` on port `7171`, and the worker heartbeat brings the node online
+- **THEN** the seed updates the record to hostname `agent` on port `7171` before the services start, and the worker heartbeat brings the node online
 
 #### Scenario: Mock node is online when dev-up returns
 
 - **WHEN** `just dev-up` completes against the running stack
 - **THEN** the `agent` node reports status `online`
 
-### Requirement: `just dev` builds every image, starts the stack, and starts the frontend
+#### Scenario: Mock node has free allocations when dev-up returns
 
-`just dev` SHALL build every Docker image, start the backend dev stack with `just dev-up`, and then start the frontend dev server with `just web`, so the panel API answers on `127.0.0.1:8080` and Vite serves the panel on `http://localhost:5173`.
+- **WHEN** `just dev-up` completes, on a clean database or one left by an earlier run
+- **THEN** the `agent` node has at least one free port allocation, so creating a VM or container succeeds without adding an allocation by hand
 
-#### Scenario: One command builds, starts the stack, and serves the frontend
+### Requirement: Real node dev stack runs on Incus
+
+`just dev-real` SHALL start the dev stack against the real-provider node in the node container and wait until the worker heartbeat reports `node-1` online. `just dev` SHALL build every Docker image, start this real-node stack, and start the frontend dev server with `just web`.
+
+#### Scenario: Real node is online when dev-real returns
+
+- **WHEN** `just dev-real` completes against a host with Docker access and KVM
+- **THEN** the `node-1` node reports status `online`, the mock node `agent` is offline, and creating a VM on `node-1` reaches the real-provider agent in the node container
+
+#### Scenario: One command builds, starts the real stack, and serves the frontend
 
 - **WHEN** `just dev` runs on a host with Docker access and Bun
-- **THEN** every Docker image is built, the panel, agent and worker services are running from the built panel image, the `agent` node is online, and Vite starts on `http://localhost:5173`
+- **THEN** every Docker image is built, the node runtime and real-provider agent are running, `node-1` is online, and Vite starts on `http://localhost:5173`
+
+### Requirement: Node Incus WebUI is reachable from the host
+
+The node container's Incus HTTPS API SHALL be reachable on host loopback `127.0.0.1:18443`, and `just node-webui` SHALL configure it as the host's `leaf-node` Incus remote and print how to open its WebUI.
+
+#### Scenario: Node Incus WebUI is reachable from the host
+
+- **WHEN** the node container is up and `just node-webui` runs
+- **THEN** the node's Incus HTTPS API answers on `127.0.0.1:18443`, the host's `leaf-node` remote points at it, and the output names the `incus webui` command for `leaf-node:`
+
+### Requirement: Mock stack remains available
+
+`just dev-up` SHALL start the mock stack without requiring the node container.
+
+#### Scenario: Mock stack starts independently
+
+- **WHEN** `just dev-up` runs
+- **THEN** the mock agent and mock node `agent` start without requiring the node container
 
 ### Requirement: Database tests run in a dedicated database
 
@@ -59,7 +91,7 @@ The local Docker development workflow: images built from source inside Docker, a
 
 #### Scenario: Database tests run while the dev stack is up
 
-- **WHEN** `just test-db` runs while `just dev` services are using the `leaf` database
+- **WHEN** `just test-db` runs while the dev stack services are using the `leaf` database
 - **THEN** the tests run in `leaf_test` without locking or clearing the dev stack's tables, and the dev stack's node stays online
 
 #### Scenario: Fresh test database is prepared

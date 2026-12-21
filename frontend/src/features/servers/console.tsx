@@ -1,6 +1,14 @@
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
-import { Copy, Download } from "lucide-react"
+import type RFB from "@novnc/novnc"
+import {
+  ClipboardPaste,
+  Copy,
+  Download,
+  Keyboard,
+  Maximize,
+  RefreshCw,
+} from "lucide-react"
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -19,11 +27,61 @@ import {
 import { ErrorText } from "@/components/interface/primitives"
 import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { connect, socketUrl } from "@/lib/socket"
 import { consolePreferences } from "./console-preferences"
+
+type VncShortcut = {
+  label: string
+  ctrlAltDel?: boolean
+  keys?: { keysym: number; code: string }[]
+}
+
+const VNC_SHORTCUTS: VncShortcut[] = [
+  { label: "Ctrl+Alt+Del", ctrlAltDel: true },
+  {
+    label: "Ctrl+Alt+Backspace",
+    keys: [
+      { keysym: 0xffe3, code: "ControlLeft" },
+      { keysym: 0xffe9, code: "AltLeft" },
+      { keysym: 0xff08, code: "Backspace" },
+    ],
+  },
+  {
+    label: "Alt+Tab",
+    keys: [
+      { keysym: 0xffe9, code: "AltLeft" },
+      { keysym: 0xff09, code: "Tab" },
+    ],
+  },
+  {
+    label: "Ctrl+Shift+Esc",
+    keys: [
+      { keysym: 0xffe3, code: "ControlLeft" },
+      { keysym: 0xffe1, code: "ShiftLeft" },
+      { keysym: 0xff1b, code: "Escape" },
+    ],
+  },
+]
+
+const VNC_RETRY_LIMIT = 10
+const VNC_RETRY_INTERVAL_MS = 3000
 
 /// The browser console attached to a server.
 ///
@@ -50,7 +108,13 @@ export function Console({
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
   const output = useRef("")
+  const sendResize = useRef<() => void>(() => {})
   const [vncError, setVncError] = useState<string | null>(null)
+  const [vncConnected, setVncConnected] = useState(false)
+  const [vncRetrying, setVncRetrying] = useState(false)
+  const rfb = useRef<RFB | null>(null)
+  const vncRetryCount = useRef(0)
+  const [vncAttempt, setVncAttempt] = useState(0)
   const [socketError, setSocketError] = useState<string | null>(null)
   const [hasOutput, setHasOutput] = useState(false)
   const [command, setCommand] = useState("")
@@ -93,6 +157,7 @@ export function Console({
       if (rows !== undefined) {
         term.resize(term.cols, rows)
       }
+      sendResize.current()
     }
     window.addEventListener("resize", resize)
     const observer =
@@ -137,6 +202,7 @@ export function Console({
         if (!disposed) {
           setSocketError(null)
         }
+        sendResize.current()
       },
       onClose: () => {
         if (!disposed) {
@@ -146,6 +212,15 @@ export function Console({
         }
       },
     })
+    sendResize.current = () => {
+      socket.send(
+        JSON.stringify({
+          type: "resize",
+          columns: term.cols,
+          rows: term.rows,
+        }),
+      )
+    }
 
     const typed = term.onData((input) => {
       socket.send(input)
@@ -153,6 +228,7 @@ export function Console({
 
     return () => {
       disposed = true
+      sendResize.current = () => {}
       typed.dispose()
       socket.close()
     }
@@ -185,6 +261,15 @@ export function Console({
     wasRunning.current = running
   }, [running])
 
+  // A different server, a restart, or a mode switch starts a fresh VNC
+  // retry budget; automatic retries only change the attempt counter.
+  useEffect(() => {
+    vncRetryCount.current = 0
+    setVncConnected(false)
+    setVncRetrying(false)
+    setVncError(null)
+  }, [serverId, running, mode])
+
   // A VM's console is the noVNC client over the panel's VNC websocket proxy.
   // The session call returns the password the node expects; the proxy itself
   // opens the node session with the server's stored keymap and password.
@@ -194,8 +279,33 @@ export function Console({
     }
 
     let disposed = false
-    let client: { disconnect: () => void } | null = null
-    setVncError(null)
+    let detach = () => {}
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+
+    const fail = (message: string) => {
+      if (disposed) {
+        return
+      }
+      setVncConnected(false)
+      if (vncRetryCount.current >= VNC_RETRY_LIMIT) {
+        setVncRetrying(false)
+        setVncError(message)
+
+        return
+      }
+      vncRetryCount.current += 1
+      setVncRetrying(true)
+      setVncError(
+        `${message} Reconnecting (${vncRetryCount.current}/${VNC_RETRY_LIMIT})…`,
+      )
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined
+        if (!disposed) {
+          setVncError(null)
+          setVncAttempt((attempt) => attempt + 1)
+        }
+      }, VNC_RETRY_INTERVAL_MS)
+    }
 
     const attach = async () => {
       try {
@@ -211,16 +321,39 @@ export function Console({
         }
 
         const url = socketUrl(`/api/v1/servers/${serverId}/vnc`)
-        const rfb = new RFB(host.current, url, {
+        const client = new RFB(host.current, url, {
           credentials: { password: data.password },
         })
-        rfb.scaleViewport = true
-        rfb.focus()
-        client = rfb
-      } catch (error) {
-        if (!disposed) {
-          setVncError(toApiError(error).message)
+        rfb.current = client
+        const connected = () => {
+          if (!disposed) {
+            vncRetryCount.current = 0
+            setVncConnected(true)
+            setVncRetrying(false)
+            setVncError(null)
+          }
         }
+        const disconnected = () => {
+          fail(
+            "The VNC session closed. Restart the virtual machine or try again.",
+          )
+        }
+        const securityFailure = () => {
+          fail("The VNC session failed authentication.")
+        }
+        client.addEventListener("connect", connected)
+        client.addEventListener("disconnect", disconnected)
+        client.addEventListener("securityfailure", securityFailure)
+        client.scaleViewport = true
+        client.focus()
+        detach = () => {
+          client.removeEventListener("connect", connected)
+          client.removeEventListener("disconnect", disconnected)
+          client.removeEventListener("securityfailure", securityFailure)
+          client.disconnect()
+        }
+      } catch (error) {
+        fail(toApiError(error).message)
       }
     }
 
@@ -228,12 +361,11 @@ export function Console({
 
     return () => {
       disposed = true
-      if (client) {
-        client.disconnect()
-        client = null
-      }
+      clearTimeout(retryTimer)
+      rfb.current = null
+      detach()
     }
-  }, [serverId, usesVnc, running])
+  }, [serverId, usesVnc, running, vncAttempt])
 
   async function loadHistory(): Promise<void> {
     const id = serverId
@@ -339,52 +471,175 @@ export function Console({
     URL.revokeObjectURL(url)
   }
 
-  const headerActions = (
-    <>
+  function reconnectVnc() {
+    vncRetryCount.current = 0
+    setVncRetrying(false)
+    setVncError(null)
+    setVncAttempt((attempt) => attempt + 1)
+  }
+
+  async function sendClipboard() {
+    const client = rfb.current
+    if (!client) {
+      return
+    }
+    if (!navigator.clipboard?.readText) {
+      toast.error("Clipboard access is not available.")
+
+      return
+    }
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text.length > 0) {
+        client.clipboardPasteFrom(text)
+      }
+    } catch {
+      toast.error("Could not read the clipboard.")
+    }
+  }
+
+  function toggleFullscreen() {
+    const container = host.current
+    if (!container) {
+      return
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.()
+
+      return
+    }
+    void container.requestFullscreen?.()
+  }
+
+  function sendShortcut(shortcut: VncShortcut) {
+    const client = rfb.current
+    if (!client) {
+      return
+    }
+    if (shortcut.ctrlAltDel) {
+      client.sendCtrlAltDel()
+
+      return
+    }
+    for (const key of shortcut.keys ?? []) {
+      client.sendKey(key.keysym, key.code, true)
+    }
+    for (const key of [...(shortcut.keys ?? [])].reverse()) {
+      client.sendKey(key.keysym, key.code, false)
+    }
+  }
+
+  const vncControls = (
+    <ButtonGroup aria-label="VNC console actions">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" size="sm">
+            <Keyboard />
+            Shortcuts
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {VNC_SHORTCUTS.map((shortcut) => (
+            <DropdownMenuItem
+              key={shortcut.label}
+              onSelect={() => sendShortcut(shortcut)}
+            >
+              {shortcut.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Button
         type="button"
-        variant="ghost"
-        size="icon-sm"
+        variant="outline"
+        size="sm"
+        aria-label="Send clipboard"
+        onClick={() => void sendClipboard()}
+      >
+        <ClipboardPaste />
+        Clipboard
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label="Fullscreen"
+        onClick={toggleFullscreen}
+      >
+        <Maximize />
+        Fullscreen
+      </Button>
+      {!vncConnected ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label="Reconnect VNC"
+          disabled={vncRetrying}
+          onClick={reconnectVnc}
+        >
+          <RefreshCw />
+          Reconnect
+        </Button>
+      ) : null}
+    </ButtonGroup>
+  )
+
+  const headerActions = (
+    <ButtonGroup aria-label="Serial console actions">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
         aria-label="Copy console output"
         onClick={() => void copyOutput()}
       >
         <Copy />
+        Copy
       </Button>
       <Button
         type="button"
-        variant="ghost"
-        size="icon-sm"
+        variant="outline"
+        size="sm"
         aria-label="Download console output"
         onClick={downloadOutput}
       >
         <Download />
+        Download
       </Button>
-    </>
+    </ButtonGroup>
   )
 
   if (kind === "vm") {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
-        <ConsoleHeader name={name} status={status}>
-          <Button
-            type="button"
-            size="sm"
-            variant={mode === "vnc" ? "default" : "outline"}
-            aria-pressed={mode === "vnc"}
-            onClick={() => setMode("vnc")}
-          >
-            VNC
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={mode === "serial" ? "default" : "outline"}
-            aria-pressed={mode === "serial"}
-            onClick={() => setMode("serial")}
-          >
-            Serial
-          </Button>
-          {mode === "serial" ? headerActions : null}
+        <ConsoleHeader
+          name={name}
+          status={status}
+          center={
+            <Select
+              value={mode}
+              onValueChange={(value) => {
+                if (value === "vnc" || value === "serial") {
+                  setMode(value)
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Console mode"
+                className="w-28"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="vnc">VNC</SelectItem>
+                <SelectItem value="serial">Serial</SelectItem>
+              </SelectContent>
+            </Select>
+          }
+        >
+          {mode === "serial" ? headerActions : vncControls}
         </ConsoleHeader>
         {mode === "vnc" ? (
           !running ? (
@@ -392,7 +647,20 @@ export function Console({
               Start the server to attach a console.
             </ConsolePlaceholder>
           ) : vncError ? (
-            <ConsolePlaceholder destructive>{vncError}</ConsolePlaceholder>
+            <ConsolePlaceholder destructive>
+              <div className="flex flex-col items-center gap-3">
+                <span>{vncError}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={vncRetrying}
+                  onClick={reconnectVnc}
+                >
+                  Reconnect
+                </Button>
+              </div>
+            </ConsolePlaceholder>
           ) : (
             <div
               ref={host}
@@ -485,22 +753,33 @@ export function Console({
 function ConsoleHeader({
   name,
   status,
+  center,
   children,
 }: {
   name: string
   status: string
+  center?: ReactNode
   children?: ReactNode
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-b bg-background px-3 py-1.5">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b bg-background px-3 py-1.5">
       <p className="flex min-w-0 items-center gap-1.5 text-xs">
         <span className="truncate font-medium text-foreground">{name}</span>
         <span className="text-muted-foreground">~</span>
         <StatusBadge tone={serverStatusTone(status)}>{status}</StatusBadge>
       </p>
+      {center ? (
+        <div className="flex items-center justify-center gap-2">{center}</div>
+      ) : (
+        <span />
+      )}
       {children ? (
-        <div className="flex shrink-0 items-center gap-1">{children}</div>
-      ) : null}
+        <div className="flex shrink-0 items-center justify-end gap-1">
+          {children}
+        </div>
+      ) : (
+        <span />
+      )}
     </div>
   )
 }

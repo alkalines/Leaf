@@ -529,32 +529,6 @@ async fn parity_media_flow(panel: &Panel) {
         "media group deleted",
     )
     .await;
-
-    let distribution = expect_status(
-        panel
-            .post_json(
-                "/api/v1/distributions",
-                json!({
-                    "name": "Alpine",
-                    "version": "3.22",
-                    "family": "linux",
-                    "architecture": "x86_64"
-                }),
-            )
-            .await,
-        StatusCode::CREATED,
-        "distribution created",
-    )
-    .await;
-    let distribution_id = distribution["id"].as_str().expect("a distribution id");
-    expect_status(
-        panel
-            .delete(&format!("/api/v1/distributions/{distribution_id}"))
-            .await,
-        StatusCode::NO_CONTENT,
-        "distribution deleted",
-    )
-    .await;
 }
 
 async fn parity_storage_flow(panel: &Panel, node_id: &str) {

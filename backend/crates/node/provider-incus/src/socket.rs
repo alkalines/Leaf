@@ -9,13 +9,15 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use futures::{SinkExt, StreamExt, stream};
 use incus_client::apis::configuration::Configuration;
-use incus_client::unix_socket::unix_socket_configuration;
+use incus_client::unix_socket::{resolve_socket_path, unix_socket_configuration};
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::{
     IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
-    IncusTransport, parse_size_mb, status_of,
+    IncusTransport, IncusWebSocket, image_source, parse_size_mb, status_of,
 };
 
 /// Incus' API version prefix.
@@ -118,70 +120,63 @@ fn operation_of(response: &Value) -> Result<IncusOperation, IncusError> {
     Ok(IncusOperation { id: id.to_owned() })
 }
 
-/// The image the instance starts from, as Incus resolves it.
-///
-/// A bare alias is a local one; `remote:alias` names the remote the node has to
-/// fetch from, and the API wants that remote spelled out rather than its name.
-fn image_source(image: &str) -> Value {
-    let Some((remote, alias)) = image.split_once(':') else {
-        return json!({ "type": "image", "alias": image });
-    };
-
-    match remote {
-        "images" => json!({
-            "type": "image",
-            "alias": alias,
-            "protocol": "simplestreams",
-            "server": "https://images.linuxcontainers.org",
-        }),
-        "ubuntu" => json!({
-            "type": "image",
-            "alias": alias,
-            "protocol": "simplestreams",
-            "server": "https://cloud-images.ubuntu.com/releases",
-        }),
-        // An unknown remote is left to Incus, which reports it by name.
-        _ => json!({ "type": "image", "alias": alias, "server": remote }),
+/// The JSON body Incus receives when creating an instance.
+fn create_body(request: &IncusCreateRequest) -> Value {
+    // Incus takes the instance as a source plus the settings it should have
+    // once it exists; both are part of the same POST.
+    let mut config = json!({
+        "limits.cpu": request.cores.to_string(),
+        "limits.memory": format!("{}MiB", request.memory_mb),
+    });
+    // A VM's VNC console is QEMU's own VNC websocket bound to loopback;
+    // Incus' VGA console is SPICE, which noVNC does not speak. Most images
+    // are not signed for UEFI Secure Boot, so Incus refuses to start them
+    // unless secure boot is disabled explicitly.
+    if request.kind == "virtual-machine"
+        && let Some(object) = config.as_object_mut()
+    {
+        let ports = crate::vnc::ports(&request.name);
+        object.insert(
+            "raw.qemu".to_owned(),
+            json!(crate::vnc::raw_qemu("en-us", ports)),
+        );
+        object.insert("security.secureboot".to_owned(), json!("false"));
     }
-}
 
+    let mut devices = json!({
+        "root": {
+            "type": "disk",
+            "path": "/",
+            "pool": "leaf",
+            "size": format!("{}GiB", request.disk_gb),
+        },
+    });
+    if let Some(network) = &request.network
+        && let Some(object) = devices.as_object_mut()
+    {
+        object.insert(
+            "eth0".to_owned(),
+            json!({ "type": "nic", "name": "eth0", "network": network }),
+        );
+    }
+
+    json!({
+        "name": request.name,
+        "type": request.kind,
+        "source": image_source(&request.image),
+        "config": config,
+        "devices": devices,
+    })
+}
 #[async_trait]
 impl IncusTransport for UnixSocketTransport {
     async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
-        // Incus takes the instance as a source plus the settings it should have
-        // once it exists; both are part of the same POST.
-        let mut config = json!({
-            "limits.cpu": request.cores.to_string(),
-            "limits.memory": format!("{}MiB", request.memory_mb),
-        });
-        // A VM's VNC console is QEMU's own VNC websocket bound to loopback;
-        // Incus' VGA console is SPICE, which noVNC does not speak.
-        if request.kind == "virtual-machine"
-            && let Some(object) = config.as_object_mut()
-        {
-            let ports = crate::vnc::ports(&request.name);
-            object.insert(
-                "raw.qemu".to_owned(),
-                json!(crate::vnc::raw_qemu("en-us", ports)),
-            );
-        }
-        let body = json!({
-            "name": request.name,
-            "type": request.kind,
-            "source": image_source(&request.image),
-            "config": config,
-            "devices": {
-                "root": {
-                    "type": "disk",
-                    "path": "/",
-                    "pool": "leaf",
-                    "size": format!("{}GiB", request.disk_gb),
-                },
-            },
-        });
-
         let response = self
-            .send(reqwest::Method::POST, "/instances", Some(body))
+            .send(
+                reqwest::Method::POST,
+                "/instances",
+                Some(create_body(request)),
+            )
             .await?;
 
         operation_of(&response)
@@ -341,6 +336,65 @@ impl IncusTransport for UnixSocketTransport {
 
         Ok(IncusFileResponse { headers, body })
     }
+
+    async fn websocket(&self, path: &str) -> Result<IncusWebSocket, IncusError> {
+        let (socket_path, _) = resolve_socket_path(None);
+        let stream = tokio::net::UnixStream::connect(&socket_path)
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))?;
+        let url = format!("ws://localhost{API}{path}");
+        let (websocket, _) = tokio_tungstenite::client_async(url, stream)
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))?;
+        let (mut sink, mut source) = websocket.split();
+        let (input_tx, mut input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+        let (output_tx, output_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    incoming = source.next() => {
+                        match incoming {
+                            Some(Ok(Message::Binary(bytes))) => {
+                                if output_tx.send(bytes.to_vec()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(Ok(Message::Text(text))) => {
+                                if output_tx.send(text.as_bytes().to_vec()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(Ok(Message::Ping(payload))) => {
+                                if sink.send(Message::Pong(payload)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                            Some(Ok(_)) => {}
+                        }
+                    }
+                    outgoing = input_rx.recv() => {
+                        match outgoing {
+                            Some(bytes) => {
+                                if sink.send(Message::Binary(bytes.into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(IncusWebSocket {
+            input: input_tx,
+            output: Box::pin(stream::unfold(output_rx, |mut receiver| async move {
+                receiver.recv().await.map(|bytes| (bytes, receiver))
+            })),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -364,5 +418,51 @@ mod tests {
         assert_eq!(status_of("Stopped"), IncusStatus::Stopped);
         assert_eq!(status_of("Error"), IncusStatus::Error);
         assert_eq!(status_of("Deleting"), IncusStatus::Deleting);
+    }
+
+    #[test]
+    fn a_virtual_machine_disables_secureboot() {
+        let body = create_body(&IncusCreateRequest {
+            name: "leaf-vm".to_owned(),
+            kind: "virtual-machine".to_owned(),
+            image: "images:alpine/3.22".to_owned(),
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 10,
+            network: None,
+        });
+
+        assert_eq!(body["config"]["security.secureboot"], "false");
+    }
+
+    #[test]
+    fn a_container_does_not_set_secureboot() {
+        let body = create_body(&IncusCreateRequest {
+            name: "leaf-container".to_owned(),
+            kind: "container".to_owned(),
+            image: "images:alpine/3.22".to_owned(),
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 10,
+            network: None,
+        });
+
+        assert!(body["config"].get("security.secureboot").is_none());
+    }
+
+    #[test]
+    fn a_network_attaches_eth0_to_the_instance() {
+        let body = create_body(&IncusCreateRequest {
+            name: "leaf-container".to_owned(),
+            kind: "container".to_owned(),
+            image: "images:alpine/3.22".to_owned(),
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 10,
+            network: Some("leaf-abc".to_owned()),
+        });
+
+        assert_eq!(body["devices"]["eth0"]["network"], "leaf-abc");
+        assert_eq!(body["devices"]["eth0"]["type"], "nic");
     }
 }

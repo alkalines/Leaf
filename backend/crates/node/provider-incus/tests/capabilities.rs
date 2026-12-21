@@ -13,11 +13,12 @@ use agent_core::backups::{
     run_backup_contract,
 };
 use agent_core::console::{ConsoleProvider, run_console_contract};
+use agent_core::firewall::instance_network_name;
 use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
     LifecycleProvider, MigrateDiskRequest, MigrateRequest, run_lifecycle_contract,
 };
-use agent_core::media::run_media_contract;
+use agent_core::media::{MediaProvider, OsImage, run_media_contract};
 use agent_core::network::run_network_contract;
 use agent_core::passthrough::run_passthrough_contract;
 use agent_core::provider::{ExternalId, InstanceProvider, RecordingSink};
@@ -27,7 +28,7 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use provider_incus::{
     IncusApi, IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
-    IncusProvider, IncusStatus, IncusTransport,
+    IncusProvider, IncusStatus, IncusTransport, UrlFetcher,
 };
 /// One request the fake recorded: method, path, and optional JSON body.
 type Recorded = (String, String, Option<serde_json::Value>);
@@ -39,6 +40,7 @@ struct FakeIncus {
     instance: Arc<Mutex<serde_json::Value>>,
     backups: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     missing_instances: Arc<Mutex<Vec<String>>>,
+    images: Arc<Mutex<Vec<serde_json::Value>>>,
     export_started: Option<Arc<tokio::sync::Notify>>,
     export_release: Option<Arc<tokio::sync::Notify>>,
 }
@@ -52,6 +54,11 @@ impl Default for FakeIncus {
             }))),
             backups: Arc::default(),
             missing_instances: Arc::default(),
+            images: Arc::new(Mutex::new(vec![serde_json::json!({
+                "fingerprint": "abc",
+                "aliases": [{ "name": "alpine" }],
+                "size": 1024,
+            })])),
             export_started: None,
             export_release: None,
         }
@@ -80,8 +87,28 @@ impl FakeIncus {
         self
     }
 
+    fn with_image_alias(self, alias: &str, fingerprint: &str) -> Self {
+        self.images
+            .lock()
+            .expect("not poisoned")
+            .push(serde_json::json!({
+                "fingerprint": fingerprint,
+                "aliases": [{ "name": alias }],
+                "size": 1024,
+            }));
+        self
+    }
+
     fn recorded(&self) -> Vec<Recorded> {
         self.requests.lock().expect("not poisoned").clone()
+    }
+
+    fn missing(&self, name: &str) -> bool {
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .any(|missing| missing == name)
     }
 
     fn instance_missing(&self, path: &str) -> bool {
@@ -89,11 +116,7 @@ impl FakeIncus {
             return false;
         };
         let instance = rest.split(['/', '?']).next().unwrap_or_default();
-        self.missing_instances
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .any(|missing| missing == instance)
+        self.missing(instance)
     }
 
     fn has_backup(&self, instance: &str, backup: &str) -> bool {
@@ -217,6 +240,12 @@ impl IncusTransport for FakeIncus {
     }
 
     async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
+        if self.missing(name) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
         Ok(IncusInstance {
             name: name.to_owned(),
             status: IncusStatus::Running,
@@ -230,7 +259,13 @@ impl IncusTransport for FakeIncus {
         })
     }
 
-    async fn delete(&self, _name: &str) -> Result<IncusOperation, IncusError> {
+    async fn delete(&self, name: &str) -> Result<IncusOperation, IncusError> {
+        if self.missing(name) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
         Ok(IncusOperation {
             id: "op-delete".to_owned(),
         })
@@ -254,9 +289,35 @@ impl IncusTransport for FakeIncus {
         {
             return answer;
         }
+        if method == "PUT"
+            && path.ends_with("/state")
+            && let Some(action) = body
+                .as_ref()
+                .and_then(|body| body.get("action"))
+                .and_then(serde_json::Value::as_str)
+        {
+            let status = if action == "start" {
+                "Running"
+            } else {
+                "Stopped"
+            };
+            let mut instance = self.instance.lock().expect("not poisoned");
+            if let Some(metadata) = instance.get_mut("metadata") {
+                metadata["status"] = serde_json::json!(status);
+            }
+
+            return Ok(serde_json::json!({ "metadata": {} }));
+        }
         match (method, path) {
+            ("GET", "") => Ok(serde_json::json!({
+                "metadata": { "environment": { "architectures": ["x86_64"], "kernel_architecture": "x86_64" } },
+            })),
+            ("POST", "/networks") => Ok(serde_json::json!({ "metadata": {} })),
+            ("DELETE", path) if path.starts_with("/networks/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
-                "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
+                "metadata": self.images.lock().expect("not poisoned").clone(),
             })),
             ("POST", "/images") => Ok(serde_json::json!({
                 "metadata": { "fingerprint": "abc" },
@@ -397,6 +458,161 @@ async fn the_media_contract_holds_over_the_fake_transport() {
     .await;
 }
 
+struct FakeFetcher {
+    body: Result<Vec<u8>, String>,
+}
+
+#[async_trait]
+impl UrlFetcher for FakeFetcher {
+    async fn fetch(&self, _url: &str, _header: &str) -> Result<Vec<u8>, String> {
+        self.body.clone()
+    }
+}
+
+fn catalog_body() -> Vec<u8> {
+    serde_json::json!({
+        "products": {
+            "debian:12:amd64:default": {
+                "arch": "amd64",
+                "os": "debian",
+                "release": "12",
+                "release_title": "Bookworm",
+                "variant": "default",
+                "aliases": "debian/bookworm,debian/12",
+                "versions": {
+                    "20240101": {
+                        "items": {
+                            "disk-kvm.img": { "ftype": "disk-kvm.img" },
+                            "root.tar.xz": { "ftype": "root.tar.xz" }
+                        }
+                    }
+                }
+            },
+            "debian:12:arm64:default": {
+                "arch": "arm64",
+                "os": "debian",
+                "release": "12",
+                "release_title": "Bookworm",
+                "variant": "default",
+                "aliases": "debian/12",
+                "versions": {
+                    "20240101": {
+                        "items": {
+                            "disk-kvm.img": { "ftype": "disk-kvm.img" }
+                        }
+                    }
+                }
+            },
+            "alpine:3.22:amd64:default": {
+                "arch": "amd64",
+                "os": "alpine",
+                "release": "3.22",
+                "release_title": "",
+                "variant": "default",
+                "aliases": "alpine/3.22",
+                "versions": {
+                    "20240701": {
+                        "items": {
+                            "squashfs": { "ftype": "squashfs" }
+                        }
+                    }
+                }
+            }
+        }
+    })
+    .to_string()
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn list_os_images_filters_the_catalog_to_the_node_architecture() {
+    let fake = FakeIncus::default();
+    let transport: Arc<dyn IncusTransport> = Arc::new(fake.clone());
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(transport))).with_url_fetcher(
+        Arc::new(FakeFetcher {
+            body: Ok(catalog_body()),
+        }),
+    );
+
+    assert!(provider.supports_os_images());
+    let images = provider.list_os_images().await.expect("the catalog lists");
+
+    assert_eq!(
+        images,
+        vec![
+            OsImage {
+                alias: "alpine/3.22".to_owned(),
+                distribution: "alpine".to_owned(),
+                release: "3.22".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: false,
+                container: true,
+            },
+            OsImage {
+                alias: "debian/12".to_owned(),
+                distribution: "debian".to_owned(),
+                release: "Bookworm".to_owned(),
+                variant: "default".to_owned(),
+                architecture: "amd64".to_owned(),
+                vm: true,
+                container: true,
+            },
+        ]
+    );
+    let recorded = fake.recorded();
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "GET" && path.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn list_os_images_maps_a_fetch_failure_to_unavailable() {
+    let provider = provider().with_url_fetcher(Arc::new(FakeFetcher {
+        body: Err("the catalog host is offline".to_owned()),
+    }));
+
+    let error = provider
+        .list_os_images()
+        .await
+        .expect_err("the catalog cannot be fetched");
+
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn list_os_images_maps_a_parse_failure_to_unavailable() {
+    let provider = provider().with_url_fetcher(Arc::new(FakeFetcher {
+        body: Ok(b"not json".to_vec()),
+    }));
+
+    let error = provider
+        .list_os_images()
+        .await
+        .expect_err("the catalog cannot be parsed");
+
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn deleting_a_missing_instance_still_removes_its_network() {
+    let fake = FakeIncus::default().with_missing_instance("leaf-gone");
+    let provider = provider_with(fake.clone());
+
+    provider
+        .delete(&ExternalId::new("gone"))
+        .await
+        .expect("deleting an already-missing instance succeeds");
+
+    let network = instance_network_name("gone").expect("the instance network name");
+    let recorded = fake.recorded();
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == &format!("/networks/{network}")
+    }));
+}
+
 #[tokio::test]
 async fn exec_runs_the_command_and_reads_the_recorded_output() {
     use agent_core::exec::ExecProvider;
@@ -446,6 +662,8 @@ async fn template_download_creates_the_alias_with_the_image() {
                 id: ExternalId::new("ubuntu-24.qcow2"),
                 name: "ubuntu-24.qcow2".to_owned(),
                 source: "https://example.invalid/ubuntu.qcow2".to_owned(),
+                source_kind: "url".to_owned(),
+                instance_kind: None,
             },
             Box::new(RecordingSink::default()),
         )
@@ -463,6 +681,115 @@ async fn template_download_creates_the_alias_with_the_image() {
         body["source"]["url"],
         "https://example.invalid/ubuntu.qcow2"
     );
+    assert_eq!(body["source"]["type"], "url");
+}
+
+#[tokio::test]
+async fn template_download_pulls_an_incus_image_alias() {
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("debian-12"),
+                name: "debian-12".to_owned(),
+                source: "debian/12".to_owned(),
+                source_kind: "incus".to_owned(),
+                instance_kind: None,
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(
+        body,
+        &serde_json::json!({
+            "aliases": [{ "name": "debian-12" }],
+            "source": {
+                "type": "image",
+                "mode": "pull",
+                "protocol": "simplestreams",
+                "server": "https://images.linuxcontainers.org",
+                "alias": "debian/12",
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_vm_template_download_requests_the_virtual_machine_image() {
+    use agent_core::InstanceKind;
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("alpine-3.22"),
+                name: "alpine-3.22".to_owned(),
+                source: "alpine/3.22".to_owned(),
+                source_kind: "incus".to_owned(),
+                instance_kind: Some(InstanceKind::Vm),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["source"]["alias"], "alpine/3.22");
+    assert_eq!(body["source"]["image_type"], "virtual-machine");
+}
+
+#[tokio::test]
+async fn a_container_template_download_requests_the_container_image() {
+    use agent_core::InstanceKind;
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("alpine-3.22-rootfs"),
+                name: "alpine-3.22-rootfs".to_owned(),
+                source: "alpine/3.22".to_owned(),
+                source_kind: "incus".to_owned(),
+                instance_kind: Some(InstanceKind::Container),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["source"]["image_type"], "container");
 }
 
 #[tokio::test]
@@ -496,6 +823,51 @@ async fn the_lifecycle_network_console_and_passthrough_contracts_hold() {
         provider
     })
     .await;
+}
+
+#[tokio::test]
+async fn deleting_a_template_removes_the_image_behind_its_alias() {
+    use agent_core::media::{MediaKind, MediaProvider};
+    use agent_core::provider::ExternalId;
+
+    let fake = FakeIncus::default().with_image_alias("Ubuntu 22.04", "def456");
+    let provider = provider_with(fake.clone());
+
+    provider
+        .delete_media(MediaKind::Template, &ExternalId::new("Ubuntu 22.04"))
+        .await
+        .expect("the template is removed by its alias");
+
+    let recorded = fake.recorded();
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "DELETE" && path == "/images/def456"),
+        "the image behind the alias is deleted: {recorded:?}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_unknown_template_is_not_found() {
+    use agent_core::media::{MediaKind, MediaProvider};
+    use agent_core::provider::ExternalId;
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let error = provider
+        .delete_media(MediaKind::Template, &ExternalId::new("missing-template"))
+        .await
+        .expect_err("no image carries that alias");
+
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error:?}");
+    assert!(
+        !fake
+            .recorded()
+            .iter()
+            .any(|(method, path, _)| method == "DELETE" && path.starts_with("/images/")),
+        "nothing is deleted for an unknown template"
+    );
 }
 
 #[tokio::test]
@@ -592,6 +964,34 @@ async fn open_vnc_on_a_stopped_vm_patches_raw_qemu_and_returns_the_websocket() {
     assert!(
         raw.contains(&format!("websocket=0.0.0.0:{}", ports.websocket)),
         "{raw}"
+    );
+}
+
+#[tokio::test]
+async fn open_vnc_persists_a_generated_password_on_the_instance() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    let session = provider
+        .open_vnc(&ExternalId::new("vm"), "en-us")
+        .await
+        .expect("a session");
+
+    let recorded = fake.recorded();
+    let password_patch = recorded.iter().find(|(method, path, body)| {
+        method == "PATCH"
+            && path == "/instances/leaf-vm"
+            && body
+                .as_ref()
+                .and_then(|body| body.pointer("/config/user.leaf.vnc_password"))
+                .and_then(serde_json::Value::as_str)
+                == Some(session.password.as_str())
+    });
+    assert!(
+        password_patch.is_some(),
+        "the generated VNC password is persisted: {recorded:?}"
     );
 }
 
@@ -807,7 +1207,7 @@ async fn a_stopped_container_rebuild_starts_it_before_exec() {
 }
 
 #[tokio::test]
-async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
+async fn a_stopped_vm_rebuild_reinstalls_from_the_remote_image_and_starts_it() {
     use agent_core::lifecycle::RebuildRequest;
 
     let fake = FakeIncus::default().with_instance(serde_json::json!({
@@ -815,25 +1215,141 @@ async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
     }));
     let provider = provider_with(fake.clone());
 
-    let error = provider
+    provider
         .rebuild(
             &ExternalId::new("vm"),
             RebuildRequest {
-                template: "ubuntu/24.04".to_owned(),
+                template: "images:ubuntu/24.04".to_owned(),
                 root_password: "Long-enough1".to_owned(),
                 hostname: None,
             },
             Box::new(RecordingSink::default()),
         )
         .await
-        .expect_err("a stopped VM cannot take an exec password change");
-    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+        .expect("the VM rebuild completes");
+
+    let recorded = fake.recorded();
+    let rebuild = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/rebuild")
+        .expect("the VM is rebuilt");
+    let start = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("start")
+        })
+        .expect("the VM is started");
+    let exec = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/exec")
+        .expect("the root password is set");
     assert!(
-        fake.recorded()
-            .iter()
-            .all(|(method, path, _)| !(method == "POST" && path.ends_with("/rebuild"))),
-        "{:?}",
-        fake.recorded()
+        rebuild < start,
+        "the start follows the rebuild: {recorded:?}"
+    );
+    assert!(start < exec, "the password follows the start: {recorded:?}");
+    let stop = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("stop")
+        })
+        .expect("the stopped VM is left stopped");
+    assert!(exec < stop, "the stop follows the password: {recorded:?}");
+
+    let (_, _, source) = &recorded[rebuild];
+    let source = source.as_ref().expect("a rebuild body");
+    assert_eq!(source["source"]["alias"], "ubuntu/24.04");
+    assert_eq!(source["source"]["protocol"], "simplestreams");
+    assert_eq!(
+        source["source"]["server"],
+        "https://images.linuxcontainers.org"
+    );
+
+    let (_, _, body) = &recorded[exec];
+    let body = body.as_ref().expect("an exec body");
+    assert_eq!(body["command"][0], "sh");
+    assert_eq!(body["command"][2], r#"printf '%s\n' "$INPUT" | chpasswd"#);
+    assert_eq!(body["environment"]["INPUT"], "root:Long-enough1");
+}
+
+#[tokio::test]
+async fn a_running_vm_rebuild_stops_it_before_rebuilding() {
+    use agent_core::lifecycle::RebuildRequest;
+
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Running", "type": "virtual-machine", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    provider
+        .rebuild(
+            &ExternalId::new("vm"),
+            RebuildRequest {
+                template: "ubuntu:24.04".to_owned(),
+                root_password: "Long-enough1".to_owned(),
+                hostname: None,
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the VM rebuild completes");
+
+    let recorded = fake.recorded();
+    let stop = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("stop")
+        })
+        .expect("the running VM is stopped");
+    let rebuild = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path == "/instances/leaf-vm/rebuild")
+        .expect("the VM is rebuilt");
+    let start = recorded
+        .iter()
+        .position(|(method, path, body)| {
+            method == "PUT"
+                && path == "/instances/leaf-vm/state"
+                && body
+                    .as_ref()
+                    .and_then(|body| body.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("start")
+        })
+        .expect("the VM is started again");
+    assert!(
+        stop < rebuild,
+        "the stop precedes the rebuild: {recorded:?}"
+    );
+    assert!(
+        rebuild < start,
+        "the start follows the rebuild: {recorded:?}"
+    );
+
+    let (_, _, source) = &recorded[rebuild];
+    let source = source.as_ref().expect("a rebuild body");
+    assert_eq!(source["source"]["alias"], "24.04");
+    assert_eq!(
+        source["source"]["server"],
+        "https://cloud-images.ubuntu.com/releases"
     );
 }
 

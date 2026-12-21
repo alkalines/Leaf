@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
@@ -93,23 +100,64 @@ vi.mock("@xterm/addon-fit", () => ({
   },
 }))
 
-/// Stand-in for the noVNC RFB client, recording what the console attached.
+/// Stand-in for the noVNC RFB client, recording what the console attached and
+/// what controls the user triggered on it.
 const rfbAttachments: { url: string; password?: string }[] = []
+const rfbClients: FakeRfb[] = []
+const rfbKeys: { keysym: number; code: string; down: boolean }[] = []
+const rfbClipboards: string[] = []
+let rfbCtrlAltDel = 0
+let rfbDisconnects = 0
 
-vi.mock("@novnc/novnc", () => ({
-  default: class {
-    scaleViewport = false
-    constructor(
-      _target: HTMLElement,
-      url: string,
-      options?: { credentials?: { password?: string } },
-    ) {
-      rfbAttachments.push({ url, password: options?.credentials?.password })
+class FakeRfb {
+  scaleViewport = false
+  private readonly listeners = new Map<string, Set<() => void>>()
+
+  constructor(
+    _target: HTMLElement,
+    url: string,
+    options?: { credentials?: { password?: string } },
+  ) {
+    rfbAttachments.push({ url, password: options?.credentials?.password })
+    rfbClients.push(this)
+  }
+
+  addEventListener(event: string, handler: () => void) {
+    const handlers = this.listeners.get(event) ?? new Set()
+    handlers.add(handler)
+    this.listeners.set(event, handlers)
+  }
+
+  removeEventListener(event: string, handler: () => void) {
+    this.listeners.get(event)?.delete(handler)
+  }
+
+  emit(event: string) {
+    for (const handler of this.listeners.get(event) ?? []) {
+      handler()
     }
-    focus() {}
-    disconnect() {}
-  },
-}))
+  }
+
+  focus() {}
+
+  disconnect() {
+    rfbDisconnects += 1
+  }
+
+  sendCtrlAltDel() {
+    rfbCtrlAltDel += 1
+  }
+
+  sendKey(keysym: number, code: string, down: boolean) {
+    rfbKeys.push({ keysym, code, down })
+  }
+
+  clipboardPasteFrom(text: string) {
+    rfbClipboards.push(text)
+  }
+}
+
+vi.mock("@novnc/novnc", () => ({ default: FakeRfb }))
 
 let panel: Panel
 
@@ -167,6 +215,11 @@ beforeEach(() => {
   typed.length = 0
   terminals.length = 0
   rfbAttachments.length = 0
+  rfbClients.length = 0
+  rfbKeys.length = 0
+  rfbClipboards.length = 0
+  rfbCtrlAltDel = 0
+  rfbDisconnects = 0
   vi.stubGlobal("WebSocket", FakeSocket)
 })
 
@@ -174,6 +227,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
   Reflect.deleteProperty(URL, "createObjectURL")
   Reflect.deleteProperty(URL, "revokeObjectURL")
+  Reflect.deleteProperty(navigator, "clipboard")
+  Reflect.deleteProperty(document, "fullscreenElement")
+  Reflect.deleteProperty(document, "exitFullscreen")
+  Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen")
 })
 
 describe("the console", () => {
@@ -193,6 +250,22 @@ describe("the console", () => {
     typed[0]("ls\n")
 
     expect(socket.sent).toEqual(["ls\n"])
+  })
+
+  it("sends a resize frame when the terminal opens", async () => {
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].onopen?.()
+
+    expect(
+      FakeSocket.instances[0].sent.some(
+        (frame) =>
+          typeof frame === "string" && frame.includes('"type":"resize"'),
+      ),
+    ).toBe(true)
   })
 
   it("stretches the terminal to fill the console area", async () => {
@@ -400,21 +473,48 @@ describe("the console", () => {
     await waitFor(() => {
       expect(rfbAttachments).toHaveLength(1)
     })
-    expect(screen.getByRole("button", { name: "VNC" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    )
+    expect(
+      screen.getByRole("combobox", { name: "Console mode" }),
+    ).toHaveTextContent("VNC")
+    const vncGroup = screen.getByRole("group", {
+      name: "VNC console actions",
+    })
+    expect(
+      within(vncGroup).getByRole("button", { name: "Send clipboard" }),
+    ).toHaveTextContent("Clipboard")
+    expect(
+      within(vncGroup).getByRole("button", { name: "Fullscreen" }),
+    ).toHaveTextContent("Fullscreen")
+    expect(
+      within(vncGroup).getByRole("button", { name: "Reconnect VNC" }),
+    ).toHaveTextContent("Reconnect")
+    expect(
+      within(vncGroup).getByRole("button", { name: "Shortcuts" }),
+    ).toHaveTextContent("Shortcuts")
 
-    await userEvent.click(screen.getByRole("button", { name: "Serial" }))
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Console mode" }),
+    )
+    await userEvent.click(await screen.findByRole("option", { name: "Serial" }))
 
     await waitFor(() => {
       expect(FakeSocket.instances).toHaveLength(1)
     })
     expect(FakeSocket.instances[0].url).toContain("/api/v1/servers/s1/console")
-    expect(screen.getByRole("button", { name: "Serial" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    )
+    expect(
+      screen.getByRole("combobox", { name: "Console mode" }),
+    ).toHaveTextContent("Serial")
+    const serialGroup = screen.getByRole("group", {
+      name: "Serial console actions",
+    })
+    expect(
+      within(serialGroup).getByRole("button", { name: "Copy console output" }),
+    ).toHaveTextContent("Copy")
+    expect(
+      within(serialGroup).getByRole("button", {
+        name: "Download console output",
+      }),
+    ).toHaveTextContent("Download")
   })
 
   it("shows the error when the VNC session cannot open", async () => {
@@ -427,6 +527,221 @@ describe("the console", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "the virtual machine is not running",
     )
+  })
+
+  it("sends keyboard shortcuts to a virtual machine over VNC", async () => {
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "en-us",
+      }),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbClients).toHaveLength(1)
+    })
+    await userEvent.click(screen.getByRole("button", { name: "Shortcuts" }))
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Ctrl+Alt+Del" }),
+    )
+    expect(rfbCtrlAltDel).toBe(1)
+
+    await userEvent.click(screen.getByRole("button", { name: "Shortcuts" }))
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Alt+Tab" }),
+    )
+    expect(rfbKeys.map((key) => `${key.code}:${key.down}`)).toEqual([
+      "AltLeft:true",
+      "Tab:true",
+      "Tab:false",
+      "AltLeft:false",
+    ])
+  })
+
+  it("sends the browser clipboard to a virtual machine over VNC", async () => {
+    const readText = vi.fn().mockResolvedValue("echo hello")
+    Object.defineProperty(navigator, "clipboard", {
+      value: { readText },
+      configurable: true,
+    })
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "en-us",
+      }),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbClients).toHaveLength(1)
+    })
+    await userEvent.click(
+      screen.getByRole("button", { name: "Send clipboard" }),
+    )
+    await waitFor(() => {
+      expect(rfbClipboards).toEqual(["echo hello"])
+    })
+  })
+
+  it("toggles fullscreen for a virtual machine console", async () => {
+    let fullscreen: Element | null = null
+    Object.defineProperty(document, "fullscreenElement", {
+      get: () => fullscreen,
+      configurable: true,
+    })
+    const requestFullscreen = vi.fn(() => {
+      fullscreen = screen.getByTestId("vnc-console")
+
+      return Promise.resolve()
+    })
+    const exitFullscreen = vi.fn(() => {
+      fullscreen = null
+
+      return Promise.resolve()
+    })
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      value: requestFullscreen,
+      configurable: true,
+    })
+    Object.defineProperty(document, "exitFullscreen", {
+      value: exitFullscreen,
+      configurable: true,
+    })
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "en-us",
+      }),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbClients).toHaveLength(1)
+    })
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }))
+    expect(requestFullscreen).toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }))
+    expect(exitFullscreen).toHaveBeenCalled()
+  })
+
+  it("retries a dropped virtual machine VNC session automatically", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let sessions = 0
+      panel.on("POST /api/v1/servers/s1/vnc/sessions", () => {
+        sessions += 1
+
+        return json({
+          host: "127.0.0.1",
+          port: 5900,
+          password: `session-pw-${sessions}`,
+          keymap: "en-us",
+        })
+      })
+
+      renderConsole({ kind: "vm" })
+
+      await waitFor(() => {
+        expect(rfbAttachments).toHaveLength(1)
+      })
+      act(() => {
+        rfbClients[0].emit("connect")
+      })
+      expect(
+        screen.queryByRole("button", { name: "Reconnect VNC" }),
+      ).not.toBeInTheDocument()
+      act(() => {
+        rfbClients[0].emit("disconnect")
+      })
+
+      const alert = await screen.findByRole("alert")
+      expect(alert).toHaveTextContent(/Reconnecting \(1\/10\)/)
+      expect(
+        screen.getByRole("button", { name: "Reconnect VNC" }),
+      ).toBeDisabled()
+      expect(
+        within(alert).getByRole("button", { name: "Reconnect" }),
+      ).toBeDisabled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+
+      await waitFor(() => {
+        expect(rfbAttachments).toHaveLength(2)
+      })
+      expect(rfbAttachments[1].password).toBe("session-pw-2")
+      expect(rfbDisconnects).toBe(1)
+      act(() => {
+        rfbClients[1].emit("connect")
+      })
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("button", { name: "Reconnect VNC" }),
+        ).not.toBeInTheDocument()
+      })
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("stops auto retrying after ten attempts and re-enables both reconnect buttons", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let sessions = 0
+      panel.on("POST /api/v1/servers/s1/vnc/sessions", () => {
+        sessions += 1
+
+        return problem(409, "the virtual machine is not running")
+      })
+
+      renderConsole({ kind: "vm" })
+
+      const alert = await screen.findByRole("alert")
+      expect(alert).toHaveTextContent(/Reconnecting \(1\/10\)/)
+
+      for (let attempt = 1; attempt <= 10; attempt += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000)
+        })
+        await waitFor(() => {
+          expect(sessions).toBe(attempt + 1)
+        })
+      }
+
+      const finalAlert = await screen.findByRole("alert")
+      expect(finalAlert).toHaveTextContent("the virtual machine is not running")
+      expect(finalAlert).not.toHaveTextContent("Reconnecting")
+      expect(
+        screen.getByRole("button", { name: "Reconnect VNC" }),
+      ).toBeEnabled()
+      const reconnect = within(finalAlert).getByRole("button", {
+        name: "Reconnect",
+      })
+      expect(reconnect).toBeEnabled()
+
+      fireEvent.click(reconnect)
+      await waitFor(() => {
+        expect(sessions).toBe(12)
+      })
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /Reconnecting \(1\/10\)/,
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("asks to start a stopped server", () => {

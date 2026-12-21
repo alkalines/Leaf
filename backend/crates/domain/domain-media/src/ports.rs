@@ -1,4 +1,4 @@
-//! Storage ports for templates, ISOs, media groups, and distributions.
+//! Storage ports for templates, ISOs, and media groups.
 
 use std::sync::Arc;
 
@@ -6,9 +6,8 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
-use crate::distribution::Distribution;
 use crate::group::MediaGroup;
-use crate::ids::{DistributionId, IsoId, MediaGroupId, TemplateId};
+use crate::ids::{IsoId, MediaGroupId, TemplateId};
 use crate::iso::Iso;
 use crate::template::Template;
 
@@ -76,25 +75,6 @@ pub trait MediaGroupRepository: Send + Sync {
 
     /// Every media group.
     async fn list(&self) -> Result<Vec<MediaGroup>, DomainError>;
-}
-
-/// Storage for [`Distribution`] records.
-#[async_trait]
-pub trait DistributionRepository: Send + Sync {
-    /// Store a new distribution.
-    async fn create(&self, distribution: &Distribution) -> Result<(), DomainError>;
-
-    /// Find a distribution by identifier.
-    async fn find_by_id(&self, id: DistributionId) -> Result<Option<Distribution>, DomainError>;
-
-    /// Replace the stored record of an existing distribution.
-    async fn update(&self, distribution: &Distribution) -> Result<(), DomainError>;
-
-    /// Remove a distribution.
-    async fn delete(&self, id: DistributionId) -> Result<(), DomainError>;
-
-    /// Every distribution.
-    async fn list(&self) -> Result<Vec<Distribution>, DomainError>;
 }
 
 /// Run the [`TemplateRepository`] contract against one implementation.
@@ -231,61 +211,6 @@ pub async fn run_media_group_contract(build: impl Fn() -> Arc<dyn MediaGroupRepo
     assert_eq!(
         repository
             .find_by_id(group.id())
-            .await
-            .expect("lookup succeeds"),
-        None
-    );
-}
-
-/// Run the [`DistributionRepository`] contract against one implementation.
-///
-/// # Panics
-///
-/// Panics when the implementation under test breaks the contract.
-pub async fn run_distribution_contract(build: impl Fn() -> Arc<dyn DistributionRepository>) {
-    let repository = build();
-    let distribution = Distribution::new(
-        DistributionId::new(),
-        "Ubuntu".to_owned(),
-        "26.04".to_owned(),
-        "debian".to_owned(),
-        crate::architecture::Architecture::X86_64,
-    )
-    .expect("valid");
-    repository
-        .create(&distribution)
-        .await
-        .expect("create succeeds");
-    assert_eq!(
-        repository
-            .find_by_id(distribution.id())
-            .await
-            .expect("lookup succeeds"),
-        Some(distribution.clone())
-    );
-
-    let mut updated = distribution.clone();
-    updated
-        .edit(
-            "Ubuntu".to_owned(),
-            "26.10".to_owned(),
-            "debian".to_owned(),
-            crate::architecture::Architecture::X86_64,
-        )
-        .expect("valid edit");
-    repository.update(&updated).await.expect("update succeeds");
-    assert_eq!(
-        repository.list().await.expect("list succeeds"),
-        vec![updated]
-    );
-
-    repository
-        .delete(distribution.id())
-        .await
-        .expect("delete succeeds");
-    assert_eq!(
-        repository
-            .find_by_id(distribution.id())
             .await
             .expect("lookup succeeds"),
         None

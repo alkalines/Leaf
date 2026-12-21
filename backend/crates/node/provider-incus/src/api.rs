@@ -5,10 +5,14 @@
 //! contract suite runs over a fake and only the real client touches the socket.
 
 use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 /// A failure talking to Incus.
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +58,7 @@ pub struct IncusInstance {
 }
 
 /// The live state Incus reports for one instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncusInstanceState {
     /// The instance's current status.
     pub status: IncusStatus,
@@ -68,6 +72,8 @@ pub struct IncusInstanceState {
     pub rx_bytes: u64,
     /// Bytes transmitted across the instance's non-loopback interfaces.
     pub tx_bytes: u64,
+    /// The first global IPv4 address on a non-loopback interface.
+    pub guest_ip: Option<String>,
 }
 
 /// One operation Incus started, which the caller waits on.
@@ -110,6 +116,22 @@ pub struct IncusFileResponse {
     pub body: Vec<u8>,
 }
 
+/// One websocket connection opened through the Incus transport.
+pub struct IncusWebSocket {
+    /// Bytes the caller sends to the websocket.
+    pub input: mpsc::Sender<Vec<u8>>,
+    /// Bytes the websocket receives from the daemon.
+    pub output: BoxStream<'static, Vec<u8>>,
+}
+
+/// The data and control websockets of one Incus console operation.
+pub struct IncusConsole {
+    /// The console data websocket.
+    pub data: IncusWebSocket,
+    /// The console control websocket, used for resize commands.
+    pub control: IncusWebSocket,
+}
+
 /// What a create asks Incus for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncusCreate {
@@ -125,6 +147,8 @@ pub struct IncusCreate {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The per-instance network the instance's `eth0` attaches to.
+    pub network: Option<String>,
 }
 
 /// The two instance kinds Incus serves.
@@ -144,6 +168,33 @@ impl IncusKind {
             Self::Container => "container",
             Self::VirtualMachine => "virtual-machine",
         }
+    }
+}
+
+/// The image an instance starts from, as Incus resolves it.
+///
+/// A bare alias is a local one; `remote:alias` names the remote the node has to
+/// fetch from, and the API wants that remote spelled out rather than its name.
+pub(crate) fn image_source(image: &str) -> Value {
+    let Some((remote, alias)) = image.split_once(':') else {
+        return json!({ "type": "image", "alias": image });
+    };
+
+    match remote {
+        "images" => json!({
+            "type": "image",
+            "alias": alias,
+            "protocol": "simplestreams",
+            "server": crate::catalog::IMAGES_SERVER,
+        }),
+        "ubuntu" => json!({
+            "type": "image",
+            "alias": alias,
+            "protocol": "simplestreams",
+            "server": "https://cloud-images.ubuntu.com/releases",
+        }),
+        // An unknown remote is left to Incus, which reports it by name.
+        _ => json!({ "type": "image", "alias": alias, "server": remote }),
     }
 }
 
@@ -239,6 +290,19 @@ pub trait IncusTransport: Send + Sync {
             detail: "the transport does not serve file requests".to_owned(),
         })
     }
+
+    /// Open a websocket against the daemon's unix socket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when the transport does not serve websockets or
+    /// the handshake fails.
+    async fn websocket(&self, _path: &str) -> Result<IncusWebSocket, IncusError> {
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the transport does not serve websockets".to_owned(),
+        })
+    }
 }
 
 /// A create, as the transport sends it.
@@ -256,6 +320,8 @@ pub struct IncusCreateRequest {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The per-instance network the instance's `eth0` attaches to.
+    pub network: Option<String>,
 }
 
 /// The agent's view of the Incus daemon.
@@ -286,11 +352,56 @@ impl IncusApi {
                 cores: request.cores,
                 memory_mb: request.memory_mb,
                 disk_gb: request.disk_gb,
+                network: request.network,
             })
             .await?;
         self.transport.wait(&operation.id).await?;
 
         Ok(operation)
+    }
+
+    /// Ensure the per-instance bridge exists with a fixed subnet and DHCP range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn ensure_network(
+        &self,
+        name: &str,
+        gateway: Ipv4Addr,
+        address: Ipv4Addr,
+        gateway_v6: Ipv6Addr,
+        address_v6: Ipv6Addr,
+    ) -> Result<(), IncusError> {
+        let body = json!({
+            "name": name,
+            "type": "bridge",
+            "config": {
+                "ipv4.address": format!("{gateway}/24"),
+                "ipv4.nat": "false",
+                "ipv4.dhcp.ranges": format!("{address}-{address}"),
+                "ipv6.address": format!("{gateway_v6}/64"),
+                "ipv6.nat": "false",
+                "ipv6.dhcp": "true",
+                "ipv6.dhcp.stateful": "true",
+                "ipv6.dhcp.ranges": format!("{address_v6}-{address_v6}"),
+            },
+        });
+        match self.request("POST", "/networks", Some(body)).await {
+            Ok(_) | Err(IncusError::Refused { status: 409, .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Remove a per-instance bridge.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn delete_network(&self, name: &str) -> Result<(), IncusError> {
+        self.request("DELETE", &format!("/networks/{name}"), None)
+            .await
+            .map(|_| ())
     }
 
     /// Read one instance.
@@ -369,6 +480,7 @@ impl IncusApi {
                         )
                     })
             });
+        let guest_ip = guest_ip(metadata);
 
         Ok(IncusInstanceState {
             status,
@@ -377,6 +489,7 @@ impl IncusApi {
             disk_usage_bytes,
             rx_bytes,
             tx_bytes,
+            guest_ip,
         })
     }
 
@@ -480,6 +593,68 @@ impl IncusApi {
     fn file_query(instance: &str, path: &str) -> String {
         let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
         format!("/instances/{instance}/files?path={encoded}")
+    }
+
+    /// Open a console operation and connect its data and control websockets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses the console request or a
+    /// websocket cannot be opened.
+    pub async fn console(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<IncusConsole, IncusError> {
+        let response = self
+            .request(
+                "POST",
+                &format!("/instances/{name}/console"),
+                Some(serde_json::json!({
+                    "type": "console",
+                    "width": width,
+                    "height": height,
+                })),
+            )
+            .await?;
+        let operation = response
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no operation".to_owned())
+            })?;
+        let operation = operation.rsplit('/').next().unwrap_or_default();
+        let fds = response
+            .pointer("/metadata/metadata/fds")
+            .ok_or_else(|| IncusError::Transport("the console answer carries no fds".to_owned()))?;
+        let data_secret = fds
+            .get("0")
+            .or_else(|| fds.get("data"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no data secret".to_owned())
+            })?;
+        let control_secret = fds
+            .get("control")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                IncusError::Transport("the console answer carries no control secret".to_owned())
+            })?;
+
+        let data = self
+            .transport
+            .websocket(&format!(
+                "/operations/{operation}/websocket?secret={data_secret}"
+            ))
+            .await?;
+        let control = self
+            .transport
+            .websocket(&format!(
+                "/operations/{operation}/websocket?secret={control_secret}"
+            ))
+            .await?;
+        Ok(IncusConsole { data, control })
     }
 
     /// Read one file or list one directory through the file API.
@@ -739,6 +914,31 @@ pub(crate) fn status_of(word: &str) -> IncusStatus {
     }
 }
 
+/// The first global IPv4 address on a non-loopback interface.
+fn guest_ip(metadata: &Value) -> Option<String> {
+    let network = metadata.get("network")?.as_object()?;
+    for (name, interface) in network {
+        if name == "lo" {
+            continue;
+        }
+        let Some(addresses) = interface.get("addresses").and_then(Value::as_array) else {
+            continue;
+        };
+        for address in addresses {
+            let family = address.get("family").and_then(Value::as_str);
+            let scope = address.get("scope").and_then(Value::as_str);
+            let value = address.get("address").and_then(Value::as_str);
+            if family == Some("inet")
+                && scope == Some("global")
+                && value.is_some_and(|value| value != "127.0.0.1")
+            {
+                return value.map(str::to_owned);
+            }
+        }
+    }
+    None
+}
+
 /// Parse an Incus size string such as `1024MiB` or `1GiB` into megabytes.
 pub(crate) fn parse_size_mb(text: &str) -> u64 {
     let text = text.trim();
@@ -930,6 +1130,7 @@ mod tests {
             cores: 2,
             memory_mb: 1024,
             disk_gb: 10,
+            network: None,
         })
         .await
         .expect("created");
@@ -957,6 +1158,7 @@ mod tests {
             cores: 1,
             memory_mb: 512,
             disk_gb: 5,
+            network: None,
         })
         .await
         .expect("created");
@@ -995,6 +1197,16 @@ mod tests {
         let instance = api.get("leaf-b1").await.expect("read");
 
         assert_eq!(instance.status, IncusStatus::Running);
+    }
+
+    #[test]
+    fn an_images_alias_becomes_a_simplestreams_source() {
+        let source = image_source("images:debian/12");
+
+        assert_eq!(source["type"], "image");
+        assert_eq!(source["alias"], "debian/12");
+        assert_eq!(source["protocol"], "simplestreams");
+        assert_eq!(source["server"], crate::catalog::IMAGES_SERVER);
     }
 
     #[test]

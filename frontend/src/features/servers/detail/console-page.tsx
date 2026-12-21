@@ -30,7 +30,7 @@ function isPrimaryAllocation(
 
 /// The primary allocation's displayed address, or the first bound allocation
 /// when the server has none marked primary.
-function usePrimaryAddress(serverId: string): string | null {
+function usePrimaryAddress(serverId: string, enabled: boolean): string | null {
   const allocations = useQueryData(
     keys.serverAllocations(serverId),
     async () => {
@@ -42,7 +42,7 @@ function usePrimaryAddress(serverId: string): string | null {
 
       return data?.data ?? []
     },
-    { retry: false },
+    { retry: false, enabled },
   )
   const list = allocations.data
   if (!list || list.length === 0) {
@@ -59,7 +59,7 @@ function usePrimaryAddress(serverId: string): string | null {
 export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
   const monitoring = useServerMonitoring(serverId, server.data?.disk_gb)
-  const address = usePrimaryAddress(serverId)
+  const address = usePrimaryAddress(serverId, server.data?.kind !== "vm")
 
   if (server.isError) {
     return <ErrorAlert error={server.error} />
@@ -72,6 +72,8 @@ export function ConsolePage({ serverId }: { serverId: string }) {
   const detail = server.data
   const running = detail.status === "running"
   const current = monitoring.data?.current
+  const addressValue =
+    detail.kind === "vm" ? (current?.guestIp ?? null) : address
   const disk = !running
     ? "Offline"
     : monitoring.data
@@ -100,7 +102,7 @@ export function ConsolePage({ serverId }: { serverId: string }) {
             <Badge variant="destructive">suspended</Badge>
           ) : null}
         </ConsoleDetail>
-        <ConsoleDetail label="Address">{address ?? "—"}</ConsoleDetail>
+        <ConsoleDetail label="Address">{addressValue ?? "—"}</ConsoleDetail>
         <ConsoleDetail label="CPU">
           {!running
             ? "Offline"

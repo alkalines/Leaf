@@ -9,8 +9,8 @@ use domain_firewall::{
     ServerFirewallRepository,
 };
 use domain_nodes::NodeGateway;
-use domain_nodes::gateway::{FirewallRuleSpec, NodeGatewayParity};
-use domain_servers::{ServerRepository, ServerStatus};
+use domain_nodes::gateway::{FirewallRuleSpec, FirewallTargetSpec, NodeGatewayParity};
+use domain_servers::{Server, ServerAddressAllocator, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -33,6 +33,7 @@ pub struct FirewallService {
     firewalls: Arc<dyn ServerFirewallRepository>,
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
+    addresses: Option<Arc<dyn ServerAddressAllocator>>,
 }
 
 impl FirewallService {
@@ -49,7 +50,16 @@ impl FirewallService {
             firewalls,
             servers,
             gateway,
+            addresses: None,
         }
+    }
+
+    /// Use `addresses` to resolve each server's public address for the node
+    /// firewall.
+    #[must_use]
+    pub fn with_addresses(mut self, addresses: Arc<dyn ServerAddressAllocator>) -> Self {
+        self.addresses = Some(addresses);
+        self
     }
 
     /// Create a firewall plan, refusing a duplicate name per owner and a plan
@@ -168,8 +178,7 @@ impl FirewallService {
             .await?
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
         firewall.apply_plan(&plan, actor, actor_is_admin)?;
-        self.push(server.node_id(), server.provider_id(), &firewall)
-            .await?;
+        self.push(&server, &firewall).await?;
         self.firewalls.save_server_firewall(&firewall).await?;
         Ok(firewall)
     }
@@ -246,8 +255,7 @@ impl FirewallService {
             .await?
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
         firewall.set_rules(rules);
-        self.push(server.node_id(), server.provider_id(), &firewall)
-            .await?;
+        self.push(&server, &firewall).await?;
         self.firewalls.save_server_firewall(&firewall).await?;
         Ok(firewall)
     }
@@ -310,20 +318,50 @@ impl FirewallService {
         Ok(firewall)
     }
 
-    /// Push the firewall rules to the node's provider.
-    async fn push(
-        &self,
-        node: NodeId,
-        provider_id: Option<&str>,
-        firewall: &ServerFirewall,
-    ) -> Result<(), DomainError> {
-        let Some(provider_id) = provider_id else {
+    /// Push the firewall rules to the node firewall.
+    async fn push(&self, server: &Server, firewall: &ServerFirewall) -> Result<(), DomainError> {
+        let Some(provider_id) = server.provider_id() else {
             return Ok(());
         };
         let specs: Vec<FirewallRuleSpec> = firewall.rules().iter().map(rule_spec).collect();
+        let (public_ip, public_ipv6, public_ipv6_prefix) = self.public_addresses(server).await;
+        let target = FirewallTargetSpec {
+            kind: server.kind().as_str().to_owned(),
+            public_ip,
+            public_ipv6,
+            public_ipv6_prefix,
+        };
         let gateway = Arc::clone(&self.gateway);
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        parity.apply_firewall(node, provider_id, &specs).await
+        parity
+            .apply_firewall(server.node_id(), provider_id, &target, &specs)
+            .await
+    }
+
+    async fn public_addresses(
+        &self,
+        server: &Server,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        let Some(addresses) = self.addresses.as_ref() else {
+            return (None, None, None);
+        };
+        let Ok(addresses) = addresses.list(server.id()).await else {
+            return (None, None, None);
+        };
+        let public_ip = addresses
+            .iter()
+            .find(|address| address.primary && !address.ipv6)
+            .or_else(|| addresses.iter().find(|address| !address.ipv6))
+            .map(|address| address.address.clone());
+        let public_ipv6 = addresses
+            .iter()
+            .find(|address| address.ipv6 && !address.router)
+            .map(|address| address.address.clone());
+        let public_ipv6_prefix = addresses
+            .iter()
+            .find(|address| address.ipv6 && address.router)
+            .map(|address| address.address.clone());
+        (public_ip, public_ipv6, public_ipv6_prefix)
     }
 }
 

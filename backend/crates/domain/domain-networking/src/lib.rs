@@ -19,7 +19,10 @@ pub use ids::{
     Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, NatGatewayId, NodeGroupId, PeeringId, PoolAddress,
     SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
 };
-pub use pool::{IpLogAction, IpLogEntry, IpPool, IpState, Ipv6Subnet, PoolIp};
+pub use pool::{
+    IpLogAction, IpLogEntry, IpPool, IpState, Ipv6Allocation, Ipv6Mode, Ipv6Subnet, PoolIp,
+    ROUTER_PREFIX_LEN, router_address,
+};
 pub use ports::{
     BandwidthRecord, BandwidthSample, DnsServerRepository, DnsZoneRepository,
     DomainForwardingRepository, IpPoolRepository, Ipv6SubnetRepository,

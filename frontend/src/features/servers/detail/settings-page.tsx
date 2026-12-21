@@ -188,7 +188,9 @@ function ServerSettings({ server }: { server: ServerView }) {
         </CardContent>
       </Card>
 
-      <SftpCredentialsCard serverId={server.id} />
+      {server.kind !== "vm" ? (
+        <SftpCredentialsCard serverId={server.id} />
+      ) : null}
       {canWebhooks ? <NotificationsPlaceholder serverId={server.id} /> : null}
 
       <Card>

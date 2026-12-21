@@ -1,6 +1,6 @@
 //! IPv4 IP pools, their addresses, and IPv6 subnets.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use leaf_kernel::error::DomainError;
@@ -474,6 +474,79 @@ impl IpPool {
     }
 }
 
+/// Prefix length of a delegated router prefix.
+pub const ROUTER_PREFIX_LEN: u8 = 64;
+
+/// How an IPv6 subnet hands public addresses to servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ipv6Mode {
+    /// One individual client address per server.
+    #[default]
+    Address,
+    /// One delegated router prefix per server.
+    Router,
+    /// Individual addresses by default, with an administrator-granted router
+    /// prefix.
+    Mixed,
+}
+
+impl Ipv6Mode {
+    /// The lowercase wire form.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Address => "address",
+            Self::Router => "router",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    /// Whether the mode allocates individual client addresses.
+    #[must_use]
+    pub fn allows_address(&self) -> bool {
+        matches!(self, Self::Address | Self::Mixed)
+    }
+
+    /// Whether the mode allocates delegated router prefixes.
+    #[must_use]
+    pub fn allows_router(&self) -> bool {
+        matches!(self, Self::Router | Self::Mixed)
+    }
+
+    /// Parse the wire form.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unknown mode.
+    pub fn parse(text: &str) -> Result<Self, DomainError> {
+        match text.trim() {
+            "address" => Ok(Self::Address),
+            "router" => Ok(Self::Router),
+            "mixed" => Ok(Self::Mixed),
+            other => Err(DomainError::validation(
+                "mode",
+                format!("unknown ipv6 mode `{other}`"),
+            )),
+        }
+    }
+}
+
+/// An IPv6 allocation held by one server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ipv6Allocation {
+    /// One individual public client address.
+    Address(Ipv6Addr),
+    /// One delegated router prefix.
+    Router(Ipv6Cidr),
+}
+
+/// The router address of a delegated prefix: its first host.
+#[must_use]
+pub fn router_address(prefix: Ipv6Cidr) -> Ipv6Addr {
+    prefix.nth(1)
+}
+
 /// An IPv6 subnet servers allocate addresses from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ipv6Subnet {
@@ -488,7 +561,13 @@ pub struct Ipv6Subnet {
     node_groups: BTreeSet<NodeGroupId>,
     #[serde(default)]
     dns_servers: Vec<IpAddr>,
+    #[serde(default)]
+    mode: Ipv6Mode,
     allocated: BTreeSet<Ipv6Addr>,
+    #[serde(default)]
+    address_owners: BTreeMap<Ipv6Addr, ServerId>,
+    #[serde(default)]
+    router_prefixes: BTreeMap<ServerId, Ipv6Cidr>,
 }
 
 impl Ipv6Subnet {
@@ -520,7 +599,10 @@ impl Ipv6Subnet {
             nodes: BTreeSet::new(),
             node_groups: BTreeSet::new(),
             dns_servers: Vec::new(),
+            mode: Ipv6Mode::Address,
             allocated: BTreeSet::new(),
+            address_owners: BTreeMap::new(),
+            router_prefixes: BTreeMap::new(),
         })
     }
 
@@ -621,26 +703,162 @@ impl Ipv6Subnet {
         self.node_groups = groups.into_iter().collect();
     }
 
-    /// Allocate the next free address.
+    /// The subnet allocation mode.
+    #[must_use]
+    pub fn mode(&self) -> Ipv6Mode {
+        self.mode
+    }
+
+    /// Change the subnet allocation mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the subnet is too small for
+    /// router prefixes or existing allocations are incompatible with the mode.
+    pub fn set_mode(&mut self, mode: Ipv6Mode) -> Result<(), DomainError> {
+        if mode.allows_router() && self.cidr.prefix() >= ROUTER_PREFIX_LEN {
+            return Err(DomainError::validation(
+                "mode",
+                "router mode needs a subnet larger than /64",
+            ));
+        }
+        if mode == Ipv6Mode::Address && !self.router_prefixes.is_empty() {
+            return Err(DomainError::validation(
+                "mode",
+                "the subnet has router prefixes allocated",
+            ));
+        }
+        if mode == Ipv6Mode::Router && !self.address_owners.is_empty() {
+            return Err(DomainError::validation(
+                "mode",
+                "the subnet has server addresses allocated",
+            ));
+        }
+        self.mode = mode;
+        Ok(())
+    }
+
+    /// The router prefixes delegated from this subnet, keyed by server.
+    #[must_use]
+    pub fn router_prefixes(&self) -> &BTreeMap<ServerId, Ipv6Cidr> {
+        &self.router_prefixes
+    }
+
+    /// The allocations held by a server.
+    #[must_use]
+    pub fn allocations_for(&self, server: ServerId) -> Vec<Ipv6Allocation> {
+        let mut allocations: Vec<Ipv6Allocation> = self
+            .address_owners
+            .iter()
+            .filter(|(_, owner)| **owner == server)
+            .map(|(address, _)| Ipv6Allocation::Address(*address))
+            .collect();
+        if let Some(prefix) = self.router_prefixes.get(&server) {
+            allocations.push(Ipv6Allocation::Router(*prefix));
+        }
+        allocations
+    }
+
+    /// Allocate the next free address for an administrator.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Conflict`] when the subnet is exhausted.
     pub fn allocate(&mut self) -> Result<Ipv6Addr, DomainError> {
-        for offset in 2..self.cidr.size() {
-            let candidate = self.cidr.nth(offset);
-            if candidate == self.gateway || self.allocated.contains(&candidate) {
+        let address = self.next_free_address()?;
+        self.allocated.insert(address);
+        Ok(address)
+    }
+
+    /// Allocate an individual public address owned by a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the mode does not allocate
+    /// individual addresses, [`DomainError::Conflict`] when the server already
+    /// has an address or the subnet is exhausted.
+    pub fn allocate_address_for(&mut self, server: ServerId) -> Result<Ipv6Addr, DomainError> {
+        if !self.mode.allows_address() {
+            return Err(DomainError::validation(
+                "mode",
+                "this subnet does not allocate individual addresses",
+            ));
+        }
+        if self.address_owners.values().any(|owner| *owner == server) {
+            return Err(DomainError::conflict(
+                "the server already has an ipv6 address",
+            ));
+        }
+        let address = self.next_free_address()?;
+        self.allocated.insert(address);
+        self.address_owners.insert(address, server);
+        Ok(address)
+    }
+
+    /// Allocate a delegated `/64` router prefix owned by a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the mode does not allocate
+    /// router prefixes, [`DomainError::Conflict`] when the server already has a
+    /// prefix or no `/64` block remains.
+    pub fn allocate_router_prefix(&mut self, server: ServerId) -> Result<Ipv6Cidr, DomainError> {
+        if !self.mode.allows_router() || self.cidr.prefix() >= ROUTER_PREFIX_LEN {
+            return Err(DomainError::validation(
+                "mode",
+                "this subnet does not allocate router prefixes",
+            ));
+        }
+        if self.router_prefixes.contains_key(&server) {
+            return Err(DomainError::conflict(
+                "the server already has a router prefix",
+            ));
+        }
+        let blocks = 1_u128 << (ROUTER_PREFIX_LEN - self.cidr.prefix());
+        for index in 0..blocks {
+            let network = self.cidr.nth(index << 64);
+            let prefix = Ipv6Cidr::new(network, ROUTER_PREFIX_LEN)?;
+            if prefix.contains(self.gateway)
+                || self
+                    .allocated
+                    .iter()
+                    .any(|address| prefix.contains(*address))
+                || self
+                    .router_prefixes
+                    .values()
+                    .any(|existing| existing.overlaps(&prefix))
+            {
                 continue;
             }
-            self.allocated.insert(candidate);
-            return Ok(candidate);
+            self.router_prefixes.insert(server, prefix);
+            return Ok(prefix);
         }
+        Err(DomainError::conflict("no free ipv6 router prefix"))
+    }
 
-        Err(DomainError::conflict("the ipv6 subnet is exhausted"))
+    /// Release a server's address and router prefix back to the subnet.
+    pub fn release_server(&mut self, server: ServerId) -> Vec<Ipv6Allocation> {
+        let mut released = Vec::new();
+        let addresses: Vec<Ipv6Addr> = self
+            .address_owners
+            .iter()
+            .filter(|(_, owner)| **owner == server)
+            .map(|(address, _)| *address)
+            .collect();
+        for address in addresses {
+            self.address_owners.remove(&address);
+            self.allocated.remove(&address);
+            released.push(Ipv6Allocation::Address(address));
+        }
+        if let Some(prefix) = self.router_prefixes.remove(&server) {
+            released.push(Ipv6Allocation::Router(prefix));
+        }
+        released
     }
 
     /// Release an address back to the subnet.
     pub fn release(&mut self, address: Ipv6Addr) -> bool {
+        self.address_owners.remove(&address);
         self.allocated.remove(&address)
     }
 
@@ -648,6 +866,31 @@ impl Ipv6Subnet {
     #[must_use]
     pub fn allocated(&self) -> &BTreeSet<Ipv6Addr> {
         &self.allocated
+    }
+
+    fn next_free_address(&self) -> Result<Ipv6Addr, DomainError> {
+        let size = self.cidr.size();
+        let mut offset: u128 = 2;
+        while offset < size {
+            let candidate = self.cidr.nth(offset);
+            if self
+                .router_prefixes
+                .values()
+                .any(|prefix| prefix.contains(candidate))
+            {
+                let next_block = (offset >> 64) + 1;
+                if next_block >= (size >> 64) {
+                    break;
+                }
+                offset = (next_block << 64) + 2;
+                continue;
+            }
+            if candidate != self.gateway && !self.allocated.contains(&candidate) {
+                return Ok(candidate);
+            }
+            offset += 1;
+        }
+        Err(DomainError::conflict("the ipv6 subnet is exhausted"))
     }
 }
 
@@ -1108,5 +1351,137 @@ mod tests {
         assert_eq!(decoded.name(), "");
         assert_eq!(decoded.dns_servers().len(), 0);
         assert_eq!(decoded.node_groups().len(), 0);
+    }
+
+    fn v6_subnet(cidr: &str, gateway: &str) -> Ipv6Subnet {
+        Ipv6Subnet::new(
+            Ipv6SubnetId::new(),
+            "public-v6".to_owned(),
+            Ipv6Cidr::parse(cidr).expect("valid cidr"),
+            gateway.parse().expect("valid gateway"),
+        )
+        .expect("valid subnet")
+    }
+
+    #[test]
+    fn ipv6_subnet_defaults_to_address_mode_and_validates_router_size() {
+        let mut subnet = v6_subnet("2001:db8:1::/64", "2001:db8:1::1");
+        assert_eq!(subnet.mode(), Ipv6Mode::Address);
+        assert_eq!(Ipv6Mode::parse("router").expect("parse"), Ipv6Mode::Router);
+        assert!(Ipv6Mode::parse("bogus").is_err());
+        assert!(subnet.set_mode(Ipv6Mode::Router).is_err());
+        assert!(subnet.set_mode(Ipv6Mode::Mixed).is_err());
+        assert_eq!(subnet.mode(), Ipv6Mode::Address);
+        assert!(subnet.set_mode(Ipv6Mode::Address).is_ok());
+
+        let mut larger = v6_subnet("2001:db8:1::/56", "2001:db8:1::1");
+        assert!(larger.set_mode(Ipv6Mode::Mixed).is_ok());
+        assert_eq!(larger.mode(), Ipv6Mode::Mixed);
+    }
+
+    #[test]
+    fn ipv6_subnet_allocates_server_owned_addresses_and_releases() {
+        let mut subnet = v6_subnet("2001:db8:1::/64", "2001:db8:1::1");
+        let first = ServerId::new();
+        let second = ServerId::new();
+
+        let address = subnet.allocate_address_for(first).expect("first");
+        assert_eq!(address, "2001:db8:1::2".parse::<Ipv6Addr>().expect("v6"));
+        let other = subnet.allocate_address_for(second).expect("second");
+        assert_ne!(address, other);
+        assert_eq!(
+            subnet.allocations_for(first),
+            vec![Ipv6Allocation::Address(address)]
+        );
+        assert!(subnet.allocate_address_for(first).is_err());
+
+        let released = subnet.release_server(first);
+        assert_eq!(released, vec![Ipv6Allocation::Address(address)]);
+        assert!(!subnet.allocated().contains(&address));
+        assert_eq!(subnet.allocations_for(first), Vec::new());
+        assert_eq!(subnet.allocate_address_for(first).expect("reused"), address);
+    }
+
+    #[test]
+    fn ipv6_subnet_allocates_router_prefixes_and_refuses_incompatible_mode_changes() {
+        let mut subnet = v6_subnet("2001:db8:1::/56", "2001:db8:1::1");
+        subnet.set_mode(Ipv6Mode::Router).expect("router mode");
+        let first = ServerId::new();
+        let second = ServerId::new();
+
+        let prefix = subnet.allocate_router_prefix(first).expect("prefix");
+        assert_eq!(prefix, Ipv6Cidr::parse("2001:db8:1:1::/64").expect("cidr"));
+        assert_eq!(
+            router_address(prefix),
+            "2001:db8:1:1::1".parse::<Ipv6Addr>().expect("v6")
+        );
+        let other = subnet.allocate_router_prefix(second).expect("second");
+        assert_ne!(prefix, other);
+        assert!(!prefix.overlaps(&other));
+        assert_eq!(
+            subnet.allocations_for(first),
+            vec![Ipv6Allocation::Router(prefix)]
+        );
+        assert!(subnet.allocate_router_prefix(first).is_err());
+        assert!(subnet.allocate_address_for(first).is_err());
+
+        assert!(subnet.set_mode(Ipv6Mode::Address).is_err());
+        assert!(subnet.set_mode(Ipv6Mode::Router).is_ok());
+
+        let released = subnet.release_server(first);
+        assert_eq!(released, vec![Ipv6Allocation::Router(prefix)]);
+        assert_eq!(subnet.router_prefixes().len(), 1);
+    }
+
+    #[test]
+    fn ipv6_mixed_subnet_serves_addresses_and_prefixes() {
+        let mut subnet = v6_subnet("2001:db8:1::/56", "2001:db8:1::1");
+        subnet.set_mode(Ipv6Mode::Mixed).expect("mixed mode");
+        let server = ServerId::new();
+
+        let address = subnet.allocate_address_for(server).expect("address");
+        let prefix = subnet.allocate_router_prefix(server).expect("prefix");
+        assert_eq!(
+            subnet.allocations_for(server),
+            vec![
+                Ipv6Allocation::Address(address),
+                Ipv6Allocation::Router(prefix)
+            ]
+        );
+        assert!(subnet.set_mode(Ipv6Mode::Address).is_err());
+        assert!(subnet.set_mode(Ipv6Mode::Router).is_err());
+
+        let other = ServerId::new();
+        let next = subnet.allocate_address_for(other).expect("next address");
+        assert!(!prefix.contains(next));
+        assert!(subnet.allocate_router_prefix(other).is_ok());
+    }
+
+    #[test]
+    fn ipv6_admin_allocation_skips_delegated_prefixes() {
+        let mut subnet = v6_subnet("2001:db8:1::/63", "2001:db8:1:1::1");
+        subnet.set_mode(Ipv6Mode::Mixed).expect("mixed mode");
+        let server = ServerId::new();
+
+        let prefix = subnet.allocate_router_prefix(server).expect("prefix");
+        assert_eq!(prefix, Ipv6Cidr::parse("2001:db8:1::/64").expect("cidr"));
+        let address = subnet.allocate().expect("address");
+        assert!(!prefix.contains(address));
+        assert!(address.to_string().starts_with("2001:db8:1:1::"));
+    }
+
+    #[test]
+    fn ipv6_subnet_payload_without_mode_decodes_defaults() {
+        let subnet = v6_subnet("2001:db8:1::/56", "2001:db8:1::1");
+        let mut payload = serde_json::to_value(&subnet).expect("serializes");
+        let object = payload.as_object_mut().expect("an object");
+        object.remove("mode");
+        object.remove("address_owners");
+        object.remove("router_prefixes");
+
+        let decoded: Ipv6Subnet = serde_json::from_value(payload).expect("decodes old payload");
+        assert_eq!(decoded.mode(), Ipv6Mode::Address);
+        assert!(decoded.router_prefixes().is_empty());
+        assert_eq!(decoded.allocations_for(ServerId::new()), Vec::new());
     }
 }

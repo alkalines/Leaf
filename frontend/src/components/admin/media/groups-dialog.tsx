@@ -12,7 +12,6 @@ import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { ErrorAlert } from "@/components/interface/primitives"
 
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -29,13 +28,12 @@ import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 
 type GroupDraft = {
   name: string
-  artwork: string
 }
 
-const emptyDraft: GroupDraft = { name: "", artwork: "" }
+const emptyDraft: GroupDraft = { name: "" }
 
-/// Sheet for creating, editing, and deleting media groups and their artwork
-/// overrides. Mounted only while open so no requests run before it is opened.
+/// Sheet for creating, editing, and deleting visibility media groups.
+/// Mounted only while open so no requests run before it is opened.
 export function MediaGroupsDialog({
   open,
   onOpenChange,
@@ -69,13 +67,7 @@ function MediaGroupsSheetBody({
   const saveGroup = useMutation({
     mutationFn: async () => {
       if (!editor) return
-      const body = {
-        name: editor.draft.name,
-        artwork:
-          editor.draft.artwork.trim() === ""
-            ? null
-            : editor.draft.artwork.trim(),
-      }
+      const body = { name: editor.draft.name }
 
       if (editor.id === null) {
         await createMediaGroup({ body, throwOnError: true })
@@ -114,20 +106,6 @@ function MediaGroupsSheetBody({
           sorting: true,
         },
         {
-          id: "artwork",
-          title: "Artwork",
-          cell: (row) =>
-            row.artwork ? (
-              <img
-                src={row.artwork}
-                alt=""
-                className="size-8 rounded-sm border object-cover"
-              />
-            ) : (
-              <Badge variant="outline">automatic</Badge>
-            ),
-        },
-        {
           id: "members",
           title: "Members",
           cell: (row) => row.member_count,
@@ -148,7 +126,7 @@ function MediaGroupsSheetBody({
               : "Media groups"}
           </SheetTitle>
           <SheetDescription>
-            Group templates and ISOs for visibility and artwork overrides.
+            Group templates and ISOs to control who can see them.
           </SheetDescription>
         </SheetHeader>
 
@@ -170,18 +148,6 @@ function MediaGroupsSheetBody({
                   setEditor({
                     ...editor,
                     draft: { ...editor.draft, name: event.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field id="media-group-artwork" label="Artwork URL">
-              <Input
-                id="media-group-artwork"
-                value={editor.draft.artwork}
-                onChange={(event) =>
-                  setEditor({
-                    ...editor,
-                    draft: { ...editor.draft, artwork: event.target.value },
                   })
                 }
               />
@@ -212,7 +178,6 @@ function MediaGroupsSheetBody({
             searchPlaceholder="Search groups…"
             filters={[
               { key: "name", label: "Name", type: "text" },
-              { key: "artwork", label: "Artwork", type: "text" },
               { key: "member_count", label: "Members", type: "text" },
             ]}
             rowActions={(group) => {
@@ -223,10 +188,7 @@ function MediaGroupsSheetBody({
                   onSelect: () =>
                     setEditor({
                       id: group.id,
-                      draft: {
-                        name: group.name,
-                        artwork: group.artwork ?? "",
-                      },
+                      draft: { name: group.name },
                     }),
                 },
                 {
@@ -253,7 +215,7 @@ function MediaGroupsSheetBody({
           onOpenChange={(open) => !open && setDeleting(null)}
           title="Delete media group"
           description={
-            <>Delete {deleting?.name}? Members lose their artwork override.</>
+            <>Delete {deleting?.name}? Members lose their visibility group.</>
           }
           confirmLabel="Delete"
           pending={removeGroup.isPending}

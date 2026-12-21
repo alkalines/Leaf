@@ -17,6 +17,8 @@ pub struct InstanceStats {
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
     pub tx_bytes: u64,
+    /// The guest IP address, when the provider reports one.
+    pub guest_ip: Option<String>,
 }
 
 /// One reading of a node's resource usage.

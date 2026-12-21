@@ -26,7 +26,9 @@ export type UsagePoint = {
   networkOut: number
 }
 
-export type UsageSnapshot = Omit<UsagePoint, "label">
+export type UsageSnapshot = Omit<UsagePoint, "label"> & {
+  guestIp: string | null
+}
 
 export type MonitoringData = {
   current: UsageSnapshot
@@ -47,6 +49,7 @@ const statsFrameSchema = z.object({
   disk_used_bytes: z.number(),
   rx_bytes: z.number(),
   tx_bytes: z.number(),
+  guest_ip: z.string().nullable().optional(),
 })
 
 type StatsFrame = z.infer<typeof statsFrameSchema>
@@ -118,6 +121,7 @@ function snapshotOf(
     disk: round(disk),
     networkIn,
     networkOut,
+    guestIp: frame.guest_ip ?? null,
   }
 }
 

@@ -14,9 +14,10 @@ use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_networking::{
-    BandwidthRecord, IpAddressId, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId,
-    NatGateway, NodeGroupId, Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup,
-    SecurityGroupId, SecurityRule, ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
+    BandwidthRecord, IpAddressId, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Mode, Ipv6Subnet,
+    Ipv6SubnetId, NatGateway, NodeGroupId, Peering, PeeringId, PoolIp, RuleDirection,
+    SecurityGroup, SecurityGroupId, SecurityRule, ServerGroupId, Vpc, VpcId, VpcSubnet,
+    VpcSubnetId, router_address,
 };
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_sort,
@@ -153,6 +154,8 @@ pub struct Ipv6SubnetView {
     pub gateway: String,
     /// The netmask derived from the prefix.
     pub netmask: String,
+    /// How the subnet hands public addresses to servers.
+    pub mode: String,
     /// DNS servers.
     pub dns_servers: Vec<String>,
     /// Associated node ids.
@@ -163,6 +166,8 @@ pub struct Ipv6SubnetView {
     pub allocated: usize,
     /// Allocated addresses.
     pub addresses: Vec<String>,
+    /// Delegated router prefixes.
+    pub router_prefixes: Vec<String>,
 }
 
 /// What an administrator posts to create an IPv6 subnet.
@@ -174,6 +179,10 @@ pub struct CreateIpv6 {
     pub cidr: String,
     /// The gateway address.
     pub gateway: String,
+    /// The allocation mode: `address`, `router`, or `mixed`; defaults to
+    /// `address`.
+    #[serde(default)]
+    pub mode: String,
     /// DNS servers handed to servers in the subnet; at most two.
     #[serde(default)]
     pub dns_servers: Vec<String>,
@@ -190,6 +199,10 @@ pub struct CreateIpv6 {
 pub struct UpdateIpv6 {
     /// The subnet name.
     pub name: String,
+    /// The allocation mode: `address`, `router`, or `mixed`; absent keeps the
+    /// current mode.
+    #[serde(default)]
+    pub mode: Option<String>,
     /// DNS servers handed to servers in the subnet; at most two.
     #[serde(default)]
     pub dns_servers: Vec<String>,
@@ -200,7 +213,23 @@ pub struct UpdateIpv6 {
     #[serde(default)]
     pub node_groups: Vec<String>,
 }
-/// One VPC as the API renders it.
+
+/// What an administrator posts to grant a router prefix to a server.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct GrantRouterPrefix {
+    /// The server receiving the delegated prefix.
+    pub server_id: String,
+}
+
+/// One delegated IPv6 router prefix.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Ipv6PrefixView {
+    /// The delegated prefix CIDR.
+    pub prefix: String,
+    /// The router address inside the prefix.
+    pub router: String,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct VpcView {
     /// The VPC id.
@@ -953,6 +982,7 @@ pub async fn create_ipv6(
         .gateway
         .parse()
         .map_err(|_| ApiError::from(DomainError::validation("gateway", "not an ipv6 address")))?;
+    let mode = parse_ipv6_mode(Some(&request.mode), Ipv6Mode::Address)?;
     let subnet = state
         .networking
         .create_ipv6(NewIpv6Subnet {
@@ -962,6 +992,7 @@ pub async fn create_ipv6(
             dns_servers: parse_dns_servers(request.dns_servers)?,
             nodes: parse_nodes(request.nodes)?,
             node_groups: parse_node_groups(request.node_groups)?,
+            mode,
         })
         .await
         .map_err(ApiError::from)?;
@@ -990,6 +1021,11 @@ pub async fn update_ipv6(
 ) -> Result<Json<Ipv6SubnetView>, ApiError> {
     actor.require(Permission::IpPoolUpdate)?;
     let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
+    let mode = request
+        .mode
+        .as_deref()
+        .map(|text| parse_ipv6_mode(Some(text), Ipv6Mode::Address))
+        .transpose()?;
     let subnet = state
         .networking
         .update_ipv6(
@@ -999,6 +1035,7 @@ pub async fn update_ipv6(
                 dns_servers: parse_dns_servers(request.dns_servers)?,
                 nodes: parse_nodes(request.nodes)?,
                 node_groups: parse_node_groups(request.node_groups)?,
+                mode,
             },
         )
         .await
@@ -1032,6 +1069,45 @@ pub async fn allocate_ipv6(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(address.to_string()))
+}
+
+/// `POST /ipv6-subnets/{id}/router-prefixes`: grant a router prefix to a
+/// server.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown subnet or
+/// server, `409` when the server already has a prefix or no `/64` block
+/// remains, and `422` for a mode or node-scope mismatch.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ipv6-subnets/{id}/router-prefixes",
+    operation_id = "allocateIpv6RouterPrefix",
+    request_body = GrantRouterPrefix,
+    params(("id" = String, description = "The subnet id")),
+    responses((status = 201, body = Ipv6PrefixView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn allocate_router_prefix(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<GrantRouterPrefix>,
+) -> Result<(StatusCode, Json<Ipv6PrefixView>), ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
+    let server: ServerId = request.server_id.parse().map_err(ApiError::from)?;
+    let prefix = state
+        .networking
+        .allocate_router_prefix(id, server, actor.audit())
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(Ipv6PrefixView {
+            prefix: format!("{}/{}", prefix.network(), prefix.prefix()),
+            router: router_address(prefix).to_string(),
+        }),
+    ))
 }
 
 /// `GET /vpcs`: VPCs visible to the caller.
@@ -1842,6 +1918,7 @@ fn ipv6_view(subnet: &Ipv6Subnet) -> Ipv6SubnetView {
         cidr: format!("{}/{}", subnet.cidr().network(), subnet.cidr().prefix()),
         gateway: subnet.gateway().to_string(),
         netmask: subnet.netmask().to_string(),
+        mode: subnet.mode().as_str().to_owned(),
         dns_servers: subnet
             .dns_servers()
             .iter()
@@ -1855,6 +1932,18 @@ fn ipv6_view(subnet: &Ipv6Subnet) -> Ipv6SubnetView {
             .collect(),
         allocated: subnet.allocated().len(),
         addresses: subnet.allocated().iter().map(ToString::to_string).collect(),
+        router_prefixes: subnet
+            .router_prefixes()
+            .values()
+            .map(|prefix| format!("{}/{}", prefix.network(), prefix.prefix()))
+            .collect(),
+    }
+}
+
+fn parse_ipv6_mode(text: Option<&str>, default: Ipv6Mode) -> Result<Ipv6Mode, DomainError> {
+    match text.map(str::trim) {
+        None | Some("") => Ok(default),
+        Some(value) => Ipv6Mode::parse(value),
     }
 }
 
@@ -2019,6 +2108,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/bandwidth/history",
             route_get(bandwidth_history),
         )
+        .route(
+            "/api/v1/ipv6-subnets/{id}/router-prefixes",
+            route_post(allocate_router_prefix),
+        )
         .merge(dns::router())
 }
 
@@ -2047,6 +2140,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             create_ipv6,
             update_ipv6,
             allocate_ipv6,
+            allocate_router_prefix,
             list_vpcs,
             create_vpc,
             add_subnet,
@@ -2095,6 +2189,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateIpv6,
             UpdateIpPool,
             UpdateIpv6,
+            GrantRouterPrefix,
+            Ipv6PrefixView,
             VpcView,
             VpcSubnetView,
             CreateVpc,

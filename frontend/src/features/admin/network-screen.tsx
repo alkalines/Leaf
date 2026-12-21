@@ -25,6 +25,11 @@ function joinLabels(ids: string[], names: Map<string, string>): string {
   const labels = ids.map((id) => names.get(id) ?? id)
   return labels.length === 0 ? "—" : labels.join(", ")
 }
+const IPV6_MODE_LABELS: Record<string, string> = {
+  address: "Individual addresses",
+  router: "Router subnets",
+  mixed: "Both",
+}
 
 /// IP groups and IPv6 subnets with the same field set, each edited in a side
 /// sheet that manages addresses.
@@ -170,6 +175,12 @@ export function NetworkScreen() {
         cell: (row) => row.netmask,
       },
       {
+        accessorKey: "mode",
+        id: "mode",
+        title: "Mode",
+        cell: (row) => IPV6_MODE_LABELS[row.mode] ?? row.mode,
+      },
+      {
         id: "dns_servers",
         title: "Nameservers",
         cell: (row) => row.dns_servers.join(", ") || "—",
@@ -255,6 +266,7 @@ export function NetworkScreen() {
           { key: "nodes", label: "Nodes", type: "text" },
           { key: "node_groups", label: "Node groups", type: "text" },
           { key: "allocated", label: "Allocated", type: "text" },
+          { key: "mode", label: "Mode", type: "text" },
         ]}
         rowActions={(subnet) => [
           {

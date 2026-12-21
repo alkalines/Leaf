@@ -110,6 +110,7 @@ import { Route as AppServersServerIdDatabasesRouteImport } from './routes/_app/s
 import { Route as AppServersServerIdFilesRouteImport } from './routes/_app/servers/$serverId/files'
 import { Route as AppServersServerIdMonitoringRouteImport } from './routes/_app/servers/$serverId/monitoring'
 import { Route as AppServersServerIdNetworkRouteImport } from './routes/_app/servers/$serverId/network'
+import { Route as AppServersServerIdOsRouteImport } from './routes/_app/servers/$serverId/os'
 import { Route as AppServersServerIdRescueRouteImport } from './routes/_app/servers/$serverId/rescue'
 import { Route as AppServersServerIdSchedulesRouteImport } from './routes/_app/servers/$serverId/schedules'
 import { Route as AppServersServerIdSettingsRouteImport } from './routes/_app/servers/$serverId/settings'
@@ -637,6 +638,11 @@ const AppServersServerIdNetworkRoute =
     path: '/network',
     getParentRoute: () => AppServersServerIdRoute,
   } as any)
+const AppServersServerIdOsRoute = AppServersServerIdOsRouteImport.update({
+  id: '/os',
+  path: '/os',
+  getParentRoute: () => AppServersServerIdRoute,
+} as any)
 const AppServersServerIdRescueRoute =
   AppServersServerIdRescueRouteImport.update({
     id: '/rescue',
@@ -763,6 +769,7 @@ export interface FileRoutesByFullPath {
   '/servers/$serverId/files': typeof AppServersServerIdFilesRoute
   '/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/servers/$serverId/network': typeof AppServersServerIdNetworkRoute
+  '/servers/$serverId/os': typeof AppServersServerIdOsRoute
   '/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/servers/$serverId/schedules': typeof AppServersServerIdSchedulesRoute
   '/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
@@ -862,6 +869,7 @@ export interface FileRoutesByTo {
   '/servers/$serverId/files': typeof AppServersServerIdFilesRoute
   '/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/servers/$serverId/network': typeof AppServersServerIdNetworkRoute
+  '/servers/$serverId/os': typeof AppServersServerIdOsRoute
   '/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/servers/$serverId/schedules': typeof AppServersServerIdSchedulesRoute
   '/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
@@ -971,6 +979,7 @@ export interface FileRoutesById {
   '/_app/servers/$serverId/files': typeof AppServersServerIdFilesRoute
   '/_app/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/_app/servers/$serverId/network': typeof AppServersServerIdNetworkRoute
+  '/_app/servers/$serverId/os': typeof AppServersServerIdOsRoute
   '/_app/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/_app/servers/$serverId/schedules': typeof AppServersServerIdSchedulesRoute
   '/_app/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
@@ -1080,6 +1089,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId/files'
     | '/servers/$serverId/monitoring'
     | '/servers/$serverId/network'
+    | '/servers/$serverId/os'
     | '/servers/$serverId/rescue'
     | '/servers/$serverId/schedules'
     | '/servers/$serverId/settings'
@@ -1179,6 +1189,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId/files'
     | '/servers/$serverId/monitoring'
     | '/servers/$serverId/network'
+    | '/servers/$serverId/os'
     | '/servers/$serverId/rescue'
     | '/servers/$serverId/schedules'
     | '/servers/$serverId/settings'
@@ -1287,6 +1298,7 @@ export interface FileRouteTypes {
     | '/_app/servers/$serverId/files'
     | '/_app/servers/$serverId/monitoring'
     | '/_app/servers/$serverId/network'
+    | '/_app/servers/$serverId/os'
     | '/_app/servers/$serverId/rescue'
     | '/_app/servers/$serverId/schedules'
     | '/_app/servers/$serverId/settings'
@@ -2017,6 +2029,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppServersServerIdNetworkRouteImport
       parentRoute: typeof AppServersServerIdRoute
     }
+    '/_app/servers/$serverId/os': {
+      id: '/_app/servers/$serverId/os'
+      path: '/os'
+      fullPath: '/servers/$serverId/os'
+      preLoaderRoute: typeof AppServersServerIdOsRouteImport
+      parentRoute: typeof AppServersServerIdRoute
+    }
     '/_app/servers/$serverId/rescue': {
       id: '/_app/servers/$serverId/rescue'
       path: '/rescue'
@@ -2254,6 +2273,7 @@ interface AppServersServerIdRouteChildren {
   AppServersServerIdFilesRoute: typeof AppServersServerIdFilesRoute
   AppServersServerIdMonitoringRoute: typeof AppServersServerIdMonitoringRoute
   AppServersServerIdNetworkRoute: typeof AppServersServerIdNetworkRoute
+  AppServersServerIdOsRoute: typeof AppServersServerIdOsRoute
   AppServersServerIdRescueRoute: typeof AppServersServerIdRescueRoute
   AppServersServerIdSchedulesRoute: typeof AppServersServerIdSchedulesRoute
   AppServersServerIdSettingsRoute: typeof AppServersServerIdSettingsRoute
@@ -2270,6 +2290,7 @@ const AppServersServerIdRouteChildren: AppServersServerIdRouteChildren = {
   AppServersServerIdFilesRoute: AppServersServerIdFilesRoute,
   AppServersServerIdMonitoringRoute: AppServersServerIdMonitoringRoute,
   AppServersServerIdNetworkRoute: AppServersServerIdNetworkRoute,
+  AppServersServerIdOsRoute: AppServersServerIdOsRoute,
   AppServersServerIdRescueRoute: AppServersServerIdRescueRoute,
   AppServersServerIdSchedulesRoute: AppServersServerIdSchedulesRoute,
   AppServersServerIdSettingsRoute: AppServersServerIdSettingsRoute,

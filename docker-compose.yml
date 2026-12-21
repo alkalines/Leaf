@@ -35,7 +35,8 @@ services:
 
   # The panel runtime image: leaf-api, leaf-agent, leaf-worker and db-migration
   # compiled inside docker/images.Dockerfile (target `panel`). The dev stack
-  # runs one binary per service; the image has no shell and no Rust toolchain.
+  # runs the API and the job worker together through the image entrypoint;
+  # passing a command runs that command instead.
   panel:
     image: leaf-panel:dev
     build:
@@ -57,16 +58,24 @@ services:
       API_INSTALLER_EGG_CATALOG_FILE: /data/egg-catalog.json
       API_SESSION_COOKIE_SECURE: "false"
       API_STATS_INTERVAL_MS: "200"
+      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      WORKER_PKI_DIR: /data/pki
+      WORKER_DATA_DIR: /data
+      WORKER_LOG_DIR: /data/logs
+      WORKER_HEARTBEAT_SECONDS: "5"
     ports:
       - "127.0.0.1:8080:8080"
+    extra_hosts:
+      - "node-1:host-gateway"
     volumes:
       - ./data:/data
     depends_on:
       postgres:
         condition: service_healthy
 
-  # The mock agent the panel provisions on. It shares the panel image and the
-  # PKI directory; the panel reaches it at `agent:7171` on the compose network.
+  # The mock agent the mock stack provisions on. It shares the panel image and
+  # the PKI directory; the panel reaches it at `agent:7171` on the compose
+  # network.
   agent:
     image: leaf-panel:dev
     profiles: ["dev"]
@@ -79,49 +88,38 @@ services:
     volumes:
       - ./data/pki:/data/pki
 
-  # The job worker: provisioning, deletion, power actions and the node heartbeat.
-  worker:
-    image: leaf-panel:dev
-    profiles: ["dev"]
-    command: ["/usr/local/bin/leaf-worker"]
-    environment:
-      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
-      WORKER_PKI_DIR: /data/pki
-      WORKER_DATA_DIR: /data
-      WORKER_LOG_DIR: /data/logs
-      WORKER_HEARTBEAT_SECONDS: "5"
-    volumes:
-      - ./data:/data
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  # The node runtime: Incus, a nested Docker daemon for Wings, and the
-  # real-provider agent and Wings binaries compiled into the image. Privileged
-  # with the host's cgroup tree and /lib/modules, because Incus manages cgroups
-  # itself — host coupling, not a security boundary. docker/node-init.sh boots
-  # the runtime on every boot. Profile `node`, started with `just node-up`.
+  # The node runtime: the agent and Wings run as foreground processes logging to
+  # Docker. Incus and Docker live on the host; the container reaches them through
+  # the mounted unix sockets. Host networking lets the node firewall manage the
+  # host's nftables table. Profile `node`, started with `just node-up`.
   node:
     build:
       context: .
       dockerfile: docker/images.Dockerfile
       target: node
-    privileged: true
     profiles: ["node"]
-    # cgroupns=host is the privileged/systemd arrangement: the container sees
-    # the host's cgroup tree that Incus creates instance slices in.
-    cgroup: host
-    hostname: leaf-node
-    entrypoint: ["/sbin/init"]
-    ports:
-      - "127.0.0.1:17171:7171"
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      AGENT_PROVIDER: real
+      AGENT_BIND: 0.0.0.0:7171
+      AGENT_NODE_ID: node-1
+      AGENT_PKI_DIR: /data/pki
+      AGENT_FIREWALL_UPLINK: ${LEAF_FIREWALL_UPLINK:-eth0}
+      AGENT_FIREWALL_STATE_PATH: /data/firewall-state.json
+      AGENT_UPNP_ENABLED: ${LEAF_UPNP_ENABLED:-true}
+      AGENT_UPNP_SSDP_BIND: 0.0.0.0:1900
+      AGENT_UPNP_HTTP_BIND: 0.0.0.0:8089
+      AGENT_UPNP_LOCATION_HOST: ${LEAF_UPNP_LOCATION_HOST:-127.0.0.1}
+      AGENT_UPNP_MAX_TTL_SECONDS: "3600"
     volumes:
-      - ./data/pki:/data/pki
-      - incus-state:/var/lib/incus
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
-      - /lib/modules:/lib/modules:ro
+      - ./data:/data
+      - ./data/pelican:/var/lib/pelican
+      - /var/lib/incus:/var/lib/incus
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   pgdata:
   cargo-cache:
-  incus-state:

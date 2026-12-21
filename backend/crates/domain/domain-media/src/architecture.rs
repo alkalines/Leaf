@@ -132,6 +132,8 @@ pub enum MediaSource {
     Url(String),
     /// A file already present on the panel host.
     File(String),
+    /// An image alias pulled from the node's Incus catalog.
+    Incus(String),
 }
 
 impl MediaSource {
@@ -168,17 +170,40 @@ impl MediaSource {
         Ok(Self::File(path))
     }
 
+    /// Build an Incus image source from an alias, rejecting a blank alias.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the alias is blank.
+    pub fn incus(alias: String) -> Result<Self, DomainError> {
+        if alias.trim().is_empty() {
+            return Err(DomainError::validation("source", "blank"));
+        }
+
+        Ok(Self::Incus(alias))
+    }
+
+    /// The wire name of the source kind: `url`, `file`, or `incus`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Url(_) => "url",
+            Self::File(_) => "file",
+            Self::Incus(_) => "incus",
+        }
+    }
+
     /// Whether the source is a download that runs as a task.
     #[must_use]
     pub fn is_download(&self) -> bool {
-        matches!(self, Self::Url(_))
+        matches!(self, Self::Url(_) | Self::Incus(_))
     }
 
     /// The location as text.
     #[must_use]
     pub fn location(&self) -> &str {
         match self {
-            Self::Url(location) | Self::File(location) => location,
+            Self::Url(location) | Self::File(location) | Self::Incus(location) => location,
         }
     }
 }
@@ -237,9 +262,17 @@ mod tests {
         assert!(MediaSource::url("ftp://example.test/a.qcow2".to_owned()).is_err());
         let url = MediaSource::url("https://example.test/a.qcow2".to_owned()).expect("valid");
         assert!(url.is_download());
+        assert_eq!(url.kind(), "url");
         assert_eq!(url.location(), "https://example.test/a.qcow2");
 
         let file = MediaSource::file("/var/lib/leaf/iso/a.iso".to_owned()).expect("valid");
         assert!(!file.is_download());
+        assert_eq!(file.kind(), "file");
+
+        assert!(MediaSource::incus(" ".to_owned()).is_err());
+        let incus = MediaSource::incus("images:debian/12".to_owned()).expect("valid");
+        assert!(incus.is_download());
+        assert_eq!(incus.kind(), "incus");
+        assert_eq!(incus.location(), "images:debian/12");
     }
 }

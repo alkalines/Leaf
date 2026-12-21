@@ -60,8 +60,7 @@ use domain_installer::fakes::{
     RecordingEnvironmentWriter,
 };
 use domain_media::fakes::{
-    InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
-    InMemoryTemplateRepository,
+    InMemoryIsoRepository, InMemoryMediaGroupRepository, InMemoryTemplateRepository,
 };
 use domain_networking::fakes::{
     InMemoryDnsServerRepository, InMemoryDnsZoneRepository, InMemoryDomainForwardingRepository,
@@ -620,7 +619,6 @@ impl Harness {
             templates.clone(),
             isos.clone(),
             Arc::new(InMemoryMediaGroupRepository::default()),
-            Arc::new(InMemoryDistributionRepository::default()),
             gateway.clone(),
             nodes.clone(),
             tasks.clone(),
@@ -650,12 +648,15 @@ impl Harness {
             )
             .with_template_mailer(notifications.clone()),
         );
-        let firewall = Arc::new(FirewallService::new(
-            Arc::new(InMemoryFirewallPlanRepository::default()),
-            Arc::new(InMemoryServerFirewallRepository::default()),
-            servers.clone(),
-            gateway.clone(),
-        ));
+        let firewall = Arc::new(
+            FirewallService::new(
+                Arc::new(InMemoryFirewallPlanRepository::default()),
+                Arc::new(InMemoryServerFirewallRepository::default()),
+                servers.clone(),
+                gateway.clone(),
+            )
+            .with_addresses(networking.clone()),
+        );
         let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
         let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
         let settings_repository =

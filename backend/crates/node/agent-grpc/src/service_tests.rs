@@ -486,6 +486,7 @@ async fn delete_removes_the_instance() {
     service
         .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
             provider_id: provider_id.clone(),
+            kind: String::new(),
         }))
         .await
         .expect("the instance exists");
@@ -496,6 +497,124 @@ async fn delete_removes_the_instance() {
         }))
         .await
         .expect_err("the instance is gone");
+
+    assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn delete_with_kind_resolves_the_provider_and_removes_the_instance() {
+    let service = service();
+    let provider_id = created_id(&service, InstanceKind::Container).await;
+
+    service
+        .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+            provider_id: provider_id.clone(),
+            kind: "container".to_owned(),
+        }))
+        .await
+        .expect("the instance exists");
+
+    let status = service
+        .get_instance_state(tonic::Request::new(v1::GetInstanceStateRequest {
+            provider_id,
+        }))
+        .await
+        .expect_err("the instance is gone");
+
+    assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn deleting_an_unknown_instance_is_idempotent() {
+    let service = service();
+
+    for kind in ["", "vm"] {
+        service
+            .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+                provider_id: "no-such-instance".to_owned(),
+                kind: kind.to_owned(),
+            }))
+            .await
+            .unwrap_or_else(|error| panic!("missing instance with kind `{kind}`: {error}"));
+    }
+
+    let provider_id = created_id(&service, InstanceKind::Vm).await;
+    for attempt in 0..2 {
+        service
+            .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+                provider_id: provider_id.clone(),
+                kind: "vm".to_owned(),
+            }))
+            .await
+            .unwrap_or_else(|error| panic!("delete attempt {attempt}: {error}"));
+    }
+}
+
+#[tokio::test]
+async fn deleting_an_instance_no_provider_serves_is_idempotent() {
+    let service = service_with(MockProvider::serving(&[InstanceKind::Vm]));
+
+    service
+        .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+            provider_id: "game-1".to_owned(),
+            kind: "game".to_owned(),
+        }))
+        .await
+        .expect("a kind no provider serves has nothing to delete");
+}
+
+#[tokio::test]
+async fn delete_with_an_invalid_kind_is_refused() {
+    let service = service();
+
+    let status = service
+        .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+            provider_id: "mock-0".to_owned(),
+            kind: "database".to_owned(),
+        }))
+        .await
+        .expect_err("database is not an instance kind");
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn delete_clears_the_instance_firewall() {
+    let service = service().with_firewall(Arc::new(agent_core::MockInstanceFirewall::default()));
+    let provider_id = created_id(&service, InstanceKind::Vm).await;
+
+    service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: provider_id.clone(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "203.0.113.10".to_owned(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect("rules apply");
+    service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id: provider_id.clone(),
+        }))
+        .await
+        .expect("the firewall state exists");
+
+    service
+        .delete_instance(tonic::Request::new(v1::DeleteInstanceRequest {
+            provider_id: provider_id.clone(),
+            kind: "vm".to_owned(),
+        }))
+        .await
+        .expect("the instance exists");
+
+    let status = service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id,
+        }))
+        .await
+        .expect_err("the firewall state is cleared");
 
     assert_eq!(status.code(), tonic::Code::NotFound);
 }
@@ -688,6 +807,27 @@ async fn list_media_reports_templates_and_isos() {
         .expect("isos are listed")
         .into_inner();
     assert_ne!(isos.entries.len(), 0);
+}
+
+#[tokio::test]
+async fn list_os_images_returns_the_mock_catalog() {
+    let images = service()
+        .list_os_images(tonic::Request::new(v1::ListOsImagesRequest {}))
+        .await
+        .expect("os images are listed")
+        .into_inner()
+        .images;
+
+    assert_ne!(images.len(), 0);
+    for alias in ["debian/12", "ubuntu/24.04/cloud", "alpine/3.22"] {
+        let image = images
+            .iter()
+            .find(|image| image.alias == alias)
+            .unwrap_or_else(|| panic!("missing {alias}"));
+        assert_eq!(image.architecture, "amd64");
+        assert!(image.vm);
+        assert!(image.container);
+    }
 }
 
 #[tokio::test]
@@ -1944,4 +2084,225 @@ async fn backup_download_returns_the_stored_archive() {
         "{:?}",
         response.content
     );
+}
+
+#[tokio::test]
+async fn firewall_rules_state_and_mappings_round_trip() {
+    let service = service().with_firewall(Arc::new(agent_core::MockInstanceFirewall::default()));
+    let rules = vec![v1::FirewallRuleSpec {
+        action: "allow".to_owned(),
+        protocol: "tcp".to_owned(),
+        source: "0.0.0.0/0".to_owned(),
+        destination: "0.0.0.0/0".to_owned(),
+        ports: "3389".to_owned(),
+    }];
+    service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules,
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "203.0.113.10".to_owned(),
+            public_ipv6: "2001:db8::10".to_owned(),
+            public_ipv6_prefix: "2001:db8:1:2::/64".to_owned(),
+        }))
+        .await
+        .expect("rules apply");
+    let state = service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("state")
+        .into_inner();
+    assert!(state.enabled);
+    assert_eq!(state.public_ip, "203.0.113.10");
+    assert_eq!(state.public_ipv6, "2001:db8::10");
+    assert_eq!(state.public_ipv6_prefix, "2001:db8:1:2::/64");
+    assert!(state.private_cidr.starts_with("10.100."));
+    assert!(state.private_ip.starts_with("10.100."));
+    assert!(state.private_cidr_v6.starts_with("fd64:"));
+    assert!(state.private_ip_v6.starts_with("fd64:"));
+    assert!(state.private_ip_v6.ends_with("::2"));
+
+    let mapping = service
+        .add_dynamic_mapping(tonic::Request::new(v1::AddDynamicMappingRequest {
+            provider_id: "vm-1".to_owned(),
+            protocol: "udp".to_owned(),
+            public_port: 51820,
+            private_port: 51820,
+            ttl_seconds: 60,
+            description: "wireguard".to_owned(),
+        }))
+        .await
+        .expect("mapping")
+        .into_inner()
+        .mapping
+        .expect("a mapping");
+    assert_eq!(mapping.public_port, 51820);
+    service
+        .remove_dynamic_mapping(tonic::Request::new(v1::RemoveDynamicMappingRequest {
+            provider_id: "vm-1".to_owned(),
+            protocol: "udp".to_owned(),
+            public_port: 51820,
+        }))
+        .await
+        .expect("removed");
+    service
+        .remove_firewall(tonic::Request::new(v1::RemoveFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("bypass");
+    let state = service
+        .get_instance_firewall(tonic::Request::new(v1::GetInstanceFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+        }))
+        .await
+        .expect("state")
+        .into_inner();
+    assert!(!state.enabled);
+    assert_eq!(state.rules, Vec::new());
+}
+
+#[tokio::test]
+async fn firewall_requests_validate_kind_and_addresses() {
+    let service = service().with_firewall(Arc::new(agent_core::MockInstanceFirewall::default()));
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Unspecified as i32,
+            public_ip: String::new(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect_err("kind is required");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "not-an-ip".to_owned(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect_err("address is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: String::new(),
+            public_ipv6: "not-an-ipv6".to_owned(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect_err("ipv6 address is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: String::new(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: "2001:db8::/129".to_owned(),
+        }))
+        .await
+        .expect_err("ipv6 prefix is validated");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn unavailable_node_firewall_maps_to_unavailable() {
+    struct UnavailableFirewall;
+
+    #[async_trait::async_trait]
+    impl agent_core::InstanceFirewallProvider for UnavailableFirewall {
+        async fn apply_rules(
+            &self,
+            _target: &agent_core::InstanceFirewallTarget,
+            _rules: &[agent_core::network::FirewallRuleSpec],
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn bypass(&self, _provider_id: &str) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn state(
+            &self,
+            _provider_id: &str,
+        ) -> Result<agent_core::InstanceFirewallState, leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn add_mapping(
+            &self,
+            _provider_id: &str,
+            _request: &agent_core::DynamicMappingRequest,
+        ) -> Result<agent_core::DynamicMapping, leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn remove_mapping(
+            &self,
+            _provider_id: &str,
+            _protocol: &str,
+            _public_port: u16,
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+
+        async fn remove_instance(
+            &self,
+            _provider_id: &str,
+        ) -> Result<(), leaf_kernel::error::DomainError> {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+        async fn find_instance(
+            &self,
+            _private_ip: std::net::Ipv4Addr,
+        ) -> Result<Option<agent_core::InstanceFirewallState>, leaf_kernel::error::DomainError>
+        {
+            Err(leaf_kernel::error::DomainError::unavailable(
+                "node firewall (nft missing)",
+            ))
+        }
+    }
+
+    let service = service().with_firewall(Arc::new(UnavailableFirewall));
+    let error = service
+        .apply_firewall(tonic::Request::new(v1::ApplyFirewallRequest {
+            provider_id: "vm-1".to_owned(),
+            rules: Vec::new(),
+            kind: v1::InstanceKind::Vm as i32,
+            public_ip: "203.0.113.10".to_owned(),
+            public_ipv6: String::new(),
+            public_ipv6_prefix: String::new(),
+        }))
+        .await
+        .expect_err("nft unavailable");
+    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert!(error.message().contains("nft missing"), "{error}");
 }

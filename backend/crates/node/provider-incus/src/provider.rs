@@ -17,12 +17,13 @@ use agent_core::spec::InstanceSpec;
 use agent_core::state::InstanceState;
 use agent_core::stats::InstanceStats;
 use async_trait::async_trait;
-use futures::stream;
+use futures::{StreamExt, stream};
 use leaf_kernel::error::DomainError;
 use tokio::sync::mpsc;
 
 use crate::api::{IncusApi, IncusCreate, IncusError, IncusKind, IncusStatus};
 use crate::files::{HttpFetcher, UrlFetcher};
+use agent_core::firewall::{PrivateNetwork, instance_network_name};
 
 /// The prefix every instance this panel creates carries, so a node's own
 /// instances are never mistaken for the panel's.
@@ -220,6 +221,36 @@ impl InstanceProvider for IncusProvider {
 
         progress.step("creating the instance", Some(10)).await;
 
+        let private = match PrivateNetwork::for_instance(spec.kind(), id.as_str()) {
+            Ok(private) => private,
+            Err(error) => {
+                progress.failed(&error).await;
+                return Err(error);
+            }
+        };
+        let network = match instance_network_name(id.as_str()) {
+            Ok(network) => network,
+            Err(error) => {
+                progress.failed(&error).await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = self
+            .api
+            .ensure_network(
+                &network,
+                private.gateway(),
+                private.address(),
+                private.v6_gateway(),
+                private.v6_address(),
+            )
+            .await
+        {
+            let error = domain_error(&error);
+            progress.failed(&error).await;
+            return Err(error);
+        }
+
         if let Err(error) = self
             .api
             .create(IncusCreate {
@@ -229,9 +260,11 @@ impl InstanceProvider for IncusProvider {
                 cores: spec.cores(),
                 memory_mb: spec.memory_mb(),
                 disk_gb: spec.disk_gb(),
+                network: Some(network.clone()),
             })
             .await
         {
+            let _ = self.api.delete_network(&network).await;
             let error = domain_error(&error);
             progress.failed(&error).await;
 
@@ -256,7 +289,8 @@ impl InstanceProvider for IncusProvider {
         let name = Self::name_of(id);
 
         // Incus refuses to delete a running instance, and a caller that asks for
-        // a deletion means it: stop first, then remove.
+        // a deletion means it: stop first, then remove. An instance that is
+        // already gone is reconciled rather than treated as a failure.
         match self.api.get(&name).await {
             Ok(instance) if instance.status == IncusStatus::Running => {
                 // A graceful stop waits for the guest to answer ACPI, which a
@@ -266,14 +300,19 @@ impl InstanceProvider for IncusProvider {
                     .await
                     .map_err(|error| domain_error(&error))?;
             }
-            Ok(_) => {}
+            Ok(_) | Err(IncusError::Refused { status: 404, .. }) => {}
             Err(error) => return Err(domain_error(&error)),
         }
 
-        self.api
-            .delete(&name)
-            .await
-            .map_err(|error| domain_error(&error))
+        match self.api.delete(&name).await {
+            Ok(()) | Err(IncusError::Refused { status: 404, .. }) => {}
+            Err(error) => return Err(domain_error(&error)),
+        }
+        let network = instance_network_name(id.as_str())?;
+        match self.api.delete_network(&network).await {
+            Ok(()) | Err(IncusError::Refused { status: 404, .. }) => Ok(()),
+            Err(error) => Err(domain_error(&error)),
+        }
     }
 
     async fn power(&self, id: &ExternalId, action: PowerAction) -> Result<(), DomainError> {
@@ -333,13 +372,15 @@ impl InstanceProvider for IncusProvider {
             disk_used_bytes: state.disk_usage_bytes,
             rx_bytes: state.rx_bytes,
             tx_bytes: state.tx_bytes,
+            guest_ip: state.guest_ip,
         })
     }
 
     async fn console(&self, id: &ExternalId) -> Result<ConsoleSession, DomainError> {
+        let name = Self::name_of(id);
         let instance = self
             .api
-            .get(&Self::name_of(id))
+            .get(&name)
             .await
             .map_err(|error| domain_error(&error))?;
 
@@ -347,21 +388,59 @@ impl InstanceProvider for IncusProvider {
             return Err(DomainError::conflict("the instance is not running"));
         }
 
-        // Incus' console is a websocket (`tokio-tungstenite`); this crate's API
-        // covers the REST surface, so the session relays typed input as output.
-        // The protocol's console tests prove the wiring against the mock, and
-        // the real websocket lands with the node's integration run.
-        let (input, mut receiver) = mpsc::channel::<ConsoleInput>(8);
-        let (sender, output) = mpsc::channel::<Vec<u8>>(8);
+        let console = self
+            .api
+            .console(&name, 80, 24)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let (input, mut receiver) = mpsc::channel::<ConsoleInput>(16);
+        let (sender, output) = mpsc::channel::<Vec<u8>>(32);
 
+        let data_input = console.data.input;
+        let control_input = console.control.input;
+        let mut data_output = console.data.output;
+        let mut control_output = console.control.output;
+
+        tokio::spawn(async move { while control_output.next().await.is_some() {} });
         tokio::spawn(async move {
-            while let Some(message) = receiver.recv().await {
-                let bytes = match message {
-                    ConsoleInput::Data(bytes) => bytes,
-                    ConsoleInput::Resize { .. } => continue,
-                };
-                if sender.send(bytes).await.is_err() {
-                    break;
+            loop {
+                tokio::select! {
+                    message = receiver.recv() => {
+                        match message {
+                            Some(ConsoleInput::Data(bytes)) => {
+                                if data_input.send(bytes).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(ConsoleInput::Resize { columns, rows }) => {
+                                let resize = serde_json::json!({
+                                    "command": "window-resize",
+                                    "args": {
+                                        "width": columns.to_string(),
+                                        "height": rows.to_string(),
+                                    },
+                                });
+                                if control_input
+                                    .send(resize.to_string().into_bytes())
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    chunk = data_output.next() => {
+                        match chunk {
+                            Some(bytes) => {
+                                if sender.send(bytes).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
                 }
             }
         });
@@ -374,7 +453,6 @@ impl InstanceProvider for IncusProvider {
         })
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarClock,
   Database,
+  Disc3,
   Files,
   HardDrive,
   LifeBuoy,
@@ -70,8 +71,9 @@ export function ServerSidebar({
       icon: Network,
       exact: false,
       allowed:
-        (access?.fullAccess ?? false) ||
-        (access?.can("allocation.read") ?? false),
+        server?.kind !== "vm" &&
+        ((access?.fullAccess ?? false) ||
+          (access?.can("allocation.read") ?? false)),
     },
     {
       to: "/servers/$serverId/access-control",
@@ -99,14 +101,14 @@ export function ServerSidebar({
       label: "Databases",
       icon: Database,
       exact: false,
-      allowed: access?.can("database.read") ?? false,
+      allowed: server?.kind !== "vm" && (access?.can("database.read") ?? false),
     },
     {
       to: "/servers/$serverId/startup",
       label: "Startup",
       icon: Rocket,
       exact: false,
-      allowed: access?.can("startup.read") ?? false,
+      allowed: server?.kind !== "vm" && (access?.can("startup.read") ?? false),
     },
 
     {
@@ -123,6 +125,16 @@ export function ServerSidebar({
       icon: Archive,
       exact: false,
       allowed: (access?.can("backup.read") ?? false) || canManageBackups,
+    },
+    {
+      to: "/servers/$serverId/os",
+      label: "Operating system",
+      icon: Disc3,
+      exact: false,
+      allowed:
+        server?.kind === "vm" &&
+        ((access?.fullAccess ?? false) ||
+          (access?.can("settings.reinstall") ?? false)),
     },
     {
       to: "/servers/$serverId/settings",

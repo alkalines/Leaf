@@ -255,9 +255,24 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 /// Parse the names of a directory listing the file API answers.
+///
+/// Incus wraps directory listings in its sync envelope (`metadata` is the
+/// array of names); a fake transport may return the array directly.
 fn directory_names(body: &[u8]) -> Result<Vec<String>, FileError> {
-    serde_json::from_slice(body)
-        .map_err(|error| FileError::Provider(format!("unreadable directory listing: {error}")))
+    let value: Value = serde_json::from_slice(body)
+        .map_err(|error| FileError::Provider(format!("unreadable directory listing: {error}")))?;
+    let entries = value.get("metadata").unwrap_or(&value);
+    let entries = entries.as_array().ok_or_else(|| {
+        FileError::Provider("unreadable directory listing: expected an array".to_owned())
+    })?;
+    entries
+        .iter()
+        .map(|entry| {
+            entry.as_str().map(str::to_owned).ok_or_else(|| {
+                FileError::Provider("unreadable directory listing: expected names".to_owned())
+            })
+        })
+        .collect()
 }
 
 /// One entry captured for an archive.

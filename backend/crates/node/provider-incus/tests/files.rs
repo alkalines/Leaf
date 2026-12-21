@@ -115,6 +115,10 @@ impl IncusTransport for FakeIncus {
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, IncusError> {
         match (method, path) {
+            ("POST", "/networks") => Ok(serde_json::json!({ "metadata": {} })),
+            ("DELETE", path) if path.starts_with("/networks/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
             ("POST", path) if path.ends_with("/exec") => {
                 let command: Vec<String> = body
                     .as_ref()
@@ -179,7 +183,13 @@ impl IncusTransport for FakeIncus {
                         .filter_map(|entry| entry.file_name().into_string().ok())
                         .collect();
                     names.sort();
-                    serde_json::to_vec(&names).map_err(|error| refused(500, &error.to_string()))?
+                    serde_json::to_vec(&serde_json::json!({
+                        "type": "sync",
+                        "status": "Success",
+                        "status_code": 200,
+                        "metadata": names,
+                    }))
+                    .map_err(|error| refused(500, &error.to_string()))?
                 } else if meta.file_type().is_symlink() {
                     fs::read_link(&target)
                         .map_err(|error| refused(500, &error.to_string()))?

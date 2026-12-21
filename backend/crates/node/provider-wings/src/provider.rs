@@ -15,6 +15,7 @@ use agent_core::backups::{
     DownloadBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
 };
 use agent_core::console::{ConsoleProvider, VncSession};
+use agent_core::firewall::PrivateNetwork;
 use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
     CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
@@ -71,6 +72,7 @@ pub struct WingsProvider {
     fetcher: Arc<dyn UrlFetcher>,
     backup_stores: BackupStores,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
+    networks: Arc<dyn crate::network::ContainerNetworkProvisioner>,
     disk_usage: Arc<Mutex<BTreeMap<String, DiskUsageSample>>>,
 }
 
@@ -101,10 +103,21 @@ impl WingsProvider {
             fetcher: Arc::new(HttpFetcher),
             backup_stores: BackupStores::new(),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
+            networks: Arc::new(crate::network::DockerCliNetworkProvisioner),
             disk_usage: Arc::new(Mutex::new(BTreeMap::new())),
         };
         provider.load_state();
         provider
+    }
+
+    /// Replace the per-container Docker network provisioner.
+    #[must_use]
+    pub fn with_network_provisioner(
+        mut self,
+        networks: Arc<dyn crate::network::ContainerNetworkProvisioner>,
+    ) -> Self {
+        self.networks = networks;
+        self
     }
 
     /// Use `directory` as the parent of every server's base directory.
@@ -429,6 +442,11 @@ fn domain_error(error: &WingsError) -> DomainError {
     }
 }
 
+/// The Docker bridge name Wings uses for a server's outgoing IP.
+fn outgoing_network_name(ip: &str) -> String {
+    format!("ip-{}", ip.replace(['.', ':'], "-"))
+}
+
 /// The agent's state for a Wings environment state.
 fn state_of(name: &str) -> InstanceState {
     match name {
@@ -481,6 +499,7 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         "environment": environment,
         "labels": {},
         "allocations": {
+            "force_outgoing_ip": ip != "0.0.0.0",
             "default": { "ip": ip, "port": port },
             "mappings": { ip: [port] },
         },
@@ -608,8 +627,9 @@ fn record_for_config(
             .or_default()
             .push(allocation.port);
     }
+    let force_outgoing_ip = primary.is_some_and(|allocation| allocation.ip != "0.0.0.0");
     settings["allocations"] = json!({
-        "force_outgoing_ip": false,
+        "force_outgoing_ip": force_outgoing_ip,
         "default": primary.map_or(Value::Null, |allocation| json!({
             "ip": allocation.ip,
             "port": allocation.port,
@@ -684,6 +704,35 @@ impl InstanceProvider for WingsProvider {
             .get("uuid")
             .cloned()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let allocation_ip = spec
+            .extras()
+            .get("ip")
+            .cloned()
+            .unwrap_or_else(|| "0.0.0.0".to_owned());
+        if allocation_ip != "0.0.0.0" {
+            let private = match PrivateNetwork::for_instance(InstanceKind::Game, &uuid) {
+                Ok(private) => private,
+                Err(error) => {
+                    progress.failed(&error).await;
+                    return Err(error);
+                }
+            };
+            if let Err(error) = self
+                .networks
+                .ensure_network(
+                    &outgoing_network_name(&allocation_ip),
+                    &private.cidr(),
+                    &private.gateway().to_string(),
+                    &private.v6_cidr(),
+                    &private.v6_gateway().to_string(),
+                )
+                .await
+            {
+                self.shim.remove(&uuid);
+                progress.failed(&error).await;
+                return Err(error);
+            }
+        }
 
         let record = record_for(&uuid, &spec);
         self.shim.put(record.clone());
@@ -757,12 +806,24 @@ impl InstanceProvider for WingsProvider {
     }
 
     async fn delete(&self, id: &ExternalId) -> Result<(), DomainError> {
+        let allocation_ip = self
+            .servers()
+            .get(uuid_of(id))
+            .and_then(|state| state.spec.extras().get("ip").cloned());
         self.client
             .delete(uuid_of(id))
             .await
             .map_err(|error| domain_error(&error))?;
         self.shim.remove(uuid_of(id));
         self.servers().remove(uuid_of(id));
+        if let Some(ip) = allocation_ip.filter(|ip| ip != "0.0.0.0") {
+            // The instance is already gone; a leftover bridge is preferable
+            // to reporting a failed delete.
+            let _ = self
+                .networks
+                .remove_network(&outgoing_network_name(&ip))
+                .await;
+        }
         self.save_state();
 
         Ok(())
@@ -813,6 +874,7 @@ impl InstanceProvider for WingsProvider {
             disk_used_bytes: self.disk_used_bytes(id).await,
             rx_bytes: server.utilization.network.rx_bytes,
             tx_bytes: server.utilization.network.tx_bytes,
+            guest_ip: None,
         })
     }
 
@@ -2915,6 +2977,110 @@ mod tests {
                 .lock()
                 .expect("not poisoned")
                 .contains_key("game-ext/one.tar.gz")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    type EnsuredNetwork = (String, String, String, String, String);
+
+    #[derive(Default)]
+    struct FakeNetworks {
+        ensured: Mutex<Vec<EnsuredNetwork>>,
+        removed: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl crate::network::ContainerNetworkProvisioner for FakeNetworks {
+        async fn ensure_network(
+            &self,
+            name: &str,
+            subnet: &str,
+            gateway: &str,
+            subnet_v6: &str,
+            gateway_v6: &str,
+        ) -> Result<(), DomainError> {
+            self.ensured.lock().expect("not poisoned").push((
+                name.to_owned(),
+                subnet.to_owned(),
+                gateway.to_owned(),
+                subnet_v6.to_owned(),
+                gateway_v6.to_owned(),
+            ));
+            Ok(())
+        }
+
+        async fn remove_network(&self, name: &str) -> Result<(), DomainError> {
+            self.removed
+                .lock()
+                .expect("not poisoned")
+                .push(name.to_owned());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn force_outgoing_ip_is_enabled_when_the_server_has_an_allocation() {
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::from([
+                ("ip".to_owned(), "10.0.0.20".to_owned()),
+                ("port".to_owned(), "25565".to_owned()),
+            ]),
+        )
+        .expect("a valid spec");
+        let settings = settings_for("game-1", &spec);
+        assert_eq!(settings["allocations"]["force_outgoing_ip"], true);
+    }
+
+    #[tokio::test]
+    async fn create_ensures_the_dedicated_docker_network() {
+        let networks = Arc::new(FakeNetworks::default());
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
+        let directory = temp_directory("networks");
+        let provider = WingsProvider::new(WingsClient::new(transport), shim)
+            .with_data_directory(directory.clone())
+            .with_network_provisioner(networks.clone());
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::from([
+                ("uuid".to_owned(), "game-1".to_owned()),
+                ("ip".to_owned(), "10.0.0.20".to_owned()),
+                ("port".to_owned(), "25565".to_owned()),
+            ]),
+        )
+        .expect("a valid spec");
+
+        let id = provider
+            .create(spec, Box::new(RecordingSink::default()))
+            .await
+            .expect("created");
+        let expected =
+            PrivateNetwork::for_instance(InstanceKind::Game, "game-1").expect("a network");
+        let ensured = networks.ensured.lock().expect("not poisoned").clone();
+        assert_eq!(
+            ensured,
+            vec![(
+                "ip-10-0-0-20".to_owned(),
+                expected.cidr(),
+                expected.gateway().to_string(),
+                expected.v6_cidr(),
+                expected.v6_gateway().to_string(),
+            )]
+        );
+
+        provider.delete(&id).await.expect("deleted");
+        assert_eq!(
+            networks.removed.lock().expect("not poisoned").clone(),
+            vec!["ip-10-0-0-20".to_owned()]
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

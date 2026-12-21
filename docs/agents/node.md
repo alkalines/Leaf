@@ -1,14 +1,18 @@
-# Node: agent, Incus and Wings
+# Node: agent, Incus, Wings and the firewall
 
-The panel talks to each node **only** through the `agent.v1.NodeAgent` gRPC service, with mTLS. Inside the node, the agent dispatches to providers:
+The panel talks to each node **only** through the `agent.v1.NodeAgent` gRPC service, with mTLS. Inside the node container the agent dispatches to providers and owns the node firewall:
 
 ```
 agent (tonic) → ProviderRegistry
-   ├─ IncusProvider (Vm, Container) ──unix socket──▶ Incus
-   ├─ WingsProvider (Game) ──HTTP/WS 127.0.0.1──▶ Wings (fork, Go)
-   └─ MockProvider (dev and tests)
-wings-shim (127.0.0.1) ◀── "remote API" called by Wings
+   ├─ IncusProvider (Vm, Container) ──host unix socket──▶ Incus (host)
+   ├─ WingsProvider (Game) ──HTTP/WS 127.0.0.1:8082──▶ Wings (fork, Go)
+   ├─ MockProvider (dev and tests)
+   └─ nft firewall (table inet leaf) ◀── nft -f - ──▶ host nftables
+wings-shim (127.0.0.1:8081) ◀── "remote API" called by Wings
+UPnP IGD (0.0.0.0:1900 SSDP, 0.0.0.0:8089 HTTP) ──▶ nft firewall
 ```
+
+The node container runs the agent and Wings as foreground processes logging to Docker. It mounts the host's Incus unix socket and Docker socket; it does not run an Incus daemon, QEMU, systemd, or a nested Docker daemon. See [`environment.md`](environment.md) for the host setup and container mounts.
 
 ## `InstanceProvider` port (`agent-core`)
 
@@ -25,39 +29,42 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the dev stack's agent runs (`just dev-up`).
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just dev-up`); `just dev` and `just dev-real` use the real-provider agent in the node container, which the panel reaches as `node-1:7171` through the host gateway.
+
+## Private networks and the node firewall
+
+Every instance owns a fixed private `/24` derived from its kind and provider id (`agent-core::firewall::PrivateNetwork`): VMs `10.100.0.0/16`, Incus containers `10.101.0.0/16`, game containers `10.102.0.0/16`, gateway `.1`, instance `.2`. Every instance also owns a fixed private IPv6 `/64` derived from the same hash octet: VMs `fd64:<octet>::/64`, Incus containers `fd65:<octet>::/64`, game containers `fd66:<octet>::/64`, gateway `::1`, instance `::2`. The provider networks and the firewall manager derive the same values, so no private addressing crosses the panel/agent boundary. A collision is refused with a validation error.
+
+`agent-core::firewall::InstanceFirewallProvider` is the host firewall port. `nft-firewall::NftFirewallManager` implements it: it validates rules, renders one `table inet leaf` script, snapshots the previous table, applies with `nft -f -`, verifies, restores on failure, serializes mutations, and persists state to a JSON file. DNAT forwards allowed public-address ports to the private address, SNAT makes egress report the public address, the forward chain enforces default-deny with deny-before-allow ordering, bypass mode accepts all traffic for the instance, and input drops new traffic to public addresses owned by instances. For IPv6, DNAT forwards an individual public `/128` to the private IPv6 address and SNAT makes egress report it; a delegated router `/64` is forwarded to the private IPv6 address while egress from the prefix is accepted without NAT so clients keep their public addresses, and the instance's own traffic SNATs to the router address. Rules match their address family, `any` applies to both families, and ICMP renders as `icmpv6` for IPv6. When `nft` is missing or unusable the manager returns an unavailable error and leaves other agent operations working.
+
+Instances are isolated from each other and from host-local services. The forward chain drops traffic whose source and destination are both in the instance subnet set before any accept rule, so one VM cannot reach another VM's or container's private ports even when the destination firewall is bypassed. The input chain allows DHCP and DNS to each instance's own gateway and drops other new instance-to-host traffic, so private addresses and the gateway cannot be used to reach panel, Incus, Wings, or host management services. The same holds over IPv6: DHCPv6, DNS, and neighbor discovery to the instance's own gateway are allowed, other new instance-to-host IPv6 traffic is dropped, and new traffic to owned public IPv6 addresses or prefixes is dropped. Public-address traffic still follows each instance's allow rules or bypass mode.
+
+Dynamic mappings are temporary DNAT/forward entries with a protocol, public port, private port, and expiry. `upnp-igd` serves SSDP discovery and the `GetExternalIPAddress`, `AddPortMapping`, and `DeletePortMapping` SOAP actions, resolves the source address to an instance, scopes mappings to that instance's public address, clamps leases, and removes expired entries. Mappings are refused while the instance firewall is bypassed.
 
 ## Incus (`provider-incus`)
 
-- Connects through the unix socket (`/var/lib/incus/unix.socket`, configurable).
+- Connects to the host Incus daemon through the unix socket mounted at `/var/lib/incus/unix.socket`.
 - The `incus-client` crate (generated from the official OpenAPI, still 0.1.x) stays encapsulated in the `IncusApi` struct: the rest of the crate only knows `IncusApi`, so swapping in a custom client is a local change.
+- Creating an instance first creates a per-instance bridge network named `leaf-<hash>` with the derived IPv4 `/24`, gateway `.1`, a single-address DHCP range for `.2`, `ipv4.nat=false`, and the derived private IPv6 `/64` with `ipv6.nat=false`, stateful DHCPv6, and a single-address DHCPv6 range for `::2`, then attaches the instance's `eth0` to it. Deletion is idempotent: an instance already missing from Incus still removes its per-instance bridge network and its per-instance node firewall state, and a running instance is force-stopped first. The agent's `DeleteInstance` RPC carries the instance kind (`vm`, `container`, or `game`; empty keeps the legacy provider-probe behavior) so the request resolves the right provider without guessing.
 - Writes return an *operation*; wait with `/1.0/operations/{id}/wait` and forward progress to the `ProgressSink`.
 - Incus console and exec are websockets (`tokio-tungstenite`).
+- Rebuild stops a running instance first (Incus rebuilds only stopped instances), resolves the template name through the shared image source mapping (`images:`, `ubuntu:`, or a local alias), starts the instance again to set the root password through `chpasswd` with the entry on stdin, and leaves an originally stopped instance stopped; VM root password changes wait for the guest agent after boot.
+- `ListOsImages` fetches the Linux Containers curated simplestreams catalog from `https://images.linuxcontainers.org/streams/v1/images.json` through the provider's URL fetcher, filters products to the node architecture (read from Incus `/1.0` environment, falling back to the build architecture), and maps each product's newest version to its alias, distribution, release, variant, architecture, and VM/container support for Local template auto-fill in the Operating Systems admin screen. Dynamic instance creation depends on the node reaching the same simplestreams remote.
+- Media downloads carry `source_kind` (`url`, `file`, or `incus`). With `incus`, `provider-incus` pulls the alias from the simplestreams image server through an Incus image-source request (`POST /1.0/images` with `source.type=image`, `mode=pull`, `protocol=simplestreams`) and creates the image under the template name; `url` and `file` keep the existing download path. `all_nodes` templates download the image to every node at creation, while `dynamic` templates (Incus-only) are stored without node downloads and create instances from the `images:<alias>` remote image source, which `image_source` resolves to the simplestreams server so Incus pulls the image on demand.
 - Instance stats come from `/1.0/instances/{name}/state`: CPU is the delta of `cpu.usage` nanoseconds over wall time (percentage of one core), memory and disk come from the instance's own usage, network sums non-loopback interface counters, and the memory limit is parsed from the instance's `limits.memory` config. Wings reports each game server's own CPU, memory, and network from its server API and measures the server's data directory for disk usage, because Wings' `disk_bytes` only tracks writes made through its file manager.
 
 ## Wings (`provider-wings` + `wings-shim`)
 
-- The Wings fork listens on `127.0.0.1`. `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config.
+- Wings runs in the node container against the host Docker socket. Its API listens on `127.0.0.1:8082`; `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config.
 - Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
 - The provider persists each server's spec and shim record in `.leaf-servers.json` under the data directory and reloads it when the agent starts, publishing every record to the shim before Wings fetches its list. Without this file an agent restart leaves Wings unable to sync a server it still knows, and a node reboot leaves Wings with no servers to load.
 - Configuration updates carry the same provider extras as creation (`name`, install script, invocation, environment, process configuration, primary address) and restore an unknown game server from the update, so a server whose state file was lost can be recovered by the panel's next configuration push. The worker pushes a game server's configuration before every power action.
 - The endpoints the `remote` package calls, with the expected fields, are documented in `crates/node/wings-shim/ENDPOINTS.md`. That file is the shim's source of truth; update it together with the code.
+- Game containers enable `force_outgoing_ip` and run on a Docker bridge named `ip-<allocation-ip>`. Before creating the server, `WingsProvider` ensures that bridge exists with the derived fixed IPv4 and IPv6 subnets and gateways through the Docker CLI (`provider-wings::network`), so the container keeps the private `.2` addresses. Deleting the server removes the bridge after Wings removes the container.
+- `AGENT_PROVIDER=real` registers both real providers, starts the shim in the same process, and attaches the node firewall manager. The node container's entrypoint starts Wings and the agent together, so `just node-up` is all that is needed; `just agent-real` reports whether the agent is listening and `just node-wings` follows the node logs.
 
-`AGENT_PROVIDER=real` (`just agent-real`) registers both real providers and
-starts the shim in the same process. Its settings come from `AgentConfig`:
-`wings_url` is where the fork listens, `shim_bind` where the shim answers (which
-`remote:` in `/etc/pelican/config.yml` must point at), and `wings_token_id` /
-`wings_token` are the pair Wings sends.
-
-Incus instances carry the `leaf-` prefix, so a node's own instances are never
-mistaken for the panel's. A create without an id in the spec's extras mints one
-and the panel adopts what the provider reports.
+Incus instances carry the `leaf-` prefix, so a node's own instances are never mistaken for the panel's. A create without an id in the spec's extras mints one and the panel adopts what the provider reports.
 
 ### The integration run
 
-`just agent-real` runs inside the node container and starts the shim inside the agent; for a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server. With either listening on `127.0.0.1:8081`, `just node-wings` boots the fork, which fetches that server, resets its state and loads its configuration. The log lines to look for are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`.
-
-## Incus + Docker on the same host
-
-Wings uses Docker, and Docker changes the firewall's FORWARD policy, which can cut the network of Incus instances. The configuration that fixes this lives in [`docs/agents/environment.md`](environment.md#incus-and-docker-on-one-host), with a manual connectivity test.
-
+`just dev-real` starts the node container with Wings and the agent, issues the `node-1` certificate, seeds `node-1` and its allocations, and starts the panel. The log lines to look for in `docker compose logs node` are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`. For a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server.

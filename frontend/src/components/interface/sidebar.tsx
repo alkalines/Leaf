@@ -129,12 +129,7 @@ export function SidebarGroup({
       >
         <Icon className="size-4" />
         <span className="whitespace-nowrap">{label}</span>
-        <ChevronDown
-          className={cn(
-            "ml-auto size-3.5",
-            open && "rotate-180",
-          )}
-        />
+        <ChevronDown className={cn("ml-auto size-3.5", open && "rotate-180")} />
       </button>
       <div
         className={cn(

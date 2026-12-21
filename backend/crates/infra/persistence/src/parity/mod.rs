@@ -8,9 +8,7 @@ pub mod networking;
 pub mod other;
 pub mod storage;
 
-pub use media::{
-    PgDistributionRepository, PgIsoRepository, PgMediaGroupRepository, PgTemplateRepository,
-};
+pub use media::{PgIsoRepository, PgMediaGroupRepository, PgTemplateRepository};
 pub use networking::{
     PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgIpPoolRepository,
     PgIpv6SubnetRepository, PgNetworkOperationsRepository, PgSecurityGroupRepository,

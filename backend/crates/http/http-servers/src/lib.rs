@@ -442,6 +442,8 @@ pub struct StatsMessage {
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
     pub tx_bytes: u64,
+    /// The guest IP address, when the provider reports one.
+    pub guest_ip: Option<String>,
 }
 
 /// One network address a server holds.
@@ -455,6 +457,8 @@ pub struct ServerAddressView {
     pub primary: bool,
     /// Whether the address is IPv6.
     pub ipv6: bool,
+    /// Whether the allocation is a delegated IPv6 router prefix.
+    pub router: bool,
 }
 
 /// `GET /servers/{id}/addresses`: the addresses a server holds.
@@ -501,6 +505,7 @@ pub async fn addresses(
             pool_id: address.pool_id,
             primary: address.primary,
             ipv6: address.ipv6,
+            router: address.router,
         })
         .filter(|view| text_matches(&view.address, address.as_deref()))
         .filter(|view| query.ipv6.is_none_or(|ipv6| view.ipv6 == ipv6))
@@ -809,7 +814,7 @@ pub async fn create(
             let plan = resolve_plan(&state, actor.clone(), text).await?;
             let resources = plan.resources();
             let image = if let Some(template) = &template {
-                template.name().to_owned()
+                template.image_reference()
             } else if !request.image.trim().is_empty() {
                 request.image.clone()
             } else if let Some(egg) = &egg {
@@ -832,7 +837,7 @@ pub async fn create(
             )
         } else {
             let image = if let Some(template) = &template {
-                template.name().to_owned()
+                template.image_reference()
             } else if !request.image.trim().is_empty() {
                 request.image.clone()
             } else if let Some(egg) = &egg {
@@ -1262,7 +1267,9 @@ pub async fn update(
     path = "/api/v1/servers/{id}",
     operation_id = "removeServer",
     params(
-        ("id" = String, description = "The resource id")
+        ("id" = String, description = "The resource id"),
+        ("force" = Option<bool>, Query, description = "Remove the panel record even when the node is unreachable; the response then carries any `node_error`"),
+        ("keep_backups" = Option<bool>, Query, description = "Keep successful backups when removing the record")
     ),
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
@@ -1526,6 +1533,7 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                 disk_used_bytes: reading.disk_used_bytes,
                 rx_bytes: reading.rx_bytes,
                 tx_bytes: reading.tx_bytes,
+                guest_ip: reading.guest_ip,
             },
             Err(error) => {
                 let _ = socket.close().await;
@@ -1948,6 +1956,7 @@ pub async fn resources(
         disk_used_bytes: reading.disk_used_bytes,
         rx_bytes: reading.rx_bytes,
         tx_bytes: reading.tx_bytes,
+        guest_ip: reading.guest_ip,
     }))
 }
 

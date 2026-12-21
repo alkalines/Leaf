@@ -6,9 +6,11 @@
 //! the real client is the only thing that touches the network.
 
 mod files;
+mod network;
 mod provider;
 
 pub use files::UrlFetcher;
+pub use network::{ContainerNetworkProvisioner, DockerCliNetworkProvisioner, create_args};
 pub use provider::WingsProvider;
 
 use std::sync::Arc;

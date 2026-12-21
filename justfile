@@ -51,9 +51,9 @@ build-images: build-panel
     {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
     {{docker-cmd}} compose --profile node build node
 
-# Build every Docker image, start the backend dev stack, and start the frontend
-# dev server.
-dev: build-images dev-up
+# Build every Docker image, start the real-node dev stack, and start the
+# frontend dev server.
+dev: build-images dev-real
     just web
 
 # Start Postgres for local development.
@@ -75,12 +75,12 @@ user *args:
 
 # --- The backend dev stack --------------------------------------------------
 
-# Build the panel runtime image and start the dev stack: Postgres, migrations,
-# development certificates when missing, then the panel API, the mock agent
-# and the job worker. The API is published on host loopback, so the Vite dev
-# server (`just web`) proxies to it. `dev-up` waits for the health route,
-# reconciles the mock node `agent` and waits for the worker heartbeat to bring
-# it online.
+# Build the panel runtime image and start the mock dev stack: Postgres,
+# migrations, development certificates when missing, the mock node with free
+# allocations, and the panel container running the API and job worker. The API
+# is published on host loopback, so the Vite dev server (`just web`) proxies to
+# it. `dev-up` waits for the health route and for the worker heartbeat to bring
+# the mock node online.
 dev-up: build-panel
     {{docker-cmd}} compose up -d --wait postgres
     mkdir -p data/pki
@@ -89,7 +89,18 @@ dev-up: build-panel
     [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
     [ -f data/pki/agent.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node agent
     {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
-    {{docker-cmd}} compose --profile dev up -d panel agent worker
+    # The mock node the panel provisions on, and the free allocations a server
+    # needs before it can be created. Both writes run before the services
+    # start: the worker heartbeat writes the node row back from its snapshot,
+    # so seeding after it is up could clobber the hostname the upsert repaired.
+    # The upsert repairs a stale record (for example one left by an older run
+    # with a loopback hostname or by an e2e run), so a re-run converges on the
+    # compose agent. The allocation insert skips pairs that already exist, so a
+    # bound allocation from an earlier run never blocks the dev seed.
+    {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
+        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do update set hostname = excluded.hostname, port = excluded.port, location = excluded.location, status = excluded.status" \
+        -c "insert into allocations (id, node_id, ip, port) select gen_random_uuid(), n.id, '10.0.0.10', p.port from nodes n cross join generate_series(25565, 25574) as p(port) where n.name = 'agent' on conflict (node_id, ip, port) do nothing"
+    {{docker-cmd}} compose --profile dev up -d panel agent
     @ok=0; for _ in $(seq 1 120); do \
         if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
             ok=1; break; \
@@ -100,11 +111,6 @@ dev-up: build-panel
         echo "dev-up: the API never answered; run just dev-logs" >&2; exit 1; \
     fi; \
     echo "dev-up: the stack is up; follow it with just dev-logs"
-    # The mock node the panel provisions on. The upsert repairs a stale record
-    # (for example one left by an older run with a loopback hostname, which the
-    # domain validation rejects), so a re-run converges on the compose agent.
-    {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
-        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do update set hostname = excluded.hostname, port = excluded.port, location = excluded.location, status = excluded.status"
     @status=""; \
     for _ in $(seq 1 60); do \
         status="$({{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -tAc "select status from nodes where name = 'agent'")"; \
@@ -115,13 +121,58 @@ dev-up: build-panel
     done; \
     echo "dev-up: the mock node never came online (status: ${status:-missing}); run just dev-logs" >&2; exit 1
 
-# Follow the stack's logs: agent, API and worker.
+# Build the panel and node images, start the real-node dev stack: Postgres,
+# development certificates, migrations, the node container running the
+# real-provider agent and Wings, and the panel container running the API and
+# job worker. The node is seeded as `node-1` at `node-1:7171` (the panel maps
+# that name to the host) with free allocations, and the mock node is stopped so
+# placement uses Incus. The API is published on host loopback, so Vite (`just
+# web`) proxies to it. `dev-real` waits for the health route and for the worker
+# heartbeat to bring `node-1` online.
+dev-real: build-panel
+    just node-up
+    {{docker-cmd}} compose up -d --wait postgres
+    mkdir -p data/pki data/logs
+    # `pki init` replaces the CA, so both commands run only when their files are
+    # missing. The node certificate is issued for `node-1`, the panel's node id.
+    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    [ -f data/pki/node-1.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
+    {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
+    # Stop the mock agent so placement cannot pick the mock node, then seed the
+    # real node and its free allocations before the panel and worker start.
+    {{docker-cmd}} compose --profile dev stop agent >/dev/null 2>&1 || true
+    {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
+        -c "update nodes set status = 'offline' where name = 'agent'" \
+        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000002', 'node-1', 'node-1', 7171, 'dev', 'offline') on conflict (name) do update set hostname = excluded.hostname, port = excluded.port, location = excluded.location, status = excluded.status" \
+        -c "insert into allocations (id, node_id, ip, port) select gen_random_uuid(), n.id, '10.0.0.20', p.port from nodes n cross join generate_series(25565, 25574) as p(port) where n.name = 'node-1' on conflict (node_id, ip, port) do nothing"
+    {{docker-cmd}} compose --profile dev up -d panel
+    @ok=0; for _ in $(seq 1 120); do \
+        if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
+            ok=1; break; \
+        fi; \
+        sleep 1; \
+    done; \
+    if [ "$ok" -ne 1 ]; then \
+        echo "dev-real: the API never answered; run just dev-logs" >&2; exit 1; \
+    fi; \
+    echo "dev-real: the stack is up; follow it with just dev-logs"
+    @status=""; \
+    for _ in $(seq 1 60); do \
+        status="$({{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -tAc "select status from nodes where name = 'node-1'")"; \
+        if [ "$status" = "online" ]; then \
+            echo "dev-real: the real node is online"; exit 0; \
+        fi; \
+        sleep 1; \
+    done; \
+    echo "dev-real: the real node never came online (status: ${status:-missing}); see docker compose logs node and just dev-logs" >&2; exit 1
+
+# Follow the stack's logs: panel, mock agent and node.
 dev-logs:
-    {{docker-cmd}} compose --profile dev logs -f panel agent worker
+    {{docker-cmd}} compose --profile dev --profile node logs -f panel agent node
 
 # Stop the stack. The database, certificates and images survive.
 dev-down:
-    {{docker-cmd}} compose --profile dev stop panel agent worker
+    {{docker-cmd}} compose --profile dev --profile node stop panel agent node
 
 # Create the development certificate authority and the panel client certificate.
 pki-init:
@@ -131,63 +182,65 @@ pki-init:
 agent-issue-cert:
     {{cargo-run-pki}} run -q -p leaf-agent -- --issue-node-cert
 
-# Run the node agent with real providers, inside the node container: Incus
-# through the container's own socket, Wings against the shim it serves.
-# `node-agent.sh` pins AGENT_PROVIDER, AGENT_BIND and the shared PKI path.
+# Check that the node container is running the real-provider agent. The node
+# entrypoint starts the agent and Wings together, so this only reports state.
 agent-real:
-    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-agent.sh
+    @if {{docker-cmd}} compose --profile node exec -T node bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
+        echo "agent-real: the real node agent is running in the node container"; \
+    else \
+        echo "agent-real: the node agent is not running; start the node with just node-up" >&2; exit 1; \
+    fi
 
-# Bring the node runtime up: build the image (agent and Wings included), start
-# the container (systemd as PID 1), and wait for node-init to report the
-# runtime ready. Idempotent; on a host without /dev/kvm it reports that VMs
-# are unavailable and continues.
+# Bring the node runtime up: check the host sockets, build the image, start the
+# container, and wait for the agent port. Idempotent; the node container mounts
+# the host Incus and Docker sockets and logs both processes to Docker.
 node-up:
+    @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
+    @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
     {{docker-cmd}} compose --profile node build node
-    mkdir -p data/pki
+    mkdir -p data/pki data/pelican
     {{docker-cmd}} compose --profile node up -d node
-    # `compose logs` spans every container generation, so the wait reads only
-    # the current one: `docker logs <id>` on the id `up` created. node-init
-    # reports on the container console: the ready line ends the wait, a
-    # node-init error line fails it, the container dying fails it.
     @cid="$({{docker-cmd}} compose --profile node ps -q node)"; \
-    for _ in $(seq 1 600); do \
-        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: node runtime ready"; then \
+    if [ -z "$cid" ]; then \
+        echo "node-up: the node container is not running" >&2; exit 1; \
+    fi; \
+    for _ in $(seq 1 120); do \
+        if {{docker-cmd}} exec "$cid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
             echo "node-up: the node runtime is ready"; exit 0; \
-        fi; \
-        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: .*\(cannot start\|never\|not running\|does not answer\|missing\)"; then \
-            echo "node-up: the node runtime failed to come up; see docker logs $cid" >&2; exit 1; \
         fi; \
         if [ -z "$({{docker-cmd}} inspect --format '{{"{{"}}.State.Running}}' "$cid" 2>/dev/null | grep true)" ]; then \
             echo "node-up: the node container is not running; see docker logs $cid" >&2; exit 1; \
         fi; \
         sleep 1; \
     done; \
-    echo "node-up: the node runtime did not report ready within 10 minutes; see docker logs $cid" >&2; exit 1
+    echo "node-up: the node runtime did not become ready within 2 minutes; see docker logs $cid" >&2; exit 1
 
-# Re-run the bring-up inside a live node container.
+# Configure the host Incus daemon the node container uses. Run with sudo.
 node-init:
-    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-init.sh
+    bash scripts/setup-host.sh
 
 # A root shell in the node container.
 node-shell:
     {{docker-cmd}} compose --profile node exec node bash
 
-# Run the Wings fork in the node container against the shim (agent-real).
-node-wings:
-    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-wings.sh
+# Print how to open the host Incus WebUI. The panel's instances live in the
+# host Incus daemon.
+node-webui:
+    incus config set core.https_address=:8443
+    echo "node-webui: host Incus is configured; run incus webui (or open https://127.0.0.1:8443)"
 
-# Stop the node container; its Incus state volume survives.
+# Follow the node container's logs (agent and Wings).
+node-wings:
+    {{docker-cmd}} compose --profile node logs -f node
+
+# Stop the node container. Host Incus state survives because it lives on the
+# host, not in a container volume.
 node-down:
     {{docker-cmd}} compose --profile node stop node
 
-# Stop and remove the node container and drop its Incus state volume, so the
-# next node-up starts from an empty Incus. Only `incus-state` is removed:
-# `down --volumes` is project-wide and would take pgdata and the caches too.
+# Stop and remove the node container. Host Incus instances and state survive.
 node-clean:
     {{docker-cmd}} compose --profile node rm --stop --force node
-    # The volume name carries the compose project name (the directory), so it
-    # is resolved from compose rather than hardcoded.
-    {{docker-cmd}} volume rm -f $({{docker-cmd}} compose --profile node config --format json | jq -r '.volumes["incus-state"].name')
 
 # --- Windows-only fallbacks -----------------------------------------------
 # The WSL2 guest as the node, for a Windows workstation that wants host-native

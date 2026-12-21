@@ -1,28 +1,16 @@
 //! `Pg` adapters for the media ports.
 
 use async_trait::async_trait;
-use db_entities::parity::{
-    distribution as row_distribution, iso as row_iso, media_group as row_media_group,
-};
+use db_entities::parity::{iso as row_iso, media_group as row_media_group};
 use domain_media::{
-    Distribution, DistributionId, DistributionRepository, Iso, IsoId, IsoRepository, MediaGroup,
-    MediaGroupId, MediaGroupRepository, Template, TemplateId, TemplateRepository,
+    Iso, IsoId, IsoRepository, MediaGroup, MediaGroupId, MediaGroupRepository, Template,
+    TemplateId, TemplateRepository,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 
 use crate::aggregate::{decode, encode, pg_crud_repository};
-
-pg_crud_repository!(
-    /// `distributions` behind `DistributionRepository`.
-    PgDistributionRepository,
-    DistributionRepository,
-    Distribution,
-    row_distribution,
-    DistributionId,
-    "distribution"
-);
 
 pg_crud_repository!(
     /// `media_groups` behind `MediaGroupRepository`.

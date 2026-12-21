@@ -571,6 +571,11 @@ async fn creating_a_container_with_a_container_template_is_accepted() {
     .await;
 
     assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["image"], "alpine-3.22");
 }
 
 /// Register a template; its URL source makes the fake node confirm it.
@@ -582,6 +587,7 @@ async fn available_template(harness: &Harness, kind: domain_media::TemplateKind)
             name: "alpine-3.22".to_owned(),
             distribution: "Alpine".to_owned(),
             version: "3.22".to_owned(),
+            variant: String::new(),
             architecture: domain_media::Architecture::X86_64,
             format: domain_media::TemplateFormat::Tar,
             kind,
@@ -589,13 +595,120 @@ async fn available_template(harness: &Harness, kind: domain_media::TemplateKind)
                 "https://example.test/alpine-3.22.tar".to_owned(),
             )
             .expect("valid url"),
+            download_mode: domain_media::TemplateDownloadMode::AllNodes,
             description: String::new(),
             media_group: None,
-            distribution_id: None,
         })
         .await
         .expect("template created");
     template.id().as_uuid()
+}
+
+#[tokio::test]
+async fn creating_a_server_from_a_dynamic_incus_template_uses_the_catalog_alias() {
+    let fixture = fixture().await;
+    let template = fixture
+        .harness
+        .state
+        .media
+        .create_template(app_media::NewTemplate {
+            name: "debian-12-cloud".to_owned(),
+            distribution: "Debian".to_owned(),
+            version: "12".to_owned(),
+            variant: "cloud".to_owned(),
+            architecture: domain_media::Architecture::X86_64,
+            format: domain_media::TemplateFormat::Tar,
+            kind: domain_media::TemplateKind::Container,
+            source: domain_media::MediaSource::incus("debian/12/cloud".to_owned())
+                .expect("valid alias"),
+            download_mode: domain_media::TemplateDownloadMode::Dynamic,
+            description: String::new(),
+            media_group: None,
+        })
+        .await
+        .expect("template created");
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"dynamic-template","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"","template_id":"{}"}}"#,
+        fixture.node,
+        template.id().as_uuid()
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["image"], "images:debian/12/cloud");
+    assert!(
+        !fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("download_media")),
+        "{:?}",
+        fixture.harness.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn creating_a_server_from_an_all_nodes_template_requires_node_availability() {
+    let fixture = fixture().await;
+    let template = fixture
+        .harness
+        .state
+        .media
+        .create_template(app_media::NewTemplate {
+            name: "local-alpine.tar".to_owned(),
+            distribution: "Alpine".to_owned(),
+            version: "3.22".to_owned(),
+            variant: String::new(),
+            architecture: domain_media::Architecture::X86_64,
+            format: domain_media::TemplateFormat::Tar,
+            kind: domain_media::TemplateKind::Container,
+            source: domain_media::MediaSource::file(
+                "/var/lib/leaf/templates/local-alpine.tar".to_owned(),
+            )
+            .expect("valid file"),
+            download_mode: domain_media::TemplateDownloadMode::AllNodes,
+            description: String::new(),
+            media_group: None,
+        })
+        .await
+        .expect("template created");
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"local-template","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"","template_id":"{}"}}"#,
+        fixture.node,
+        template.id().as_uuid()
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

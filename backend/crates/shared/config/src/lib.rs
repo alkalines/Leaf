@@ -35,6 +35,20 @@ pub struct AgentConfig {
     pub signed_url_secret: String,
     /// The node's upload size limit in bytes.
     pub upload_limit_bytes: u64,
+    /// The egress interface the node firewall source-NATs through.
+    pub firewall_uplink: String,
+    /// Where the node firewall persists its instance state.
+    pub firewall_state_path: String,
+    /// Whether the `UPnP` IGD responder listens for instance mappings.
+    pub upnp_enabled: bool,
+    /// The SSDP discovery bind address.
+    pub upnp_ssdp_bind: String,
+    /// The `UPnP` HTTP control bind address.
+    pub upnp_http_bind: String,
+    /// The host or address advertised in the `UPnP` device description.
+    pub upnp_location_host: String,
+    /// The largest dynamic mapping lease the responder grants.
+    pub upnp_max_ttl_seconds: u32,
 }
 
 impl Default for AgentConfig {
@@ -52,6 +66,13 @@ impl Default for AgentConfig {
             wings_token: "leaf-dev-token".to_owned(),
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             upload_limit_bytes: 64 * 1024 * 1024,
+            firewall_uplink: "eth0".to_owned(),
+            firewall_state_path: "./data/firewall-state.json".to_owned(),
+            upnp_enabled: false,
+            upnp_ssdp_bind: "0.0.0.0:1900".to_owned(),
+            upnp_http_bind: "0.0.0.0:8089".to_owned(),
+            upnp_location_host: "127.0.0.1".to_owned(),
+            upnp_max_ttl_seconds: 3600,
         }
     }
 }
@@ -82,5 +103,7 @@ mod tests {
 
         assert_eq!(config.provider, "mock");
         assert!(config.pki_dir.contains("pki"));
+        assert!(!config.upnp_enabled);
+        assert_eq!(config.upnp_max_ttl_seconds, 3600);
     }
 }

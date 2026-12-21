@@ -248,11 +248,11 @@ The administration shell SHALL place a single search field with a search icon in
 - **THEN** no search request is sent and no results panel is shown
 
 ### Requirement: Server-scoped navigation
-Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server's page links, and the account and organization menu. The server's name, status, power button group, and live usage values SHALL appear only on the Console page. Server pages SHALL be routes filtered by the caller's server access, not tabs.
+Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server's page links filtered by kind and the caller's server access, and the account and organization menu. The server's name, status, power button group, and live usage values SHALL appear only on the Console page. Server pages SHALL be routes filtered by the caller's server access, not tabs.
 
 #### Scenario: Virtual machine sidebar
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue, and does not show Containers, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Access Control, Files, Schedules, Volumes & Disks, Backups, Operating system, Server settings, and Rescue, and does not show Startup, Databases, Network, Containers, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks
 
 #### Scenario: Container sidebar
 - **WHEN** a user opens a container
@@ -279,11 +279,11 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **THEN** the page renders at its own route without a tab bar
 
 #### Scenario: Wrong kind route returns to Console
-- **WHEN** a container is opened at the Rescue route
+- **WHEN** a container is opened at the Rescue route or a virtual machine is opened at Startup, Databases, or Network
 - **THEN** the server's Console opens
 
 ### Requirement: Server page set
-Every server SHALL have Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, and Server settings pages, plus Rescue for virtual machines.
+Every server SHALL have Console, Monitoring, Activity Log, Access Control, Files, Schedules, Volumes & Disks, Backups, and Server settings pages; containers and game servers SHALL also have Network, Databases, and Startup; virtual machines SHALL have Rescue.
 
 #### Scenario: Console is the server index
 - **WHEN** a user opens a server
@@ -298,12 +298,12 @@ Every server SHALL have Console, Monitoring, Activity Log, Network, Access Contr
 - **THEN** Volumes & Disks and Backups are offered in the sidebar and open their own routes, and Volumes & Disks lists the server's mounts with its volumes and disks
 
 #### Scenario: Parity pages are server pages
-- **WHEN** a user with the required server access opens Files, Schedules, Databases, or Startup
+- **WHEN** a user with the required server access opens Files or Schedules, or opens Databases or Startup on a container or game server
 - **THEN** each renders at its own route without tabs
 
 #### Scenario: Sections live inside Network and Server settings
 - **WHEN** a user with the required access opens a server
-- **THEN** the Firewall and Allocations sections appear on the Network page, mounts appear in the Volumes & Disks table, and the Notifications placeholder card appears in Server settings, with no Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks page offered
+- **THEN** the Firewall and Allocations sections appear on the Network page for container and game servers, mounts appear in the Volumes & Disks table, and the Notifications placeholder card appears in Server settings, with no Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks page offered
 
 #### Scenario: Container has no Containers page
 - **WHEN** a user opens a container
@@ -459,3 +459,28 @@ Account Security settings and organization settings SHALL render an inert API ke
 #### Scenario: Organization API keys placeholder
 - **WHEN** an organization owner opens organization settings
 - **THEN** the organization API keys card shows To be constructed with no create or revoke controls and no `/api/v1/organizations/{id}/api-keys` request
+
+### Requirement: IPv6 subnet mode and router prefix controls
+
+The IPv6 subnet sheet SHALL present the subnet mode as a single choice field using the shared select primitive, defaulting to individual addresses, and SHALL show allocated addresses and delegated router prefixes read-only in the sheet's table. For router or mixed subnets the sheet SHALL offer granting a router prefix to a chosen server through a neutral action, and the Network table SHALL show each subnet's mode.
+
+#### Scenario: Subnet mode defaults to individual addresses
+
+- **WHEN** an administrator opens Add IPv6 subnet
+- **THEN** the mode select shows individual addresses and the request carries that mode
+
+#### Scenario: Mixed subnet shows and grants router prefixes
+
+- **WHEN** an administrator opens Edit on a mixed-mode IPv6 subnet
+- **THEN** the sheet lists its allocated router prefixes, offers a server select, and grants a prefix to the selected server through the router-prefix endpoint
+
+### Requirement: Failure reason in the server sidebar
+The server-scoped sidebar SHALL show the server's recorded failure reason as destructive status text below the name and status and above the power button group whenever the server carries one, and SHALL show no failure-reason text when it carries none.
+
+#### Scenario: Failure reason shown in the sidebar
+- **WHEN** a user opens a server that carries a failure reason
+- **THEN** the sidebar shows that reason below the name and status and above the power button group
+
+#### Scenario: No failure reason shown when absent
+- **WHEN** a user opens a server that carries no failure reason
+- **THEN** the sidebar shows no failure-reason text

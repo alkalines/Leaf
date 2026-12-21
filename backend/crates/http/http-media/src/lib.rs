@@ -1,4 +1,4 @@
-//! `/templates`, `/isos`, `/media-groups`, `/distributions`: the media library.
+//! `/templates`, `/isos`, `/media-groups`: the media library.
 
 use app_media::{NewIso, NewTemplate};
 use axum::extract::{Path, Query, State};
@@ -7,8 +7,8 @@ use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_media::{
-    Architecture, Distribution, DistributionId, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource,
-    Template, TemplateFormat, TemplateId, TemplateKind,
+    Architecture, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource, Template,
+    TemplateDownloadMode, TemplateFormat, TemplateId, TemplateKind,
 };
 use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
@@ -29,6 +29,12 @@ pub struct TemplateView {
     pub distribution: String,
     /// The version.
     pub version: String,
+    /// The image variant.
+    pub variant: String,
+    /// The Incus image alias when the source is an Incus image.
+    pub alias: Option<String>,
+    /// How the image is made available to nodes: `all_nodes` or `dynamic`.
+    pub download_mode: String,
     /// The target architecture.
     pub architecture: String,
     /// The image format.
@@ -54,6 +60,9 @@ pub struct CreateTemplate {
     pub distribution: String,
     /// The version.
     pub version: String,
+    /// The image variant.
+    #[serde(default)]
+    pub variant: String,
     /// The target architecture.
     pub architecture: String,
     /// The image format.
@@ -62,8 +71,13 @@ pub struct CreateTemplate {
     pub kind: String,
     /// The source URL or path.
     pub source: String,
-    /// Whether the source is a URL (`url`) or a file (`file`).
+    /// Whether the source is a URL (`url`), a file (`file`), or an Incus
+    /// image (`incus`).
     pub source_kind: String,
+    /// How the image is made available to nodes: `all_nodes` (default) or
+    /// `dynamic`.
+    #[serde(default)]
+    pub download_mode: Option<String>,
     /// The optional description.
     #[serde(default)]
     pub description: String,
@@ -85,6 +99,8 @@ pub struct UpdateTemplate {
     pub version: Option<String>,
     /// A new architecture.
     pub architecture: Option<String>,
+    /// A new image variant.
+    pub variant: Option<String>,
     /// A new media group id; an empty string clears it.
     #[serde(default)]
     pub media_group: Option<String>,
@@ -122,7 +138,8 @@ pub struct CreateIso {
     pub architecture: String,
     /// The source URL or path.
     pub source: String,
-    /// Whether the source is a URL (`url`) or a file (`file`).
+    /// Whether the source is a URL (`url`), a file (`file`), or an Incus
+    /// image (`incus`).
     pub source_kind: String,
     /// The optional media group id.
     #[serde(default)]
@@ -136,8 +153,6 @@ pub struct MediaGroupView {
     pub id: String,
     /// The group name.
     pub name: String,
-    /// The artwork override URL or asset id, when set.
-    pub artwork: Option<String>,
     /// The number of members.
     pub member_count: usize,
 }
@@ -147,9 +162,6 @@ pub struct MediaGroupView {
 pub struct CreateMediaGroup {
     /// The group name.
     pub name: String,
-    /// The artwork override URL or asset id.
-    #[serde(default)]
-    pub artwork: Option<String>,
 }
 
 /// What an administrator changes about a media group.
@@ -157,37 +169,25 @@ pub struct CreateMediaGroup {
 pub struct UpdateMediaGroup {
     /// The group name.
     pub name: String,
-    /// The artwork override URL or asset id, or `null` to clear it.
-    #[serde(default)]
-    pub artwork: Option<String>,
 }
 
-/// One distribution as the API renders it.
+/// One operating system image as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct DistributionView {
-    /// The distribution id.
-    pub id: String,
-    /// The display name.
-    pub name: String,
-    /// The version.
-    pub version: String,
-    /// The OS family.
-    pub family: String,
-    /// The architecture.
+pub struct OsImageView {
+    /// The canonical catalog alias.
+    pub alias: String,
+    /// The distribution name.
+    pub distribution: String,
+    /// The release name.
+    pub release: String,
+    /// The image variant.
+    pub variant: String,
+    /// The target architecture.
     pub architecture: String,
-}
-
-/// What an administrator posts to create a distribution.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct CreateDistribution {
-    /// The display name.
-    pub name: String,
-    /// The version.
-    pub version: String,
-    /// The OS family.
-    pub family: String,
-    /// The architecture.
-    pub architecture: String,
+    /// Whether the image boots a virtual machine.
+    pub vm: bool,
+    /// Whether the image runs a container.
+    pub container: bool,
 }
 
 /// `GET /templates`: the templates visible to the caller.
@@ -291,6 +291,7 @@ pub async fn create_template(
     Json(request): Json<CreateTemplate>,
 ) -> Result<(StatusCode, Json<TemplateView>), ApiError> {
     actor.require(Permission::MediaCreate)?;
+    let download_mode = parse_download_mode(request.download_mode)?;
     let media_group = parse_media_group(request.media_group)?;
     let template = state
         .media
@@ -298,6 +299,7 @@ pub async fn create_template(
             name: request.name,
             distribution: request.distribution,
             version: request.version,
+            variant: request.variant,
             architecture: request.architecture.parse().map_err(ApiError::from)?,
             format: request
                 .format
@@ -308,9 +310,9 @@ pub async fn create_template(
                 .parse::<TemplateKind>()
                 .map_err(ApiError::from)?,
             source: parse_source(&request.source_kind, request.source)?,
+            download_mode,
             description: request.description,
             media_group,
-            distribution_id: None,
         })
         .await
         .map_err(ApiError::from)?;
@@ -367,6 +369,9 @@ pub async fn update_template(
                 .version
                 .unwrap_or_else(|| current.version().to_owned()),
             architecture,
+            changes
+                .variant
+                .unwrap_or_else(|| current.variant().to_owned()),
         )
         .await
         .map_err(ApiError::from)?;
@@ -594,7 +599,7 @@ pub async fn create_media_group(
     actor.require(Permission::MediaCreate)?;
     let group = state
         .media
-        .create_group(request.name, request.artwork)
+        .create_group(request.name)
         .await
         .map_err(ApiError::from)?;
 
@@ -625,7 +630,7 @@ pub async fn update_media_group(
     let id: MediaGroupId = id.parse().map_err(ApiError::from)?;
     let group = state
         .media
-        .update_group(id, request.name, request.artwork)
+        .update_group(id, request.name)
         .await
         .map_err(ApiError::from)?;
 
@@ -656,101 +661,11 @@ pub async fn delete_media_group(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET /distributions`: every OS distribution.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(
-    get,
-    path = "/api/v1/distributions",
-    operation_id = "listDistributions",
-    params(SearchPageQuery),
-    responses((status = 200, body = http_core::PageOf<DistributionView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
-)]
-pub async fn list_distributions(
-    actor: Actor,
-    State(state): State<AppState>,
-    query: Query<SearchPageQuery>,
-) -> Result<Json<Page<DistributionView>>, ApiError> {
-    actor.require(Permission::MediaList)?;
-    let distributions = state
-        .media
-        .list_distributions()
-        .await
-        .map_err(ApiError::from)?;
-    let views: Vec<DistributionView> = distributions.iter().map(distribution_view).collect();
-
-    Ok(Json(query.0.filter_and_paginate(views, |view| {
-        format!("{} {} {}", view.name, view.family, view.version)
-    })))
-}
-
-/// `POST /distributions`: create an OS distribution.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `422` for invalid fields.
-#[utoipa::path(
-    post,
-    path = "/api/v1/distributions",
-    operation_id = "createDistribution",
-    request_body = CreateDistribution,
-    responses((status = 201, body = DistributionView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
-)]
-pub async fn create_distribution(
-    actor: Actor,
-    State(state): State<AppState>,
-    Json(request): Json<CreateDistribution>,
-) -> Result<(StatusCode, Json<DistributionView>), ApiError> {
-    actor.require(Permission::MediaCreate)?;
-    let distribution = state
-        .media
-        .create_distribution(
-            request.name,
-            request.version,
-            request.family,
-            request.architecture.parse().map_err(ApiError::from)?,
-        )
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok((StatusCode::CREATED, Json(distribution_view(&distribution))))
-}
-
-/// `DELETE /distributions/{id}`: delete a distribution.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator, `404` for an unknown distribution,
-/// and `409` when a template references it.
-#[utoipa::path(
-    delete,
-    path = "/api/v1/distributions/{id}",
-    operation_id = "deleteDistribution",
-    params(("id" = String, description = "The distribution id")),
-    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "in use"))
-)]
-pub async fn delete_distribution(
-    actor: Actor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    actor.require(Permission::MediaDelete)?;
-    let id: DistributionId = id.parse().map_err(ApiError::from)?;
-    state
-        .media
-        .delete_distribution(id)
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok(StatusCode::NO_CONTENT)
-}
-
 fn parse_source(kind: &str, source: String) -> Result<MediaSource, ApiError> {
     match kind {
         "url" => MediaSource::url(source).map_err(ApiError::from),
         "file" => MediaSource::file(source).map_err(ApiError::from),
+        "incus" => MediaSource::incus(source).map_err(ApiError::from),
         other => Err(ApiError::from(DomainError::validation(
             "source_kind",
             format!("unknown source kind `{other}`"),
@@ -772,6 +687,19 @@ fn parse_media_group(value: Option<String>) -> Result<Option<MediaGroupId>, ApiE
         .map_err(ApiError::from)
 }
 
+fn parse_download_mode(value: Option<String>) -> Result<TemplateDownloadMode, ApiError> {
+    let Some(value) = value else {
+        return Ok(TemplateDownloadMode::AllNodes);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(TemplateDownloadMode::AllNodes);
+    }
+    value
+        .parse::<TemplateDownloadMode>()
+        .map_err(ApiError::from)
+}
+
 fn template_view(template: &Template) -> TemplateView {
     TemplateView {
         id: template.id().to_string(),
@@ -779,12 +707,16 @@ fn template_view(template: &Template) -> TemplateView {
         description: template.description().to_owned(),
         distribution: template.distribution().to_owned(),
         version: template.version().to_owned(),
+        variant: template.variant().to_owned(),
+        alias: template.alias().map(str::to_owned),
+        download_mode: template.download_mode().as_str().to_owned(),
         architecture: template.architecture().as_str().to_owned(),
         format: template.format().as_str().to_owned(),
         kind: template.kind().as_str().to_owned(),
         status: status_name(template.status()),
         enabled: template.is_enabled(),
-        available: !template.available_on().is_empty(),
+        available: template.download_mode() == TemplateDownloadMode::Dynamic
+            || !template.available_on().is_empty(),
         media_group: template.media_group().map(|id| id.to_string()),
     }
 }
@@ -806,18 +738,7 @@ fn group_view(group: &MediaGroup) -> MediaGroupView {
     MediaGroupView {
         id: group.id().to_string(),
         name: group.name().to_owned(),
-        artwork: group.artwork().map(str::to_owned),
         member_count: group.members().len(),
-    }
-}
-
-fn distribution_view(distribution: &Distribution) -> DistributionView {
-    DistributionView {
-        id: distribution.id().to_string(),
-        name: distribution.name().to_owned(),
-        version: distribution.version().to_owned(),
-        family: distribution.family().to_owned(),
-        architecture: distribution.architecture().as_str().to_owned(),
     }
 }
 
@@ -853,16 +774,12 @@ pub fn router() -> Router<AppState> {
             axum::routing::put(update_media_group).delete(delete_media_group),
         )
         .route(
-            "/api/v1/distributions",
-            route_get(list_distributions).post(create_distribution),
-        )
-        .route(
-            "/api/v1/distributions/{id}",
-            axum::routing::delete(delete_distribution),
-        )
-        .route(
             "/api/v1/nodes/{id}/media/refresh",
             axum::routing::post(refresh_node_media),
+        )
+        .route(
+            "/api/v1/nodes/{id}/os-images",
+            route_get(list_node_os_images),
         )
 }
 
@@ -903,6 +820,65 @@ pub async fn refresh_node_media(
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// `GET /nodes/{id}/os-images`: the curated Incus images for a node.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without media list, `404` for an unknown or
+/// invisible node, and propagates the node's failure when the catalog cannot
+/// be read.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/os-images",
+    operation_id = "listNodeOsImages",
+    params(("id" = String, description = "The node id"), SearchPageQuery),
+    responses((status = 200, body = http_core::PageOf<OsImageView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn list_node_os_images(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    query: Query<SearchPageQuery>,
+) -> Result<Json<Page<OsImageView>>, ApiError> {
+    actor.require(Permission::MediaList)?;
+    let node: NodeId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &[node])
+        .await
+        .map_err(ApiError::from)?;
+    if !visible.contains(&node) {
+        return Err(DomainError::not_found("node").into());
+    }
+    let images = state
+        .media
+        .list_os_images(node)
+        .await
+        .map_err(ApiError::from)?;
+    let views: Vec<OsImageView> = images
+        .into_iter()
+        .map(|image| OsImageView {
+            alias: image.alias,
+            distribution: image.distribution,
+            release: image.release,
+            variant: image.variant,
+            architecture: image.architecture,
+            vm: image.vm,
+            container: image.container,
+        })
+        .collect();
+
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {} {} {}",
+            view.distribution, view.release, view.variant, view.architecture, view.alias
+        )
+    })))
+}
+
 /// The `OpenAPI` paths this crate owns.
 #[must_use]
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -920,10 +896,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             create_media_group,
             update_media_group,
             delete_media_group,
-            list_distributions,
-            create_distribution,
-            delete_distribution,
-            refresh_node_media
+            refresh_node_media,
+            list_node_os_images
         ),
         components(schemas(
             TemplateView,
@@ -934,7 +908,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             MediaGroupView,
             CreateMediaGroup,
             UpdateMediaGroup,
-            CreateDistribution
+            OsImageView
         ))
     )]
     struct Document;

@@ -10,7 +10,7 @@ use leaf_kernel::id::{NodeId, ServerId, UserId};
 /// One address assigned to a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerAddress {
-    /// The address in text form.
+    /// The address in text form; a router allocation holds the prefix CIDR.
     pub address: String,
     /// The pool the address belongs to, when any.
     pub pool_id: Option<String>,
@@ -18,6 +18,8 @@ pub struct ServerAddress {
     pub primary: bool,
     /// Whether the address is IPv6.
     pub ipv6: bool,
+    /// Whether the allocation is a delegated IPv6 router prefix.
+    pub router: bool,
 }
 
 /// Allocates addresses from the node's pools and subnets for a server.
@@ -85,6 +87,31 @@ impl FakeAddressAllocator {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reason.to_owned());
         allocator
     }
+
+    /// Record a delegated IPv6 router prefix for a server, replacing any prior
+    /// router prefix on that server.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the internal mutex is poisoned, which would mean another
+    /// test panicked while holding it.
+    pub fn set_router_prefix(&self, server: ServerId, prefix: &str) {
+        let mut assigned = self
+            .assigned
+            .lock()
+            .expect("the assignment lock is not poisoned");
+        assigned.retain(|(holder, address)| !(*holder == server && address.router));
+        assigned.push((
+            server,
+            ServerAddress {
+                address: prefix.to_owned(),
+                pool_id: None,
+                primary: false,
+                ipv6: true,
+                router: true,
+            },
+        ));
+    }
 }
 
 #[cfg(feature = "fakes")]
@@ -120,6 +147,7 @@ impl ServerAddressAllocator for FakeAddressAllocator {
                 pool_id: Some("pool".to_owned()),
                 primary: true,
                 ipv6: false,
+                router: false,
             };
             assigned.push((server, address.clone()));
             allocated.push(address);
@@ -130,6 +158,7 @@ impl ServerAddressAllocator for FakeAddressAllocator {
                 pool_id: None,
                 primary: false,
                 ipv6: true,
+                router: false,
             };
             assigned.push((server, address.clone()));
             allocated.push(address);

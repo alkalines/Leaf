@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// The instance kinds an agent can host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InstanceKind {
     /// An Incus virtual machine.
     Vm,

@@ -39,6 +39,28 @@ pub fn kind_from_proto(kind: i32) -> Result<InstanceKind, DomainError> {
     }
 }
 
+/// Read an optional instance kind off the wire; the unspecified variant and
+/// unknown values mean no kind.
+#[must_use]
+pub fn optional_kind_from_proto(kind: i32) -> Option<InstanceKind> {
+    match v1::InstanceKind::try_from(kind) {
+        Ok(v1::InstanceKind::Vm) => Some(InstanceKind::Vm),
+        Ok(v1::InstanceKind::Container) => Some(InstanceKind::Container),
+        Ok(v1::InstanceKind::Game) => Some(InstanceKind::Game),
+        Ok(v1::InstanceKind::Unspecified) | Err(_) => None,
+    }
+}
+
+/// The error text a progress failure carries: the domain detail without the
+/// `Unavailable` variant's display suffix, which the panel re-wraps.
+#[must_use]
+pub fn failure_message(error: &DomainError) -> String {
+    match error {
+        DomainError::Unavailable(detail) => detail.clone(),
+        _ => error.to_string(),
+    }
+}
+
 /// The protocol form of an instance state.
 #[must_use]
 pub fn state_to_proto(state: InstanceState) -> v1::InstanceState {
@@ -393,5 +415,22 @@ mod tests {
         assert_eq!(store.schema(), "s3");
         assert_eq!(store.configuration()["bucket"], "backups");
         assert_eq!(store.location(), "server-1/backup-1.tar.gz");
+    }
+
+    #[test]
+    fn a_reported_unavailable_failure_carries_only_the_provider_detail() {
+        let error = DomainError::unavailable("the operation ended as Failure: boom".to_owned());
+
+        assert_eq!(
+            failure_message(&error),
+            "the operation ended as Failure: boom"
+        );
+    }
+
+    #[test]
+    fn other_failures_keep_their_domain_message() {
+        let error = DomainError::conflict("the instance is locked".to_owned());
+
+        assert_eq!(failure_message(&error), "the instance is locked");
     }
 }

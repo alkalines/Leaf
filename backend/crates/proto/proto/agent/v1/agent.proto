@@ -32,7 +32,8 @@ service NodeAgent {
   // with failure and the error text.
   rpc CreateInstance(CreateInstanceRequest) returns (stream ProvisionProgress);
 
-  // Remove an instance from the node.
+  // Remove an instance from the node. `kind` is the instance kind ("vm",
+  // "container", or "game"); empty keeps the provider-probe behavior.
   rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
 
   // Start, stop or restart an instance.
@@ -46,6 +47,8 @@ service NodeAgent {
 
   // --- Media ---------------------------------------------------------------
   rpc ListMedia(ListMediaRequest) returns (ListMediaResponse);
+  // The curated OS image catalog for this node's architecture.
+  rpc ListOsImages(ListOsImagesRequest) returns (ListOsImagesResponse);
   rpc DownloadMedia(DownloadMediaRequest) returns (stream ProvisionProgress);
   rpc DeleteMedia(DeleteMediaRequest) returns (DeleteMediaResponse);
   rpc CreateTemplate(CreateTemplateRequest) returns (stream ProvisionProgress);
@@ -95,6 +98,10 @@ service NodeAgent {
   // --- Network -------------------------------------------------------------
   rpc ApplyFirewall(ApplyFirewallRequest) returns (ApplyFirewallResponse);
   rpc RemoveFirewall(RemoveFirewallRequest) returns (RemoveFirewallResponse);
+  rpc GetInstanceFirewall(GetInstanceFirewallRequest) returns (InstanceFirewallState);
+  rpc AddDynamicMapping(AddDynamicMappingRequest) returns (AddDynamicMappingResponse);
+  rpc RemoveDynamicMapping(RemoveDynamicMappingRequest)
+      returns (RemoveDynamicMappingResponse);
   rpc ConfigureVpcSubnet(ConfigureVpcSubnetRequest) returns (ConfigureVpcSubnetResponse);
   rpc ConfigureVpcTunnel(ConfigureVpcTunnelRequest) returns (ConfigureVpcTunnelResponse);
   rpc RebuildDhcp(RebuildDhcpRequest) returns (RebuildDhcpResponse);
@@ -279,6 +286,7 @@ message InstanceStats {
   int64 observed_at_unix_ms = 6;
   uint64 rx_bytes = 7;
   uint64 tx_bytes = 8;
+  string guest_ip = 9;
 }
 
 message CreateInstanceRequest {
@@ -312,6 +320,9 @@ message ProvisionProgress {
 
 message DeleteInstanceRequest {
   string provider_id = 1;
+  // The instance kind ("vm", "container", or "game"); empty keeps the
+  // provider-probe behavior.
+  string kind = 2;
 }
 
 message DeleteInstanceResponse {}
@@ -381,11 +392,31 @@ message ListMediaResponse {
   repeated MediaEntry entries = 1;
 }
 
+message ListOsImagesRequest {}
+
+message OsImage {
+  string alias = 1;
+  string distribution = 2;
+  string release = 3;
+  string variant = 4;
+  string architecture = 5;
+  bool vm = 6;
+  bool container = 7;
+}
+
+message ListOsImagesResponse {
+  repeated OsImage images = 1;
+}
+
 message DownloadMediaRequest {
   MediaKind kind = 1;
   string id = 2;
   string name = 3;
   string source = 4;
+  // Where the source comes from: `url`, `file`, or `incus`.
+  string source_kind = 5;
+  // The instance kind the media must back; unspecified for ISOs.
+  InstanceKind instance_kind = 6;
 }
 
 message DeleteMediaRequest {
@@ -713,6 +744,12 @@ message FirewallRuleSpec {
 message ApplyFirewallRequest {
   string provider_id = 1;
   repeated FirewallRuleSpec rules = 2;
+  InstanceKind kind = 3;
+  string public_ip = 4;
+  // The server's individual public IPv6 address, when it has one.
+  string public_ipv6 = 5;
+  // The server's delegated IPv6 router prefix, when it has one.
+  string public_ipv6_prefix = 6;
 }
 
 message ApplyFirewallResponse {}
@@ -722,6 +759,54 @@ message RemoveFirewallRequest {
 }
 
 message RemoveFirewallResponse {}
+
+message GetInstanceFirewallRequest {
+  string provider_id = 1;
+}
+
+message DynamicPortMapping {
+  string protocol = 1;
+  uint32 public_port = 2;
+  uint32 private_port = 3;
+  string description = 4;
+  int64 expires_at_unix_ms = 5;
+}
+
+message InstanceFirewallState {
+  string provider_id = 1;
+  InstanceKind kind = 2;
+  string public_ip = 3;
+  string private_cidr = 4;
+  string private_ip = 5;
+  bool enabled = 6;
+  repeated FirewallRuleSpec rules = 7;
+  repeated DynamicPortMapping mappings = 8;
+  string public_ipv6 = 9;
+  string public_ipv6_prefix = 10;
+  string private_cidr_v6 = 11;
+  string private_ip_v6 = 12;
+}
+
+message AddDynamicMappingRequest {
+  string provider_id = 1;
+  string protocol = 2;
+  uint32 public_port = 3;
+  uint32 private_port = 4;
+  uint32 ttl_seconds = 5;
+  string description = 6;
+}
+
+message AddDynamicMappingResponse {
+  DynamicPortMapping mapping = 1;
+}
+
+message RemoveDynamicMappingRequest {
+  string provider_id = 1;
+  string protocol = 2;
+  uint32 public_port = 3;
+}
+
+message RemoveDynamicMappingResponse {}
 
 message ConfigureVpcSubnetRequest {
   string subnet_id = 1;

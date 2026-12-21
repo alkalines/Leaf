@@ -5,8 +5,8 @@ use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::architecture::{Architecture, MediaSource, MediaStatus};
-use crate::distribution::require_non_blank;
 use crate::ids::{IsoId, MediaGroupId};
+use crate::require_non_blank;
 
 /// An ISO image attached to servers' CD-ROM slots.
 ///

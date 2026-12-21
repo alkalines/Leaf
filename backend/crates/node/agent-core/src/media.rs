@@ -1,4 +1,5 @@
-//! Media operations: templates, ISOs, downloads, and CD-ROM attachment.
+//! Media operations: templates, ISOs, downloads, OS image catalogs, and
+//! CD-ROM attachment.
 //!
 //! Providers that do not serve media inherit the default methods, which answer
 //! with [`DomainError::Unsupported`] so the panel can surface a `422` naming the
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 
+use crate::kind::InstanceKind;
 use crate::provider::{ExternalId, ProgressSink};
 
 /// Which kind of media record an operation addresses.
@@ -46,6 +48,25 @@ pub struct MediaEntry {
     pub size_bytes: u64,
 }
 
+/// One operating system image from a curated catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsImage {
+    /// The canonical alias used to reference the image.
+    pub alias: String,
+    /// The distribution name.
+    pub distribution: String,
+    /// The distribution release.
+    pub release: String,
+    /// The image variant (for example `default` or `cloud`).
+    pub variant: String,
+    /// The architecture the image targets.
+    pub architecture: String,
+    /// Whether the image can back a virtual machine.
+    pub vm: bool,
+    /// Whether the image can back a container.
+    pub container: bool,
+}
+
 /// A download request for one media item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaDownload {
@@ -57,6 +78,11 @@ pub struct MediaDownload {
     pub name: String,
     /// The URL or path to fetch from.
     pub source: String,
+    /// Where the source comes from: `url`, `file`, or `incus`.
+    pub source_kind: String,
+    /// The instance kind the media must back, when the source serves more than
+    /// one (an Incus alias can publish both a container and a VM image).
+    pub instance_kind: Option<InstanceKind>,
 }
 
 /// Media operations a provider may serve.
@@ -75,6 +101,21 @@ pub trait MediaProvider: Send + Sync {
     /// media, or the provider's own failure.
     async fn list_media(&self, _kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
         Err(DomainError::unsupported("media list"))
+    }
+
+    /// Whether this provider serves a curated OS image catalog.
+    fn supports_os_images(&self) -> bool {
+        false
+    }
+
+    /// List the OS images available for this node's architecture.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve OS
+    /// images, or the provider's own failure.
+    async fn list_os_images(&self) -> Result<Vec<OsImage>, DomainError> {
+        Err(DomainError::unsupported("os images"))
     }
 
     /// Download a template or ISO, reporting progress.
@@ -189,6 +230,8 @@ pub async fn run_media_contract(build: impl Fn() -> Arc<dyn MediaProvider>) {
                 id: id.clone(),
                 name: "contract.iso".to_owned(),
                 source: "https://example.invalid/contract.iso".to_owned(),
+                source_kind: "url".to_owned(),
+                instance_kind: None,
             },
             progress,
         )
