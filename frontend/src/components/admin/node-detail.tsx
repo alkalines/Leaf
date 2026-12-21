@@ -21,7 +21,6 @@ import {
   bulkNodePower,
   cancelTransferBatch,
   collectNodeDiagnostics,
-  createAllocation,
   createBulkAllocations,
   getNode,
   getNodeConfiguration,
@@ -36,6 +35,7 @@ import {
   startTransferBatch,
 } from "@/client"
 import { ConfirmDialog } from "@/components/interface/confirm-dialog"
+import { MultiValueInput } from "@/components/interface/multi-value-input"
 import {
   ErrorAlert,
   LoadingText,
@@ -83,11 +83,11 @@ function useRead<T>(
   return useQueryData(queryKey, fetcher, { enabled })
 }
 
-type AllocationDraft = { ip: string; port: string; alias: string }
+type AllocationDraft = { ip: string; ports: string[]; alias: string }
 type BlockDraft = { address: string; port: string }
 type EndpointCheck = { name: string; result: string }
 
-const emptyAllocationDraft: AllocationDraft = { ip: "", port: "", alias: "" }
+const emptyAllocationDraft: AllocationDraft = { ip: "", ports: [], alias: "" }
 const emptyBlockDraft: BlockDraft = { address: "", port: "" }
 
 /// The node detail screen: overview, configuration and deployment, diagnostics,
@@ -545,11 +545,11 @@ function NodeAllocations({
 
   const invalidate = [keys.allocations(nodeId)]
   const add = useAction(async (input: AllocationDraft) => {
-    await createAllocation({
+    await createBulkAllocations({
       path: { id: nodeId },
       body: {
-        ip: input.ip.trim(),
-        port: Number.parseInt(input.port, 10),
+        address: input.ip.trim(),
+        ports: input.ports,
         alias: input.alias.trim() === "" ? null : input.alias.trim(),
       },
       throwOnError: true,
@@ -645,7 +645,7 @@ function NodeAllocations({
         open={addingAllocation}
         onOpenChange={setAddingAllocation}
         title="Add allocation"
-        description="Bind a port on this node."
+        description="Bind ports on this node."
         submitLabel="Add allocation"
         pending={add.isPending}
         error={add.error}
@@ -665,12 +665,14 @@ function NodeAllocations({
           onChange={(ip) => setAllocationDraft({ ...allocationDraft, ip })}
           required
         />
-        <Field
+        <MultiValueInput
           id="allocation-port"
           label="Port"
-          type="number"
-          value={allocationDraft.port}
-          onChange={(port) => setAllocationDraft({ ...allocationDraft, port })}
+          value={allocationDraft.ports}
+          onChange={(ports) =>
+            setAllocationDraft({ ...allocationDraft, ports })
+          }
+          placeholder="25565, 25565+5, 25565-25576"
           required
         />
         <Field

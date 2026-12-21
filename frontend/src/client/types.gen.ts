@@ -1448,7 +1448,7 @@ export type BulkActionRequest = {
  */
 export type BulkAllocationRequest = {
     /**
-     * An `ip:port`, `ip:start-end`, or IPv4 CIDR block.
+     * An IP address, an `ip:port`, `ip:start-end`, or IPv4 CIDR block.
      */
     address: string;
     /**
@@ -1467,6 +1467,11 @@ export type BulkAllocationRequest = {
      * The port for a plain IP or CIDR block.
      */
     port?: number | null;
+    /**
+     * Port entries for a plain IP or CIDR block: a port, `start-end`, or
+     * `start+count` (the inclusive range from `start` through `start+count`).
+     */
+    ports?: Array<string> | null;
     /**
      * Whether the ports are shown publicly.
      */

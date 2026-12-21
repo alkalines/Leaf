@@ -31878,7 +31878,7 @@
         "properties": {
           "address": {
             "type": "string",
-            "description": "An `ip:port`, `ip:start-end`, or IPv4 CIDR block."
+            "description": "An IP address, an `ip:port`, `ip:start-end`, or IPv4 CIDR block."
           },
           "alias": {
             "type": [
@@ -31909,6 +31909,16 @@
             "format": "int32",
             "description": "The port for a plain IP or CIDR block.",
             "minimum": 0
+          },
+          "ports": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Port entries for a plain IP or CIDR block: a port, `start-end`, or\n`start+count` (the inclusive range from `start` through `start+count`)."
           },
           "show_port": {
             "type": [
