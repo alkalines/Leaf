@@ -141,6 +141,8 @@ impl Actor {
 pub struct NewServer {
     /// The node to place it on.
     pub node_id: NodeId,
+    /// The free allocation to bind, when chosen.
+    pub allocation_id: Option<leaf_kernel::id::AllocationId>,
     /// The operator-facing name.
     pub name: String,
     /// VM, container or game server.
@@ -656,19 +658,33 @@ impl ServerService {
                 node.name()
             )));
         }
-        let allocation = self
-            .servers
-            .list_allocations(node.id())
-            .await?
-            .into_iter()
-            .filter(domain_servers::Allocation::is_free)
-            .min_by_key(domain_servers::Allocation::port)
-            .ok_or_else(|| {
-                DomainError::conflict(format!(
-                    "no free port allocation is available on node {}",
-                    node.name()
-                ))
-            })?;
+        let allocation = match new.allocation_id {
+            Some(id) => {
+                let allocation = self
+                    .servers
+                    .find_allocation(id)
+                    .await?
+                    .filter(|allocation| allocation.node_id() == node.id())
+                    .ok_or_else(|| DomainError::not_found("allocation"))?;
+                if !allocation.is_free() {
+                    return Err(DomainError::conflict("the allocation is already bound"));
+                }
+                allocation
+            }
+            None => self
+                .servers
+                .list_allocations(node.id())
+                .await?
+                .into_iter()
+                .filter(domain_servers::Allocation::is_free)
+                .min_by_key(domain_servers::Allocation::port)
+                .ok_or_else(|| {
+                    DomainError::conflict(format!(
+                        "no free port allocation is available on node {}",
+                        node.name()
+                    ))
+                })?,
+        };
 
         let mut server = Server::new(
             ServerId::new(),
@@ -765,6 +781,7 @@ impl ServerService {
         let name = new.name.unwrap_or_else(|| configuration.name().to_owned());
         let request = NewServer {
             node_id: new.node_id,
+            allocation_id: None,
             name,
             kind: configuration.kind(),
             spec: configuration.spec().clone(),

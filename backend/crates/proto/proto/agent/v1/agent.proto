@@ -282,7 +282,7 @@ message InstanceStats {
   double cpu_percent = 2;
   uint64 memory_used_mb = 3;
   uint64 memory_limit_mb = 4;
-  uint64 disk_used_gb = 5;
+  uint64 disk_used_bytes = 5;
   int64 observed_at_unix_ms = 6;
   uint64 rx_bytes = 7;
   uint64 tx_bytes = 8;
@@ -706,6 +706,8 @@ message UpdateInstanceConfigRequest {
   repeated InstanceMount mounts = 9;
   // The egg's process configuration as a JSON document.
   string process_configuration = 10;
+  // Provider-specific settings, matching the extras sent at creation.
+  map<string, string> extras = 11;
 }
 
 message UpdateInstanceConfigResponse {}

@@ -144,6 +144,9 @@ pub struct BatchListQuery {
 pub struct CreateServer {
     /// The node to place it on.
     pub node_id: Option<String>,
+    /// The free allocation to bind, when chosen; omitted selects one automatically.
+    #[serde(default)]
+    pub allocation_id: Option<String>,
     /// The operator-facing name.
     pub name: String,
     /// `vm`, `container` or `game`.
@@ -433,8 +436,8 @@ pub struct StatsMessage {
     pub memory_limit_mb: u64,
     /// Memory the instance may use, in the configured display units.
     pub memory_limit_display: String,
-    /// Disk in use, in gigabytes.
-    pub disk_used_gb: u64,
+    /// Disk in use, in bytes.
+    pub disk_used_bytes: u64,
     /// Bytes received by the instance.
     pub rx_bytes: u64,
     /// Bytes transmitted by the instance.
@@ -743,14 +746,15 @@ pub struct ListQuery {
 ///
 /// # Errors
 ///
-/// Returns `404` for an unknown node, `409` when the node is offline, and `422`
-/// for a name or spec the domain rejects.
+/// Returns `404` for an unknown node or allocation, `409` when the node is
+/// offline or the chosen allocation is bound, and `422` for a name or spec the
+/// domain rejects.
 #[utoipa::path(
     post,
     path = "/api/v1/servers",
     operation_id = "createServer",
     request_body = CreateServer,
-    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"), (status = 409, description = "conflict"))
 )]
 #[expect(
     clippy::too_many_lines,
@@ -772,6 +776,13 @@ pub async fn create(
             .map_err(ApiError::from)?,
     };
     let kind = parse_kind(&request.kind)?;
+    let allocation_id = match request.allocation_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<leaf_kernel::id::AllocationId>()
+                .map_err(|_| ApiError::bad_request("malformed allocation id"))?,
+        ),
+        None => None,
+    };
     let egg = match request.egg_id.as_deref() {
         Some(text) => Some(
             state
@@ -928,6 +939,7 @@ pub async fn create(
             actor,
             NewServer {
                 node_id,
+                allocation_id,
                 name: request.name,
                 kind,
                 spec,
@@ -1518,7 +1530,7 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                     .current_panel_settings()
                     .display_units()
                     .format_memory_mb(reading.memory_limit_mb),
-                disk_used_gb: reading.disk_used_gb,
+                disk_used_bytes: reading.disk_used_bytes,
                 rx_bytes: reading.rx_bytes,
                 tx_bytes: reading.tx_bytes,
                 guest_ip: reading.guest_ip,
@@ -1941,7 +1953,7 @@ pub async fn resources(
         memory_used_mb: reading.memory_used_mb,
         memory_limit_mb: reading.memory_limit_mb,
         memory_limit_display: display_units.format_memory_mb(reading.memory_limit_mb),
-        disk_used_gb: reading.disk_used_gb,
+        disk_used_bytes: reading.disk_used_bytes,
         rx_bytes: reading.rx_bytes,
         tx_bytes: reading.tx_bytes,
         guest_ip: reading.guest_ip,
@@ -2088,6 +2100,31 @@ impl From<domain_servers::Allocation> for AllocationView {
     }
 }
 
+/// The node's hostname, used to replace an unspecified allocation bind IP.
+async fn node_hostname(state: &AppState, node: NodeId) -> Option<String> {
+    state
+        .nodes
+        .get(node)
+        .await
+        .ok()
+        .map(|node| node.hostname().to_owned())
+}
+
+/// A server allocation view with an unspecified bind IP replaced by the node
+/// hostname, so the user gets a connectable address instead of `0.0.0.0`.
+fn server_allocation_view(allocation: Allocation, hostname: Option<&str>) -> AllocationView {
+    let unspecified = allocation.ip().is_unspecified();
+    let mut view = AllocationView::from(allocation);
+    if unspecified && let Some(hostname) = hostname {
+        view.address = if view.show_port {
+            format!("{hostname}:{}", view.port)
+        } else {
+            hostname.to_owned()
+        };
+    }
+    view
+}
+
 /// What a caller changes about an allocation.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateAllocation {
@@ -2132,6 +2169,7 @@ pub async fn list_allocations(
         &["port", "address", "alias", "id"],
     )?;
     let direction = SortDirection::parse(query.direction.as_deref())?;
+    let hostname = node_hostname(&state, server.node_id()).await;
     let allocations = state
         .servers
         .servers()
@@ -2140,7 +2178,7 @@ pub async fn list_allocations(
         .map_err(ApiError::from)?
         .into_iter()
         .filter(|allocation| allocation.server_id() == Some(server.id()))
-        .map(AllocationView::from)
+        .map(|allocation| server_allocation_view(allocation, hostname.as_deref()))
         .filter(|view| text_matches(&view.ip, ip.as_deref()))
         .filter(|view| {
             alias.as_deref().is_none_or(|needle| {
@@ -2289,7 +2327,11 @@ pub async fn add_allocation(
         serde_json::json!({ "allocation": bound.id().to_string() }),
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(AllocationView::from(bound))))
+    let hostname = node_hostname(&state, server.node_id()).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(server_allocation_view(bound, hostname.as_deref())),
+    ))
 }
 
 /// `PATCH /servers/{id}/allocations/{allocation}`: edit notes, primary, or
@@ -2336,7 +2378,12 @@ pub async fn update_allocation(
         allocation.set_notes(notes);
     }
     if let Some(alias) = request.alias {
-        allocation.set_alias(Some(alias));
+        let alias = alias.trim();
+        allocation.set_alias(if alias.is_empty() {
+            None
+        } else {
+            Some(alias.to_owned())
+        });
     }
     if let Some(show) = request.show_port {
         allocation.set_show_port(show);
@@ -2379,7 +2426,11 @@ pub async fn update_allocation(
         serde_json::json!({ "allocation": allocation.id().to_string() }),
     )
     .await?;
-    Ok(Json(AllocationView::from(allocation)))
+    let hostname = node_hostname(&state, server.node_id()).await;
+    Ok(Json(server_allocation_view(
+        allocation,
+        hostname.as_deref(),
+    )))
 }
 
 /// `DELETE /servers/{id}/allocations/{allocation}`: release an allocation.

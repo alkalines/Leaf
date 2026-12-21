@@ -313,6 +313,54 @@ describe("the server detail pages for each kind of caller", () => {
   )
 
   it(
+    "edits an allocation alias from the server network page",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      let currentAlias: string | null = null
+      panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
+        json(page([{ ...allocation, alias: currentAlias }])),
+      )
+      panel.on(
+        `PATCH /api/v1/servers/${server.id}/allocations/${allocation.id}`,
+        async (request) => {
+          const body = (await request.json()) as { alias?: string }
+          currentAlias = body.alias?.trim() ? body.alias.trim() : null
+
+          return json({ ...allocation, alias: currentAlias })
+        },
+      )
+      openServer(owner, { full_access: true, permissions: [] })
+
+      await screen.findByRole("heading", { name: "Console" }, SLOW)
+      await userEvent.click(
+        within(
+          await screen.findByRole("navigation", { name: "Server" }),
+        ).getByRole("link", { name: "Network" }),
+      )
+      await screen.findByText("203.0.113.10:25565")
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "Actions for 203.0.113.10:25565",
+        }),
+      )
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Edit alias" }),
+      )
+      await userEvent.type(
+        await screen.findByLabelText("Alias"),
+        "play.example.com",
+      )
+      await userEvent.click(screen.getByRole("button", { name: "Save alias" }))
+
+      expect(
+        await screen.findByText("play.example.com:25565"),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it(
     "hides what a subuser was not granted",
     {
       timeout: 60_000,
@@ -430,7 +478,15 @@ describe("the server detail pages for each kind of caller", () => {
     },
     async () => {
       panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
-        json(page([{ ...allocation, show_port: false }])),
+        json(
+          page([
+            {
+              ...allocation,
+              address: "203.0.113.10",
+              show_port: false,
+            },
+          ]),
+        ),
       )
       openServer(
         owner,

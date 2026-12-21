@@ -40,6 +40,57 @@ pub struct ServerConfiguration {
     pub process_configuration: ProcessConfiguration,
 }
 
+/// The provider extras sent with a server's creation and configuration
+/// updates, so a node can restore the game server record from either path.
+pub(crate) fn instance_extras(
+    server: &Server,
+    configuration: Option<&ServerConfiguration>,
+    egg: Option<&Egg>,
+) -> BTreeMap<String, String> {
+    let mut extras = BTreeMap::new();
+    extras.insert("name".to_owned(), server.name().to_owned());
+    if server.skip_install_scripts() {
+        extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
+    }
+    if let Some(install) = egg.and_then(Egg::install_script) {
+        extras.insert("install_image".to_owned(), install.container.clone());
+        extras.insert("install_entrypoint".to_owned(), install.entrypoint.clone());
+        let mut script = install.script.clone();
+        if egg.is_some_and(|egg| {
+            egg.features()
+                .iter()
+                .any(|feature| feature == domain_eggs::FEATURE_EULA)
+        }) {
+            // Minecraft reads the EULA from eula.txt, not the environment: an
+            // egg declaring the `eula` feature accepts it on the server's behalf
+            // so the first start does not exit immediately.
+            script
+                .push_str("\nmkdir -p /mnt/server\nprintf 'eula=true\\n' > /mnt/server/eula.txt\n");
+        }
+        extras.insert("install_script".to_owned(), script);
+    }
+    if let Some(configuration) = configuration {
+        extras.insert("invocation".to_owned(), configuration.startup.clone());
+        if let Ok(environment) = serde_json::to_string(&configuration.environment) {
+            extras.insert("environment".to_owned(), environment);
+        }
+        if let Ok(process) = serde_json::to_string(&configuration.process_configuration) {
+            extras.insert("process_configuration".to_owned(), process);
+        }
+        if let Some(primary) = configuration
+            .allocations
+            .iter()
+            .find(|allocation| allocation.primary)
+            .or_else(|| configuration.allocations.first())
+        {
+            extras.insert("ip".to_owned(), primary.ip.clone());
+            extras.insert("port".to_owned(), primary.port.to_string());
+        }
+    }
+
+    extras
+}
+
 /// One allocation as the provider-facing configuration carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigurationAllocation {
@@ -314,6 +365,7 @@ impl ServerConfigurator {
         let Some(provider_id) = server.provider_id() else {
             return Ok(configuration);
         };
+        let egg = self.egg_for(server).await?;
         let instance = InstanceConfiguration {
             cores: server.spec().cores(),
             memory_mb: server.spec().memory_mb(),
@@ -342,6 +394,7 @@ impl ServerConfigurator {
                 .collect(),
             process_configuration: serde_json::to_string(&configuration.process_configuration)
                 .unwrap_or_else(|_| "{}".to_owned()),
+            extras: instance_extras(server, Some(&configuration), egg.as_ref()),
         };
         let parity: &dyn domain_nodes::NodeGatewayParity = self.gateway.as_ref();
         parity

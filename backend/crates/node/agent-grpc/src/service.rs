@@ -373,7 +373,7 @@ fn instance_stats_to_proto(stats: &InstanceStats) -> v1::InstanceStats {
         cpu_percent: stats.cpu_percent,
         memory_used_mb: stats.memory_used_mb,
         memory_limit_mb: stats.memory_limit_mb,
-        disk_used_gb: stats.disk_used_gb,
+        disk_used_bytes: stats.disk_used_bytes,
         observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
         rx_bytes: stats.rx_bytes,
         tx_bytes: stats.tx_bytes,

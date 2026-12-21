@@ -7,15 +7,14 @@
 mod api;
 mod catalog;
 mod files;
-mod stats;
 mod vnc;
 
 pub use vnc::{VncPorts, fresh_password, ports as vnc_ports, raw_qemu};
 
 pub use api::{
     IncusApi, IncusConsole, IncusCreate, IncusCreateRequest, IncusError, IncusFileKind,
-    IncusFileMeta, IncusFileResponse, IncusInstance, IncusKind, IncusOperation, IncusStatus,
-    IncusTransport, IncusWebSocket,
+    IncusFileMeta, IncusFileResponse, IncusInstance, IncusInstanceState, IncusKind, IncusOperation,
+    IncusStatus, IncusTransport, IncusWebSocket,
 };
 pub use files::UrlFetcher;
 

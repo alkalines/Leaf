@@ -119,7 +119,7 @@ impl InstanceProvider for FakeProvider {
             cpu_percent: 0.0,
             memory_used_mb: spec.memory_mb() / 2,
             memory_limit_mb: spec.memory_mb(),
-            disk_used_gb: spec.disk_gb() / 2,
+            disk_used_bytes: spec.disk_gb() / 2 * 1024 * 1024 * 1024,
             rx_bytes: 0,
             tx_bytes: 0,
             guest_ip: None,

@@ -714,7 +714,7 @@ impl NodeGateway for FakeNodeGateway {
                 .stats_memory_limit_mb
                 .lock()
                 .expect("the stats lock is not poisoned"),
-            disk_used_gb: 2,
+            disk_used_bytes: 2 * 1024 * 1024 * 1024,
             rx_bytes: 4_096,
             tx_bytes: 2_048,
             guest_ip: Some("203.0.113.10".to_owned()),

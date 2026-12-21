@@ -88,6 +88,8 @@ vi.mock("@xterm/xterm", () => ({
 
     resize() {}
 
+    clear() {}
+
     dispose() {}
   },
 }))
@@ -176,23 +178,32 @@ function renderConsole(
     running: boolean
   }> = {},
 ) {
-  const running = props.running ?? true
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   })
+  const tree = (next: typeof props) => {
+    const running = next.running ?? true
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <Console
-        serverId="s1"
-        name="test-server"
-        status={running ? "running" : "stopped"}
-        kind="container"
-        running
-        {...props}
-      />
-    </QueryClientProvider>,
-  )
+    return (
+      <QueryClientProvider client={queryClient}>
+        <Console
+          serverId="s1"
+          name="test-server"
+          status={running ? "running" : "stopped"}
+          kind="container"
+          running={running}
+          {...next}
+        />
+      </QueryClientProvider>
+    )
+  }
+  const view = render(tree(props))
+
+  return {
+    ...view,
+    rerenderConsole: (next: typeof props = {}) =>
+      view.rerender(tree({ ...props, ...next })),
+  }
 }
 
 beforeEach(() => {
@@ -738,5 +749,24 @@ describe("the console", () => {
 
     expect(screen.getByText(/Start the server/)).toBeInTheDocument()
     expect(FakeSocket.instances).toHaveLength(0)
+  })
+
+  it("keeps the terminal output when the server stops", async () => {
+    const view = renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    FakeSocket.instances[0].emit("last line from the server\n")
+    await waitFor(() => {
+      expect(written.join("")).toContain("last line from the server\n")
+    })
+
+    view.rerenderConsole({ running: false })
+
+    expect(screen.getByTestId("console")).toBeInTheDocument()
+    expect(screen.queryByText(/Start the server/)).not.toBeInTheDocument()
+    expect(written.join("")).toContain("last line from the server\n")
+    expect(screen.queryByLabelText("Command")).not.toBeInTheDocument()
   })
 })

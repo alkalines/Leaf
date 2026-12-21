@@ -711,6 +711,160 @@ async fn a_regular_user_can_read_the_placement_list() {
     );
 }
 
+/// A regular user picks a container allocation from the node's free ports, so
+/// the read is open to any session that can see the node and omits bound ports.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario seeds a visible and a restricted node, free and bound allocations, and checks both callers"
+)]
+#[tokio::test]
+async fn a_regular_user_lists_only_free_allocations_of_a_visible_node() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::{AllocationId, RoleId, ServerId};
+
+    let harness = Harness::new(NodeId::new());
+    let node = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-a".to_owned(),
+        "host.docker.internal".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let other = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&other).await.expect("stored");
+
+    let free = Allocation::new(
+        AllocationId::new(),
+        node.id(),
+        "0.0.0.0".parse().expect("ip"),
+        25565,
+    );
+    harness
+        .servers
+        .create_allocation(&free)
+        .await
+        .expect("stored");
+    let bound = Allocation::new(
+        AllocationId::new(),
+        node.id(),
+        "10.0.0.5".parse().expect("ip"),
+        25566,
+    );
+    harness
+        .servers
+        .create_allocation(&bound)
+        .await
+        .expect("stored");
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers")
+        .id();
+    let server = domain_servers::Server::new(
+        ServerId::new(),
+        domain_servers::ServerOwner::User(owner),
+        node.id(),
+        "mine".to_owned(),
+        domain_servers::ServerKind::Container,
+        domain_servers::ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(5)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server");
+    harness.servers.create(&server).await.expect("stored");
+    harness
+        .servers
+        .bind_allocation(bound.id(), server.id())
+        .await
+        .expect("bound");
+
+    harness
+        .state
+        .auth
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let restricted = harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    let role = domain_access::Role::new(
+        RoleId::new(),
+        "other-node".to_owned(),
+        std::collections::BTreeSet::from([
+            domain_access::Permission::NodeList,
+            domain_access::Permission::NodeView,
+        ]),
+        Some(std::collections::BTreeSet::from([other.id()])),
+    )
+    .expect("a valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign(restricted.id(), role.id())
+        .await
+        .expect("assigned");
+
+    let app = app(&harness);
+    let user_cookie = login(&app, "user@example.com", "pw").await;
+    let restricted_cookie = login(&app, "restricted@example.com", "pw").await;
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/allocations/available?node_id={}",
+                node.id()
+            ))
+            .header("cookie", &user_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let rows = page["data"].as_array().expect("a list");
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["id"], free.id().to_string());
+    assert_eq!(rows[0]["address"], "host.docker.internal:25565");
+
+    let invisible = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/allocations/available?node_id={}",
+                node.id()
+            ))
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(invisible.status(), StatusCode::NOT_FOUND);
+}
+
 /// The administrative list stays closed to a regular user.
 #[tokio::test]
 async fn the_administrative_node_list_stays_admin_only() {
@@ -1282,6 +1436,87 @@ async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes
     )
     .await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
+}
+
+async fn post_bulk(app: &Router, cookie: &str, node_id: &str, body: serde_json::Value) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn bulk_allocations_expand_port_entries_and_counts() {
+    let known = NodeId::new();
+    let (_, app, cookie) = admin_with_registered_node(known).await;
+
+    let response = post_bulk(
+        &app,
+        &cookie,
+        &known.to_string(),
+        serde_json::json!({
+            "address": "203.0.113.10",
+            "ports": ["25565", "25570+5", "27015-27017"],
+            "alias": "game",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let created: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    let mut ports: Vec<u64> = created
+        .iter()
+        .map(|allocation| allocation["port"].as_u64().expect("port"))
+        .collect();
+    ports.sort_unstable();
+    assert_eq!(
+        ports,
+        vec![
+            25565, 25570, 25571, 25572, 25573, 25574, 25575, 27015, 27016, 27017
+        ]
+    );
+    assert!(
+        created
+            .iter()
+            .all(|allocation| allocation["alias"] == "game")
+    );
+
+    let overlapping = post_bulk(
+        &app,
+        &cookie,
+        &known.to_string(),
+        serde_json::json!({
+            "address": "203.0.113.11",
+            "ports": ["25565+2", "25566"],
+        }),
+    )
+    .await;
+    assert_eq!(overlapping.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(overlapping.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let created: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(created.len(), 3);
+
+    for invalid in [
+        serde_json::json!({"address": "203.0.113.10", "ports": []}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["25565+1000"]}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["65535+1"]}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["80"]}),
+        serde_json::json!({"address": "203.0.113.10", "port": 25565, "ports": ["25565"]}),
+    ] {
+        let response = post_bulk(&app, &cookie, &known.to_string(), invalid).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }
 
 async fn admin_cookie(harness: &Harness) -> (Router, String) {

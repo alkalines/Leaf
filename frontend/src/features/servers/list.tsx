@@ -5,6 +5,7 @@ import { ExternalLink, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import {
   createServer,
+  listAvailableAllocations,
   listEggs,
   listIsos,
   listPlacement,
@@ -38,6 +39,7 @@ import { fetchPage } from "@/features/admin/query"
 import { ResourceTable } from "@/features/admin/resource-table"
 
 import { useOrganizations } from "@/features/settings/hooks"
+import { allocationAddressLabel } from "@/lib/allocation"
 import { keys } from "@/lib/api"
 
 const SERVER_STATES = [
@@ -144,6 +146,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [hostname, setHostname] = useState("")
   const [organizationId, setOrganizationId] = useState("")
   const [nodeId, setNodeId] = useState("")
+  const [allocationId, setAllocationId] = useState("")
   const [cores, setCores] = useState("2")
   const [memory, setMemory] = useState("1024")
   const [disk, setDisk] = useState("10")
@@ -220,6 +223,23 @@ export function ServersList({ kind }: { kind: ServerKind }) {
 
   const selectedEgg = (eggs.data ?? []).find((egg) => egg.id === eggId)
 
+  const allocations = useQuery({
+    queryKey: [...keys.placement, "allocations", nodeId],
+    enabled: kind === "game" && open && nodeId !== "",
+    queryFn: async () => {
+      try {
+        const { data } = await listAvailableAllocations({
+          query: { node_id: nodeId, per_page: 200 },
+          throwOnError: true,
+        })
+
+        return data?.data ?? []
+      } catch {
+        return []
+      }
+    },
+  })
+
   const isos = useQuery({
     queryKey: keys.resource("isos"),
     enabled: kind === "vm",
@@ -282,6 +302,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
               ...base,
               ...pelicanLimits,
               egg_id: eggId,
+              ...(allocationId === "" ? {} : { allocation_id: allocationId }),
               ...(startup === "" ? {} : { startup }),
               ...(image === "" ? {} : { image }),
             }
@@ -302,6 +323,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
       setName("")
       setHostname("")
       setOrganizationId("")
+      setAllocationId("")
       setTemplateId("")
       setEggId("")
       setStartup("")
@@ -388,7 +410,10 @@ export function ServersList({ kind }: { kind: ServerKind }) {
             <Field id="node" label="Node">
               <Select
                 value={nodeId === "" ? undefined : nodeId}
-                onValueChange={setNodeId}
+                onValueChange={(value) => {
+                  setNodeId(value)
+                  setAllocationId("")
+                }}
               >
                 <SelectTrigger id="node" className="w-full">
                   <SelectValue placeholder="Pick a node" />
@@ -416,6 +441,30 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                 ))}
               </SelectInput>
             </Field>
+            {kind === "game" ? (
+              <Field id="allocation" label="Allocation">
+                {nodeId === "" ? (
+                  <Select disabled>
+                    <SelectTrigger id="allocation" className="w-full">
+                      <SelectValue placeholder="Pick a node first" />
+                    </SelectTrigger>
+                  </Select>
+                ) : (
+                  <SelectInput
+                    id="allocation"
+                    value={allocationId}
+                    onChange={setAllocationId}
+                  >
+                    <SelectOption value="">Automatic</SelectOption>
+                    {(allocations.data ?? []).map((allocation) => (
+                      <SelectOption key={allocation.id} value={allocation.id}>
+                        {allocationAddressLabel(allocation)}
+                      </SelectOption>
+                    ))}
+                  </SelectInput>
+                )}
+              </Field>
+            ) : null}
             {kind === "game" ? (
               <>
                 <Field id="egg" label="Egg">

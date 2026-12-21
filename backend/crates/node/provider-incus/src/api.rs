@@ -53,6 +53,27 @@ pub struct IncusInstance {
     pub name: String,
     /// Its current state.
     pub status: IncusStatus,
+    /// The memory the instance may use, in megabytes; zero when unset.
+    pub memory_limit_mb: u64,
+}
+
+/// The live state Incus reports for one instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncusInstanceState {
+    /// The instance's current status.
+    pub status: IncusStatus,
+    /// CPU time consumed so far, in nanoseconds.
+    pub cpu_usage_ns: u64,
+    /// Memory in use, in bytes.
+    pub memory_usage_bytes: u64,
+    /// Disk in use, in bytes.
+    pub disk_usage_bytes: u64,
+    /// Bytes received across the instance's non-loopback interfaces.
+    pub rx_bytes: u64,
+    /// Bytes transmitted across the instance's non-loopback interfaces.
+    pub tx_bytes: u64,
+    /// The first global IPv4 address on a non-loopback interface.
+    pub guest_ip: Option<String>,
 }
 
 /// One operation Incus started, which the caller waits on.
@@ -390,6 +411,86 @@ impl IncusApi {
     /// Returns [`IncusError`] when Incus refuses or cannot be reached.
     pub async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
         self.transport.get(name).await
+    }
+
+    /// Read one instance's live resource usage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn state(&self, name: &str) -> Result<IncusInstanceState, IncusError> {
+        let response = self
+            .transport
+            .request("GET", &format!("/instances/{name}/state"), None)
+            .await?;
+        let metadata = response.get("metadata").ok_or_else(|| {
+            IncusError::Transport("the answer carries no instance state".to_owned())
+        })?;
+        let status = metadata
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .map_or(IncusStatus::Stopped, status_of);
+        let cpu_usage_ns = metadata
+            .pointer("/cpu/usage")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let memory_usage_bytes = metadata
+            .pointer("/memory/usage")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let disk_usage_bytes = metadata
+            .get("disk")
+            .and_then(serde_json::Value::as_object)
+            .map_or(0, |disks| {
+                disks
+                    .get("root")
+                    .and_then(|disk| disk.get("usage"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_else(|| {
+                        disks
+                            .values()
+                            .filter_map(|disk| {
+                                disk.get("usage").and_then(serde_json::Value::as_u64)
+                            })
+                            .sum()
+                    })
+            });
+        let (rx_bytes, tx_bytes) = metadata
+            .get("network")
+            .and_then(serde_json::Value::as_object)
+            .map_or((0, 0), |network| {
+                network
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "lo")
+                    .fold((0_u64, 0_u64), |(rx, tx), (_, interface)| {
+                        let counters = interface.get("counters");
+                        (
+                            rx.saturating_add(
+                                counters
+                                    .and_then(|counters| counters.get("bytes_received"))
+                                    .and_then(serde_json::Value::as_u64)
+                                    .unwrap_or(0),
+                            ),
+                            tx.saturating_add(
+                                counters
+                                    .and_then(|counters| counters.get("bytes_sent"))
+                                    .and_then(serde_json::Value::as_u64)
+                                    .unwrap_or(0),
+                            ),
+                        )
+                    })
+            });
+        let guest_ip = guest_ip(metadata);
+
+        Ok(IncusInstanceState {
+            status,
+            cpu_usage_ns,
+            memory_usage_bytes,
+            disk_usage_bytes,
+            rx_bytes,
+            tx_bytes,
+            guest_ip,
+        })
     }
 
     /// Start an instance and wait.
@@ -802,6 +903,80 @@ impl IncusApi {
     }
 }
 
+/// The status word Incus reports, as the API's own enum.
+pub(crate) fn status_of(word: &str) -> IncusStatus {
+    match word {
+        "Running" => IncusStatus::Running,
+        "Stopped" | "Frozen" => IncusStatus::Stopped,
+        "Error" => IncusStatus::Error,
+        "Deleting" => IncusStatus::Deleting,
+        _ => IncusStatus::Creating,
+    }
+}
+
+/// The first global IPv4 address on a non-loopback interface.
+fn guest_ip(metadata: &Value) -> Option<String> {
+    let network = metadata.get("network")?.as_object()?;
+    for (name, interface) in network {
+        if name == "lo" {
+            continue;
+        }
+        let Some(addresses) = interface.get("addresses").and_then(Value::as_array) else {
+            continue;
+        };
+        for address in addresses {
+            let family = address.get("family").and_then(Value::as_str);
+            let scope = address.get("scope").and_then(Value::as_str);
+            let value = address.get("address").and_then(Value::as_str);
+            if family == Some("inet")
+                && scope == Some("global")
+                && value.is_some_and(|value| value != "127.0.0.1")
+            {
+                return value.map(str::to_owned);
+            }
+        }
+    }
+    None
+}
+
+/// Parse an Incus size string such as `1024MiB` or `1GiB` into megabytes.
+pub(crate) fn parse_size_mb(text: &str) -> u64 {
+    let text = text.trim();
+    if text.is_empty() {
+        return 0;
+    }
+    let split = text
+        .find(|character: char| !(character.is_ascii_digit() || character == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let multiplier: u128 = match unit.trim() {
+        "" | "B" => 1,
+        "kB" => 1_000,
+        "KB" | "KiB" => 1024,
+        "MB" => 1_000_000,
+        "MiB" => 1024 * 1024,
+        "GB" => 1_000_000_000,
+        "GiB" => 1024 * 1024 * 1024,
+        "TB" => 1_000_000_000_000,
+        "TiB" => 1024 * 1024 * 1024 * 1024,
+        _ => return 0,
+    };
+    let mut parts = number.splitn(2, '.');
+    let whole: u128 = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let fraction = parts.next().unwrap_or("");
+    let scale = 10_u128
+        .checked_pow(u32::try_from(fraction.len()).unwrap_or(0))
+        .unwrap_or(1);
+    let fraction_value: u128 = fraction.parse().unwrap_or(0);
+    let total = whole.saturating_mul(scale).saturating_add(fraction_value);
+    let bytes = total.saturating_mul(multiplier) / scale;
+    let mebibyte = 1024 * 1024;
+    if bytes < mebibyte {
+        return 0;
+    }
+    u64::try_from((bytes + mebibyte / 2) / mebibyte).unwrap_or(u64::MAX)
+}
+
 /// Read the file metadata from the headers the file API returns.
 fn file_meta_from_headers(headers: &BTreeMap<String, String>) -> IncusFileMeta {
     let kind = match headers.get("x-incus-type").map(String::as_str) {
@@ -921,6 +1096,7 @@ mod tests {
             Ok(IncusInstance {
                 name: name.to_owned(),
                 status: *self.status.lock().expect("not poisoned"),
+                memory_limit_mb: 512,
             })
         }
 
@@ -1031,5 +1207,14 @@ mod tests {
         assert_eq!(source["alias"], "debian/12");
         assert_eq!(source["protocol"], "simplestreams");
         assert_eq!(source["server"], crate::catalog::IMAGES_SERVER);
+    }
+
+    #[test]
+    fn incus_memory_limits_parse_to_megabytes() {
+        assert_eq!(parse_size_mb("1024MiB"), 1024);
+        assert_eq!(parse_size_mb("2GiB"), 2048);
+        assert_eq!(parse_size_mb("512MB"), 488);
+        assert_eq!(parse_size_mb("50%"), 0);
+        assert_eq!(parse_size_mb(""), 0);
     }
 }

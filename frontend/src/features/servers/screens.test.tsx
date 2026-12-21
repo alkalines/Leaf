@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { installPanel, json, problem } from "@/test/panel"
 import { renderApp } from "@/test/render"
+import { FakeSocket } from "@/test/socket"
 
 /// The server list, the creation dialog, and the detail screen.
 let panel: ReturnType<typeof installPanel>
@@ -238,6 +239,7 @@ describe("the server list", () => {
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/servers", async (request) => {
       body = (await request.json()) as Record<string, unknown>
@@ -260,6 +262,7 @@ describe("the server list", () => {
       "External ID",
       "Node",
       "Owner",
+      "Allocation",
       "Egg",
       "Startup command",
       "Docker image",
@@ -312,6 +315,150 @@ describe("the server list", () => {
     expect(body.iso_id).toBeUndefined()
   })
 
+  it("lets the container dialog pick the node allocation", async () => {
+    const egg = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000e3",
+      name: "Paper",
+      identifier: "paper",
+      author: "support",
+      description: "Minecraft server",
+      docker_images: ["ghcr.io/pelican-eggs/yolks:java_21"],
+      startup_commands: ["java -jar server.jar"],
+      features: [],
+      file_denylist: [],
+      force_outgoing_ip: false,
+      tags: [],
+      version: "1.0.0",
+    }
+    const allocations = [
+      {
+        id: "allocation-1",
+        address: "host.docker.internal:25565",
+        port: 25565,
+        alias: null,
+        show_port: true,
+      },
+      {
+        id: "allocation-2",
+        address: "10.0.0.5:25566",
+        port: 25566,
+        alias: "play.example.com",
+        show_port: true,
+      },
+    ]
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(page([{ id: node.id, name: node.name, status: node.status }])),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page(allocations)))
+    let body: Record<string, unknown> = {}
+    panel.on("POST /api/v1/servers", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json({ ...server("provisioning"), kind: "game" }, 202)
+    })
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+    await userEvent.type(screen.getByLabelText("Name"), "minecraft-02")
+    await userEvent.click(screen.getByLabelText("Egg"))
+    await userEvent.click(await screen.findByRole("option", { name: "Paper" }))
+    await userEvent.click(screen.getByLabelText("Allocation"))
+    expect(
+      await screen.findByRole("option", {
+        name: "host.docker.internal:25565",
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("option", { name: "play.example.com:25566" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("option", { name: "play.example.com:25566" }),
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(body.kind).toBe("game")
+    })
+    expect(body.allocation_id).toBe("allocation-2")
+    const listed = panel.calls.find(
+      (call) => new URL(call.url).pathname === "/api/v1/allocations/available",
+    )
+    expect(listed).toBeDefined()
+    expect(new URL(listed!.url).searchParams.get("node_id")).toBe(node.id)
+  })
+
+  it("waits for a node before offering its allocations", async () => {
+    const secondNode = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-00000000000c",
+      name: "wsl",
+      hostname: "host.docker.internal",
+    }
+    const allocation = {
+      id: "allocation-1",
+      address: "host.docker.internal:25566",
+      port: 25566,
+      alias: "localhost",
+      show_port: true,
+    }
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes/placement", () =>
+      json(
+        page([
+          { id: node.id, name: node.name, status: node.status },
+          {
+            id: secondNode.id,
+            name: secondNode.name,
+            status: secondNode.status,
+          },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/eggs", () => json(page([])))
+    panel.on("GET /api/v1/allocations/available", () =>
+      json(page([allocation])),
+    )
+
+    renderApp("/servers/containers")
+
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
+    )
+
+    const allocationControl = screen.getByLabelText("Allocation")
+    expect(allocationControl).toBeDisabled()
+    expect(screen.getByText("Pick a node first")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByLabelText("Node"))
+    await userEvent.click(await screen.findByRole("option", { name: "wsl" }))
+    expect(screen.getByLabelText("Allocation")).toBeEnabled()
+
+    await userEvent.click(screen.getByLabelText("Allocation"))
+    expect(
+      await screen.findByRole("option", { name: "localhost:25566" }),
+    ).toBeInTheDocument()
+    const listed = panel.calls.find(
+      (call) => new URL(call.url).pathname === "/api/v1/allocations/available",
+    )
+    expect(listed).toBeDefined()
+    expect(new URL(listed!.url).searchParams.get("node_id")).toBe(secondNode.id)
+  })
+
   it("keeps the ISO field in the virtual machine creation dialog", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes/placement", () =>
@@ -341,6 +488,7 @@ describe("the server list", () => {
     ]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument()
     }
+    expect(screen.queryByLabelText("Allocation")).not.toBeInTheDocument()
     expect(screen.queryByLabelText("OOM killer")).not.toBeInTheDocument()
   })
 
@@ -466,6 +614,7 @@ describe("the server list", () => {
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/allocations/available", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/servers", async (request) => {
       body = (await request.json()) as Record<string, unknown>
@@ -512,6 +661,7 @@ describe("the server list", () => {
       "hostname",
       "ipv6",
       "template_id",
+      "allocation_id",
     ]) {
       expect(body).not.toHaveProperty(field)
     }
@@ -545,41 +695,12 @@ describe("the server detail", () => {
       ).not.toBeInTheDocument()
     }
 
+    expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1)
     const sidebar = screen.getByRole("complementary")
+    expect(within(sidebar).queryByText("e2e-server")).not.toBeInTheDocument()
     expect(
-      within(sidebar).getByRole("button", { name: "Start" }),
-    ).toBeInTheDocument()
-  })
-
-  it("shows why a failed server failed in the sidebar", async () => {
-    const failed = {
-      ...server("error"),
-      error_reason: "no free port allocation is available on node agent",
-    }
-    panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on(`GET /api/v1/servers/${failed.id}`, () => json(failed))
-
-    renderApp(`/servers/${failed.id}`)
-
-    const sidebar = await screen.findByRole("complementary")
-    expect(
-      await within(sidebar).findByText(
-        "no free port allocation is available on node agent",
-      ),
-    ).toBeInTheDocument()
-  })
-
-  it("shows no failure reason for a healthy server", async () => {
-    const stopped = server("stopped")
-    panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on(`GET /api/v1/servers/${stopped.id}`, () => json(stopped))
-
-    renderApp(`/servers/${stopped.id}`)
-
-    const sidebar = await screen.findByRole("complementary")
-    await waitFor(() => {
-      expect(within(sidebar).queryByRole("alert")).not.toBeInTheDocument()
-    })
+      within(sidebar).queryByLabelText("Server usage"),
+    ).not.toBeInTheDocument()
   })
 
   it("shows the server details, usage, and primary address on the Console page", async () => {
@@ -633,27 +754,74 @@ describe("the server detail", () => {
       await within(main).findByText("203.0.113.11:25566"),
     ).toBeInTheDocument()
     expect(detail("Address")).toHaveTextContent("203.0.113.11:25566")
-    expect(detail("CPU")).toHaveTextContent(/\d+\.\d%/)
-    expect(detail("Memory")).toHaveTextContent(/\d+\.\d%/)
-    expect(detail("Disk")).toHaveTextContent(/GiB \/ 10 GiB/)
+
+    const stats = await waitFor(() => {
+      const socket = FakeSocket.find(
+        `/api/v1/servers/${running.id}/stats/stream`,
+      )
+      expect(socket).toBeDefined()
+
+      return socket as FakeSocket
+    })
+    expect(FakeSocket.find("/nodes/")).toBeUndefined()
+    stats.emit(
+      JSON.stringify({
+        cpu_centi: 1_250,
+        memory_used_mb: 512,
+        memory_limit_mb: 1_024,
+        memory_limit_display: "1 GiB",
+        disk_used_bytes: 5.5 * 1024 ** 3,
+        rx_bytes: 1_024,
+        tx_bytes: 2_048,
+      }),
+    )
+
+    await waitFor(() => {
+      expect(detail("CPU")).toHaveTextContent("12.5%")
+      expect(detail("Memory")).toHaveTextContent("50.0%")
+      expect(detail("Disk")).toHaveTextContent("5.50 GiB / 10 GiB")
+    })
+  })
+
+  it("shows the primary allocation alias on the Console page", async () => {
+    const running = server("running")
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on(`GET /api/v1/servers/${running.id}`, () => json(running))
+    panel.on(`GET /api/v1/servers/${running.id}/allocations`, () =>
+      json(
+        page([
+          {
+            id: "allocation-1",
+            node_id: node.id,
+            server_id: running.id,
+            ip: "203.0.113.11",
+            address: "203.0.113.11:25566",
+            port: 25566,
+            alias: "play.example.com",
+            locked: false,
+            notes: "",
+            show_port: true,
+            primary: true,
+          },
+        ]),
+      ),
+    )
+
+    renderApp(`/servers/${running.id}`)
+
+    const main = await screen.findByRole("main")
+    const detail = (label: string) =>
+      within(main).getByText(label).parentElement
+    expect(
+      await within(main).findByText("play.example.com:25566"),
+    ).toBeInTheDocument()
+    expect(detail("Address")).toHaveTextContent("play.example.com:25566")
   })
 
   it("shows a VM's guest IP without an allocation port on the Console page", async () => {
     const vm = { ...server("running"), kind: "vm" }
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/resources`, () =>
-      json({
-        cpu_centi: 2500,
-        memory_used_mb: 256,
-        memory_limit_mb: 1024,
-        memory_limit_display: "1 GiB",
-        disk_used_gb: 2,
-        rx_bytes: 1024,
-        tx_bytes: 2048,
-        guest_ip: "10.210.0.149",
-      }),
-    )
     panel.on(`GET /api/v1/servers/${vm.id}/allocations`, () =>
       json(
         page([
@@ -689,14 +857,24 @@ describe("the server detail", () => {
       await screen.findByRole("heading", { name: "Console" }),
     ).toBeInTheDocument()
     const main = screen.getByRole("main")
-    await waitFor(() => {
-      expect(
-        panel.calls.some(
-          (call) =>
-            new URL(call.url).pathname === `/api/v1/servers/${vm.id}/resources`,
-        ),
-      ).toBe(true)
+    const stats = await waitFor(() => {
+      const socket = FakeSocket.find(`/api/v1/servers/${vm.id}/stats/stream`)
+      expect(socket).toBeDefined()
+
+      return socket as FakeSocket
     })
+    stats.emit(
+      JSON.stringify({
+        cpu_centi: 0,
+        memory_used_mb: 0,
+        memory_limit_mb: 1024,
+        memory_limit_display: "1 GiB",
+        disk_used_bytes: 0,
+        rx_bytes: 0,
+        tx_bytes: 0,
+        guest_ip: "10.210.0.149",
+      }),
+    )
     expect(await within(main).findByText("10.210.0.149")).toBeInTheDocument()
     expect(within(main).getByText("Address").parentElement).toHaveTextContent(
       "10.210.0.149",

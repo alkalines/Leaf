@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query"
-import { getServerResources, type StatsMessage } from "@/client"
-import { useServer } from "./detail/server"
+import { useEffect, useRef, useState } from "react"
+import { z } from "zod"
+import { connect, socketUrl } from "@/lib/socket"
 
 export type MonitoringRange = "month" | "week" | "hour" | "minute" | "second"
 
@@ -32,27 +32,34 @@ export type UsageSnapshot = Omit<UsagePoint, "label"> & {
 
 export type MonitoringData = {
   current: UsageSnapshot
+  diskUsedBytes: number
   series: Record<MonitoringRange, UsagePoint[]>
 }
 
-type Sample = UsagePoint & {
+const MAX_SAMPLES = 3_600
+const PUBLISH_INTERVAL_MS = 1_000
+const MIB = 1024 * 1024
+const GIB = 1024 * 1024 * 1024
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+const statsFrameSchema = z.object({
+  cpu_centi: z.number(),
+  memory_used_mb: z.number(),
+  memory_limit_mb: z.number(),
+  disk_used_bytes: z.number(),
+  rx_bytes: z.number(),
+  tx_bytes: z.number(),
+  guest_ip: z.string().nullable().optional(),
+})
+
+type StatsFrame = z.infer<typeof statsFrameSchema>
+
+type Sample = UsageSnapshot & { at: number }
+
+type Published = {
   at: number
-  guestIp: string | null
-}
-
-type History = {
-  samples: Sample[]
-  last?: { at: number; rx: number; tx: number }
-}
-
-const histories = new Map<string, History>()
-
-const RANGE_WINDOWS_MS: Record<MonitoringRange, number> = {
-  month: 30 * 24 * 60 * 60 * 1000,
-  week: 7 * 24 * 60 * 60 * 1000,
-  hour: 24 * 60 * 60 * 1000,
-  minute: 60 * 60 * 1000,
-  second: 60 * 1000,
+  rxBytes: number
+  txBytes: number
 }
 
 export function formatPercent(value: number): string {
@@ -63,138 +70,193 @@ export function formatNetwork(inbound: number, outbound: number): string {
   return `${inbound.toFixed(1)} / ${outbound.toFixed(1)}`
 }
 
-function labelFor(at: number, range: MonitoringRange): string {
-  const date = new Date(at)
-  if (range === "week" || range === "month") {
-    return date.toLocaleDateString(undefined, {
-      month: "2-digit",
-      day: "2-digit",
-    })
-  }
-  if (range === "hour") {
-    return date.toLocaleTimeString(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-  }
-  return date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  })
+function round(value: number): number {
+  return Number(value.toFixed(1))
 }
 
-function recordReading(
-  serverId: string,
-  reading: StatsMessage,
-  diskTotalGb: number,
-): void {
-  const at = Date.now()
-  const history = histories.get(serverId) ?? { samples: [] }
-  const elapsed = history.last ? (at - history.last.at) / 1000 : 0
+function parseStatsFrame(raw: string | ArrayBuffer): StatsFrame | null {
+  if (typeof raw !== "string") {
+    return null
+  }
+  try {
+    const parsed = statsFrameSchema.safeParse(JSON.parse(raw))
+
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+function snapshotOf(
+  frame: StatsFrame,
+  previous: Published | undefined,
+  now: number,
+  diskGb: number | undefined,
+): UsageSnapshot {
+  const elapsed = previous ? (now - previous.at) / 1_000 : 0
+  const memory =
+    frame.memory_limit_mb > 0
+      ? Math.min(
+          100,
+          Math.max(0, (frame.memory_used_mb / frame.memory_limit_mb) * 100),
+        )
+      : 0
+  const diskLimit = (diskGb ?? 0) * GIB
+  const disk =
+    diskLimit > 0
+      ? Math.min(100, Math.max(0, (frame.disk_used_bytes / diskLimit) * 100))
+      : 0
   const networkIn =
-    history.last && elapsed > 0
-      ? Math.max(0, (reading.rx_bytes - history.last.rx) / 1048576 / elapsed)
+    previous && elapsed > 0 && frame.rx_bytes >= previous.rxBytes
+      ? round((frame.rx_bytes - previous.rxBytes) / elapsed / MIB)
       : 0
   const networkOut =
-    history.last && elapsed > 0
-      ? Math.max(0, (reading.tx_bytes - history.last.tx) / 1048576 / elapsed)
+    previous && elapsed > 0 && frame.tx_bytes >= previous.txBytes
+      ? round((frame.tx_bytes - previous.txBytes) / elapsed / MIB)
       : 0
-  const cpu = reading.cpu_centi / 100
-  const memory =
-    reading.memory_limit_mb > 0
-      ? (reading.memory_used_mb / reading.memory_limit_mb) * 100
-      : 0
-  const disk = diskTotalGb > 0 ? (reading.disk_used_gb / diskTotalGb) * 100 : 0
 
-  history.last = { at, rx: reading.rx_bytes, tx: reading.tx_bytes }
-  history.samples.push({
-    at,
-    label: labelFor(at, "second"),
-    cpu,
-    memory,
-    disk,
+  return {
+    cpu: round(frame.cpu_centi / 100),
+    memory: round(memory),
+    disk: round(disk),
     networkIn,
     networkOut,
-    guestIp: reading.guest_ip ?? null,
-  })
-  if (history.samples.length > 300) {
-    history.samples.splice(0, history.samples.length - 300)
+    guestIp: frame.guest_ip ?? null,
   }
-  histories.set(serverId, history)
 }
 
-function pointsFor(
-  samples: Sample[],
-  range: MonitoringRange,
-  now: number,
-): UsagePoint[] {
-  const cutoff = now - RANGE_WINDOWS_MS[range]
-  return samples
-    .filter((sample) => sample.at >= cutoff)
-    .slice(-60)
-    .map((sample) => ({
-      label: labelFor(sample.at, range),
+function recentSeries(samples: Sample[], count: number): UsagePoint[] {
+  const latest = samples[samples.length - 1]
+  if (!latest) {
+    return []
+  }
+
+  return samples.slice(-count).map((sample) => {
+    const age = Math.max(0, Math.round((latest.at - sample.at) / 1_000))
+
+    return {
+      label: age === 0 ? "now" : `-${age}s`,
       cpu: sample.cpu,
       memory: sample.memory,
       disk: sample.disk,
       networkIn: sample.networkIn,
       networkOut: sample.networkOut,
+    }
+  })
+}
+
+function bucketedSeries(
+  samples: Sample[],
+  bucketMs: number,
+  labelOf: (at: number) => string,
+): UsagePoint[] {
+  const buckets = new Map<
+    number,
+    {
+      count: number
+      cpu: number
+      memory: number
+      disk: number
+      networkIn: number
+      networkOut: number
+    }
+  >()
+
+  for (const sample of samples) {
+    const key = Math.floor(sample.at / bucketMs) * bucketMs
+    const bucket = buckets.get(key) ?? {
+      count: 0,
+      cpu: 0,
+      memory: 0,
+      disk: 0,
+      networkIn: 0,
+      networkOut: 0,
+    }
+    bucket.count += 1
+    bucket.cpu += sample.cpu
+    bucket.memory += sample.memory
+    bucket.disk += sample.disk
+    bucket.networkIn += sample.networkIn
+    bucket.networkOut += sample.networkOut
+    buckets.set(key, bucket)
+  }
+
+  return [...buckets.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([at, bucket]) => ({
+      label: labelOf(at),
+      cpu: round(bucket.cpu / bucket.count),
+      memory: round(bucket.memory / bucket.count),
+      disk: round(bucket.disk / bucket.count),
+      networkIn: round(bucket.networkIn / bucket.count),
+      networkOut: round(bucket.networkOut / bucket.count),
     }))
 }
 
-function monitoringFor(serverId: string): MonitoringData {
-  const samples = histories.get(serverId)?.samples ?? []
-  const latest = samples.at(-1)
-  const current: UsageSnapshot = latest
-    ? {
-        cpu: latest.cpu,
-        memory: latest.memory,
-        disk: latest.disk,
-        networkIn: latest.networkIn,
-        networkOut: latest.networkOut,
-        guestIp: latest.guestIp,
-      }
-    : {
-        cpu: 0,
-        memory: 0,
-        disk: 0,
-        networkIn: 0,
-        networkOut: 0,
-        guestIp: null,
-      }
-  const now = latest?.at ?? Date.now()
-  const series = Object.fromEntries(
-    MONITORING_RANGES.map(({ value }) => [
-      value,
-      pointsFor(samples, value, now),
-    ]),
-  ) as Record<MonitoringRange, UsagePoint[]>
+function seriesOf(samples: Sample[]): Record<MonitoringRange, UsagePoint[]> {
+  return {
+    month: bucketedSeries(samples, 86_400_000, (at) =>
+      String(new Date(at).getDate()),
+    ),
+    week: bucketedSeries(
+      samples,
+      86_400_000,
+      (at) => WEEKDAYS[new Date(at).getDay()] ?? "",
+    ),
+    hour: bucketedSeries(samples, 60_000, (at) => {
+      const date = new Date(at)
 
-  return { current, series }
+      return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
+    }),
+    minute: recentSeries(samples, 60),
+    second: recentSeries(samples, 30),
+  }
 }
 
-/// Read one server's live usage from the node and share the latest reading
-/// between the sidebar tiles, the Console page, and the Monitoring page.
-export function useServerMonitoring(serverId: string) {
-  const server = useServer(serverId)
-  const diskTotalGb = server.data?.disk_gb ?? 0
-  const query = useQuery({
-    queryKey: ["server-monitoring", serverId],
-    queryFn: async () => {
-      const { data } = await getServerResources({
-        path: { id: serverId },
-        throwOnError: true,
-      })
-      if (!data) {
-        throw new Error("the node returned no usage reading")
-      }
-      recordReading(serverId, data, diskTotalGb)
-      return monitoringFor(serverId)
-    },
-    refetchInterval: 1_000,
-    retry: false,
-    staleTime: 0,
-  })
-  return { ...query, data: query.data ?? monitoringFor(serverId) }
+/// Read one server's usage from its live stats stream. The stream carries the
+/// instance's own readings, so the charts never use host-wide numbers.
+export function useServerMonitoring(serverId: string, diskGb?: number) {
+  const [data, setData] = useState<MonitoringData>()
+  const samples = useRef<Sample[]>([])
+  const published = useRef<Published | undefined>(undefined)
+  const diskGbRef = useRef(diskGb)
+  diskGbRef.current = diskGb
+
+  useEffect(() => {
+    samples.current = []
+    published.current = undefined
+    setData(undefined)
+    const socket = connect({
+      url: socketUrl(`/api/v1/servers/${serverId}/stats/stream`),
+      onMessage: (raw) => {
+        const frame = parseStatsFrame(raw)
+        if (!frame) {
+          return
+        }
+        const now = Date.now()
+        const previous = published.current
+        if (previous && now - previous.at < PUBLISH_INTERVAL_MS) {
+          return
+        }
+        const snapshot = snapshotOf(frame, previous, now, diskGbRef.current)
+        published.current = {
+          at: now,
+          rxBytes: frame.rx_bytes,
+          txBytes: frame.tx_bytes,
+        }
+        samples.current = [...samples.current, { ...snapshot, at: now }].slice(
+          -MAX_SAMPLES,
+        )
+        setData({
+          current: snapshot,
+          diskUsedBytes: frame.disk_used_bytes,
+          series: seriesOf(samples.current),
+        })
+      },
+    })
+
+    return () => socket.close()
+  }, [serverId])
+
+  return { data }
 }

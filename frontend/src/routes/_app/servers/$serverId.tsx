@@ -12,8 +12,8 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
 
 /// The server detail layout: loading and error handling shared by every server
 /// page, plus the caller's server access for page and control gating. The
-/// server header lives on the Console page and the sidebar carries the name,
-/// status, and power controls. Server pages are routes.
+/// server header lives on the Console page and the sidebar carries the page
+/// links. Server pages are routes.
 function ServerLayout() {
   const { serverId } = Route.useParams()
   const server = useServer(serverId)

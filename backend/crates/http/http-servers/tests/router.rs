@@ -909,6 +909,11 @@ async fn the_owner_receives_stats_frames() {
 
     assert_eq!(stats["memory_limit_mb"], 1024, "{stats}");
     assert_eq!(stats["cpu_centi"], 25, "{stats}");
+    assert_eq!(
+        stats["disk_used_bytes"],
+        2_u64 * 1024 * 1024 * 1024,
+        "{stats}"
+    );
     assert_eq!(stats["rx_bytes"], 4096, "{stats}");
     assert_eq!(stats["tx_bytes"], 2048, "{stats}");
 }
@@ -2333,6 +2338,11 @@ async fn resources_return_the_latest_reading() {
         .expect("body");
     let stats: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert!(stats["memory_limit_mb"].is_number());
+    assert_eq!(
+        stats["disk_used_bytes"],
+        2_u64 * 1024 * 1024 * 1024,
+        "{stats}"
+    );
     assert_eq!(stats["rx_bytes"], 4096, "{stats}");
     assert_eq!(stats["tx_bytes"], 2048, "{stats}");
 }
@@ -2635,6 +2645,106 @@ async fn owner_allocations_add_update_release_and_keep_one() {
     )
     .await;
     assert_eq!(last.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn server_allocations_resolve_wildcard_ip_to_node_hostname() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId as Id;
+
+    let fixture = fixture().await;
+    let allocation = Allocation::new(
+        Id::new(),
+        fixture.node,
+        "0.0.0.0".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    fixture
+        .harness
+        .servers
+        .bind_allocation(allocation.id(), fixture.server)
+        .await
+        .expect("bound");
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: serde_json::Value = response_json(response).await;
+    assert_eq!(listed["data"][0]["address"], "10.0.0.5:25565", "{listed}");
+
+    let allocation_id = listed["data"][0]["id"].as_str().expect("id").to_owned();
+    let hidden = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"show_port":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(hidden.status(), StatusCode::OK);
+    let hidden: serde_json::Value = response_json(hidden).await;
+    assert_eq!(hidden["address"], "10.0.0.5", "{hidden}");
+
+    let aliased = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"alias":" play.example.com "}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(aliased.status(), StatusCode::OK);
+    let aliased: serde_json::Value = response_json(aliased).await;
+    assert_eq!(aliased["alias"], "play.example.com", "{aliased}");
+
+    let cleared = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{allocation_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"alias":"   "}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared: serde_json::Value = response_json(cleared).await;
+    assert!(cleared["alias"].is_null(), "{cleared}");
 }
 
 #[tokio::test]
@@ -2992,6 +3102,105 @@ async fn automatic_placement_selects_a_node_and_binds_a_free_allocation() {
     )
     .await;
     assert_eq!(no_capacity.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn creating_a_server_binds_the_chosen_allocation_and_refuses_unavailable_ones() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let lowest = fixture
+        .harness
+        .servers
+        .list_allocations(fixture.node)
+        .await
+        .expect("reads")
+        .into_iter()
+        .find(|allocation| allocation.port() == 65500)
+        .expect("the fixture allocation")
+        .id();
+    let chosen = Allocation::new(
+        AllocationId::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        65510,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&chosen)
+        .await
+        .expect("stored");
+    let request = |name: &str, allocation: AllocationId| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"name":"{name}","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","node_id":"{}","allocation_id":"{allocation}"}}"#,
+                fixture.node
+            )))
+            .expect("a valid request")
+    };
+
+    let created = send(&app, request("chosen", chosen.id())).await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id: ServerId = server["id"].as_str().expect("id").parse().expect("uuid");
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(chosen.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(id));
+    let lowest = fixture
+        .harness
+        .servers
+        .find_allocation(lowest)
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(
+        lowest.is_free(),
+        "the chosen allocation wins over the lowest port"
+    );
+
+    let before = fixture.harness.servers.list().await.expect("lists").len();
+    let bound_refusal = send(&app, request("again", chosen.id())).await;
+    assert_eq!(bound_refusal.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        fixture.harness.servers.list().await.expect("lists").len(),
+        before
+    );
+
+    let foreign = Allocation::new(
+        AllocationId::new(),
+        NodeId::new(),
+        "10.0.0.9".parse().expect("ip"),
+        65511,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&foreign)
+        .await
+        .expect("stored");
+    let foreign_refusal = send(&app, request("foreign", foreign.id())).await;
+    assert_eq!(foreign_refusal.status(), StatusCode::NOT_FOUND);
+    let unknown_refusal = send(&app, request("unknown", AllocationId::new())).await;
+    assert_eq!(unknown_refusal.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fixture.harness.servers.list().await.expect("lists").len(),
+        before
+    );
 }
 
 #[expect(

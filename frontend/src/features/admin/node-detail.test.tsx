@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { NodeView, UserView } from "@/client"
@@ -145,9 +145,11 @@ beforeEach(() => {
           id: "allocation-1",
           node_id: node.id,
           ip: "203.0.113.10",
+          address: "203.0.113.10:27015",
           port: 27015,
           alias: null,
           server_id: null,
+          show_port: true,
         },
       ]),
     ),
@@ -243,6 +245,57 @@ describe("the node detail screen", () => {
   )
 
   it(
+    "collects allocation ports as chips and submits every port entry",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+      let body: unknown = null
+      panel.on(
+        `POST /api/v1/nodes/${node.id}/allocations/bulk`,
+        async (request) => {
+          body = await request.json()
+
+          return json([], 201)
+        },
+      )
+
+      renderApp(`/admin/nodes/${node.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add allocation" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(
+        within(sheet).getByLabelText("IP address"),
+        "203.0.113.10",
+      )
+      const ports = within(sheet).getByLabelText("Port")
+      await userEvent.type(ports, "25565{Enter}")
+      await userEvent.type(ports, "25565+5{Enter}")
+      await userEvent.type(ports, "25565-25576{Enter}")
+      expect(within(sheet).getByText("25565")).toBeInTheDocument()
+      expect(within(sheet).getByText("25565+5")).toBeInTheDocument()
+      expect(within(sheet).getByText("25565-25576")).toBeInTheDocument()
+      await userEvent.type(within(sheet).getByLabelText("Alias"), "game")
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Add allocation" }),
+      )
+
+      await waitFor(() => expect(body).not.toBeNull())
+      expect(body).toEqual({
+        address: "203.0.113.10",
+        ports: ["25565", "25565+5", "25565-25576"],
+        alias: "game",
+      })
+    },
+  )
+
+  it(
     "hides the port on an allocation whose port display is disabled",
     {
       timeout: 90_000,
@@ -256,6 +309,7 @@ describe("the node detail screen", () => {
               id: "allocation-1",
               node_id: node.id,
               ip: "203.0.113.10",
+              address: "203.0.113.10",
               port: 27015,
               alias: null,
               server_id: null,

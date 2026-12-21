@@ -112,18 +112,6 @@ function mockServer(view: ServerFixture) {
   panel.on(`GET /api/v1/servers/${view.id}/addresses`, () => json(page([])))
   panel.on(`GET /api/v1/servers/${view.id}/allocations`, () => json(page([])))
   panel.on(`GET /api/v1/servers/${view.id}/power-actions`, () => json(page([])))
-  panel.on(`GET /api/v1/servers/${view.id}/resources`, () =>
-    json({
-      cpu_centi: 2500,
-      memory_used_mb: 256,
-      memory_limit_mb: 1024,
-      memory_limit_display: "1 GiB",
-      disk_used_gb: 2,
-      rx_bytes: 1024,
-      tx_bytes: 2048,
-      guest_ip: "10.210.0.149",
-    }),
-  )
   panel.on(`GET /api/v1/servers/${view.id}/sftp/credentials`, () => json(null))
   panel.on(`GET /api/v1/servers/${view.id}/mounts`, () => json(page([])))
   panel.on("GET /api/v1/webhooks", () => json(page([])))

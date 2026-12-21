@@ -285,6 +285,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
 fn new_server(node: NodeId) -> NewServer {
     NewServer {
         node_id: node,
+        allocation_id: None,
         name: "mine".to_owned(),
         kind: ServerKind::Container,
         spec: spec(),
@@ -1450,6 +1451,95 @@ async fn killing_a_server_sends_the_forced_stop_to_the_node() {
         .expect("the lookup works")
         .expect("the server exists");
     assert_eq!(stored.status(), ServerStatus::Stopped);
+}
+
+#[tokio::test]
+async fn game_power_action_pushes_configuration_before_powering() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let egg = EggId::new();
+    fixture
+        .eggs
+        .create(
+            &domain_eggs::Egg::new(
+                egg,
+                domain_eggs::EggSpec {
+                    name: "Paper".to_owned(),
+                    docker_images: vec!["ghcr.io/pelican-eggs/yolks:java_25".to_owned()],
+                    startup_commands: vec!["java -jar server.jar".to_owned()],
+                    install_script: Some(domain_eggs::InstallScript {
+                        container: "ghcr.io/pelican-eggs/installers:alpine".to_owned(),
+                        entrypoint: "ash".to_owned(),
+                        privileged: false,
+                        script: "echo install\n".to_owned(),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .expect("a valid egg"),
+        )
+        .await
+        .expect("the egg is stored");
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    request.egg_id = Some(egg);
+    request.startup = Some("java -jar server.jar".to_owned());
+    let created = fixture
+        .service
+        .create(actor.clone(), request)
+        .await
+        .expect("created");
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    fixture
+        .service
+        .power(actor, created.id(), PowerAction::Restart)
+        .await
+        .expect("a running game server restarts");
+    fixture
+        .provisioning
+        .run(Job::Power {
+            server_id: created.id(),
+            action: PowerAction::Restart,
+        })
+        .await
+        .expect("the handler runs");
+
+    let calls = fixture.gateway.calls();
+    let config_index = calls
+        .iter()
+        .position(|call| call == "update_instance_config fake-game 1024")
+        .unwrap_or_else(|| panic!("the configuration is pushed: {calls:?}"));
+    let power_index = calls
+        .iter()
+        .position(|call| call == "power:fake-game:Restart")
+        .unwrap_or_else(|| panic!("the power action is sent: {calls:?}"));
+    assert!(
+        config_index < power_index,
+        "the configuration is pushed before powering: {calls:?}"
+    );
+    let configs = fixture.gateway.instance_configs();
+    let (provider, config) = configs.last().expect("the configuration is sent");
+    assert_eq!(provider, "fake-game");
+    assert_eq!(
+        config.extras.get("name").map(String::as_str),
+        Some("mine"),
+        "the update carries the server's provider extras"
+    );
+    assert!(
+        config
+            .extras
+            .get("install_script")
+            .is_some_and(|script| script.contains("echo install")),
+        "the update carries the egg's install script"
+    );
 }
 
 #[tokio::test]

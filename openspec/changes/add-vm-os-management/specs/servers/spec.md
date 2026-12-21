@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Virtual machine creation dialog
-The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Operating system, ISO, Plan, IPv6, and the resource fields. Its Operating system options SHALL be VM templates only, the choice SHALL be required, and the request SHALL send `template_id` with no fixed image.
+The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Operating system, ISO, Plan, IPv6, and the resource fields, and SHALL NOT offer an Allocation select. Its Operating system options SHALL be VM templates only, the choice SHALL be required, and the request SHALL send `template_id` with no fixed image.
 
 #### Scenario: Virtual machine dialog keeps the ISO field
 - **WHEN** the user opens the creation dialog from the virtual machines list
@@ -16,6 +16,10 @@ The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Oper
 #### Scenario: Virtual machine creation requires an operating system
 - **WHEN** no Operating system is chosen in the virtual machine dialog
 - **THEN** the Create action is disabled
+
+#### Scenario: Virtual machine dialog omits the allocation select
+- **WHEN** the user opens the creation dialog from the virtual machines list
+- **THEN** no Allocation select appears
 
 ### Requirement: Server pages
 The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, Rescue and Operating system for virtual machines. Network SHALL combine Firewall and Allocations, Volumes & Disks SHALL include mounts, and Server settings SHALL carry the Notifications placeholder card for permitted administrators.

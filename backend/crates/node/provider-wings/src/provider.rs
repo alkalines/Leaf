@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use agent_core::backups::{
     BackupArchive, BackupProgressSink, BackupStatus, CreateBackupRequest, DeleteBackupRequest,
@@ -39,6 +40,7 @@ use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use agent_core::{BackupStoreAdapter, BackupStores, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use wings_shim::{BackupRecord, InstallScript, RestoreRecord, ServerRecord, Shim};
@@ -56,6 +58,10 @@ const DEFAULT_DATA_DIRECTORY: &str = "/var/lib/pelican/volumes";
 const BACKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(30);
 /// How long the agent waits for Wings to report a restore outcome.
 const RESTORE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(30);
+/// How long a measured server directory size stays fresh.
+const DISK_USAGE_TTL: Duration = Duration::from_secs(15);
+/// The file under the data directory that keeps provider state across restarts.
+const STATE_FILE: &str = ".leaf-servers.json";
 
 /// The provider that hosts game servers on the Wings fork.
 #[derive(Clone)]
@@ -67,10 +73,18 @@ pub struct WingsProvider {
     backup_stores: BackupStores,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
     networks: Arc<dyn crate::network::ContainerNetworkProvisioner>,
+    disk_usage: Arc<Mutex<BTreeMap<String, DiskUsageSample>>>,
+}
+
+/// One measured server directory size and when it was taken.
+#[derive(Debug, Clone, Copy)]
+struct DiskUsageSample {
+    bytes: u64,
+    measured_at: Instant,
 }
 
 /// What the provider tracks for one server.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ServerState {
     spec: InstanceSpec,
     record: ServerRecord,
@@ -82,7 +96,7 @@ impl WingsProvider {
     /// configuration to `shim` so the fork fetches it from there.
     #[must_use]
     pub fn new(client: WingsClient, shim: Shim) -> Self {
-        Self {
+        let provider = Self {
             client,
             shim,
             data_directory: PathBuf::from(DEFAULT_DATA_DIRECTORY),
@@ -90,7 +104,10 @@ impl WingsProvider {
             backup_stores: BackupStores::new(),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
             networks: Arc::new(crate::network::DockerCliNetworkProvisioner),
-        }
+            disk_usage: Arc::new(Mutex::new(BTreeMap::new())),
+        };
+        provider.load_state();
+        provider
     }
 
     /// Replace the per-container Docker network provisioner.
@@ -107,7 +124,45 @@ impl WingsProvider {
     #[must_use]
     pub fn with_data_directory(mut self, directory: impl Into<PathBuf>) -> Self {
         self.data_directory = directory.into();
+        self.load_state();
         self
+    }
+
+    /// The file that keeps the provider state across agent restarts.
+    fn state_path(&self) -> PathBuf {
+        self.data_directory.join(STATE_FILE)
+    }
+
+    /// Restore the servers persisted by a previous agent process and publish
+    /// their records to the shim, so Wings can fetch and sync them.
+    fn load_state(&self) {
+        let Ok(bytes) = std::fs::read(self.state_path()) else {
+            return;
+        };
+        let Ok(states) = serde_json::from_slice::<BTreeMap<String, ServerState>>(&bytes) else {
+            return;
+        };
+        let mut servers = self.servers();
+        for (uuid, state) in states {
+            self.shim.put(state.record.clone());
+            servers.insert(uuid, state);
+        }
+    }
+
+    /// Write the provider state so a restart can restore the servers.
+    fn save_state(&self) {
+        let states = self.servers().clone();
+        let Ok(bytes) = serde_json::to_vec(&states) else {
+            return;
+        };
+        if std::fs::create_dir_all(&self.data_directory).is_err() {
+            return;
+        }
+        let temporary = self.data_directory.join(format!("{STATE_FILE}.tmp"));
+        if std::fs::write(&temporary, bytes).is_err() {
+            return;
+        }
+        let _ = std::fs::rename(temporary, self.state_path());
     }
 
     /// Replace the HTTP client used to pull remote files into a server.
@@ -286,6 +341,39 @@ impl WingsProvider {
         self.data_directory.join(id.as_str())
     }
 
+    /// The bytes used by this server's own files, measured on the node and
+    /// cached briefly. Wings' utilization block only tracks writes made
+    /// through its file manager, so its `disk_bytes` misses files the server
+    /// writes itself.
+    async fn disk_used_bytes(&self, id: &ExternalId) -> u64 {
+        let cached = self
+            .disk_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id.as_str())
+            .filter(|sample| sample.measured_at.elapsed() < DISK_USAGE_TTL)
+            .map(|sample| sample.bytes);
+        if let Some(bytes) = cached {
+            return bytes;
+        }
+        let root = self.server_root(id);
+        let bytes = tokio::task::spawn_blocking(move || directory_size(&root))
+            .await
+            .unwrap_or(0);
+        self.disk_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id.as_str().to_owned(),
+                DiskUsageSample {
+                    bytes,
+                    measured_at: Instant::now(),
+                },
+            );
+
+        bytes
+    }
+
     /// The HTTP client used to pull remote files into a server.
     pub(crate) fn fetcher(&self) -> &Arc<dyn UrlFetcher> {
         &self.fetcher
@@ -299,18 +387,42 @@ impl WingsProvider {
 
     /// Rewrite one server's shim settings and publish them to Wings.
     fn update_settings(&self, uuid: &str, mutate: impl FnOnce(&mut Value)) {
-        let mut servers = self.servers();
-        let Some(state) = servers.get_mut(uuid) else {
-            return;
+        let record = {
+            let mut servers = self.servers();
+            let Some(state) = servers.get_mut(uuid) else {
+                return;
+            };
+            mutate(&mut state.record.settings);
+            state.record.clone()
         };
-        mutate(&mut state.record.settings);
-        self.shim.put(state.record.clone());
+        self.shim.put(record);
+        self.save_state();
     }
 }
 
 /// The uuid Wings uses for a server, which is the external id.
 fn uuid_of(id: &ExternalId) -> &str {
     id.as_str()
+}
+
+/// Sum the regular file sizes under `path`, never following symlinks.
+fn directory_size(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_dir() {
+            total = total.saturating_add(directory_size(&entry.path()));
+        } else if metadata.is_file() {
+            total = total.saturating_add(metadata.len());
+        }
+    }
+
+    total
 }
 
 /// Turn a client failure into the domain's vocabulary.
@@ -686,6 +798,7 @@ impl InstanceProvider for WingsProvider {
                 install_logs: String::new(),
             },
         );
+        self.save_state();
         let id = ExternalId::new(uuid);
         progress.succeeded(&id).await;
 
@@ -711,6 +824,7 @@ impl InstanceProvider for WingsProvider {
                 .remove_network(&outgoing_network_name(&ip))
                 .await;
         }
+        self.save_state();
 
         Ok(())
     }
@@ -757,7 +871,7 @@ impl InstanceProvider for WingsProvider {
             cpu_percent: server.utilization.cpu_absolute,
             memory_used_mb: server.utilization.memory_bytes / (1024 * 1024),
             memory_limit_mb: limit.max(1),
-            disk_used_gb: server.utilization.disk_bytes / (1024 * 1024 * 1024),
+            disk_used_bytes: self.disk_used_bytes(id).await,
             rx_bytes: server.utilization.network.rx_bytes,
             tx_bytes: server.utilization.network.tx_bytes,
             guest_ip: None,
@@ -1265,6 +1379,7 @@ impl LifecycleProvider for WingsProvider {
             state.spec = spec;
             state.record = record;
         }
+        self.save_state();
         self.client
             .sync(uuid)
             .await
@@ -1318,36 +1433,51 @@ impl LifecycleProvider for WingsProvider {
         config: InstanceConfiguration,
     ) -> Result<(), DomainError> {
         let uuid = uuid_of(id);
-        let (record, spec) = {
+        let (existing_record, existing_spec, existing_logs) = {
             let servers = self.servers();
-            let Some(state) = servers.get(uuid) else {
-                return Err(DomainError::not_found("instance"));
-            };
-            let spec = InstanceSpec::new(
-                InstanceKind::Game,
-                config.cores,
-                config.memory_mb,
-                config.disk_gb,
-                config.image.clone(),
-                state.spec.extras().clone(),
-            )?;
-            let suspended = state
-                .record
-                .settings
-                .get("suspended")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let record = record_for_config(uuid, &spec, &config, suspended);
-            if state.record == record {
-                return Ok(());
+            match servers.get(uuid) {
+                Some(state) => (
+                    Some(state.record.clone()),
+                    Some(state.spec.clone()),
+                    state.install_logs.clone(),
+                ),
+                None => (None, None, String::new()),
             }
-            (record, spec)
         };
-        self.shim.put(record.clone());
-        if let Some(state) = self.servers().get_mut(uuid) {
-            state.spec = spec;
-            state.record = record;
+        let extras = if config.extras.is_empty() {
+            existing_spec
+                .as_ref()
+                .map_or_default(|spec| spec.extras().clone())
+        } else {
+            config.extras.clone()
+        };
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            config.cores,
+            config.memory_mb,
+            config.disk_gb,
+            config.image.clone(),
+            extras,
+        )?;
+        let suspended = existing_record
+            .as_ref()
+            .and_then(|record| record.settings.get("suspended"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let record = record_for_config(uuid, &spec, &config, suspended);
+        if existing_record.as_ref() == Some(&record) {
+            return Ok(());
         }
+        self.shim.put(record.clone());
+        self.servers().insert(
+            uuid.to_owned(),
+            ServerState {
+                spec,
+                record,
+                install_logs: existing_logs,
+            },
+        );
+        self.save_state();
         self.client
             .sync(uuid)
             .await
@@ -1385,6 +1515,7 @@ impl LifecycleProvider for WingsProvider {
         if let Some(state) = self.servers().get_mut(uuid) {
             state.install_logs.push_str("install script ran\n");
         }
+        self.save_state();
         progress.step("installed", Some(100)).await;
         Ok(())
     }
@@ -1484,6 +1615,7 @@ impl TransferProvider for WingsProvider {
                 install_logs: String::new(),
             },
         );
+        self.save_state();
         progress.step("imported", Some(100)).await;
         Ok(())
     }
@@ -1999,6 +2131,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stats_measure_each_servers_own_directory() {
+        let directory = temp_directory("disk");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone());
+        let spec = || {
+            InstanceSpec::new(
+                InstanceKind::Game,
+                1,
+                512,
+                5,
+                "pelican:vanilla",
+                BTreeMap::new(),
+            )
+            .expect("a valid spec")
+        };
+        let first = provider
+            .create(
+                spec(),
+                Box::new(agent_core::provider::RecordingSink::default()),
+            )
+            .await
+            .expect("the first server");
+        let second = provider
+            .create(
+                spec(),
+                Box::new(agent_core::provider::RecordingSink::default()),
+            )
+            .await
+            .expect("the second server");
+        let first_root = directory.join(first.as_str());
+        let second_root = directory.join(second.as_str());
+        std::fs::create_dir_all(first_root.join("world")).expect("the first world");
+        std::fs::write(first_root.join("server.jar"), vec![0_u8; 1_000]).expect("the first jar");
+        std::fs::write(first_root.join("world/level.dat"), vec![0_u8; 500])
+            .expect("the first world file");
+        std::fs::write(second_root.join("server.jar"), vec![0_u8; 2_500]).expect("the second jar");
+
+        let first_stats = provider.stats(&first).await.expect("the first stats");
+        let second_stats = provider.stats(&second).await.expect("the second stats");
+
+        assert_eq!(first_stats.disk_used_bytes, 1_500);
+        assert_eq!(second_stats.disk_used_bytes, 2_500);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
     async fn the_contract_holds_over_the_fake_fork() {
         let directory = temp_directory("contract");
         let provider = provider_with_directory(FakeFork::default(), directory.clone());
@@ -2349,6 +2526,103 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn state_and_shim_records_survive_a_provider_restart() {
+        let directory = temp_directory("restart");
+        let fake = FakeFork::default();
+        let first_shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let first = WingsProvider::new(WingsClient::new(Arc::new(fake.clone())), first_shim)
+            .with_data_directory(directory.clone());
+        let id = first
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("created");
+        drop(first);
+
+        let second_shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let second = WingsProvider::new(WingsClient::new(Arc::new(fake)), second_shim.clone())
+            .with_data_directory(directory.clone());
+
+        assert!(
+            second_shim.state_of(id.as_str()).is_some(),
+            "the restarted shim serves the persisted server record"
+        );
+        assert_eq!(
+            second
+                .install_logs(&id)
+                .await
+                .expect("the state is restored"),
+            "",
+            "the provider state is restored with the shim record"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn configuration_update_recovers_a_server_after_state_loss() {
+        let directory = temp_directory("recover");
+        let fake = FakeFork::default();
+        fake.state
+            .lock()
+            .expect("not poisoned")
+            .servers
+            .insert("rec-1".to_owned(), "offline".to_owned());
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let provider = WingsProvider::new(WingsClient::new(Arc::new(fake.clone())), shim.clone())
+            .with_data_directory(directory.clone());
+        let config = InstanceConfiguration {
+            cores: 2,
+            memory_mb: 2048,
+            disk_gb: 20,
+            image: "pelican:paper".to_owned(),
+            environment: BTreeMap::from([("SERVER_MEMORY".to_owned(), "2048".to_owned())]),
+            startup: "java -jar paper.jar".to_owned(),
+            allocations: vec![agent_core::lifecycle::InstanceAllocation {
+                id: "allocation-1".to_owned(),
+                ip: "10.0.0.5".to_owned(),
+                port: 25565,
+                primary: true,
+            }],
+            mounts: Vec::new(),
+            process_configuration:
+                r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"},"configs":[]}"#
+                    .to_owned(),
+            extras: BTreeMap::from([
+                ("name".to_owned(), "Recovered".to_owned()),
+                ("install_image".to_owned(), "installer:alpine".to_owned()),
+                ("install_entrypoint".to_owned(), "ash".to_owned()),
+                ("install_script".to_owned(), "echo restore\n".to_owned()),
+            ]),
+        };
+
+        provider
+            .update_config(&ExternalId::new("rec-1"), config)
+            .await
+            .expect("the configuration restores the server");
+
+        assert!(
+            shim.state_of("rec-1").is_some(),
+            "the shim serves the recovered record"
+        );
+        {
+            let servers = provider.servers();
+            let state = servers.get("rec-1").expect("the server is tracked");
+            assert_eq!(state.record.settings["meta"]["name"], "Recovered");
+            assert_eq!(state.record.install.script, "echo restore\n");
+        }
+        assert_eq!(fake.lock().syncs, 1, "wings is asked to sync the server");
+        assert!(
+            provider
+                .install_logs(&ExternalId::new("rec-1"))
+                .await
+                .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
     async fn configuration_update_applies_resources_and_is_idempotent() {
         let directory = temp_directory("config-update");
         let fake = FakeFork::default();
@@ -2381,6 +2655,7 @@ mod tests {
             process_configuration:
                 r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"},"configs":[]}"#
                     .to_owned(),
+            extras: BTreeMap::new(),
         };
 
         provider

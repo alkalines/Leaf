@@ -327,6 +327,31 @@ pub struct AllocationView {
     pub show_port: bool,
 }
 
+/// One free allocation a caller can choose when creating a server.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AvailableAllocationView {
+    /// The allocation id.
+    pub id: String,
+    /// The displayed address, with the node hostname replacing an unspecified bind IP.
+    pub address: String,
+    /// The port number.
+    pub port: u16,
+    /// The optional operator alias.
+    pub alias: Option<String>,
+    /// Whether the port is shown publicly.
+    pub show_port: bool,
+}
+
+/// The node filter and page of `GET /allocations/available`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AvailableAllocationQuery {
+    /// The node whose free allocations are listed.
+    pub node_id: String,
+    /// The page to read.
+    #[serde(flatten)]
+    pub page: SearchPageQuery,
+}
+
 /// What an administrator posts to add an allocation.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateAllocation {
@@ -1075,6 +1100,78 @@ pub async fn list_allocations(
     })))
 }
 
+/// `GET /allocations/available`: the free ports a caller can choose when
+/// creating a server on a node.
+///
+/// Open to any authenticated caller that can see the node, so a regular user
+/// picks an allocation without administering nodes. Bound allocations are never
+/// listed; the administrative node list stays permission-gated.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/allocations/available",
+    operation_id = "listAvailableAllocations",
+    params(
+        ("node_id" = String, Query, description = "The node whose free allocations are listed"),
+        SearchPageQuery
+    ),
+    responses((status = 200, body = http_core::PageOf<AvailableAllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn available_allocations(
+    actor: Actor,
+    State(state): State<AppState>,
+    Query(query): Query<AvailableAllocationQuery>,
+) -> Result<Json<Page<AvailableAllocationView>>, ApiError> {
+    let node = parse_node(&query.node_id)?;
+    require_visible(&state, &actor, node).await?;
+    let hostname = state
+        .nodes
+        .get(node)
+        .await
+        .map_err(ApiError::from)?
+        .hostname()
+        .to_owned();
+    let views: Vec<AvailableAllocationView> = state
+        .servers
+        .servers()
+        .list_allocations(node)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .filter(Allocation::is_free)
+        .map(|allocation| {
+            let address = if allocation.ip().is_unspecified() {
+                if allocation.show_port() {
+                    format!("{hostname}:{}", allocation.port())
+                } else {
+                    hostname.clone()
+                }
+            } else {
+                allocation.display_address()
+            };
+            AvailableAllocationView {
+                id: allocation.id().to_string(),
+                address,
+                port: allocation.port(),
+                alias: allocation.alias().map(str::to_owned),
+                show_port: allocation.show_port(),
+            }
+        })
+        .collect();
+    let search = SearchPageQuery::from_parts(
+        query.page.page,
+        query.page.per_page,
+        query.page.search.as_deref(),
+        query.page.filter.as_deref(),
+    );
+    Ok(Json(search.filter_and_paginate(views, |view| {
+        format!("{} {}", view.address, view.port)
+    })))
+}
+
 /// `POST /nodes/{id}/allocations`: add a port to a node.
 ///
 /// # Errors
@@ -1152,10 +1249,13 @@ pub async fn create_allocation(
 /// What an administrator posts to add allocations in bulk.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct BulkAllocationRequest {
-    /// An `ip:port`, `ip:start-end`, or IPv4 CIDR block.
+    /// An IP address, an `ip:port`, `ip:start-end`, or IPv4 CIDR block.
     pub address: String,
     /// The port for a plain IP or CIDR block.
     pub port: Option<u16>,
+    /// Port entries for a plain IP or CIDR block: a port, `start-end`, or
+    /// `start+count` (the inclusive range from `start` through `start+count`).
+    pub ports: Option<Vec<String>>,
     /// The optional alias for every created allocation.
     pub alias: Option<String>,
     /// The optional notes for every created allocation.
@@ -1190,19 +1290,20 @@ pub async fn create_bulk_allocations(
     let node = parse_node(&id)?;
     require_visible(&state, &actor, node).await?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
-    let pairs = parse_bulk_address(&request.address, request.port)?;
-    let existing: std::collections::HashSet<(String, u16)> = state
+    let pairs = parse_bulk_address(&request.address, request.port, request.ports.as_deref())?;
+    let mut existing: std::collections::HashSet<(IpAddr, u16)> = state
         .servers
         .servers()
         .list_allocations(node)
         .await
         .map_err(ApiError::from)?
         .into_iter()
-        .map(|allocation| (allocation.ip().to_string(), allocation.port()))
+        .map(|allocation| (allocation.ip(), allocation.port()))
         .collect();
     let mut created = Vec::new();
     for (ip, port) in pairs {
-        if existing.contains(&(ip.to_string(), port)) {
+        // Insert first so an entry repeated in the same request is skipped too.
+        if !existing.insert((ip, port)) {
             continue;
         }
         let mut allocation = Allocation::new(AllocationId::new(), node, ip, port);
@@ -1236,7 +1337,56 @@ pub async fn create_bulk_allocations(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-fn parse_bulk_address(address: &str, port: Option<u16>) -> Result<Vec<(IpAddr, u16)>, ApiError> {
+fn validation(field: &'static str, reason: &str) -> ApiError {
+    ApiError::from(leaf_kernel::error::DomainError::validation(field, reason))
+}
+
+fn parse_bulk_address(
+    address: &str,
+    port: Option<u16>,
+    ports: Option<&[String]>,
+) -> Result<Vec<(IpAddr, u16)>, ApiError> {
+    if let Some(entries) = ports {
+        if port.is_some() {
+            return Err(validation("port", "cannot combine port and ports"));
+        }
+        if entries.is_empty() {
+            return Err(validation("ports", "must include at least one port"));
+        }
+        let ips = parse_bulk_ips(address)?;
+        let ports = parse_port_entries(entries.iter().map(String::as_str))?;
+        let mut pairs = Vec::with_capacity(ips.len() * ports.len());
+        for ip in ips {
+            for port in &ports {
+                pairs.push((ip, *port));
+            }
+        }
+        return Ok(pairs);
+    }
+
+    if address.contains('/') {
+        let ips = parse_bulk_ips(address)?;
+        let port = validate_allocation_port(port.unwrap_or(25565))?;
+        return Ok(ips.into_iter().map(|ip| (ip, port)).collect());
+    }
+
+    let (ip_part, ports_part) = match address.split_once(':') {
+        Some((ip, ports)) => (ip, Some(ports)),
+        None => (address, None),
+    };
+    let ip: IpAddr = ip_part
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed ip address"))?;
+    let ports = match ports_part {
+        Some(spec) => parse_port_entries(spec.split(','))?,
+        None => vec![validate_allocation_port(
+            port.ok_or_else(|| ApiError::bad_request("missing port"))?,
+        )?],
+    };
+    Ok(ports.into_iter().map(|port| (ip, port)).collect())
+}
+
+fn parse_bulk_ips(address: &str) -> Result<Vec<IpAddr>, ApiError> {
     if let Some((ip_part, prefix_part)) = address.split_once('/') {
         let base: std::net::Ipv4Addr = ip_part
             .parse()
@@ -1245,74 +1395,89 @@ fn parse_bulk_address(address: &str, port: Option<u16>) -> Result<Vec<(IpAddr, u
             .parse()
             .map_err(|_| ApiError::bad_request("malformed prefix"))?;
         if !(25..=32).contains(&prefix) {
-            return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
-                "prefix",
-                "must be 25 to 32",
-            )));
+            return Err(validation("prefix", "must be 25 to 32"));
         }
-        let port = validate_allocation_port(port.unwrap_or(25565))?;
         let count = 1_u32 << (32 - prefix);
         let start = u32::from(base);
-        let mut pairs = Vec::with_capacity(count as usize);
+        let mut ips = Vec::with_capacity(count as usize);
         for offset in 0..count {
-            let ip = std::net::Ipv4Addr::from(start + offset);
-            pairs.push((IpAddr::V4(ip), port));
+            ips.push(IpAddr::V4(std::net::Ipv4Addr::from(start + offset)));
         }
-        return Ok(pairs);
+        return Ok(ips);
     }
-    let (ip_part, ports_part) = match address.split_once(':') {
-        Some((ip, ports)) => (ip, Some(ports)),
-        None => (address, None),
-    };
-    let ip: IpAddr = ip_part
+    let ip: IpAddr = address
         .parse()
         .map_err(|_| ApiError::bad_request("malformed ip address"))?;
-    let ports: Vec<u16> = match ports_part {
-        Some(spec) if spec.contains('-') => {
-            let (start, end) = spec
-                .split_once('-')
-                .ok_or_else(|| ApiError::bad_request("malformed port range"))?;
-            let start: u16 = start
-                .parse()
-                .map_err(|_| ApiError::bad_request("malformed port"))?;
-            let end: u16 = end
-                .parse()
-                .map_err(|_| ApiError::bad_request("malformed port"))?;
-            if end < start {
-                return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
-                    "port",
-                    "range ends before it starts",
-                )));
-            }
-            if u32::from(end) - u32::from(start) + 1 > 1000 {
-                return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
-                    "port",
-                    "range exceeds 1000 ports",
-                )));
-            }
-            (start..=end).collect()
-        }
-        Some(spec) => vec![
-            spec.parse()
-                .map_err(|_| ApiError::bad_request("malformed port"))?,
-        ],
-        None => vec![port.ok_or_else(|| ApiError::bad_request("missing port"))?],
-    };
-    let mut pairs = Vec::with_capacity(ports.len());
-    for port in ports {
-        pairs.push((ip, validate_allocation_port(port)?));
+    Ok(vec![ip])
+}
+
+fn parse_port_entries<'a>(
+    entries: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<u16>, ApiError> {
+    let mut ports = Vec::new();
+    for entry in entries {
+        ports.extend(parse_port_entry(entry)?);
     }
-    Ok(pairs)
+    if ports.is_empty() {
+        return Err(validation("ports", "must include at least one port"));
+    }
+    Ok(ports)
+}
+
+fn parse_port_entry(entry: &str) -> Result<Vec<u16>, ApiError> {
+    let entry = entry.trim();
+    if let Some((start, count)) = entry.split_once('+') {
+        let start = parse_port_number(start)?;
+        let count = parse_port_count(count)?;
+        if count >= 1000 {
+            return Err(validation("port", "range exceeds 1000 ports"));
+        }
+        let end = u32::from(start) + count;
+        let end =
+            u16::try_from(end).map_err(|_| validation("port", "must be between 1024 and 65535"))?;
+        validate_allocation_port(start)?;
+        return Ok((start..=end).collect());
+    }
+    if let Some((start, end)) = entry.split_once('-') {
+        let start = parse_port_number(start)?;
+        let end = parse_port_number(end)?;
+        if end < start {
+            return Err(validation("port", "range ends before it starts"));
+        }
+        if u32::from(end) - u32::from(start) + 1 > 1000 {
+            return Err(validation("port", "range exceeds 1000 ports"));
+        }
+        validate_allocation_port(start)?;
+        validate_allocation_port(end)?;
+        return Ok((start..=end).collect());
+    }
+    let port = parse_port_number(entry)?;
+    Ok(vec![validate_allocation_port(port)?])
+}
+
+fn parse_port_number(text: &str) -> Result<u16, ApiError> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ApiError::bad_request("malformed port"));
+    }
+    text.parse()
+        .map_err(|_| ApiError::bad_request("malformed port"))
+}
+
+fn parse_port_count(text: &str) -> Result<u32, ApiError> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ApiError::bad_request("malformed port"));
+    }
+    text.parse()
+        .map_err(|_| validation("port", "range exceeds 1000 ports"))
 }
 
 fn validate_allocation_port(port: u16) -> Result<u16, ApiError> {
     if (1024..=65535).contains(&port) {
         Ok(port)
     } else {
-        Err(ApiError::from(leaf_kernel::error::DomainError::validation(
-            "port",
-            "must be between 1024 and 65535",
-        )))
+        Err(validation("port", "must be between 1024 and 65535"))
     }
 }
 
@@ -2410,6 +2575,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::post(create_bulk_allocations),
         )
         .route(
+            "/api/v1/allocations/available",
+            route_get(available_allocations),
+        )
+        .route(
             "/api/v1/allocations/{id}",
             route_get(get_allocation).delete(remove_allocation),
         )
@@ -2436,6 +2605,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             open_terminal,
             rebuild_dhcp,
             list_allocations,
+            available_allocations,
             create_allocation,
             create_bulk_allocations,
             get_allocation,
@@ -2455,6 +2625,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             RegisterNode,
             UpdateNode,
             AllocationView,
+            AvailableAllocationView,
             CreateAllocation,
             BulkAllocationRequest,
             ProbeView,

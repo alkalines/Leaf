@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
+import { FakeSocket } from "@/test/socket"
 
 let panel: Panel
 
@@ -138,23 +139,11 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server("vm").id}/mounts`, () =>
     json(page([])),
   )
-  panel.on(`GET /api/v1/servers/${server("vm").id}/resources`, () =>
-    json({
-      cpu_centi: 2500,
-      memory_used_mb: 256,
-      memory_limit_mb: 1024,
-      memory_limit_display: "1 GiB",
-      disk_used_gb: 2,
-      rx_bytes: 1024,
-      tx_bytes: 2048,
-      guest_ip: "10.210.0.149",
-    }),
-  )
   panel.on("GET /api/v1/webhooks", () => json(page([])))
 })
 
 describe("the server sidebar", () => {
-  it("shows the VM pages, usage tiles, and no global links", async () => {
+  it("shows the VM pages and no global links", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
 
@@ -204,15 +193,14 @@ describe("the server sidebar", () => {
       screen.getByRole("link", { name: "Back to servers" }),
     ).toHaveAttribute("href", "/servers/vms")
 
-    const usage = screen.getByLabelText("Server usage")
-    for (const label of ["CPU", "RAM", "Disk", "Network"]) {
-      expect(within(usage).getByText(label)).toBeInTheDocument()
-    }
-    for (const key of ["cpu", "memory", "disk", "network"]) {
-      expect(
-        within(usage).getByTestId(`usage-${key}-value`).textContent,
-      ).toMatch(/\d/)
-    }
+    const sidebar = screen.getByRole("complementary")
+    expect(within(sidebar).queryByText(vm.name)).not.toBeInTheDocument()
+    expect(
+      within(sidebar).queryByRole("group", { name: "Power actions" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(sidebar).queryByLabelText("Server usage"),
+    ).not.toBeInTheDocument()
   })
 
   it("shows the container pages without Containers or Rescue", async () => {
@@ -293,25 +281,6 @@ describe("the server sidebar", () => {
         within(nav).queryByRole("link", { name: label }),
       ).not.toBeInTheDocument()
     }
-  })
-
-  it("shares the live usage values with the Monitoring page", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
-    vi.setSystemTime(new Date("2026-12-19T12:00:00Z"))
-    const vm = server("vm")
-    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-
-    renderApp(`/servers/${vm.id}`)
-
-    const sidebarCpu = (await screen.findByTestId("usage-cpu-value"))
-      .textContent
-    await userEvent.click(
-      await screen.findByRole("link", { name: "Monitoring" }),
-    )
-
-    expect(await screen.findByTestId("monitoring-cpu-value")).toHaveTextContent(
-      sidebarCpu ?? "",
-    )
   })
 
   it("renders server pages at their own routes without tabs", async () => {
@@ -625,6 +594,27 @@ describe("the Monitoring page", () => {
 
     renderApp(`/servers/${vm.id}/monitoring`)
 
+    const stats = await waitFor(() => {
+      const socket = FakeSocket.find(`/api/v1/servers/${vm.id}/stats/stream`)
+      expect(socket).toBeDefined()
+
+      return socket as FakeSocket
+    })
+    expect(FakeSocket.find("/nodes/")).toBeUndefined()
+    let now = 1_000_000
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    stats.emit(
+      JSON.stringify({
+        cpu_centi: 1_250,
+        memory_used_mb: 512,
+        memory_limit_mb: 1_024,
+        memory_limit_display: "1 GiB",
+        disk_used_bytes: 5.5 * 1024 ** 3,
+        rx_bytes: 1_024,
+        tx_bytes: 2_048,
+      }),
+    )
+
     expect(
       await screen.findByRole("heading", { name: "Monitoring" }),
     ).toBeInTheDocument()
@@ -633,15 +623,51 @@ describe("the Monitoring page", () => {
     ).not.toBeInTheDocument()
     const main = screen.getByRole("main")
     expect(
-      within(main).queryByRole("group", { name: "Power actions" }),
+      screen.queryByRole("group", { name: "Power actions" }),
     ).not.toBeInTheDocument()
     const sidebar = screen.getByRole("complementary")
-    expect(
-      within(sidebar).getByRole("group", { name: "Power actions" }),
-    ).toBeInTheDocument()
+    expect(within(sidebar).queryByText(vm.name)).not.toBeInTheDocument()
     for (const title of ["CPU", "RAM", "Disk usage", "Network"]) {
       expect(within(main).getByText(title)).toBeInTheDocument()
     }
+    expect(screen.getByTestId("monitoring-cpu-value")).toHaveTextContent("12.5")
+    expect(screen.getByTestId("monitoring-memory-value")).toHaveTextContent(
+      "50.0",
+    )
+    expect(screen.getByTestId("monitoring-disk-value")).toHaveTextContent(
+      "55.0",
+    )
+    expect(screen.getByTestId("monitoring-network-value")).toHaveTextContent(
+      "0.0 / 0.0",
+    )
+
+    now += 1_000
+    stats.emit(
+      JSON.stringify({
+        cpu_centi: 2_500,
+        memory_used_mb: 768,
+        memory_limit_mb: 1_024,
+        memory_limit_display: "1 GiB",
+        disk_used_bytes: 6 * 1024 ** 3,
+        rx_bytes: 1_024 + 2 * 1024 ** 2,
+        tx_bytes: 2_048 + 1024 ** 2,
+      }),
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId("monitoring-cpu-value")).toHaveTextContent(
+        "25.0",
+      )
+      expect(screen.getByTestId("monitoring-memory-value")).toHaveTextContent(
+        "75.0",
+      )
+      expect(screen.getByTestId("monitoring-disk-value")).toHaveTextContent(
+        "60.0",
+      )
+      expect(screen.getByTestId("monitoring-network-value")).toHaveTextContent(
+        "2.0 / 1.0",
+      )
+    })
+
     const range = screen.getByRole("combobox", { name: "Time range" })
     expect(range).toHaveTextContent("Hourly Average")
 

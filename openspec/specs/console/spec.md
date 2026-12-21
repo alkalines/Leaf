@@ -58,7 +58,7 @@ The server detail SHALL present the console on the Console page at the server in
 
 #### Scenario: Console page shows the server details
 - **WHEN** the user opens a server's Console page
-- **THEN** the page shows the server's name, status, primary address, CPU, memory, and disk above the console panel, with the power actions in the page header
+- **THEN** the page shows the server's name, status, primary address, and its own live CPU, memory, and disk readings from the instance stats stream above the console panel, with the power actions in the page header
 
 #### Scenario: Console output copied or downloaded
 - **WHEN** the console has received output and the user copies or downloads it
@@ -150,3 +150,25 @@ A VM's VNC session SHALL use one stable password across the session-open call an
 
 - **WHEN** the terminal fits or the window resizes while a VM serial console is open
 - **THEN** the panel sends the new columns and rows and the instance receives a window-resize control frame
+
+### Requirement: Console output retained when the server stops
+The console terminal SHALL keep its last output visible when the server stops, hiding the start placeholder and command input until the server starts again.
+
+#### Scenario: Server stops with output
+- **WHEN** a running server's console has received output and the server stops
+- **THEN** the terminal keeps the last output visible without the start placeholder and the command input is hidden until the server starts again
+
+#### Scenario: Server starts again after a stop
+- **WHEN** the user starts a server whose console kept its last output
+- **THEN** the terminal clears before the new connection replays recent output and accepts commands again
+
+### Requirement: Console page shows the primary allocation alias
+The Console page SHALL show the primary allocation's alias as the address host with the port when an alias is set, and the resolved bound address alone when it is not.
+
+#### Scenario: Primary allocation with alias
+- **WHEN** the user opens the Console page of a server whose primary allocation has alias `play.example.com` on port `25566`
+- **THEN** the Address detail shows `play.example.com:25566`
+
+#### Scenario: Primary allocation without alias
+- **WHEN** the user opens the Console page of a server whose primary allocation has no alias
+- **THEN** the Address detail shows the resolved bound address

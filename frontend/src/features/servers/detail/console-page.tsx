@@ -13,6 +13,7 @@ import {
 } from "@/features/servers/monitoring"
 import { ServerPowerActions } from "@/features/servers/power-actions"
 import { useQueryData } from "@/features/admin/kit"
+import { allocationAddressLabel } from "@/lib/allocation"
 import { keys } from "@/lib/api"
 
 import { useServer } from "./server"
@@ -50,14 +51,14 @@ function usePrimaryAddress(serverId: string, enabled: boolean): string | null {
 
   const primary = list.find(isPrimaryAllocation) ?? list[0]
 
-  return primary.address
+  return allocationAddressLabel(primary)
 }
 
 /// The server index: the console with its details, usage, and power controls.
 /// Usage charts live on Monitoring.
 export function ConsolePage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
-  const monitoring = useServerMonitoring(serverId)
+  const monitoring = useServerMonitoring(serverId, server.data?.disk_gb)
   const address = usePrimaryAddress(serverId, server.data?.kind !== "vm")
 
   if (server.isError) {
@@ -70,13 +71,16 @@ export function ConsolePage({ serverId }: { serverId: string }) {
 
   const detail = server.data
   const running = detail.status === "running"
-  const current = monitoring.data.current
-  const addressValue = detail.kind === "vm" ? current.guestIp : address
-  const disk = current
-    ? `${((detail.disk_gb * current.disk) / 100).toFixed(2)} GiB / ${
-        detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
-      }`
-    : "Offline"
+  const current = monitoring.data?.current
+  const addressValue =
+    detail.kind === "vm" ? (current?.guestIp ?? null) : address
+  const disk = !running
+    ? "Offline"
+    : monitoring.data
+      ? `${(monitoring.data.diskUsedBytes / 1024 ** 3).toFixed(2)} GiB / ${
+          detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
+        }`
+      : "—"
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -100,10 +104,18 @@ export function ConsolePage({ serverId }: { serverId: string }) {
         </ConsoleDetail>
         <ConsoleDetail label="Address">{addressValue ?? "—"}</ConsoleDetail>
         <ConsoleDetail label="CPU">
-          {running && current ? `${formatPercent(current.cpu)}%` : "Offline"}
+          {!running
+            ? "Offline"
+            : current
+              ? `${formatPercent(current.cpu)}%`
+              : "—"}
         </ConsoleDetail>
         <ConsoleDetail label="Memory">
-          {running && current ? `${formatPercent(current.memory)}%` : "Offline"}
+          {!running
+            ? "Offline"
+            : current
+              ? `${formatPercent(current.memory)}%`
+              : "—"}
         </ConsoleDetail>
         <ConsoleDetail label="Disk">{disk}</ConsoleDetail>
       </dl>

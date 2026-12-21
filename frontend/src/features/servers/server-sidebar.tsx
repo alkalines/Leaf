@@ -17,22 +17,12 @@ import {
 } from "lucide-react"
 import type { ServerView } from "@/client"
 import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
-import { ErrorText } from "@/components/interface/primitives"
-import {
-  SidebarHeading,
-  SidebarLink,
-  SidebarNav,
-  SidebarSection,
-} from "@/components/interface/sidebar"
-import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
+import { SidebarLink, SidebarNav } from "@/components/interface/sidebar"
 import { useSession } from "@/features/sessions/hooks"
 import type { ServerAccess } from "./access"
-import { ServerPowerActions } from "./power-actions"
-import { SidebarUsage } from "./sidebar-usage"
 
-/// The server-scoped sidebar content: the link back to the server's kind list,
-/// the server identity with power controls and live usage, and the page links
-/// filtered by kind and the caller's server access.
+/// The server-scoped sidebar content: the link back to the server's kind list
+/// and the page links filtered by kind and the caller's server access.
 export function ServerSidebar({
   serverId,
   server,
@@ -170,23 +160,6 @@ export function ServerSidebar({
       <SidebarLink to={backTo} icon={ArrowLeft}>
         Back to servers
       </SidebarLink>
-
-      {server ? (
-        <SidebarSection>
-          <SidebarHeading title={server.name}>
-            <StatusBadge tone={serverStatusTone(server.status)}>
-              {server.status}
-            </StatusBadge>
-          </SidebarHeading>
-          {server.error_reason ? (
-            <ErrorText className="px-2 text-xs">
-              {server.error_reason}
-            </ErrorText>
-          ) : null}
-          <ServerPowerActions server={server} className="w-full" />
-          <SidebarUsage serverId={serverId} />
-        </SidebarSection>
-      ) : null}
 
       {server && access ? (
         <SidebarNav label="Server">

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::{
-    IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation, IncusStatus,
-    IncusTransport, IncusWebSocket, image_source,
+    IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
+    IncusTransport, IncusWebSocket, image_source, parse_size_mb, status_of,
 };
 
 /// Incus' API version prefix.
@@ -120,17 +120,6 @@ fn operation_of(response: &Value) -> Result<IncusOperation, IncusError> {
     Ok(IncusOperation { id: id.to_owned() })
 }
 
-/// The status word Incus reports, as the API's own enum.
-fn status_of(word: &str) -> IncusStatus {
-    match word {
-        "Running" => IncusStatus::Running,
-        "Stopped" | "Frozen" => IncusStatus::Stopped,
-        "Error" => IncusStatus::Error,
-        "Deleting" => IncusStatus::Deleting,
-        _ => IncusStatus::Creating,
-    }
-}
-
 /// The JSON body Incus receives when creating an instance.
 fn create_body(request: &IncusCreateRequest) -> Value {
     // Incus takes the instance as a source plus the settings it should have
@@ -179,7 +168,6 @@ fn create_body(request: &IncusCreateRequest) -> Value {
         "devices": devices,
     })
 }
-
 #[async_trait]
 impl IncusTransport for UnixSocketTransport {
     async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
@@ -241,10 +229,22 @@ impl IncusTransport for UnixSocketTransport {
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let memory_limit_mb = metadata
+            .get("config")
+            .and_then(|config| config.get("limits.memory"))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                metadata
+                    .get("expanded_config")
+                    .and_then(|config| config.get("limits.memory"))
+                    .and_then(Value::as_str)
+            })
+            .map_or(0, parse_size_mb);
 
         Ok(IncusInstance {
             name: name.to_owned(),
             status: status_of(status),
+            memory_limit_mb,
         })
     }
 
@@ -400,6 +400,7 @@ impl IncusTransport for UnixSocketTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{IncusStatus, status_of};
 
     #[test]
     fn an_operation_url_yields_its_id() {

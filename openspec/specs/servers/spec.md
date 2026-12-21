@@ -99,7 +99,7 @@ The system SHALL store port allocations per node, each with an ip and port, opti
 - **THEN** the binding fails with a conflict error
 
 ### Requirement: Power actions leave a trace
-The system SHALL store a record for every requested power action with the requesting user, the action, and its outcome, so the history of a server's power actions can be read later. A failed action record carries the error.
+The system SHALL store a record for every requested power action with the requesting user, the action, and its outcome, so the history of a server's power actions can be read later. A failed action record carries the error. Before a game server power action reaches its node, the worker SHALL send the server's current configuration to that node so the node can restore any missing state and Wings can sync the server.
 
 #### Scenario: Action recorded with outcome
 - **WHEN** a power action is requested and completes
@@ -112,6 +112,10 @@ The system SHALL store a record for every requested power action with the reques
 #### Scenario: Restart keeps the server running
 - **WHEN** a restart is requested for a running server and the node accepts it
 - **THEN** the server stays running and the power action record completes
+
+#### Scenario: Game server restart after agent restart
+- **WHEN** the node agent restarted and a restart is requested for a game server
+- **THEN** the worker sends the server's configuration to the node before the power call and Wings syncs the server from the shim, so the server restarts
 
 ### Requirement: Only the owner or an admin may act on a server
 Reading, changing, powering, or deleting a server SHALL be allowed only to its owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the permission for that action. Any other user is refused.
@@ -208,7 +212,7 @@ The interface SHALL list the user's servers with their state in a virtual machin
 - **THEN** the list shows that reason under the server's status badge
 
 ### Requirement: Server detail with power and charts
-The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page; the sidebar SHALL show the power group below the name and above the usage tiles. State follows the API, never a client-side guess.
+The server detail SHALL show the server's state, offer a dynamic power button group, and chart live stats. The shadcn ButtonGroup SHALL show equal-width neutral Start with a play icon when stopped, neutral Stop with a pause icon and Restart when running, and a destructive Kill while a stop is pending. The server header SHALL appear only on the Console page. State follows the API, never a client-side guess.
 
 #### Scenario: Power from the detail screen
 - **WHEN** the user presses Stop on a running server
@@ -228,7 +232,7 @@ The server detail SHALL show the server's state, offer a dynamic power button gr
 
 #### Scenario: Header only on the Console page
 - **WHEN** the user opens a server page other than Console
-- **THEN** the page body has no server name, status badges, or power header, and the sidebar keeps the name, status, and power button group
+- **THEN** the page body has no server name, status badges, or power header, and the sidebar shows only the back link and page links
 
 #### Scenario: Charts update live
 - **WHEN** the Monitoring page is open for a running server
@@ -488,11 +492,27 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 - **THEN** the dialog has no kind control and creates the list's kind
 
 ### Requirement: Container creation dialog
-The container creation dialog SHALL offer Pelican's create-server fields with an Egg select, a Startup command select, and a Docker image select drawn from the selected egg, SHALL omit Template, ISO, Hostname, Plan, and IPv6, and SHALL create a kind `game` request carrying the chosen egg, startup command, and image.
+The container creation dialog SHALL offer Pelican's create-server fields with an Egg select, a Startup command select, and a Docker image select drawn from the selected egg, SHALL offer an Allocation select listing Automatic plus the free allocations of the selected node once a node is chosen, SHALL omit Template, ISO, Hostname, Plan, and IPv6, and SHALL create a kind `game` request carrying the chosen egg, startup command, image, and, when one is selected, allocation id.
 
 #### Scenario: Container dialog asks the Pelican fields with an egg
 - **WHEN** the user opens the creation dialog from the containers list
-- **THEN** it shows Name, External ID, Node, Owner, Egg, Startup command, Docker image, Cores, Memory MB, Disk GB, Swap, CPU threads, OOM killer, Allocation limit, Database limit, and Backup limit, and shows no Template, ISO, Hostname, Plan, or IPv6
+- **THEN** it shows Name, External ID, Node, Owner, Allocation, Egg, Startup command, Docker image, Cores, Memory MB, Disk GB, Swap, CPU threads, OOM killer, Allocation limit, Database limit, and Backup limit, and shows no Template, ISO, Hostname, Plan, or IPv6
+
+#### Scenario: Allocation waits for a node
+- **WHEN** no node is chosen in the container dialog
+- **THEN** the Allocation select is disabled and shows `Pick a node first`
+
+#### Scenario: Allocation options follow the node
+- **WHEN** the user picks a node in the container dialog
+- **THEN** the Allocation select lists Automatic and the free allocations of that node as displayed addresses
+
+#### Scenario: Container creation sends the chosen allocation
+- **WHEN** the user selects a free allocation in the container dialog and submits it
+- **THEN** the request carries that allocation id
+
+#### Scenario: Automatic allocation omits the allocation id
+- **WHEN** the user leaves the Allocation select on Automatic and submits it
+- **THEN** the request omits the allocation id
 
 #### Scenario: Startup command and image follow the egg
 - **WHEN** the user picks an egg in the container dialog
@@ -507,7 +527,7 @@ The container creation dialog SHALL offer Pelican's create-server fields with an
 - **THEN** the Create action is disabled
 
 ### Requirement: Virtual machine creation dialog
-The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Template, ISO, Plan, IPv6, and the resource fields. Its Template options SHALL be VM templates only.
+The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Template, ISO, Plan, IPv6, and the resource fields, and SHALL NOT offer an Allocation select. Its Template options SHALL be VM templates only.
 
 #### Scenario: Virtual machine dialog keeps the ISO field
 - **WHEN** the user opens the creation dialog from the virtual machines list
@@ -516,6 +536,10 @@ The virtual machine creation dialog SHALL keep Name, Hostname, Node, Owner, Temp
 #### Scenario: Virtual machine dialog lists only VM templates
 - **WHEN** the user opens the Template select from the virtual machines list
 - **THEN** it lists VM templates and omits container templates
+
+#### Scenario: Virtual machine dialog omits the allocation select
+- **WHEN** the user opens the creation dialog from the virtual machines list
+- **THEN** no Allocation select appears
 
 ### Requirement: Server pages
 The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue for virtual machines. Network SHALL combine Firewall and Allocations, Volumes & Disks SHALL include mounts, and Server settings SHALL carry the Notifications placeholder card for permitted administrators.
@@ -567,19 +591,19 @@ The owner or a permitted manager SHALL add subusers by email, edit their permiss
 - **THEN** the change is saved through the subuser endpoint and the list reflects it
 
 ### Requirement: Server monitoring
-The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer the ranges in a shadcn `Select` labelled Time range with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name, status, and power controls whose values match the Monitoring page's live view.
+The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer the ranges in a shadcn `Select` labelled Time range with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The current values and charts SHALL come from the server's own instance stats stream, never from mock data or node-wide readings.
 
 #### Scenario: Monitoring stacks the usage charts
 - **WHEN** a user opens the server Monitoring page
 - **THEN** CPU, RAM, Disk usage, and Network charts are stacked and the Time range Select offers all five ranges
 
+#### Scenario: Monitoring reads the instance stats
+- **WHEN** the server's stats stream reports its CPU, memory, disk, and network readings
+- **THEN** the current values and charts show those readings and no node-wide values
+
 #### Scenario: Selecting a range updates the charts
 - **WHEN** the user chooses Second live view in the Time range Select
 - **THEN** Second live view becomes the selected range and the charts show the live series
-
-#### Scenario: Sidebar tiles match the live view
-- **WHEN** a user compares a sidebar usage tile with the Monitoring page's live value
-- **THEN** both show the same value
 
 #### Scenario: Console is only the console
 - **WHEN** a user opens a server's Console page
@@ -733,3 +757,29 @@ A virtual machine's server sidebar and routes SHALL omit container-only Startup,
 
 - **WHEN** the owner opens the Console page of a VM whose provider reports no guest address
 - **THEN** the Address field shows a dash instead of the panel allocation IP
+
+### Requirement: Server allocation display address
+Server allocation views SHALL show the node's hostname instead of an unspecified allocation IP (`0.0.0.0` or `::`), appending the port unless port display is disabled.
+
+#### Scenario: Wildcard allocation shows the node hostname
+- **WHEN** a server allocation binds `0.0.0.0` on port `25565` on a node whose hostname is `host.docker.internal`
+- **THEN** the server allocation view reports `host.docker.internal:25565`
+
+#### Scenario: Wildcard allocation with hidden port
+- **WHEN** a server allocation binding `0.0.0.0` disables port display
+- **THEN** the server allocation view reports only the node hostname
+
+#### Scenario: Explicit allocation IP stays unchanged
+- **WHEN** a server allocation binds `10.0.0.5` on port `25565`
+- **THEN** the server allocation view reports `10.0.0.5:25565`
+
+### Requirement: Server allocation alias editing
+A caller with allocation update access SHALL be able to set or clear an allocation's alias from the server Network page, and the server pages SHALL show the alias as the address host with the port when one is set.
+
+#### Scenario: Alias set from the server Network page
+- **WHEN** the owner edits an allocation alias to `play.example.com`
+- **THEN** the allocation view stores `play.example.com` and the server Network page shows `play.example.com:25565`
+
+#### Scenario: Blank alias clears the alias
+- **WHEN** the owner submits a blank alias for an allocation that has one
+- **THEN** the stored alias is cleared and the server pages show the resolved address alone

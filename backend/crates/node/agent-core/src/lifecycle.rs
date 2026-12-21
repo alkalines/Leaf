@@ -117,6 +117,8 @@ pub struct InstanceConfiguration {
     pub mounts: Vec<InstanceMount>,
     /// The egg's process configuration as a JSON document.
     pub process_configuration: String,
+    /// Provider-specific settings, matching the extras sent at creation.
+    pub extras: BTreeMap<String, String>,
 }
 
 /// Lifecycle operations a provider may serve.
