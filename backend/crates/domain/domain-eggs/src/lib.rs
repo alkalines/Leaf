@@ -31,7 +31,7 @@ pub use ports::{
 };
 pub use variable::{
     EggVariable, RESERVED_ENV_NAMES, VariableSpec, deserialize_rules, is_reserved_env_name,
-    validate_env_name, validate_value,
+    resolve_values, validate_env_name, validate_value,
 };
 
 #[cfg(feature = "fakes")]

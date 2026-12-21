@@ -169,6 +169,9 @@ pub struct CreateServer {
     /// The selected startup command; defaults to the egg's first command.
     #[serde(default)]
     pub startup: Option<String>,
+    /// Initial values for the egg's variables, keyed by environment name.
+    #[serde(default)]
+    pub egg_variables: std::collections::BTreeMap<String, String>,
     /// The guest hostname, when set at creation.
     #[serde(default)]
     pub hostname: Option<String>,
@@ -886,19 +889,15 @@ pub async fn create(
         None => None,
     };
     let egg_variables = match &egg {
-        Some(egg) => state
-            .eggs
-            .list_variables(egg.id())
-            .await
-            .map_err(ApiError::from)?
-            .into_iter()
-            .map(|variable| {
-                (
-                    variable.env_variable().to_owned(),
-                    variable.default_value().to_owned(),
-                )
-            })
-            .collect(),
+        Some(egg) => {
+            let variables = state
+                .eggs
+                .list_variables(egg.id())
+                .await
+                .map_err(ApiError::from)?;
+            domain_eggs::resolve_values(&variables, &request.egg_variables)
+                .map_err(ApiError::from)?
+        }
         None => std::collections::BTreeMap::new(),
     };
     enforce_node_kind(&state, node_id, kind).await?;

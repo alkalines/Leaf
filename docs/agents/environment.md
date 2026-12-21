@@ -41,7 +41,7 @@ $ sudo bash scripts/setup-host.sh   # or: just node-init
 
 The node is a compose service (`docker-compose.yml`, profile `node`) built from `docker/images.Dockerfile` target `node`: a minimal Debian runtime carrying `leaf-agent`, the forked Wings binary, `nft` and `iproute2`, and the static Docker CLI. It carries no Incus daemon, QEMU, systemd or nested Docker daemon.
 
-The container runs with host networking and `NET_ADMIN`/`NET_RAW` so the node firewall can manage the host's nftables table. It mounts `/var/lib/incus:/var/lib/incus`, `/var/run/docker.sock:/var/run/docker.sock`, `./data:/data` and `./data/pelican:/var/lib/pelican`. `docker/node-entrypoint.sh` starts Wings and the agent as foreground children; both inherit stdout/stderr so `docker compose logs node` shows them, and a stop signal stops both.
+The container runs with host networking and `NET_ADMIN`/`NET_RAW` so the node firewall can manage the host's nftables table. It mounts `/var/lib/incus:/var/lib/incus`, `/var/run/docker.sock:/var/run/docker.sock`, `./data:/data`, and the Wings paths `/var/lib/pelican`, `/etc/pelican`, and `/tmp/pelican` at the same absolute path inside and outside the container. The host Docker daemon bind-mounts Wings' server data directory, its generated `passwd`/`group` and machine-id files, and the install script directory when it creates game and installer containers, so a path created by Wings inside the container must exist at the same path on the host. `docker/node-entrypoint.sh` starts Wings and the agent as foreground children; both inherit stdout/stderr so `docker compose logs node` shows them, and a stop signal stops both.
 
 ```console
 $ just node-up          # check host sockets, build the image, start the container

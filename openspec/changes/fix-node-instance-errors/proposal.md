@@ -1,10 +1,16 @@
 ## Why
 
-Game server provisioning fails with the recorded reason `instance not found unavailable`. The node agent's default Wings endpoint is `http://127.0.0.1:8080`, which in the host-network node container is the panel API, not the Wings fork on `127.0.0.1:8082`. The agent's `POST /api/servers` reaches the panel, the panel answers `404`, and the Wings adapter maps that to a missing instance. The panel's node client then flattens the agent's `NOT_FOUND` status into an unavailable error, so the failure reads as `instance not found unavailable` instead of naming the misdirected Wings call.
+Game server provisioning fails on the dev stack. Two separate faults stack up:
+
+1. The node agent's default Wings endpoint is `http://127.0.0.1:8080`, which in the host-network node container is the panel API, not the Wings fork on `127.0.0.1:8082`. The agent's `POST /api/servers` reaches the panel, the panel answers `404`, and the Wings adapter maps that to a missing instance. The panel's node client then flattens the agent's `NOT_FOUND` status into an unavailable error, so the failure reads as `instance not found unavailable`.
+2. Once the call reaches Wings, container creation fails with `bind source path does not exist: /var/lib/pelican/volumes/<uuid>`, then `/etc/pelican/passwd`, and the install container needs `/tmp/pelican/<uuid>`. The node container mounts only the Wings data directory, and as `./data/pelican:/var/lib/pelican`, so Wings creates those host files under the container's mapped path while the host Docker daemon looks for them at the same absolute paths inside the container.
+3. Once Wings runs the install script, a Paper egg requires a `USER_AGENT` variable that has a blank default. Server creation ignored egg variable values and never validated required variables, and the container creation dialog did not show egg variables, so the install script exited with `A user agent must be set per the paper api docs`.
 
 ## What Changes
 
 - Default the agent's `wings_url` to `http://127.0.0.1:8082`, the port the node runtime configures Wings to listen on, and set the same value explicitly in the node compose service.
+- Mount the host `/var/lib/pelican`, `/etc/pelican`, and `/tmp/pelican` directories at the same absolute paths inside the node container so every host Docker bind mount Wings creates resolves.
+- Accept initial `egg_variables` on server creation, resolve and validate every egg variable against its rules, reject a blank required variable with a validation error naming it, and show the selected egg's editable variables in the container creation dialog.
 - The node agent sends the bare detail for unavailable statuses and the bare operation name for unsupported statuses, so the panel's re-wrapping does not duplicate `unavailable` or `unsupported operation`.
 - The panel's node client maps instance operation statuses back to the domain error their code names: not found, validation, conflict, forbidden, unsupported, too many requests, and unavailable.
 - A power action against a missing instance records `instance not found` on the server and on its power action record.
@@ -15,4 +21,4 @@ Game server provisioning fails with the recorded reason `instance not found unav
 - Recreating a missing instance from a power action.
 - Error mapping for media, storage, network, and node-level calls.
 - Frontend changes: the interface already renders the recorded failure reason.
-- Changing the WSL2 fallback, where Wings keeps its own configured port.
+- Changing the WSL2 fallback, where Wings keeps its own configured port and host data directory.

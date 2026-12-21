@@ -117,7 +117,12 @@ services:
       AGENT_UPNP_MAX_TTL_SECONDS: "3600"
     volumes:
       - ./data:/data
-      - ./data/pelican:/var/lib/pelican
+      # Host Docker bind-mounts Wings files by their path inside the container
+      # (server data, passwd/group, machine-id, install scripts), so both sides
+      # must be the same absolute path.
+      - /var/lib/pelican:/var/lib/pelican
+      - /etc/pelican:/etc/pelican
+      - /tmp/pelican:/tmp/pelican
       - /var/lib/incus:/var/lib/incus
       - /var/run/docker.sock:/var/run/docker.sock
 

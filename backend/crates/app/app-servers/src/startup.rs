@@ -271,18 +271,15 @@ impl StartupService {
             )
         })?;
         let egg_variables = self.variables.list_by_egg(egg.id()).await?;
-        let mut values = BTreeMap::new();
-        for variable in &egg_variables {
-            let value = if preserve_variables
-                && let Some(existing) = server.variable_value(variable.env_variable())
-            {
-                variable.validate_value(existing)?;
-                existing.to_owned()
-            } else {
-                variable.default_value().to_owned()
-            };
-            values.insert(variable.env_variable().to_owned(), value);
+        let mut overrides = BTreeMap::new();
+        if preserve_variables {
+            for variable in &egg_variables {
+                if let Some(existing) = server.variable_value(variable.env_variable()) {
+                    overrides.insert(variable.env_variable().to_owned(), existing.to_owned());
+                }
+            }
         }
+        let values = domain_eggs::resolve_values(&egg_variables, &overrides)?;
         let previous_egg = server.egg_id();
         server.set_egg_id(Some(egg.id()));
         server.set_image(image)?;

@@ -1,7 +1,8 @@
 //! Variable validation rules: numeric, required, blank handling, and the
 //! common Laravel-style rules eggs declare.
+use std::collections::BTreeMap;
 
-use domain_eggs::{EggVariable, VariableSpec};
+use domain_eggs::{EggVariable, VariableSpec, resolve_values};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 
@@ -73,4 +74,53 @@ fn range_choice_and_pattern_rules_apply() {
     let flag = variable(&["boolean"]);
     flag.validate_value("true").expect("a boolean");
     assert!(flag.validate_value("maybe").is_err(), "not a boolean");
+}
+
+#[test]
+fn resolve_values_applies_overrides_defaults_and_names_missing_required() {
+    let required = EggVariable::new(
+        EggVariableId::new(),
+        EggId::new(),
+        VariableSpec {
+            name: "User Agent".to_owned(),
+            env_variable: "USER_AGENT".to_owned(),
+            rules: vec!["required".to_owned()],
+            ..VariableSpec::default()
+        },
+    )
+    .expect("a valid variable");
+    let version = EggVariable::new(
+        EggVariableId::new(),
+        EggId::new(),
+        VariableSpec {
+            name: "Version".to_owned(),
+            env_variable: "VERSION".to_owned(),
+            default_value: "latest".to_owned(),
+            rules: vec!["max:20".to_owned()],
+            ..VariableSpec::default()
+        },
+    )
+    .expect("a valid variable");
+    let variables = vec![required, version];
+
+    let error = resolve_values(&variables, &BTreeMap::new()).expect_err("required is blank");
+    assert!(
+        matches!(
+            error,
+            DomainError::Validation {
+                field: "egg_variables",
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("USER_AGENT"), "{error}");
+
+    let values = resolve_values(
+        &variables,
+        &BTreeMap::from([("USER_AGENT".to_owned(), "leaf/1.0".to_owned())]),
+    )
+    .expect("values resolve");
+    assert_eq!(values["USER_AGENT"], "leaf/1.0");
+    assert_eq!(values["VERSION"], "latest");
 }

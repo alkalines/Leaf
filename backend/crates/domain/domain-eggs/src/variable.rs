@@ -1,5 +1,7 @@
 //! Egg variables: validated environment variables with reserved names.
 
+use std::collections::BTreeMap;
+
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::{Deserialize, Serialize};
@@ -301,6 +303,38 @@ pub fn validate_value(rules: &[String], value: &str) -> Result<(), DomainError> 
         check_rule(rule, trimmed, numeric)?;
     }
     Ok(())
+}
+
+/// Resolve a server's variable values from optional overrides, falling back to
+/// each variable's default, and validate every value against its rules.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] naming the environment variable when a
+/// value fails its rules or a required variable resolves blank.
+pub fn resolve_values(
+    variables: &[EggVariable],
+    overrides: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, DomainError> {
+    let mut values = BTreeMap::new();
+    for variable in variables {
+        let value = overrides
+            .get(variable.env_variable())
+            .cloned()
+            .unwrap_or_else(|| variable.default_value().to_owned());
+        variable.validate_value(&value).map_err(|error| {
+            let reason = match error {
+                DomainError::Validation { reason, .. } => reason,
+                other => other.to_string(),
+            };
+            DomainError::validation(
+                "egg_variables",
+                format!("{}: {reason}", variable.env_variable()),
+            )
+        })?;
+        values.insert(variable.env_variable().to_owned(), value);
+    }
+    Ok(values)
 }
 
 fn rule_name(rule: &str) -> &str {

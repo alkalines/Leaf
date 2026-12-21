@@ -239,6 +239,25 @@ describe("the server list", () => {
     )
     panel.on("GET /api/v1/servers", () => json(page([])))
     panel.on("GET /api/v1/eggs", () => json(page([egg])))
+    panel.on("GET /api/v1/eggs/" + egg.id + "/variables", () =>
+      json(
+        page([
+          {
+            id: "variable-user-agent",
+            egg_id: egg.id,
+            name: "User Agent",
+            description: "Required to use the paper fill API.",
+            env_variable: "USER_AGENT",
+            default_value: "",
+            rules: ["required"],
+            required: true,
+            sort_order: 1,
+            user_viewable: false,
+            user_editable: false,
+          },
+        ]),
+      ),
+    )
     panel.on("GET /api/v1/allocations/available", () => json(page([])))
     let body: Record<string, unknown> = {}
     panel.on("POST /api/v1/servers", async (request) => {
@@ -303,6 +322,7 @@ describe("the server list", () => {
         name: "ghcr.io/pelican-eggs/yolks:java_21",
       }),
     )
+    await userEvent.type(await screen.findByLabelText("User Agent"), "leaf/1.0")
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
     await waitFor(() => {
@@ -311,6 +331,7 @@ describe("the server list", () => {
     expect(body.egg_id).toBe(egg.id)
     expect(body.startup).toBe("java -Xmx2G -jar server.jar")
     expect(body.image).toBe("ghcr.io/pelican-eggs/yolks:java_21")
+    expect(body.egg_variables).toEqual({ USER_AGENT: "leaf/1.0" })
     expect(body.template_id).toBeUndefined()
     expect(body.iso_id).toBeUndefined()
   })

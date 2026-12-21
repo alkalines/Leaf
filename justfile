@@ -198,7 +198,7 @@ node-up:
     @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
     {{docker-cmd}} compose --profile node build node
-    mkdir -p data/pki data/pelican
+    mkdir -p data/pki
     {{docker-cmd}} compose --profile node up -d node
     @cid="$({{docker-cmd}} compose --profile node ps -q node)"; \
     if [ -z "$cid" ]; then \

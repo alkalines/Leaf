@@ -9,6 +9,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
+use domain_eggs::{
+    Egg, EggRepository as _, EggSpec, EggVariable, EggVariableRepository as _, VariableSpec,
+};
 use domain_media::IsoRepository;
 use domain_nodes::NodeRepository;
 use domain_servers::{
@@ -16,7 +19,9 @@ use domain_servers::{
 };
 use futures::{SinkExt, StreamExt};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, OrganizationId, ScheduleTaskId, ServerId, UserId};
+use leaf_kernel::id::{
+    EggId, EggVariableId, NodeId, OrganizationId, ScheduleTaskId, ServerId, UserId,
+};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
@@ -375,6 +380,99 @@ async fn creating_a_server_returns_202_and_enqueues_provisioning() {
         enqueued[0],
         domain_servers::job::Job::Provision { .. }
     ));
+}
+
+#[tokio::test]
+async fn creating_a_game_server_requires_and_stores_egg_variables() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let egg = Egg::new(
+        EggId::new(),
+        EggSpec {
+            name: "Paper".to_owned(),
+            identifier: "paper".to_owned(),
+            author: "support".to_owned(),
+            description: "Minecraft server".to_owned(),
+            docker_images: vec!["ghcr.io/example/java:21".to_owned()],
+            startup_commands: vec!["java -jar server.jar".to_owned()],
+            ..EggSpec::default()
+        },
+    )
+    .expect("a valid egg");
+    fixture.harness.eggs.create(&egg).await.expect("stored");
+    let variable = EggVariable::new(
+        EggVariableId::new(),
+        egg.id(),
+        VariableSpec {
+            name: "User Agent".to_owned(),
+            env_variable: "USER_AGENT".to_owned(),
+            rules: vec!["required".to_owned()],
+            ..VariableSpec::default()
+        },
+    )
+    .expect("a valid variable");
+    fixture
+        .harness
+        .egg_variables
+        .create(&variable)
+        .await
+        .expect("stored");
+
+    let missing = format!(
+        r#"{{"node_id":"{}","name":"paper-1","kind":"game","cores":1,"memory_mb":512,"disk_gb":5,"image":"ghcr.io/example/java:21","egg_id":"{}"}}"#,
+        fixture.node,
+        egg.id()
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(missing))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(fixture.harness.jobs.enqueued().is_empty());
+
+    let provided = format!(
+        r#"{{"node_id":"{}","name":"paper-2","kind":"game","cores":1,"memory_mb":512,"disk_gb":5,"image":"ghcr.io/example/java:21","egg_id":"{}","egg_variables":{{"USER_AGENT":"leaf/1.0"}}}}"#,
+        fixture.node,
+        egg.id()
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(provided))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    let id: ServerId = view["id"]
+        .as_str()
+        .expect("an id")
+        .parse()
+        .expect("a server id");
+    let stored = fixture
+        .harness
+        .state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .expect("reads")
+        .expect("the server exists");
+    assert_eq!(stored.variable_value("USER_AGENT"), Some("leaf/1.0"));
 }
 
 #[tokio::test]

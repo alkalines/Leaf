@@ -13,3 +13,22 @@ The node agent SHALL default its Wings API endpoint to `http://127.0.0.1:8082`, 
 
 - **WHEN** the agent loads its default configuration
 - **THEN** `wings_url` is `http://127.0.0.1:8082` and differs from `panel_url`
+
+### Requirement: Wings bind source paths share their host paths
+
+The node container SHALL mount the host `/var/lib/pelican`, `/etc/pelican`, and `/tmp/pelican` directories at the same absolute paths inside the container, so the host Docker daemon resolves every bind mount Wings creates: server data directories, generated `passwd`/`group` and machine-id files, and install script directories.
+
+#### Scenario: Game server container mount sources exist
+
+- **WHEN** Wings creates the Docker container for a game server
+- **THEN** the bind sources `/var/lib/pelican/volumes/<uuid>`, `/etc/pelican/passwd`, `/etc/pelican/group`, and `/etc/pelican/machine-id/<uuid>` exist on the host and the container is created
+
+#### Scenario: Installer container script mount exists
+
+- **WHEN** Wings runs a game server's install script
+- **THEN** the bind source `/tmp/pelican/<uuid>` exists on the host and the installer container is created
+
+#### Scenario: Wings paths match on both sides
+
+- **WHEN** the node container runs
+- **THEN** `/var/lib/pelican`, `/etc/pelican`, and `/tmp/pelican` inside the container are the host directories of the same names

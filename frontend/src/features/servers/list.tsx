@@ -7,6 +7,7 @@ import {
   createServer,
   listAvailableAllocations,
   listEggs,
+  listEggVariables,
   listIsos,
   listPlacement,
   listTemplates,
@@ -152,6 +153,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   const [disk, setDisk] = useState("10")
   const [templateId, setTemplateId] = useState("")
   const [eggId, setEggId] = useState("")
+  const [eggValues, setEggValues] = useState<Record<string, string>>({})
   const [startup, setStartup] = useState("")
   const [image, setImage] = useState("")
   const [isoId, setIsoId] = useState("")
@@ -223,6 +225,23 @@ export function ServersList({ kind }: { kind: ServerKind }) {
 
   const selectedEgg = (eggs.data ?? []).find((egg) => egg.id === eggId)
 
+  const eggVariables = useQuery({
+    queryKey: [...keys.resource("eggs"), eggId, "variables"],
+    enabled: kind === "game" && open && eggId !== "",
+    queryFn: async () => {
+      try {
+        const { data } = await listEggVariables({
+          path: { id: eggId },
+          query: { per_page: 200 },
+          throwOnError: true,
+        })
+
+        return data?.data ?? []
+      } catch {
+        return []
+      }
+    },
+  })
   const allocations = useQuery({
     queryKey: [...keys.placement, "allocations", nodeId],
     enabled: kind === "game" && open && nodeId !== "",
@@ -302,6 +321,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
               ...base,
               ...pelicanLimits,
               egg_id: eggId,
+              egg_variables: eggValues,
               ...(allocationId === "" ? {} : { allocation_id: allocationId }),
               ...(startup === "" ? {} : { startup }),
               ...(image === "" ? {} : { image }),
@@ -326,6 +346,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
       setAllocationId("")
       setTemplateId("")
       setEggId("")
+      setEggValues({})
       setStartup("")
       setImage("")
       setIsoId("")
@@ -473,6 +494,7 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     value={eggId}
                     onChange={(value) => {
                       setEggId(value)
+                      setEggValues({})
                       const egg = (eggs.data ?? []).find(
                         (candidate) => candidate.id === value,
                       )
@@ -515,6 +537,38 @@ export function ServersList({ kind }: { kind: ServerKind }) {
                     ))}
                   </SelectInput>
                 </Field>
+                {(eggVariables.data ?? [])
+                  .filter(
+                    (variable) =>
+                      (variable.user_viewable && variable.user_editable) ||
+                      variable.required,
+                  )
+                  .map((variable) => (
+                    <Field
+                      key={variable.id}
+                      id={`egg-variable-${variable.env_variable}`}
+                      label={variable.name}
+                    >
+                      <Input
+                        id={`egg-variable-${variable.env_variable}`}
+                        value={
+                          eggValues[variable.env_variable] ??
+                          variable.default_value
+                        }
+                        onChange={(event) =>
+                          setEggValues((current) => ({
+                            ...current,
+                            [variable.env_variable]: event.target.value,
+                          }))
+                        }
+                      />
+                      {variable.description ? (
+                        <p className="text-xs text-muted-foreground">
+                          {variable.description}
+                        </p>
+                      ) : null}
+                    </Field>
+                  ))}
               </>
             ) : (
               <Field id="operating-system" label="Operating system">
