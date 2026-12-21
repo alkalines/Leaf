@@ -59,12 +59,14 @@ system:
 
 docker:
   network:
-    name: leaf-wings0
-    # Install containers run on Docker's default IPv4 bridge: a host without
-    # working IPv6 forwarding/NAT for Docker bridges makes every download stall
-    # until the TCP connect timeout. Game servers still get their per-instance
-    # network from the provider.
-    network_mode: bridge
+    name: leaf-install
+    # Install containers use a dedicated IPv4-only user-defined bridge, the
+    # same kind of network the panel container uses. Docker's default bridge
+    # and IPv6-enabled bridges reset or stall outbound connections on hosts
+    # without working container IPv6 forwarding/NAT. Game servers still get
+    # their per-instance network from the provider.
+    network_mode: leaf-install
+    IPv6: false
     ispn: false
     driver: bridge
     interfaces:

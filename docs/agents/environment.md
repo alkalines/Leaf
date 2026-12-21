@@ -25,7 +25,7 @@ The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` targ
 - `just dev-real` starts the real-node stack with three containers: Postgres, the panel (API and worker), and the `node` container running the real-provider agent and Wings. The panel maps `node-1` to the host gateway so it reaches the node's agent port over mTLS.
 - `just dev` runs `dev-real` and then starts the Vite dev server with `just web`.
 
-`just dev-up` issues the development certificates when missing, applies migrations, reconciles the mock node `agent` at `agent:7171` and seeds free allocations before starting the services. `just dev-real` does the same for `node-1` at `node-1:7171`, stops the mock agent, and waits for the worker heartbeat to bring the real node online. `just dev-logs` follows the stack and `just dev-down` stops it.
+`just dev-up` issues the development certificates when missing, applies migrations, reconciles the mock node `agent` at `agent:7171` and seeds free allocations before starting the services. `just dev-real` does the same for `node-1` at `node-1:7171`, stops the mock agent, seeds the real node's allocations on the host's IPv4 address (override with `LEAF_NODE_IP`), and waits for the worker heartbeat to bring the real node online. `just dev-logs` follows the stack and `just dev-down` stops it.
 
 ## Host services (Incus and Docker)
 
@@ -54,7 +54,7 @@ $ just agent-real       # report whether the node agent is running
 $ just node-wings       # follow the node container's logs
 ```
 
-Wings listens on `127.0.0.1:8082` inside the host network namespace, its shim on `127.0.0.1:8081`, its SFTP server on `127.0.0.1:2022`, and the agent on `0.0.0.0:7171`. The node rewrites `/etc/pelican/config.yml` on every start with those ports, the shared `leaf-wings0` network, and Docker's default IPv4 bridge for install containers so a host without IPv6 forwarding for Docker bridges does not stall downloads.
+Wings listens on `127.0.0.1:8082` inside the host network namespace, its shim on `127.0.0.1:8081`, its SFTP server on `127.0.0.1:2022`, and the agent on `0.0.0.0:7171`. `just node-up` creates the IPv4-only `leaf-install` user-defined bridge and the node rewrites `/etc/pelican/config.yml` on every start with those ports and that network for Wings install containers, so a host without IPv6 forwarding for Docker bridges does not stall downloads.
 
 The node image has no `/dev/kvm` dependency: VMs run in the host Incus daemon and use the host's KVM. When the host exposes no usable KVM, creating a VM fails on Incus while containers and game servers keep working.
 

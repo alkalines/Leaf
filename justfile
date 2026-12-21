@@ -141,10 +141,13 @@ dev-real: build-panel
     # Stop the mock agent so placement cannot pick the mock node, then seed the
     # real node and its free allocations before the panel and worker start.
     {{docker-cmd}} compose --profile dev stop agent >/dev/null 2>&1 || true
+    node_ip="${LEAF_NODE_IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7}')}"; \
+    if [ -z "$node_ip" ]; then echo "dev-real: cannot determine the host IPv4 address; set LEAF_NODE_IP" >&2; exit 1; fi; \
     {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
         -c "update nodes set status = 'offline' where name = 'agent'" \
         -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000002', 'node-1', 'node-1', 7171, 'dev', 'offline') on conflict (name) do update set hostname = excluded.hostname, port = excluded.port, location = excluded.location, status = excluded.status" \
-        -c "insert into allocations (id, node_id, ip, port) select gen_random_uuid(), n.id, '10.0.0.20', p.port from nodes n cross join generate_series(25565, 25574) as p(port) where n.name = 'node-1' on conflict (node_id, ip, port) do nothing"
+        -c "update allocations a set ip = '$node_ip' from nodes n where a.node_id = n.id and n.name = 'node-1' and a.ip = '10.0.0.20'" \
+        -c "insert into allocations (id, node_id, ip, port) select gen_random_uuid(), n.id, '$node_ip', p.port from nodes n cross join generate_series(25565, 25574) as p(port) where n.name = 'node-1' on conflict (node_id, ip, port) do nothing"
     {{docker-cmd}} compose --profile dev up -d panel
     @ok=0; for _ in $(seq 1 120); do \
         if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
@@ -197,6 +200,7 @@ agent-real:
 node-up:
     @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
+    @{{docker-cmd}} network inspect leaf-install >/dev/null 2>&1 || {{docker-cmd}} network create --driver bridge leaf-install
     {{docker-cmd}} compose --profile node build node
     mkdir -p data/pki
     {{docker-cmd}} compose --profile node up -d node
