@@ -164,8 +164,11 @@ describe("the server Files page", () => {
         screen.getByRole("button", { name: "Upload file" }),
       ).toBeInTheDocument()
       expect(
-        screen.getByRole("button", { name: "Search files" }),
+        screen.getByRole("button", { name: "More file tools" }),
       ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("heading", { name: "File tools" }),
+      ).not.toBeInTheDocument()
       expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
 
       await userEvent.click(screen.getByRole("button", { name: "Upload file" }))
@@ -250,7 +253,17 @@ describe("the server Files page", () => {
       expect(
         screen.queryByRole("button", { name: "Create directory" }),
       ).toBeNull()
-      expect(screen.queryByRole("button", { name: "Compress" })).toBeNull()
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "More file tools" }),
+      )
+      const menu = await screen.findByRole("menu")
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Search files", "Create signed URL"])
+      await userEvent.keyboard("{Escape}")
 
       await userEvent.click(
         screen.getByRole("button", { name: "Actions for /server.properties" }),
@@ -259,6 +272,60 @@ describe("the server Files page", () => {
         screen.getByRole("menuitem", { name: "Download" }),
       ).toBeInTheDocument()
       expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull()
+    },
+  )
+
+  it(
+    "opens every file tool from the More menu and clears search results beside them",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/files/search`, () =>
+        json(page([{ ...file, path: "/logs/latest.log", name: "latest.log" }])),
+      )
+      openFiles(admin, { full_access: true, permissions: [] })
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "More file tools" }, SLOW),
+      )
+      const menu = await screen.findByRole("menu")
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "Search files",
+        "Create directory",
+        "Copy",
+        "Pull URL",
+        "Compress",
+        "Decompress",
+        "Create signed URL",
+      ])
+      expect(
+        screen.queryByRole("button", { name: "Clear results" }),
+      ).not.toBeInTheDocument()
+
+      await userEvent.click(
+        within(menu).getByRole("menuitem", { name: "Search files" }),
+      )
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Pattern"), "*.log")
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Search files" }),
+      )
+
+      expect(await screen.findByText("/logs/latest.log")).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Clear results" }),
+      )
+      await waitFor(() => {
+        expect(screen.queryByText("/logs/latest.log")).not.toBeInTheDocument()
+      })
     },
   )
 })
