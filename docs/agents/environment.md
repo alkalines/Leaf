@@ -54,7 +54,7 @@ $ just agent-real       # report whether the node agent is running
 $ just node-wings       # follow the node container's logs
 ```
 
-Wings listens on `127.0.0.1:8082` inside the host network namespace, its shim on `127.0.0.1:8081`, its SFTP server on `127.0.0.1:2022`, and the agent on `0.0.0.0:7171`. The node writes `/etc/pelican/config.yml` on first boot with those ports and the shared `leaf-wings0` install network.
+Wings listens on `127.0.0.1:8082` inside the host network namespace, its shim on `127.0.0.1:8081`, its SFTP server on `127.0.0.1:2022`, and the agent on `0.0.0.0:7171`. The node rewrites `/etc/pelican/config.yml` on every start with those ports, the shared `leaf-wings0` network, and Docker's default IPv4 bridge for install containers so a host without IPv6 forwarding for Docker bridges does not stall downloads.
 
 The node image has no `/dev/kvm` dependency: VMs run in the host Incus daemon and use the host's KVM. When the host exposes no usable KVM, creating a VM fails on Incus while containers and game servers keep working.
 

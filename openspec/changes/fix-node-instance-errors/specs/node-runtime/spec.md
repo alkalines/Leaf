@@ -32,3 +32,17 @@ The node container SHALL mount the host `/var/lib/pelican`, `/etc/pelican`, and 
 
 - **WHEN** the node container runs
 - **THEN** `/var/lib/pelican`, `/etc/pelican`, and `/tmp/pelican` inside the container are the host directories of the same names
+
+### Requirement: Install containers use the IPv4 bridge
+
+The node SHALL configure Wings so install containers run on Docker's default IPv4 bridge, and SHALL rewrite `/etc/pelican/config.yml` on every node start so the generated configuration applies to an existing host directory.
+
+#### Scenario: Install container has no broken IPv6 route
+
+- **WHEN** Wings starts a game server's install container
+- **THEN** the container joins Docker's default IPv4 bridge and its downloads do not wait on an unreachable IPv6 route
+
+#### Scenario: Node start applies the generated config
+
+- **WHEN** the node container starts with an existing `/etc/pelican/config.yml`
+- **THEN** the entrypoint writes the configuration from the node image again

@@ -4,6 +4,7 @@
 
 - [ ] 1.1 Add a red `leaf-config` test that the default `wings_url` is `http://127.0.0.1:8082` and differs from `panel_url`; fix the default in `backend/crates/shared/config/src/lib.rs`, set `AGENT_WINGS_URL` in the node compose service, and verify `cargo test -p leaf-config` passes (report blocked when Docker is unreachable).
 - [ ] 1.2 Mount `/var/lib/pelican:/var/lib/pelican`, `/etc/pelican:/etc/pelican`, and `/tmp/pelican:/tmp/pelican` in the node compose service, drop the `data/pelican` setup from `just node-up`, update `docs/agents/environment.md`, and verify game server creation and its install script in the live stack once the node image is rebuilt (report blocked when Docker is unreachable).
+- [ ] 1.3 Set `docker.network.network_mode: bridge` in `docker/node-entrypoint.sh` and rewrite the Wings config on every start; update `docs/agents/environment.md`; verify a Vanilla Minecraft install completes in seconds in the live stack once the node image is rebuilt (report blocked when Docker is unreachable).
 
 ## 2. Egg variables at creation
 
