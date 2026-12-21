@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-21
+# Build tooling only: the dev stack images change compile profile, no observable panel behavior changes.
+skip_specs: true
