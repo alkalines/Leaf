@@ -2039,6 +2039,10 @@ mod tests {
         };
         if event["event"] == "auth" {
             wire.push(r#"{"event":"auth success"}"#.to_owned());
+        } else if event["event"] == "send logs" {
+            wire.push(
+                json!({ "event": "console output", "args": ["existing log line"] }).to_string(),
+            );
         } else if event["event"] == "send command" {
             let command = event["args"][0].as_str().unwrap_or_default();
             wire.push(json!({ "event": "console output", "args": [command] }).to_string());
@@ -2128,6 +2132,23 @@ mod tests {
             "the server base directory is created"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn opening_the_console_reads_the_buffered_log_lines() {
+        use futures::StreamExt as _;
+
+        let provider = provider(FakeFork::default());
+        let mut session = provider
+            .console(&ExternalId::new("server-1"))
+            .await
+            .expect("a console session");
+        let chunk = session.output.next().await.expect("the buffered log line");
+
+        assert_eq!(
+            String::from_utf8(chunk).expect("utf8"),
+            "existing log line\r\n"
+        );
     }
 
     #[tokio::test]

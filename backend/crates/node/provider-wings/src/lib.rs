@@ -422,6 +422,16 @@ impl WingsClient {
             }
         }
 
+        // The fork only streams live output after auth; ask for its buffered
+        // log lines so an already-running server does not open to a blank
+        // console.
+        let history = serde_json::json!({
+            "event": "send logs",
+            "args": [],
+        })
+        .to_string();
+        socket.send(history).await?;
+
         let (mut sink, mut receiver_stream) = socket.split();
         let (input, mut receiver) = mpsc::channel::<ConsoleInput>(16);
         let (output_tx, output_rx) = mpsc::channel::<Vec<u8>>(64);

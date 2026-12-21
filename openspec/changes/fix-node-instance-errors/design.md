@@ -17,8 +17,10 @@ Separately, the agent encodes a `DomainError` into a gRPC status code and messag
 - Apply `instance_error` to every instance-scoped RPC in `AgentPool`: create, delete, power, stats, console, state, lifecycle, configuration, firewall, bandwidth, VNC, passthrough, and exec calls. Media, storage, and node-level calls keep their current mapping.
 - Change `status_from_error` to send `detail` for `DomainError::Unavailable` and `operation` for `DomainError::Unsupported`. The panel wraps those values with the ` unavailable` suffix and `unsupported operation: ` prefix when it rebuilds the error; sending the rendered display string produced `... unavailable unavailable` and `unsupported operation: unsupported operation: ...`.
 - No change in `app-servers` power flow: `ProvisioningService::power` already records `error.to_string()` on the server and the power action record, so the corrected domain error reaches the user unchanged.
+- Send `{"event":"send logs"}` on the Wings console websocket after `auth success` so the fork replies with its buffered `console output` lines; the panel's console bridge then streams them to the browser like live output.
 - The Paper egg's install script exited with `A user agent must be set per the paper api docs` because `USER_AGENT` was blank; creation now rejects that request before provisioning instead of failing later in Wings.
 - Vanilla Minecraft installs were not deadlocked: the process tree showed each `curl` taking about 127 seconds, the Linux IPv6 SYN timeout, before succeeding over IPv4. The panel's 300-second deadline expired before the five curls finished.
+- The blank console was not a Docker log problem: Wings' `/logs` API returned the lines, while its websocket sends no history on auth. Pterodactyl/Pelican clients request it with `send logs`.
 
 ## Alternatives rejected
 

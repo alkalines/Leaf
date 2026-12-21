@@ -10,6 +10,7 @@
 
 - [ ] 2.1 Add red `domain-eggs`, `http-servers`, and `app-servers` tests for resolving egg variable values at creation and egg change, rejecting blank required variables with a validation error naming the variable, and storing supplied values; implement `resolve_values` and wire it into `http-servers::create` and `app-servers::startup::change_egg`; verify `cargo test -p domain-eggs -p http-servers -p app-servers` passes (report blocked when Docker is unreachable).
 - [ ] 2.2 Add a red frontend test that the container creation dialog shows the selected egg's editable variables and sends them as `egg_variables`; implement the fields and query in `frontend/src/features/servers/list.tsx`; verify the focused frontend test passes.
+- [ ] 2.3 Send `send logs` after Wings console authentication so opening the panel console shows buffered output; add a provider-wings regression test for the history line; verify `cargo test -p provider-wings` passes (report blocked when Docker is unreachable).
 
 ## 3. Instance error round-trip
 
