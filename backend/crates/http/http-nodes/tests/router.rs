@@ -1438,6 +1438,87 @@ async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes
     assert_eq!(refused.status(), StatusCode::CONFLICT);
 }
 
+async fn post_bulk(app: &Router, cookie: &str, node_id: &str, body: serde_json::Value) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn bulk_allocations_expand_port_entries_and_counts() {
+    let known = NodeId::new();
+    let (_, app, cookie) = admin_with_registered_node(known).await;
+
+    let response = post_bulk(
+        &app,
+        &cookie,
+        &known.to_string(),
+        serde_json::json!({
+            "address": "203.0.113.10",
+            "ports": ["25565", "25570+5", "27015-27017"],
+            "alias": "game",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let created: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    let mut ports: Vec<u64> = created
+        .iter()
+        .map(|allocation| allocation["port"].as_u64().expect("port"))
+        .collect();
+    ports.sort_unstable();
+    assert_eq!(
+        ports,
+        vec![
+            25565, 25570, 25571, 25572, 25573, 25574, 25575, 27015, 27016, 27017
+        ]
+    );
+    assert!(
+        created
+            .iter()
+            .all(|allocation| allocation["alias"] == "game")
+    );
+
+    let overlapping = post_bulk(
+        &app,
+        &cookie,
+        &known.to_string(),
+        serde_json::json!({
+            "address": "203.0.113.11",
+            "ports": ["25565+2", "25566"],
+        }),
+    )
+    .await;
+    assert_eq!(overlapping.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(overlapping.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let created: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(created.len(), 3);
+
+    for invalid in [
+        serde_json::json!({"address": "203.0.113.10", "ports": []}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["25565+1000"]}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["65535+1"]}),
+        serde_json::json!({"address": "203.0.113.10", "ports": ["80"]}),
+        serde_json::json!({"address": "203.0.113.10", "port": 25565, "ports": ["25565"]}),
+    ] {
+        let response = post_bulk(&app, &cookie, &known.to_string(), invalid).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
 async fn admin_cookie(harness: &Harness) -> (Router, String) {
     let admin = harness
         .state
