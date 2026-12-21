@@ -20,10 +20,12 @@ Motion is limited to brief color or opacity feedback. Overlays, menus, dialogs, 
 - **`Surface`:** the single bordered region for a panel, form, or table; never nest one `Surface` inside another.
 - **`SettingsGroup` / `SettingsRow`:** grouped settings rows with `divide-y` separators; use for settings and configuration screens.
 - **`EmptyState`:** inert empty and placeholder surfaces; an empty state exposes no controls beyond an explicit action.
-- **`StatCard`:** summary metric card; the tone colors only the value text and the small icon.
+- **`StatCard`:** summary metric card; the tone colors only the value text and the 16px icon shown inline beside the label, with no icon tile. A hint appears only when it adds information (count hints read "N total"); never restate the label.
 - **`Badge`:** compact status label (`rounded-sm border px-1.5 text-xs`); use the semantic variants (`success`, `warning`, `info`, `destructive`) for status and `outline`/`secondary` for neutral metadata. Never use filled pills.
 - **Page-level tabs:** never import `@/components/ui/tabs` or render `<Tabs` in a screen; use routes, stacked sections, or `aria-pressed` segmented buttons instead.
 - **`MultiValueInput`:** the only multi-value field: removable chips in one bordered input with optional filtered suggestions and free-form entry; never ask for comma-separated text or build a separate checkbox dropdown.
+- **`ResourceTable` header:** Search, Advanced search, and Columns are one `ButtonGroup` of icon-only `icon-sm` buttons with tooltips and matching accessible names; screen `actions` render as a second `ButtonGroup` with icon and label. The table renders at most one primary action (an explicit `variant: "default"`, else the first action labelled New, Add, or Create). Tables carry no description; a table that is the only content under a `PageHeader` passes `hideTitle`, and a hidden-title placeholder table renders no header.
+- **`Tooltip`:** `components/ui/tooltip.tsx`, opacity-only motion; use it to name icon-only controls.
 
 ## Forbidden utilities
 
@@ -76,7 +78,8 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - Color only for status and key values; neutral surfaces stay neutral, and branding accent appears only on primary actions and selection.
 - No page-level tabs: use routes or a single stacked page with sections; inline segmented controls use `aria-pressed` buttons.
 - **Console header:** the VM console header centers its VNC/Serial Select, aligns the active mode's action `ButtonGroup` to the right side, and gives every button a visible label; the header Reconnect button is hidden while VNC is connected, and automatic VNC reconnect disables both reconnect buttons until its 10-retry budget is exhausted.
-- Shells are opaque (`bg-background`, `bg-sidebar`) with sticky headers and a border; never blur the header or sidebar.
+- Shells are opaque (`bg-background`, `bg-sidebar`) with sticky headers and a border; never blur the header or sidebar. The administration shell has no top bar: the page header is the first element of the content.
+- **Files tools:** the server Files page offers search, create directory, copy, pull URL, compress, decompress, and signed URL from a More menu in the files table toolbar, never as a settings-row section; Clear results sits beside the results it clears.
 - Copy is short and literal: one title per screen, no filler descriptions, no duplicated labels; keep field labels and helper text that explain behavior.
 - **IPv6 subnet sheet:** the subnet mode uses the shared `SelectInput`, allocated addresses and router prefixes render read-only in the sheet's table, and router or mixed subnets offer a server select and a neutral Grant prefix action.
 - **Admin server row actions:** Remove and Force delete live in the shared `…` row-action menu and open the shared `ConfirmDialog`; destructive copy names the effect (remove vs. force delete including node-side cleanup), and Force delete surfaces a non-empty node error as a warning toast.
@@ -90,6 +93,7 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - Check every new screen composes `PageHeader` and `Surface`/`SettingsGroup` instead of hand-built cards.
 - Check status colors appear only on text, compact badges, dots, or metric values.
 - Check there are no nested bordered surfaces and no page-level tabs.
+- Check table headers: icon-only controls, at most one primary action, no description, and `hideTitle` when the table is a screen's only content under its `PageHeader`.
 - Check motion stays color and opacity only: no slide, zoom, scale, or transform transition classes.
 - Check every new list calls `fetchPage` against its endpoint; any `fetchAllPages` or `clientPage` exception carries a `server-paging: allowed` reason.
 - Check tables render the shared "This table has no data." empty message instead of per-screen empty copy.
