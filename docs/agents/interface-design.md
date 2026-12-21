@@ -12,7 +12,9 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 
 ## Motion
 
-Motion is limited to brief color or opacity feedback. Overlays, menus, dialogs, sheets, sidebars, and step transitions fade or change color; they never slide, zoom, scale, or transition transforms. Loading indicators such as spinners and skeletons may pulse or spin. Do not add custom easing tokens for spatial animation.
+Motion is limited to brief color or opacity feedback. Overlays, menus, dialogs, sheets, sidebars, and step transitions fade or change color; they never slide, zoom, scale, or transition transforms. Loading indicators such as spinners and skeletons may pulse or spin. The one exception is the sidebar category disclosure (`SidebarGroup`): its links reveal with a 200ms `grid-template-rows` and opacity transition on the `ease-out-strong` token (`cubic-bezier(0.23, 1, 0.32, 1)`), its chevron rotates with the same timing on a line carrying the `interface-style: allowed` escape, and `motion-reduce:transition-none` removes all of it. Do not add other easing tokens for spatial animation.
+
+Navigation preloads on intent: the router runs with `defaultPreload: "intent"`, so hovering or focusing a link loads the destination route's code before the click.
 
 ## Allowed primitives
 

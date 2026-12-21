@@ -129,11 +129,17 @@ export function SidebarGroup({
       >
         <Icon className="size-4" />
         <span className="whitespace-nowrap">{label}</span>
-        <ChevronDown className={cn("ml-auto size-3.5", open && "rotate-180")} />
+        <ChevronDown
+          className={cn(
+            // interface-style: allowed — the sidebar category disclosure is the one sanctioned rotation (add-sidebar-motion).
+            "ml-auto size-3.5 transition-transform duration-200 ease-out-strong motion-reduce:transition-none",
+            open && "rotate-180",
+          )}
+        />
       </button>
       <div
         className={cn(
-          "grid",
+          "grid transition-[grid-template-rows,opacity] duration-200 ease-out-strong motion-reduce:transition-none",
           open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         )}
       >

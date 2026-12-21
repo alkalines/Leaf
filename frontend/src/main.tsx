@@ -20,6 +20,9 @@ const queryClient = new QueryClient({
 const router = createRouter({
   routeTree,
   context: { queryClient },
+  // Hovering or focusing a link loads the route's code and guards before the
+  // click, so the first visit to a screen does not wait for its chunk.
+  defaultPreload: "intent",
 })
 
 declare module "@tanstack/react-router" {
