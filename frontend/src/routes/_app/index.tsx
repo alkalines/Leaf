@@ -65,21 +65,19 @@ function Dashboard() {
         <StatCard
           label="Errors"
           value={failing}
-          hint="Servers reporting errors"
           icon={TriangleAlert}
           tone="destructive"
         />
         <StatCard
           label="Stopped"
           value={stopped}
-          hint="Servers powered off"
           icon={Square}
           tone="neutral"
         />
         <StatCard
           label="Notifications"
           value={activeNotices}
-          hint={`${notices.data?.length ?? 0} notices`}
+          hint={`${notices.data?.length ?? 0} total`}
           icon={Bell}
           tone="info"
         />

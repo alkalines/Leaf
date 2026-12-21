@@ -252,6 +252,9 @@ describe("the normal application shell", () => {
     expect(screen.getByText("Servers up")).toBeInTheDocument()
     expect(screen.getByText("Errors")).toBeInTheDocument()
     expect(screen.getByText("Notifications")).toBeInTheDocument()
+    expect(screen.queryByText("Servers reporting errors")).toBeNull()
+    expect(screen.queryByText("Servers powered off")).toBeNull()
+    expect(await screen.findByText("2 total")).toBeInTheDocument()
   })
 
   it("shows an active notice and hides it after dismissal", async () => {
@@ -738,6 +741,11 @@ describe("the administration shell", () => {
       expect(await screen.findByText(label)).toBeInTheDocument()
     }
     expect(screen.queryByRole("link", { name: "Nodes Open" })).toBeNull()
+    expect(screen.queryByText("Servers reporting errors")).toBeNull()
+    const notifications = screen
+      .getByText("Notifications")
+      .closest('[data-slot="stat-card"]')
+    expect(notifications?.querySelector(".text-primary")).toBeNull()
   })
 
   it("filters admin categories by the caller's permissions", async () => {
