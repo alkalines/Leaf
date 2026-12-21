@@ -15,9 +15,8 @@ fi
 
 mkdir -p /var/lib/pelican/volumes /var/lib/pelican/archives \
     /var/lib/pelican/backups /var/log/pelican /etc/pelican
-# The config is generated from this image, so rewrite it on every start and let
-# config changes in the node image take effect on an existing host directory.
-cat > /etc/pelican/config.yml << 'CONFIG'
+if [ ! -f /etc/pelican/config.yml ]; then
+    cat > /etc/pelican/config.yml << 'CONFIG'
 app_name: leaf
 uuid: 00000000-0000-0000-0000-000000000001
 token_id: leaf-dev-node
@@ -59,14 +58,9 @@ system:
 
 docker:
   network:
-    name: leaf-install
-    # Install containers use a dedicated IPv4-only user-defined bridge, the
-    # same kind of network the panel container uses. Docker's default bridge
-    # and IPv6-enabled bridges reset or stall outbound connections on hosts
-    # without working container IPv6 forwarding/NAT. Game servers still get
-    # their per-instance network from the provider.
-    network_mode: leaf-install
-    IPv6: false
+    name: leaf-wings0
+    network_mode: leaf-wings0
+    interface: 172.30.0.1
     ispn: false
     driver: bridge
     interfaces:
@@ -82,7 +76,8 @@ docker:
 allowed_mounts: []
 allowed_origins: []
 CONFIG
-chmod 600 /etc/pelican/config.yml
+    chmod 600 /etc/pelican/config.yml
+fi
 
 /usr/local/bin/wings --config /etc/pelican/config.yml &
 wings_pid=$!

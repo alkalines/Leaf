@@ -4,13 +4,11 @@
 
 - [ ] 1.1 Add a red `leaf-config` test that the default `wings_url` is `http://127.0.0.1:8082` and differs from `panel_url`; fix the default in `backend/crates/shared/config/src/lib.rs`, set `AGENT_WINGS_URL` in the node compose service, and verify `cargo test -p leaf-config` passes (report blocked when Docker is unreachable).
 - [ ] 1.2 Mount `/var/lib/pelican:/var/lib/pelican`, `/etc/pelican:/etc/pelican`, and `/tmp/pelican:/tmp/pelican` in the node compose service, drop the `data/pelican` setup from `just node-up`, update `docs/agents/environment.md`, and verify game server creation and its install script in the live stack once the node image is rebuilt (report blocked when Docker is unreachable).
-- [ ] 1.3 Configure Wings install containers on the IPv4-only `leaf-install` user-defined bridge, rewrite the Wings config on every node start, seed `just dev-real` allocations on the host IPv4 address (migrating `10.0.0.20`), and update `docs/agents/environment.md`; verify a Vanilla Minecraft install and start work in the live stack once the node image is rebuilt (report blocked when Docker is unreachable).
 
 ## 2. Egg variables at creation
 
 - [ ] 2.1 Add red `domain-eggs`, `http-servers`, and `app-servers` tests for resolving egg variable values at creation and egg change, rejecting blank required variables with a validation error naming the variable, and storing supplied values; implement `resolve_values` and wire it into `http-servers::create` and `app-servers::startup::change_egg`; verify `cargo test -p domain-eggs -p http-servers -p app-servers` passes (report blocked when Docker is unreachable).
 - [ ] 2.2 Add a red frontend test that the container creation dialog shows the selected egg's editable variables and sends them as `egg_variables`; implement the fields and query in `frontend/src/features/servers/list.tsx`; verify the focused frontend test passes.
-- [ ] 2.3 Send `send logs` after Wings console authentication so opening the panel console shows buffered output; add a provider-wings regression test for the history line; verify `cargo test -p provider-wings` passes (report blocked when Docker is unreachable).
 
 ## 3. Instance error round-trip
 

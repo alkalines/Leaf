@@ -28,6 +28,102 @@ $ just dev               # build every image, start the real-node stack, and sta
 
 The node container can also be managed directly: `just node-up` checks the host sockets and starts the node container (agent, Wings, nftables firewall), the same command on Linux and WSL2.
 
+## Virtual machines
+
+Virtual machines run in the host Incus daemon, not inside the node container. The host must expose `/dev/kvm` and have Incus configured by `sudo bash scripts/setup-host.sh` once. Without `/dev/kvm`, containers and game servers still work, but creating a VM fails in Incus.
+
+Start the real-node stack and the interface:
+
+```console
+$ just dev-real
+$ just web
+```
+
+`just dev-real` builds the images, starts Postgres, the panel (API and worker) and the node container, issues the development certificates when missing, applies migrations, seeds `node-1` at `node-1:7171` with free allocations, and waits for the worker heartbeat to bring the node online. `just dev-up` is the mock stack and does not create real Incus instances.
+
+Open `http://localhost:5173`, sign in, and go to **Virtual machines -> New server**. Use node `node-1`, image `images:alpine/3.22`, 2 cores, 2048 MB of memory, and 10 GB of disk, leaving Template, ISO and Plan empty. The panel records the server as `provisioning`, the worker asks the node agent to create the Incus instance, and the server turns `running` after the VM boots.
+
+The same VM through the API (the examples use `curl` and `jq`):
+
+```console
+$ curl -sS -c /tmp/leaf.cookies -H 'content-type: application/json' \
+    -d '{"identifier":"admin@example.com","password":"your-password"}' \
+    http://127.0.0.1:8080/api/v1/sessions
+$ NODE_ID=$(curl -sS -b /tmp/leaf.cookies http://127.0.0.1:8080/api/v1/nodes \
+    | jq -r '.data[] | select(.name == "node-1") | .id')
+$ curl -sS -b /tmp/leaf.cookies -H 'content-type: application/json' \
+    -d "{\"name\":\"vm-1\",\"kind\":\"vm\",\"node_id\":\"$NODE_ID\",\"image\":\"images:alpine/3.22\",\"cores\":2,\"memory_mb\":2048,\"disk_gb\":10}" \
+    http://127.0.0.1:8080/api/v1/servers
+```
+
+### Verify the VM
+
+Run these checks after the server turns `running`. On a host where your user is not in the `incus-admin` group, run `incus` with `sudo` or add the user to that group.
+
+```console
+$ curl -sS -b /tmp/leaf.cookies http://127.0.0.1:8080/api/v1/servers \
+    | jq -r '.data[] | select(.name == "vm-1") | .status'
+running
+$ incus list --format csv | grep VIRTUAL-MACHINE
+leaf-<provider-id>,RUNNING,,,VIRTUAL-MACHINE,0
+$ ps -ef | grep '[q]emu-system'
+nobody ... /usr/bin/qemu-system-x86_64 ... -name leaf-<provider-id> ...
+```
+
+The pass conditions are: the panel reports the server `running`, `incus list` shows a `VIRTUAL-MACHINE` in `RUNNING` state, and the host has a `qemu-system-x86_64` process for the instance. The instance name starts with `leaf-` followed by the provider id assigned by the panel, not necessarily the server id.
+
+The VM guest gets a private address from its per-instance subnet (`10.100.0.0/16` for VMs, gateway `.1`, instance `.2`). The node firewall owns public-address NAT and the host's `FORWARD` policy must accept the Incus bridge, as described in [Incus and Docker on one host](#incus-and-docker-on-one-host).
+
+### VM console
+
+Open the VM and go to **Console**. A VM defaults to noVNC: the panel opens a VNC session with the node, proxies the websocket at `/api/v1/servers/{id}/vnc` to the node's QEMU websocket, and passes the generated VNC password to noVNC. The VNC display, websocket and QMP ports are derived from the instance name; the websocket listens on `0.0.0.0` in the range `10000..10399`, and QMP and the RFB display stay on loopback.
+
+The owner or an administrator can store a VNC password with the API. The password is encrypted and applies to every later session; RFB truncates it to eight characters:
+
+```console
+$ curl -sS -b /tmp/leaf.cookies -X PUT -H 'content-type: application/json' \
+    -d '{"password":"vncpass1"}' \
+    http://127.0.0.1:8080/api/v1/servers/<server-id>/vnc/password
+```
+
+If the console does not attach, check the node logs with `just dev-logs`, confirm the VM is running, and confirm the node can reach the host QEMU websocket on the port returned by `POST /api/v1/servers/{id}/vnc/sessions`.
+
+### Troubleshooting VMs
+
+- **Node exits with `reading /data/pki/node-1.pem`:** on a fresh checkout the node can start before `just dev-real` issues its certificate. Build the panel image, issue the certificate, then start the stack:
+
+```console
+$ just build-panel
+$ [ -f data/pki/ca.pem ] || docker compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+$ [ -f data/pki/node-1.pem ] || docker compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
+$ just dev-real
+```
+
+- **`just node-up` reports a missing socket:** run `sudo bash scripts/setup-host.sh` on the host for Incus and start Docker on the host for `/var/run/docker.sock`.
+- **`virtual machines UNAVAILABLE` or VM creation fails:** confirm `/dev/kvm` exists on the host and is usable. Containers and game servers keep working without KVM.
+- **Panel cannot write `/data/logs` on WSL with the checkout under `/mnt/c`:** create `data/logs` from inside WSL, not from Windows, so the container user can write to it.
+
+### Agent VM prompt
+
+Copy this prompt into an agent session started at the repository root to create and verify a VM on an already running stack:
+
+```text
+Create and verify one virtual machine named vm-1 on node-1 using the "Virtual machines" section of README.md. Work only against the running panel API or the panel interface; leave tracked repository files unchanged, do not commit or push, and report code defects instead of patching them.
+
+Probe first: GET http://127.0.0.1:8080/api/v1/health, docker compose --profile dev --profile node ps, the node status in GET /api/v1/nodes, and incus list on the host. Do not assume the stack, the node, or /dev/kvm exists.
+
+Guardrails: do not run sudo yourself; when a command needs root, print it for the user and stop. Do not delete existing VMs or volumes. Use the credentials or session cookie the user provides; when none is available, stop and print the exact values for the user to enter in the panel.
+
+Steps and completion criteria:
+1. Confirm node-1 is online in the panel and /dev/kvm exists on the host. Done when the node status is online.
+2. Create vm-1 on node-1 with image images:alpine/3.22, 2 cores, 2048 MB of memory and 10 GB of disk, leaving Template, ISO and Plan empty. Done when POST /api/v1/servers returns 202 or the interface accepts the server.
+3. Wait for the server status to become running. Done when GET /api/v1/servers reports vm-1 as running.
+4. Verify the Incus instance: incus list shows a VIRTUAL-MACHINE in RUNNING state for the VM. Done when the state and type match.
+5. Open a VNC session with POST /api/v1/servers/{id}/vnc/sessions and confirm it returns a port in 10000..10399. Done when the response is 200 and the node's websocket port is reachable from the panel network.
+
+Report at the end: the exact commands you ran, their outputs, a PASS/FAIL line for every check above, the server id, the Incus instance name, and every step that could not be completed with the failing command and its output.
+```
+
 ## Checks
 
 ```console
