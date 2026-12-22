@@ -113,7 +113,7 @@ fn node_config(root: &TempDir, data_endpoint: DataEndpoint) -> NodeConfig {
         daemon_listen_port: 8082,
         daemon_connect_port: 8082,
         daemon_sftp_port: 2022,
-        sftp_alias: String::new(),
+        sftp_alias: None,
         base_directory: base.to_string_lossy().into_owned(),
         data_roots: DataRoots {
             volumes: base.join("volumes").to_string_lossy().into_owned(),
@@ -127,7 +127,7 @@ fn node_config(root: &TempDir, data_endpoint: DataEndpoint) -> NodeConfig {
         storage_locations: Vec::new(),
         upload_size_bytes: 0,
         public: false,
-        description: String::new(),
+        description: None,
         tags: Vec::new(),
         incus: IncusConfig::default(),
         wings: WingsConfig {
