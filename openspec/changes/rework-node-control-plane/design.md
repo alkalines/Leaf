@@ -90,7 +90,8 @@ See `proposal.md` for motivation. Facts that shape the approach:
 2. Land `agent-api`, `agent-http`, and the panel adapter together; neither side speaks the other's old transport.
 3. Rebuild the node image with the storage-parent mounts and the data port, and restart the node container; the agent answers the control endpoint on the same port with its existing certificate.
 4. The first status read records the snapshot and the node's existing pools as locations; the first configuration push re-applies every instance's runtime spec and its recorded pool.
-5. Rollback is redeploying the previous panel and node images together; no panel data migration is needed.
+5. Existing game containers still carry Docker host port bindings from before the flag; the agent reports them as needing a recreate, and recreating the container (Wings' recreate path on the next start or an explicit node action) drops the bindings and puts it on the private bridge, after which the allocation forwarding entries apply. A container not yet recreated keeps its old Docker binding and is reported, not silently double-NATed.
+6. Rollback is redeploying the previous panel and node images together; no panel data migration is needed.
 
 ## Open Questions
 
