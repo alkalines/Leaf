@@ -2572,7 +2572,7 @@ function DataGridTableEmpty() {
     <tr>
       <td
         colSpan={Math.max(visibleColumnCount, 1)}
-        className="text-muted-foreground py-6 text-center text-sm"
+        className="text-muted-foreground py-4 text-center text-sm"
       >
         <div
           ref={handleMessageRef}

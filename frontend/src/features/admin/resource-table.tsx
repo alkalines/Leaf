@@ -485,6 +485,7 @@ export function ResourceTable<TData extends object>({
 
   const rows = result.data?.data ?? EMPTY_ROWS
   const total = result.data?.meta.total ?? 0
+  const showFooter = !placeholder && (result.isLoading || total > 0)
   const tablePagination = result.isLoading
     ? { ...pagination, pageSize: Math.min(pagination.pageSize, SKELETON_ROWS) }
     : pagination
@@ -1026,7 +1027,7 @@ export function ResourceTable<TData extends object>({
               </div>
             </>
           ) : (
-            <DataGridContainer className="border-y">
+            <DataGridContainer className={showFooter ? "border-y" : "border-t"}>
               <DataGridScrollArea
                 orientation="vertical"
                 className="[&_[data-slot=scroll-area-viewport]]:overflow-x-hidden"
@@ -1036,7 +1037,7 @@ export function ResourceTable<TData extends object>({
             </DataGridContainer>
           )}
         </div>
-        {placeholder ? null : (
+        {showFooter ? (
           <CardFooter className="border-none bg-transparent! px-4 py-2.5">
             <DataGridPagination
               sizes={PAGE_SIZES}
@@ -1044,7 +1045,7 @@ export function ResourceTable<TData extends object>({
               className="w-full py-0"
             />
           </CardFooter>
-        )}
+        ) : null}
       </Card>
     </DataGrid>
   )
