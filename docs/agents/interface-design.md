@@ -5,7 +5,7 @@ The shared visual language for every Leaf screen: neutral flat surfaces, one rad
 ## Token roles
 
 - **Neutral surfaces:** `background`, `card`, `sidebar`, `border`, and `muted` live in `frontend/src/index.css`. `card` and `sidebar` alias `background`, so regions separate with borders rather than shadows or tints.
-- **Branding-owned color:** `primary` and `accent` are written at runtime by `lib/branding.tsx` from installation branding. Use them for primary actions and selection only; never hardcode accent colors in screens.
+- **Branding-owned color:** `primary` and `accent` come from installation branding. `lib/branding.tsx` writes one readable shade per theme (`--brand-primary-light`, `--brand-primary-dark`, and so on), and `index.css` picks the active one. A color under 3:1 against the theme background renders in a lighter or darker shade of the same hue; the saved color never changes. Use them for primary actions and selection only; never hardcode accent colors in screens.
 - **Semantic color:** `success`, `warning`, `info`, and `destructive` keep their hue and are allowed only on status text, status dots, compact status badges, and metric values. They never fill card or row backgrounds.
 - **Radius:** `--radius` is `0.375rem`; surfaces and controls use `rounded-md`, small elements use `rounded-sm`. Do not use `rounded-xl` or larger in application components.
 - **Type scale:** page title `text-xl font-semibold tracking-tight`, section title `text-sm font-medium`, body `text-sm`, meta `text-xs text-muted-foreground`.
@@ -18,15 +18,16 @@ Navigation preloads on intent: the router runs with `defaultPreload: "intent"`, 
 
 ## Allowed primitives
 
-- **`PageHeader`:** opens every screen with one title, an optional description, and right-aligned actions.
+- **`PageHeader`:** opens every screen with one title and right-aligned actions. It takes no description, and neither do `SettingsGroup` and `AdminPlaceholder`, so the type check rejects a new one.
+- **`FormSheet`:** a create or edit form named by its title. Pass `target` when the form acts on an existing record or selection (`data-1`, `3 servers`); never write a sentence there.
 - **`Surface`:** the single bordered region for a panel, form, or table; never nest one `Surface` inside another.
-- **`SettingsGroup` / `SettingsRow`:** grouped settings rows with `divide-y` separators; use for settings and configuration screens.
-- **`EmptyState`:** inert empty and placeholder surfaces; an empty state exposes no controls beyond an explicit action.
+- **`SettingsGroup` / `SettingsRow`:** grouped settings rows with `divide-y` separators; use for settings and configuration screens. A row `description` states a unit, a limit, or an effect the label does not ("zero disables the throttle"); delete it when hiding it loses nothing. Rows that repeat the same fields share one set of column headings instead.
+- **`EmptyState`:** inert empty and placeholder surfaces; an empty state exposes no controls beyond an explicit action, and never repeats an action already shown in the heading above it.
 - **`StatCard`:** summary metric card; the tone colors only the value text and the 16px icon shown inline beside the label, with no icon tile. A hint appears only when it adds information (count hints read "N total"); never restate the label.
 - **`Badge`:** compact status label (`rounded-sm border px-1.5 text-xs`); use the semantic variants (`success`, `warning`, `info`, `destructive`) for status and `outline`/`secondary` for neutral metadata. Never use filled pills.
 - **Page-level tabs:** never import `@/components/ui/tabs` or render `<Tabs` in a screen; use routes, stacked sections, or `aria-pressed` segmented buttons instead.
 - **`MultiValueInput`:** the only multi-value field: removable chips in one bordered input with optional filtered suggestions and free-form entry; never ask for comma-separated text or build a separate checkbox dropdown.
-- **`ResourceTable` header:** Search, Advanced search, and Columns are one `ButtonGroup` of icon-only `icon-sm` buttons with tooltips and matching accessible names; screen `actions` render as a second `ButtonGroup` with icon and label. The table renders at most one primary action (an explicit `variant: "default"`, else the first action labelled New, Add, or Create). Tables carry no description; a table that is the only content under a `PageHeader` passes `hideTitle`, and a hidden-title placeholder table renders no header.
+- **`ResourceTable` header:** Search, Advanced search, and Columns are one `ButtonGroup` of icon-only `icon-sm` buttons with tooltips and matching accessible names; screen `actions` render as a second `ButtonGroup` with icon and label. The table renders at most one primary action (an explicit `variant: "default"`, else the first action labelled New, Add, or Create). Tables carry no description; a table that is the only content under a `PageHeader` passes `hideTitle`, and a hidden-title placeholder table renders no header. The pagination footer hides when a finished request reports zero rows.
 - **`Tooltip`:** `components/ui/tooltip.tsx`, opacity-only motion; use it to name icon-only controls.
 
 ## Forbidden utilities
@@ -79,6 +80,8 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - One bordered surface per region: do not nest cards inside cards or wrap a `Surface` in another bordered container.
 - Color only for status and key values; neutral surfaces stay neutral, and branding accent appears only on primary actions and selection.
 - No page-level tabs: use routes or a single stacked page with sections; inline segmented controls use `aria-pressed` buttons.
+- **Console page:** one details strip shows name, status, and address, plus CPU, memory, and disk while the server runs; the console header never repeats the name or status.
+- **Unbuilt sections:** a section joins `ADMIN_SECTIONS` only when its screen works. A reserved route renders `AdminPlaceholder` or an inert table and has no navigation entry.
 - **Console header:** the VM console header centers its VNC/Serial Select, aligns the active mode's action `ButtonGroup` to the right side, and gives every button a visible label; the header Reconnect button is hidden while VNC is connected, and automatic VNC reconnect disables both reconnect buttons until its 10-retry budget is exhausted.
 - Shells are opaque (`bg-background`, `bg-sidebar`) with sticky headers and a border; never blur the header or sidebar. The administration shell has no top bar: the page header is the first element of the content.
 - **Files tools:** the server Files page offers search, create directory, copy, pull URL, compress, decompress, and signed URL from a More menu in the files table toolbar, never as a settings-row section; Clear results sits beside the results it clears.
@@ -95,6 +98,7 @@ The shared component guard rejects hand-rolled copies of the building blocks bel
 - Check every new screen composes `PageHeader` and `Surface`/`SettingsGroup` instead of hand-built cards.
 - Check status colors appear only on text, compact badges, dots, or metric values.
 - Check there are no nested bordered surfaces and no page-level tabs.
+- Hide each helper text mentally: when the task stays clear, delete it.
 - Check table headers: icon-only controls, at most one primary action, no description, and `hideTitle` when the table is a screen's only content under its `PageHeader`.
 - Check motion stays color and opacity only: no slide, zoom, scale, or transform transition classes.
 - Check every new list calls `fetchPage` against its endpoint; any `fetchAllPages` or `clientPage` exception carries a `server-paging: allowed` reason.
