@@ -20,13 +20,7 @@ import {
   LoadingText,
 } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Field } from "@/features/admin/kit"
@@ -66,7 +60,7 @@ function NotificationsPlaceholder({ serverId }: { serverId: string }) {
         <EmptyState
           icon={Construction}
           title="To be constructed"
-          description="Server notifications and webhooks are being built."
+          className="border-0 bg-transparent"
         />
       }
     />
@@ -144,9 +138,6 @@ function ServerSettings({ server }: { server: ServerView }) {
           <CardTitle>
             <h2>Server details</h2>
           </CardTitle>
-          <CardDescription>
-            Name, description, and tags for this server.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <form
@@ -198,9 +189,6 @@ function ServerSettings({ server }: { server: ServerView }) {
           <CardTitle>
             <h2>Danger zone</h2>
           </CardTitle>
-          <CardDescription>
-            Suspend or permanently delete this server.
-          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <ErrorAlert error={dangerError} />
