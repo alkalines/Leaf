@@ -254,7 +254,7 @@ function NodeOverview({ node }: { node: NodeView }) {
           {info?.system_info.cpu_model ?? "—"}
         </SettingsRow>
         <SettingsRow title="IP addresses">
-          {info ? info.ip_addresses.join(", ") : "—"}
+          <NodeAddresses addresses={info?.ip_addresses ?? []} />
         </SettingsRow>
         <SettingsRow title="Memory in use">
           {info
@@ -271,6 +271,36 @@ function NodeOverview({ node }: { node: NodeView }) {
         </SettingsRow>
       </SettingsGroup>
     </div>
+  )
+}
+
+/// The node's first address, with the rest behind a toggle because a container
+/// host reports one address per bridge.
+function NodeAddresses({ addresses }: { addresses: string[] }) {
+  const [expanded, setExpanded] = useState(false)
+  const [first, ...rest] = addresses
+
+  if (first === undefined) {
+    return "—"
+  }
+
+  return (
+    <>
+      <span className="min-w-0 break-words sm:text-right">
+        {expanded ? addresses.join(", ") : first}
+      </span>
+      {rest.length > 0 ? (
+        <Button
+          variant="outline"
+          size="xs"
+          className="shrink-0"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "Show less" : `${rest.length} more`}
+        </Button>
+      ) : null}
+    </>
   )
 }
 
@@ -472,20 +502,16 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
           </Button>
         }
       >
-        <div className="flex flex-col gap-2 p-4">
-          <h3 className="text-sm font-medium">Log lines</h3>
-          {report ? (
-            <pre className="max-h-64 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
+        {report ? (
+          <div className="flex flex-col gap-2 p-4">
+            <h3 className="text-sm font-medium">Log lines</h3>
+            <pre className="max-h-64 overflow-auto text-xs whitespace-pre-wrap">
               {report.lines.length === 0
                 ? "No log lines."
                 : report.lines.join("\n")}
             </pre>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Collect diagnostics to inspect the node.
-            </p>
-          )}
-        </div>
+          </div>
+        ) : null}
       </SettingsGroup>
       <ErrorAlert error={collect.error} />
       {report ? (
