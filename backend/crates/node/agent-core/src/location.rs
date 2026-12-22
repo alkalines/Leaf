@@ -197,6 +197,35 @@ pub fn resolve_directory_location(
     Ok(resolved)
 }
 
+/// Measure an existing directory location inside an allowed parent without
+/// creating it.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the location escapes every allowed
+/// parent or a parent is missing, and [`DomainError::Unavailable`] when the
+/// directory does not exist or cannot be measured.
+pub fn measure_directory_location(
+    path: &str,
+    allowed_parents: &[String],
+) -> Result<DirectoryLocation, DomainError> {
+    let resolved = resolve_directory_location(path, allowed_parents)?;
+    let canonical = std::fs::canonicalize(&resolved).map_err(|error| {
+        DomainError::unavailable(format!(
+            "cannot canonicalize the location `{}`: {error}",
+            resolved.display()
+        ))
+    })?;
+    let used_bytes = directory_size(&canonical);
+    let (total_bytes, free_bytes) = disk_capacity(&canonical);
+    Ok(DirectoryLocation {
+        path: canonical,
+        total_bytes,
+        used_bytes: Some(used_bytes),
+        free_bytes,
+    })
+}
+
 /// Validate, create and measure a directory location inside an allowed parent.
 ///
 /// # Errors
@@ -215,20 +244,7 @@ pub fn create_directory_location(
             resolved.display()
         ))
     })?;
-    let canonical = std::fs::canonicalize(&resolved).map_err(|error| {
-        DomainError::unavailable(format!(
-            "cannot canonicalize the location `{}`: {error}",
-            resolved.display()
-        ))
-    })?;
-    let used_bytes = directory_size(&canonical);
-    let (total_bytes, free_bytes) = disk_capacity(&canonical);
-    Ok(DirectoryLocation {
-        path: canonical,
-        total_bytes,
-        used_bytes: Some(used_bytes),
-        free_bytes,
-    })
+    measure_directory_location(path, allowed_parents)
 }
 
 /// Prepare a storage location: create and measure a directory inside an
@@ -418,6 +434,35 @@ mod tests {
         let again = create_directory_location(&location.to_string_lossy(), &parents)
             .expect("the existing location");
         assert_eq!(again.used_bytes, Some(128));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn measuring_a_directory_location_reports_usage_without_creating_it() {
+        let root = temp_directory("measure");
+        let parent = root.join("parent");
+        std::fs::create_dir_all(&parent).expect("the parent");
+        let parents = vec![parent.to_string_lossy().into_owned()];
+        let location = parent.join("servers");
+
+        let error = measure_directory_location(&location.to_string_lossy(), &parents)
+            .expect_err("a missing location cannot be measured");
+        assert!(
+            matches!(error, leaf_kernel::error::DomainError::Unavailable { .. }),
+            "{error}"
+        );
+        assert!(!location.exists(), "measuring never creates the location");
+
+        std::fs::create_dir_all(&location).expect("the location");
+        std::fs::write(location.join("level.dat"), vec![0_u8; 64]).expect("the file");
+        let measured =
+            measure_directory_location(&location.to_string_lossy(), &parents).expect("measured");
+        assert_eq!(
+            measured.path,
+            std::fs::canonicalize(&location).expect("canonical")
+        );
+        assert_eq!(measured.used_bytes, Some(64));
+        assert!(measured.total_bytes.is_some_and(|total| total > 0));
         let _ = std::fs::remove_dir_all(&root);
     }
 

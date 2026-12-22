@@ -77,6 +77,18 @@ impl ActionServer {
         }
         firewall.instances = firewall_instances;
 
+        // The panel-defined storage locations are what the agent created and
+        // reconciled; report them with measured capacity so placement sees the
+        // targets the node can actually place data on.
+        let configured = self
+            .node_config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(config) = configured {
+            merge_configured_locations(&mut locations, &config);
+        }
+
         instances.sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
         pools.sort_by(|left, right| left.name.cmp(&right.name));
         locations.sort_by(|left, right| left.name.cmp(&right.name));
@@ -103,6 +115,75 @@ impl ActionServer {
             services,
             operations: self.operations.list(),
         }
+    }
+}
+
+/// Overlay the node's configured storage locations onto the provider-reported
+/// ones: a configured location replaces a provider location with the same name,
+/// keeping the provider's capacity when a block location cannot be measured.
+fn merge_configured_locations(
+    locations: &mut Vec<api::LocationSnapshot>,
+    config: &api::NodeConfig,
+) {
+    for location in &config.storage_locations {
+        let snapshot = configured_location_snapshot(location, &config.allowed_storage_parents);
+        if let Some(existing) = locations
+            .iter_mut()
+            .find(|entry| entry.name == snapshot.name)
+        {
+            let total = snapshot.total_bytes.or(existing.total_bytes);
+            let used = snapshot.used_bytes.or(existing.used_bytes);
+            let free = snapshot.free_bytes.or(existing.free_bytes);
+            *existing = api::LocationSnapshot {
+                total_bytes: total,
+                used_bytes: used,
+                free_bytes: free,
+                ..snapshot
+            };
+        } else {
+            locations.push(snapshot);
+        }
+    }
+}
+
+fn configured_location_snapshot(
+    location: &api::StorageLocation,
+    allowed_parents: &[String],
+) -> api::LocationSnapshot {
+    match location.kind {
+        api::LocationKind::Directory => {
+            let measured = location.path.as_deref().and_then(|path| {
+                agent_core::location::measure_directory_location(path, allowed_parents).ok()
+            });
+            let path = measured.as_ref().map_or_else(
+                || location.path.clone(),
+                |directory| Some(directory.path.to_string_lossy().into_owned()),
+            );
+            api::LocationSnapshot {
+                name: location.name.clone(),
+                kind: api::LocationKind::Directory,
+                path,
+                source: None,
+                purpose: location.purpose,
+                pool_driver: location.pool_driver.clone(),
+                total_bytes: measured
+                    .as_ref()
+                    .and_then(|directory| directory.total_bytes),
+                used_bytes: measured.as_ref().and_then(|directory| directory.used_bytes),
+                free_bytes: measured.as_ref().and_then(|directory| directory.free_bytes),
+            }
+        }
+        api::LocationKind::Block => api::LocationSnapshot {
+            name: location.name.clone(),
+            kind: api::LocationKind::Block,
+            path: None,
+            source: location.source.clone(),
+            purpose: location.purpose,
+            pool_driver: location.pool_driver.clone(),
+            total_bytes: None,
+            used_bytes: None,
+            free_bytes: None,
+        },
     }
 }
 

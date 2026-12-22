@@ -4,7 +4,11 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
-use agent_api::{ErrorCode, StatusSnapshot};
+use agent_api::{
+    DataEndpoint, DataRoots, DataTlsMode, ErrorCode, IncusConfig, LocationKind as ApiLocationKind,
+    LocationPurpose as ApiLocationPurpose, NodeConfig, RelayPolicy, StatusSnapshot,
+    StorageLocation, WingsConfig,
+};
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallProvider, InstanceFirewallState,
     InstanceFirewallTarget, PrivateNetwork,
@@ -324,4 +328,123 @@ async fn an_unavailable_firewall_is_reported_with_its_reason() {
     assert_eq!(error.code(), ErrorCode::Unavailable);
     assert!(error.message().contains("nft is missing"), "{error:?}");
     assert_eq!(snapshot.instances.len(), 1);
+}
+
+#[tokio::test]
+async fn the_snapshot_reports_the_configured_storage_locations_with_capacity() {
+    let root = tempfile::tempdir().expect("a temp root");
+    let parent = root.path().join("parent");
+    let games = parent.join("games");
+    std::fs::create_dir_all(&parent).expect("the parent");
+    let config = configured_node(root.path(), &parent, &games);
+    let server = Arc::new(
+        ActionServer::new(
+            common::mock_registry(),
+            common::identity(),
+            Arc::new(common::empty_stats),
+            Arc::new(common::TestSystem),
+        )
+        .with_container_root(root.path().join("container-root"))
+        .with_wings_config_path(root.path().join("config.yml"))
+        .with_status_provider(Arc::new(FixedStatus {
+            status: healthy_provider(),
+        })),
+    );
+    common::call_action(
+        &server,
+        "node.configure",
+        serde_json::to_value(&config).expect("serializes"),
+    )
+    .await
+    .into_result()
+    .expect("the node configures");
+
+    let snapshot = snapshot(&server).await;
+
+    let reported: Vec<&agent_api::LocationSnapshot> = snapshot
+        .locations
+        .iter()
+        .filter(|location| location.name == "mock")
+        .collect();
+    assert_eq!(
+        reported.len(),
+        1,
+        "the configured location replaces the provider's reading"
+    );
+    let location = reported[0];
+    assert_eq!(location.kind, ApiLocationKind::Directory);
+    assert_eq!(location.purpose, ApiLocationPurpose::GameData);
+    assert_eq!(
+        location.path.as_deref(),
+        Some(
+            std::fs::canonicalize(&games)
+                .expect("canonical")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+    assert!(
+        location.free_bytes.is_some_and(|free| free > 0),
+        "the location carries its measured free space"
+    );
+    assert!(location.total_bytes.is_some());
+    assert_eq!(location.used_bytes, Some(0));
+    let _ = std::fs::remove_dir_all(root.path());
+}
+
+fn configured_node(
+    root: &std::path::Path,
+    parent: &std::path::Path,
+    games: &std::path::Path,
+) -> NodeConfig {
+    let base = root.join("base");
+    let join = |name: &str| base.join(name).to_string_lossy().into_owned();
+    NodeConfig {
+        node_id: "localhost".to_owned(),
+        name: "Node One".to_owned(),
+        hostname: "localhost".to_owned(),
+        port: 7171,
+        scheme: "https".to_owned(),
+        behind_proxy: false,
+        daemon_listen_port: 8082,
+        daemon_connect_port: 8082,
+        daemon_sftp_port: 2022,
+        sftp_alias: None,
+        base_directory: base.to_string_lossy().into_owned(),
+        data_roots: DataRoots {
+            volumes: join("volumes"),
+            backups: join("backups"),
+            archives: join("archives"),
+            temp: join("tmp"),
+            media: join("media"),
+        },
+        data_endpoint: DataEndpoint {
+            public_base_url: "https://localhost:7172".to_owned(),
+            console_url: None,
+            files_url: None,
+            listen_address: "127.0.0.1:7172".to_owned(),
+            tls: DataTlsMode::External,
+            certificate_path: None,
+            key_path: None,
+            relay_policy: RelayPolicy::Fallback,
+        },
+        allowed_storage_parents: vec![parent.to_string_lossy().into_owned()],
+        storage_locations: vec![StorageLocation {
+            name: "mock".to_owned(),
+            kind: ApiLocationKind::Directory,
+            path: Some(games.to_string_lossy().into_owned()),
+            source: None,
+            purpose: ApiLocationPurpose::GameData,
+            pool_driver: None,
+        }],
+        upload_size_bytes: 0,
+        public: false,
+        description: None,
+        tags: Vec::new(),
+        incus: IncusConfig::default(),
+        wings: WingsConfig {
+            api_address: "127.0.0.1:8082".to_owned(),
+            settings: BTreeMap::new(),
+        },
+    }
 }
