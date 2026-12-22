@@ -22,6 +22,8 @@ pub struct InstanceSpec {
     extras: BTreeMap<String, String>,
     template_id: Option<String>,
     iso_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pool: Option<String>,
 }
 impl InstanceSpec {
     /// Validate and build a spec.
@@ -62,6 +64,7 @@ impl InstanceSpec {
             extras,
             template_id: None,
             iso_id: None,
+            pool: None,
         })
     }
 
@@ -124,6 +127,19 @@ impl InstanceSpec {
     #[must_use]
     pub fn with_iso_id(mut self, iso_id: impl Into<String>) -> Self {
         self.iso_id = Some(iso_id.into());
+        self
+    }
+
+    /// The Incus pool that holds the instance root disk, when chosen.
+    #[must_use]
+    pub fn pool(&self) -> Option<&str> {
+        self.pool.as_deref()
+    }
+
+    /// Select the Incus pool that holds the instance root disk.
+    #[must_use]
+    pub fn with_pool(mut self, pool: impl Into<String>) -> Self {
+        self.pool = Some(pool.into());
         self
     }
 }

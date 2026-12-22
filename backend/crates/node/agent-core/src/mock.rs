@@ -118,6 +118,9 @@ fn rebuild_spec(
     if let Some(iso_id) = spec.iso_id() {
         next = next.with_iso_id(iso_id.to_owned());
     }
+    if let Some(pool) = spec.pool() {
+        next = next.with_pool(pool.to_owned());
+    }
     Ok(next)
 }
 impl MockProvider {
@@ -153,8 +156,10 @@ impl MockProvider {
             pools: Mutex::new(vec![PoolInfo {
                 name: "local".to_owned(),
                 kind: "file".to_owned(),
+                source: None,
                 total_bytes: Some(100 * 1024 * 1024 * 1024),
                 used_bytes: Some(10 * 1024 * 1024 * 1024),
+                configuration: BTreeMap::new(),
             }]),
             volumes: Mutex::new(BTreeMap::new()),
             orphans: Mutex::new(Vec::new()),

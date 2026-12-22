@@ -178,8 +178,8 @@ async fn list_servers(
         .map(|entry| {
             json!({
                 "uuid": entry.record.uuid,
-                "settings": entry.record.settings,
-                "process_configuration": entry.record.process_configuration,
+                "settings": entry.record.runtime.settings,
+                "process_configuration": entry.record.runtime.process_configuration,
             })
         })
         .collect();
@@ -216,8 +216,8 @@ async fn get_server(
     let entry = servers.get(&uuid).ok_or(Failure::NotFound)?;
 
     Ok(Json(json!({
-        "settings": entry.record.settings,
-        "process_configuration": entry.record.process_configuration,
+        "settings": entry.record.runtime.settings,
+        "process_configuration": entry.record.runtime.process_configuration,
     })))
 }
 
@@ -236,6 +236,7 @@ async fn get_install(
             .get(&uuid)
             .ok_or(Failure::NotFound)?
             .record
+            .runtime
             .install
             .clone(),
     ))

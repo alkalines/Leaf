@@ -11,9 +11,9 @@ use jiff::Timestamp;
 use leaf_kernel::clock::{Clock, FixedClock};
 use tower::ServiceExt;
 use wings_shim::{
-    BackupPart, BackupRecord, Credentials, InstallScript, MAX_CONCURRENT_UPLOADS, MIN_PART_SIZE,
-    RestoreRecord, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess, SftpAccount, Shim,
-    TransferRecord, TransferStatus,
+    BackupPart, BackupRecord, Credentials, GameRuntimeSpec, InstallScript, MAX_CONCURRENT_UPLOADS,
+    MIN_PART_SIZE, RestoreRecord, RuntimeResources, STATUS_FRESHNESS_SECS, ServerRecord,
+    ServerState, SftpAccess, SftpAccount, Shim, TransferRecord, TransferStatus,
 };
 
 const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
@@ -44,12 +44,22 @@ fn node_b_credentials() -> Credentials {
 fn record_with_state(uuid: &str, state: InstanceState) -> ServerRecord {
     ServerRecord {
         uuid: uuid.to_owned(),
-        settings: serde_json::json!({ "image": "images:alpine/3.22" }),
-        process_configuration: serde_json::json!({ "startup": { "command": "sh" } }),
-        install: InstallScript {
-            container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
-            entrypoint: "ash".to_owned(),
-            script: "echo installing".to_owned(),
+        kind: agent_core::kind::InstanceKind::Game,
+        resources: RuntimeResources {
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 5,
+        },
+        image: "pelican:vanilla".to_owned(),
+        network_addresses: Vec::new(),
+        runtime: GameRuntimeSpec {
+            settings: serde_json::json!({ "image": "images:alpine/3.22" }),
+            process_configuration: serde_json::json!({ "startup": { "command": "sh" } }),
+            install: InstallScript {
+                container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
+                entrypoint: "ash".to_owned(),
+                script: "echo installing".to_owned(),
+            },
         },
         state,
     }

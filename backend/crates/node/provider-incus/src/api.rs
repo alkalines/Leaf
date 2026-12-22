@@ -36,8 +36,12 @@ pub enum IncusError {
 pub enum IncusStatus {
     /// Being created.
     Creating,
+    /// Starting.
+    Starting,
     /// Powered on.
     Running,
+    /// Stopping.
+    Stopping,
     /// Powered off.
     Stopped,
     /// Failing or failed.
@@ -147,6 +151,8 @@ pub struct IncusCreate {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The storage pool holding the root disk.
+    pub pool: String,
     /// The per-instance network the instance's `eth0` attaches to.
     pub network: Option<String>,
 }
@@ -320,6 +326,8 @@ pub struct IncusCreateRequest {
     pub memory_mb: u64,
     /// Disk, in gigabytes.
     pub disk_gb: u64,
+    /// The storage pool holding the root disk.
+    pub pool: String,
     /// The per-instance network the instance's `eth0` attaches to.
     pub network: Option<String>,
 }
@@ -351,6 +359,7 @@ impl IncusApi {
                 image: request.image,
                 cores: request.cores,
                 memory_mb: request.memory_mb,
+                pool: request.pool,
                 disk_gb: request.disk_gb,
                 network: request.network,
             })
@@ -907,7 +916,9 @@ impl IncusApi {
 pub(crate) fn status_of(word: &str) -> IncusStatus {
     match word {
         "Running" => IncusStatus::Running,
-        "Stopped" | "Frozen" => IncusStatus::Stopped,
+        "Starting" => IncusStatus::Starting,
+        "Stopping" => IncusStatus::Stopping,
+        "Stopped" | "Frozen" | "Freezing" => IncusStatus::Stopped,
         "Error" => IncusStatus::Error,
         "Deleting" => IncusStatus::Deleting,
         _ => IncusStatus::Creating,
@@ -1131,6 +1142,7 @@ mod tests {
             memory_mb: 1024,
             disk_gb: 10,
             network: None,
+            pool: "leaf".to_owned(),
         })
         .await
         .expect("created");
@@ -1159,6 +1171,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 5,
             network: None,
+            pool: "leaf".to_owned(),
         })
         .await
         .expect("created");

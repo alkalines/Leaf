@@ -20,6 +20,7 @@ pub use backup::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
+use agent_core::kind::InstanceKind;
 use agent_core::state::InstanceState;
 use axum::Router;
 use axum::http::HeaderMap;
@@ -84,20 +85,72 @@ impl Credentials {
     }
 }
 
-/// One server as Wings needs it: an id and the two raw documents it passes to
-/// the process.
+/// The resources an instance runs with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeResources {
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory in megabytes.
+    pub memory_mb: u64,
+    /// Disk in gigabytes.
+    pub disk_gb: u64,
+}
+
+/// The game-specific runtime documents Wings reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ServerRecord {
-    /// The server's uuid, which is the panel's server id.
-    pub uuid: String,
+pub struct GameRuntimeSpec {
     /// Raw JSON the process reads.
     pub settings: Value,
     /// Raw JSON the process reads.
     pub process_configuration: Value,
     /// The installation script.
     pub install: InstallScript,
+}
+
+/// One server as Wings needs it: its runtime spec and nothing about the
+/// client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServerRecord {
+    /// The server's uuid, which is the panel's server id.
+    pub uuid: String,
+    /// The instance kind.
+    pub kind: InstanceKind,
+    /// The resources the instance runs with.
+    pub resources: RuntimeResources,
+    /// The container image the instance runs.
+    pub image: String,
+    /// The network addresses bound to the instance.
+    #[serde(default)]
+    pub network_addresses: Vec<String>,
+    /// The game runtime spec Wings reads.
+    pub runtime: GameRuntimeSpec,
     /// What the shim last heard about the server's state.
     pub state: InstanceState,
+}
+
+impl ServerRecord {
+    /// The settings document Wings reads.
+    #[must_use]
+    pub fn settings(&self) -> &Value {
+        &self.runtime.settings
+    }
+
+    /// The settings document Wings reads, for mutation.
+    pub fn settings_mut(&mut self) -> &mut Value {
+        &mut self.runtime.settings
+    }
+
+    /// The process configuration document Wings reads.
+    #[must_use]
+    pub fn process_configuration(&self) -> &Value {
+        &self.runtime.process_configuration
+    }
+
+    /// The installation script Wings runs.
+    #[must_use]
+    pub fn install(&self) -> &InstallScript {
+        &self.runtime.install
+    }
 }
 
 /// The script Wings runs to install a server.
@@ -179,9 +232,9 @@ impl ServerState {
 
     fn from_instance(state: InstanceState) -> Self {
         match state {
-            InstanceState::Provisioning => Self::Provisioning,
+            InstanceState::Provisioning | InstanceState::Starting => Self::Provisioning,
             InstanceState::Running => Self::Running,
-            InstanceState::Stopped => Self::Stopped,
+            InstanceState::Stopping | InstanceState::Stopped => Self::Stopped,
             InstanceState::Error => Self::Error,
             InstanceState::Deleting => Self::Deleting,
         }
@@ -494,7 +547,7 @@ impl Shim {
     /// Add or replace a server assigned to `node`.
     pub fn put_on(&self, node: &str, record: ServerRecord) {
         let uuid = record.uuid.clone();
-        let suspended = record.settings.get("suspended").and_then(Value::as_bool);
+        let suspended = record.settings().get("suspended").and_then(Value::as_bool);
         let mut servers = self.servers.write().unwrap_or_else(PoisonError::into_inner);
 
         if let Some(entry) = servers.get_mut(&uuid) {
@@ -660,7 +713,7 @@ impl Shim {
             return false;
         };
         entry.suspended = true;
-        if let Some(settings) = entry.record.settings.as_object_mut() {
+        if let Some(settings) = entry.record.settings_mut().as_object_mut() {
             settings.insert("suspended".to_owned(), Value::Bool(true));
         }
         true
@@ -950,5 +1003,78 @@ mod tests {
 
         let expired = Credentials::expiring("leaf-dev-node", "leaf-dev-token", now);
         assert!(!expired.valid("leaf-dev-token", now));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use agent_core::kind::InstanceKind;
+    use serde_json::json;
+
+    fn contains_key(value: &Value, key: &str) -> bool {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .any(|(name, child)| name.eq_ignore_ascii_case(key) || contains_key(child, key)),
+            Value::Array(items) => items.iter().any(|item| contains_key(item, key)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn an_instance_record_carries_only_the_runtime_spec() {
+        let record = ServerRecord {
+            uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+            kind: InstanceKind::Game,
+            resources: RuntimeResources {
+                cores: 2,
+                memory_mb: 2048,
+                disk_gb: 20,
+            },
+            image: "pelican:paper".to_owned(),
+            network_addresses: vec!["203.0.113.10:25565".to_owned()],
+            runtime: GameRuntimeSpec {
+                settings: json!({ "invocation": "java -jar server.jar" }),
+                process_configuration: json!({}),
+                install: InstallScript {
+                    container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
+                    entrypoint: "ash".to_owned(),
+                    script: "echo installing".to_owned(),
+                },
+            },
+            state: InstanceState::Stopped,
+        };
+        let encoded = serde_json::to_value(&record).expect("encoded");
+
+        assert_eq!(encoded["uuid"], "6a1c1f1e-0000-4000-8000-0000000000b1");
+        assert_eq!(encoded["kind"], "game");
+        assert_eq!(encoded["resources"]["cores"], 2);
+        assert_eq!(encoded["resources"]["memory_mb"], 2048);
+        assert_eq!(encoded["resources"]["disk_gb"], 20);
+        assert_eq!(encoded["image"], "pelican:paper");
+        assert_eq!(encoded["network_addresses"][0], "203.0.113.10:25565");
+        assert_eq!(
+            encoded["runtime"]["settings"]["invocation"],
+            "java -jar server.jar"
+        );
+        for forbidden in [
+            "owner",
+            "owner_id",
+            "user",
+            "username",
+            "password",
+            "ssh_keys",
+            "sftp",
+            "credentials",
+            "email",
+            "billing",
+            "display_name",
+        ] {
+            assert!(
+                !contains_key(&encoded, forbidden),
+                "the record must not carry `{forbidden}`: {encoded}"
+            );
+        }
     }
 }

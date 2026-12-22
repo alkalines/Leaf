@@ -147,7 +147,7 @@ fn create_body(request: &IncusCreateRequest) -> Value {
         "root": {
             "type": "disk",
             "path": "/",
-            "pool": "leaf",
+            "pool": request.pool,
             "size": format!("{}GiB", request.disk_gb),
         },
     });
@@ -430,6 +430,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: None,
+            pool: "leaf".to_owned(),
         });
 
         assert_eq!(body["config"]["security.secureboot"], "false");
@@ -445,6 +446,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: None,
+            pool: "leaf".to_owned(),
         });
 
         assert!(body["config"].get("security.secureboot").is_none());
@@ -460,6 +462,7 @@ mod tests {
             memory_mb: 512,
             disk_gb: 10,
             network: Some("leaf-abc".to_owned()),
+            pool: "leaf".to_owned(),
         });
 
         assert_eq!(body["devices"]["eth0"]["network"], "leaf-abc");

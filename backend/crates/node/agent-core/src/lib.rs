@@ -13,16 +13,20 @@ pub mod files;
 pub mod firewall;
 pub mod kind;
 pub mod lifecycle;
+pub mod location;
 pub mod media;
 pub mod network;
 pub mod passthrough;
 pub mod provider;
+pub mod reconcile;
 pub mod registry;
 pub mod spec;
 pub mod state;
 pub mod stats;
+pub mod status;
 pub mod storage;
 pub mod system;
+pub mod ticket;
 pub mod transfer;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -55,7 +59,7 @@ pub use firewall::MockInstanceFirewall;
 pub use firewall::{
     DynamicMapping, DynamicMappingRequest, FirewallAction, FirewallPorts, FirewallProtocol,
     InstanceFirewallProvider, InstanceFirewallState, InstanceFirewallTarget,
-    MAX_DYNAMIC_TTL_SECONDS, PrivateNetwork, ValidatedRule, instance_network_name,
+    MAX_DYNAMIC_TTL_SECONDS, PrivateNetwork, PublicPort, ValidatedRule, instance_network_name,
     validate_mapping,
 };
 pub use kind::InstanceKind;
@@ -63,7 +67,19 @@ pub use lifecycle::{
     CloneRequest, InstanceAllocation, InstanceConfiguration, InstanceMount, LifecycleProvider,
     MigrateDiskRequest, MigrateRequest, RebuildRequest, ResizeRequest,
 };
+pub use location::{LocationKind, LocationPurpose, StorageLocation};
 pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider, OsImage};
+#[cfg(any(test, feature = "mock"))]
+pub use status::MockStatusProvider;
+pub use status::{
+    FirewallSnapshot, InstanceSnapshot, LocationSnapshot, NodeReadings, PoolSnapshot,
+    ProviderStatus, ServiceHealth, SnapshotInput, StatusProvider, StatusSnapshot,
+    assemble_snapshot,
+};
+pub use ticket::{
+    MintedTicket, TICKET_FAILURE_LIMIT, TICKET_TTL_SECONDS, TicketAction, TicketClaims,
+    TicketError, TicketManager,
+};
 pub use transfer::{ExportRequest, ImportRequest, TransferProvider};
 
 #[cfg(any(test, feature = "mock"))]
@@ -81,8 +97,8 @@ pub use spec::InstanceSpec;
 pub use state::InstanceState;
 pub use stats::{InstanceStats, NodeStats, StoragePoolUsage};
 pub use storage::{
-    DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
-    VolumeInfo,
+    DiskResizeResult, OrphanedDiskInfo, PoolConfig, PoolInfo, PoolSource, RaidArrayInfo,
+    SmartDiskInfo, StorageProvider, VolumeInfo,
 };
 pub use system::{NodeDiagnostics, NodeSystemInfo};
 

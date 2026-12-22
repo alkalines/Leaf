@@ -5,6 +5,7 @@ members = [
     "crates/shared/config",
     "crates/shared/telemetry",
     "crates/proto",
+    "crates/agent-api",
     "crates/domain/domain-access",
     "crates/domain/domain-extensions",
     "crates/domain/domain-sessions",
@@ -131,6 +132,7 @@ leaf-kernel = { path = "crates/shared/kernel" }
 leaf-config = { path = "crates/shared/config" }
 leaf-telemetry = { path = "crates/shared/telemetry" }
 leaf-proto = { path = "crates/proto" }
+agent-api = { path = "crates/agent-api" }
 domain-users = { path = "crates/domain/domain-users" }
 domain-nodes = { path = "crates/domain/domain-nodes" }
 domain-servers = { path = "crates/domain/domain-servers" }

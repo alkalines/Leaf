@@ -6,8 +6,14 @@
 //! fork's own HTTP surface.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+use agent_core::location::{LocationKind, LocationPurpose};
+use agent_core::status::{
+    InstanceSnapshot, LocationSnapshot, ProviderStatus, ServiceHealth, StatusProvider,
+};
 use std::time::{Duration, Instant};
 
 use agent_core::backups::{
@@ -43,7 +49,10 @@ use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use wings_shim::{BackupRecord, InstallScript, RestoreRecord, ServerRecord, Shim};
+use wings_shim::{
+    BackupRecord, GameRuntimeSpec, InstallScript, RestoreRecord, RuntimeResources, ServerRecord,
+    Shim,
+};
 
 use crate::files::{
     ArchiveEntry, ExtractedEntry, ExtractedKind, HttpFetcher, UrlFetcher, archive_tree,
@@ -218,12 +227,12 @@ fn transfer_metadata(spec: &InstanceSpec, record: &ServerRecord) -> Value {
             "extras": Value::Object(extras),
         },
         "record": {
-            "settings": record.settings,
-            "process_configuration": record.process_configuration,
+            "settings": record.runtime.settings,
+            "process_configuration": record.runtime.process_configuration,
             "install": {
-                "container_image": record.install.container_image,
-                "entrypoint": record.install.entrypoint,
-                "script": record.install.script,
+                "container_image": record.runtime.install.container_image,
+                "entrypoint": record.runtime.install.entrypoint,
+                "script": record.runtime.install.script,
             },
         },
     })
@@ -291,12 +300,22 @@ fn parse_transfer_metadata(
     };
     let record = ServerRecord {
         uuid: uuid.to_owned(),
-        settings,
-        process_configuration,
-        install: InstallScript {
-            container_image: text("container_image")?,
-            entrypoint: text("entrypoint")?,
-            script: text("script")?,
+        kind: InstanceKind::Game,
+        resources: RuntimeResources {
+            cores: spec.cores(),
+            memory_mb: spec.memory_mb(),
+            disk_gb: spec.disk_gb(),
+        },
+        image: spec.image().to_owned(),
+        network_addresses: Vec::new(),
+        runtime: GameRuntimeSpec {
+            settings,
+            process_configuration,
+            install: InstallScript {
+                container_image: text("container_image")?,
+                entrypoint: text("entrypoint")?,
+                script: text("script")?,
+            },
         },
         state: InstanceState::Stopped,
     };
@@ -392,7 +411,7 @@ impl WingsProvider {
             let Some(state) = servers.get_mut(uuid) else {
                 return;
             };
-            mutate(&mut state.record.settings);
+            mutate(state.record.settings_mut());
             state.record.clone()
         };
         self.shim.put(record);
@@ -451,8 +470,10 @@ fn outgoing_network_name(ip: &str) -> String {
 fn state_of(name: &str) -> InstanceState {
     match name {
         "running" => InstanceState::Running,
-        "starting" | "installing" | "restoring_backup" => InstanceState::Provisioning,
-        "stopping" | "offline" => InstanceState::Stopped,
+        "starting" => InstanceState::Starting,
+        "stopping" => InstanceState::Stopping,
+        "installing" | "restoring_backup" => InstanceState::Provisioning,
+        "offline" => InstanceState::Stopped,
         _ => InstanceState::Error,
     }
 }
@@ -582,11 +603,30 @@ fn install_for(spec: &InstanceSpec) -> InstallScript {
 fn record_for(uuid: &str, spec: &InstanceSpec) -> ServerRecord {
     ServerRecord {
         uuid: uuid.to_owned(),
-        settings: settings_for(uuid, spec),
-        process_configuration: process_configuration(spec),
-        install: install_for(spec),
+        kind: spec.kind(),
+        resources: RuntimeResources {
+            cores: spec.cores(),
+            memory_mb: spec.memory_mb(),
+            disk_gb: spec.disk_gb(),
+        },
+        image: spec.image().to_owned(),
+        network_addresses: network_addresses_for_spec(spec),
+        runtime: GameRuntimeSpec {
+            settings: settings_for(uuid, spec),
+            process_configuration: process_configuration(spec),
+            install: install_for(spec),
+        },
         state: InstanceState::Stopped,
     }
+}
+
+/// The network addresses a game server's spec names.
+fn network_addresses_for_spec(spec: &InstanceSpec) -> Vec<String> {
+    let Some(port) = spec.extras().get("port") else {
+        return Vec::new();
+    };
+    let ip = spec.extras().get("ip").map_or("0.0.0.0", String::as_str);
+    vec![format!("{ip}:{port}")]
 }
 
 /// Small helper so the record builder reads in one expression.
@@ -655,9 +695,23 @@ fn record_for_config(
 
     ServerRecord {
         uuid: uuid.to_owned(),
-        settings,
-        process_configuration,
-        install: install_for(spec),
+        kind: InstanceKind::Game,
+        resources: RuntimeResources {
+            cores: config.cores,
+            memory_mb: config.memory_mb,
+            disk_gb: config.disk_gb,
+        },
+        image: config.image.clone(),
+        network_addresses: config
+            .allocations
+            .iter()
+            .map(|allocation| format!("{}:{}", allocation.ip, allocation.port))
+            .collect(),
+        runtime: GameRuntimeSpec {
+            settings,
+            process_configuration,
+            install: install_for(spec),
+        },
         state: InstanceState::Stopped,
     }
 }
@@ -883,6 +937,102 @@ impl InstanceProvider for WingsProvider {
             .console(uuid_of(id))
             .await
             .map_err(|error| domain_error(&error))
+    }
+}
+
+#[async_trait]
+impl StatusProvider for WingsProvider {
+    fn supports_status(&self) -> bool {
+        true
+    }
+
+    async fn snapshot(&self) -> Result<ProviderStatus, DomainError> {
+        let servers = match self.client.servers().await {
+            Ok(servers) => servers,
+            Err(error) => {
+                return Ok(ProviderStatus {
+                    service: ServiceHealth {
+                        service: "wings".to_owned(),
+                        healthy: false,
+                        version: None,
+                        error: Some(error.to_string()),
+                    },
+                    ..ProviderStatus::default()
+                });
+            }
+        };
+        let instances = servers.into_iter().filter_map(instance_snapshot).collect();
+        let locations = vec![self.data_location()];
+        Ok(ProviderStatus {
+            service: ServiceHealth {
+                service: "wings".to_owned(),
+                healthy: true,
+                version: None,
+                error: None,
+            },
+            instances,
+            pools: Vec::new(),
+            locations,
+        })
+    }
+}
+
+/// Turn one Wings server response into a snapshot reading.
+fn instance_snapshot(server: crate::WingsServerResponse) -> Option<InstanceSnapshot> {
+    let provider_id = server.configuration.uuid;
+    if provider_id.is_empty() {
+        return None;
+    }
+    let utilization = server.utilization;
+    let memory_limit_mb = if utilization.memory_limit_bytes > 0 {
+        Some(utilization.memory_limit_bytes / (1024 * 1024))
+    } else if server.configuration.build.memory_limit > 0 {
+        Some(server.configuration.build.memory_limit)
+    } else {
+        None
+    };
+    Some(InstanceSnapshot {
+        provider_id,
+        kind: InstanceKind::Game,
+        state: state_of(&server.state),
+        uptime_seconds: utilization.uptime / 1_000,
+        rx_bytes: utilization.network.rx_bytes,
+        tx_bytes: utilization.network.tx_bytes,
+        cpu_percent: Some(utilization.cpu_absolute),
+        memory_used_mb: Some(utilization.memory_bytes / (1024 * 1024)),
+        memory_limit_mb,
+        disk_used_bytes: Some(utilization.disk_bytes),
+    })
+}
+
+/// The disk capacity and free space of the filesystem holding `path`.
+fn host_capacity(path: &Path) -> Option<(u64, u64)> {
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let disk = disks
+        .iter()
+        .filter(|disk| canonical.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())?;
+    Some((disk.total_space(), disk.available_space()))
+}
+
+impl WingsProvider {
+    /// The game data location: the data directory with its capacity and usage.
+    fn data_location(&self) -> LocationSnapshot {
+        let used_bytes = directory_size(&self.data_directory);
+        let (total_bytes, free_bytes) = host_capacity(&self.data_directory)
+            .map_or((None, None), |(total, free)| (Some(total), Some(free)));
+        LocationSnapshot {
+            name: "game-data".to_owned(),
+            kind: LocationKind::Directory,
+            path: Some(self.data_directory.to_string_lossy().into_owned()),
+            source: None,
+            purpose: LocationPurpose::GameData,
+            pool_driver: None,
+            total_bytes,
+            used_bytes: Some(used_bytes),
+            free_bytes,
+        }
     }
 }
 
@@ -1461,7 +1611,7 @@ impl LifecycleProvider for WingsProvider {
         )?;
         let suspended = existing_record
             .as_ref()
-            .and_then(|record| record.settings.get("suspended"))
+            .and_then(|record| record.settings().get("suspended"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let record = record_for_config(uuid, &spec, &config, suspended);
@@ -1917,6 +2067,33 @@ mod tests {
                 ("POST", path) if path.ends_with("/sync") => {
                     self.lock().syncs += 1;
                     Ok("{}".to_owned())
+                }
+                ("GET", "/api/servers") => {
+                    let state = self.lock();
+                    let list: Vec<Value> = state
+                        .servers
+                        .iter()
+                        .map(|(uuid, current)| {
+                            json!({
+                                "state": current,
+                                "is_suspended": false,
+                                "utilization": {
+                                    "cpu_absolute": 10.0,
+                                    "memory_bytes": 1_048_576,
+                                    "memory_limit_bytes": 536_870_912,
+                                    "disk_bytes": 1_073_741_824,
+                                    "uptime": 120_000,
+                                    "network": { "rx_bytes": 100, "tx_bytes": 200 },
+                                },
+                                "configuration": {
+                                    "uuid": uuid,
+                                    "build": { "memory_limit": 512 },
+                                    "container": { "image": "pelican:vanilla" },
+                                },
+                            })
+                        })
+                        .collect();
+                    Ok(Value::Array(list).to_string())
                 }
                 ("GET", path) if path.starts_with("/api/servers/") => {
                     let uuid = path.trim_start_matches("/api/servers/");
@@ -2455,7 +2632,7 @@ mod tests {
         {
             let servers = provider.servers();
             let state = servers.get(id.as_str()).expect("tracked");
-            assert_eq!(state.record.settings["skip_egg_scripts"], true);
+            assert_eq!(state.record.runtime.settings["skip_egg_scripts"], true);
         }
 
         provider
@@ -2609,8 +2786,8 @@ mod tests {
         {
             let servers = provider.servers();
             let state = servers.get("rec-1").expect("the server is tracked");
-            assert_eq!(state.record.settings["meta"]["name"], "Recovered");
-            assert_eq!(state.record.install.script, "echo restore\n");
+            assert_eq!(state.record.runtime.settings["meta"]["name"], "Recovered");
+            assert_eq!(state.record.runtime.install.script, "echo restore\n");
         }
         assert_eq!(fake.lock().syncs, 1, "wings is asked to sync the server");
         assert!(
@@ -2666,15 +2843,21 @@ mod tests {
         {
             let servers = provider.servers();
             let state = servers.get(id.as_str()).expect("tracked");
-            assert_eq!(state.record.settings["build"]["memory_limit"], 2048);
-            assert_eq!(state.record.settings["container"]["image"], "pelican:paper");
+            assert_eq!(state.record.runtime.settings["build"]["memory_limit"], 2048);
             assert_eq!(
-                state.record.settings["environment"]["SERVER_MEMORY"],
+                state.record.runtime.settings["container"]["image"],
+                "pelican:paper"
+            );
+            assert_eq!(
+                state.record.runtime.settings["environment"]["SERVER_MEMORY"],
                 "2048"
             );
-            assert_eq!(state.record.settings["mounts"][0]["target"], "/data");
             assert_eq!(
-                state.record.process_configuration["startup"]["done"][0],
+                state.record.runtime.settings["mounts"][0]["target"],
+                "/data"
+            );
+            assert_eq!(
+                state.record.runtime.process_configuration["startup"]["done"][0],
                 "Done"
             );
             assert_eq!(state.spec.memory_mb(), 2048);
@@ -2708,7 +2891,7 @@ mod tests {
         {
             let servers = provider.servers();
             let state = servers.get(id.as_str()).expect("tracked");
-            assert_eq!(state.record.settings["suspended"], true);
+            assert_eq!(state.record.runtime.settings["suspended"], true);
         }
         provider
             .set_suspended(&id, false)
@@ -2717,7 +2900,7 @@ mod tests {
         {
             let servers = provider.servers();
             let state = servers.get(id.as_str()).expect("tracked");
-            assert_eq!(state.record.settings["suspended"], false);
+            assert_eq!(state.record.runtime.settings["suspended"], false);
         }
         assert_eq!(fake.lock().syncs, 2);
         let _ = std::fs::remove_dir_all(&directory);
@@ -2811,13 +2994,19 @@ mod tests {
         {
             let servers = target.servers();
             let state = servers.get(id.as_str()).expect("the server is tracked");
-            assert_eq!(state.record.settings["meta"]["name"], "Mine");
-            assert_eq!(state.record.settings["invocation"], "java -jar server.jar");
+            assert_eq!(state.record.runtime.settings["meta"]["name"], "Mine");
             assert_eq!(
-                state.record.settings["container"]["image"],
+                state.record.runtime.settings["invocation"],
+                "java -jar server.jar"
+            );
+            assert_eq!(
+                state.record.runtime.settings["container"]["image"],
                 "pelican:vanilla"
             );
-            assert_eq!(state.record.settings["environment"]["SERVER_PORT"], "25565");
+            assert_eq!(
+                state.record.runtime.settings["environment"]["SERVER_PORT"],
+                "25565"
+            );
             assert_eq!(state.spec.cores(), 1);
         }
         assert_eq!(
@@ -3083,5 +3272,116 @@ mod tests {
             vec!["ip-10-0-0-20".to_owned()]
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+    #[tokio::test]
+    async fn snapshot_reports_instances_locations_and_service_health() {
+        let directory = temp_directory("status");
+        let fake = FakeFork::default();
+        {
+            let mut state = fake.lock();
+            state
+                .servers
+                .insert("game-starting".to_owned(), "starting".to_owned());
+            state
+                .servers
+                .insert("game-stopping".to_owned(), "stopping".to_owned());
+            state
+                .servers
+                .insert("game-running".to_owned(), "running".to_owned());
+        }
+        let provider = provider_with_directory(fake, directory.clone());
+        std::fs::create_dir_all(directory.join("game-running")).expect("the server directory");
+        std::fs::write(directory.join("game-running/level.dat"), vec![0_u8; 100])
+            .expect("the server file");
+
+        let status = agent_core::status::StatusProvider::snapshot(&provider)
+            .await
+            .expect("a snapshot");
+
+        assert_eq!(status.service.service, "wings");
+        assert!(status.service.healthy);
+        let by_provider: BTreeMap<&str, InstanceState> = status
+            .instances
+            .iter()
+            .map(|instance| (instance.provider_id.as_str(), instance.state))
+            .collect();
+        assert_eq!(by_provider["game-starting"], InstanceState::Starting);
+        assert_eq!(by_provider["game-stopping"], InstanceState::Stopping);
+        assert_eq!(by_provider["game-running"], InstanceState::Running);
+        let running = status
+            .instances
+            .iter()
+            .find(|instance| instance.provider_id == "game-running")
+            .expect("the running server");
+        assert_eq!(running.kind, InstanceKind::Game);
+        assert_eq!(running.uptime_seconds, 120);
+        assert_eq!(running.rx_bytes, 100);
+        assert_eq!(running.tx_bytes, 200);
+
+        let location = status
+            .locations
+            .iter()
+            .find(|location| location.path.as_deref() == Some(directory.to_string_lossy().as_ref()))
+            .expect("the game data location");
+        assert_eq!(location.used_bytes, Some(100));
+        assert!(
+            location.total_bytes.is_some_and(|total| total > 0),
+            "capacity is reported when the host can measure it"
+        );
+        assert_eq!(
+            location.path.as_deref(),
+            Some(directory.to_string_lossy().as_ref())
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    struct UnreachableFork;
+
+    #[async_trait]
+    impl WingsTransport for UnreachableFork {
+        async fn request(
+            &self,
+            _method: &str,
+            _path: &str,
+            _body: Option<&str>,
+        ) -> Result<String, WingsError> {
+            Err(WingsError::Transport("connection refused".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_wings_reports_unhealthy_with_the_reason() {
+        let transport: Arc<dyn WingsTransport> = Arc::new(UnreachableFork);
+        let provider = WingsProvider::new(
+            WingsClient::new(transport),
+            Shim::new(wings_shim::Credentials::new("id", "token")),
+        );
+        let status = agent_core::status::StatusProvider::snapshot(&provider)
+            .await
+            .expect("a snapshot with an unhealthy service");
+
+        assert!(!status.service.healthy);
+        assert!(
+            status
+                .service
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("connection refused")),
+            "{:?}",
+            status.service.error
+        );
+        assert_eq!(status.instances, Vec::new());
+    }
+
+    #[test]
+    fn the_wings_provider_declares_status_support() {
+        let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
+        let provider = WingsProvider::new(
+            WingsClient::new(transport),
+            Shim::new(wings_shim::Credentials::new("id", "token")),
+        );
+        assert!(agent_core::status::StatusProvider::supports_status(
+            &provider
+        ));
     }
 }

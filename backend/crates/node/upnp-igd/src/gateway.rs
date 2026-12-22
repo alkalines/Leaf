@@ -206,6 +206,7 @@ mod tests {
             public_ip: Some(Ipv4Addr::new(203, 0, 113, 20)),
             public_ipv6: None,
             public_ipv6_prefix: None,
+            public_ports: Vec::new(),
         };
         firewall
             .apply_rules(

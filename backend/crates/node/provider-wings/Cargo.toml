@@ -9,6 +9,7 @@ publish.workspace = true
 agent-core.workspace = true
 leaf-kernel.workspace = true
 reqwest.workspace = true
+sysinfo.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 async-trait.workspace = true
