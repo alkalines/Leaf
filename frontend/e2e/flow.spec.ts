@@ -21,6 +21,7 @@ const admin = {
 
 test("an administrator brings a node online and a user runs a server on it", async ({
   page,
+  request,
 }) => {
   const suffix = Date.now()
   const ownerEmail = `owner-${suffix}@example.com`
@@ -66,6 +67,24 @@ test("an administrator brings a node online and a user runs a server on it", asy
     page.getByRole("cell", { name: "10.0.0.11:25565", exact: true }),
   ).toBeVisible()
 
+  // A container runs from an egg, and the egg list is permission-gated: the
+  // root administrator seeds the egg and the role that reads it before
+  // signing out.
+  const eggName = `vanilla-${suffix}`
+  const egg = await page.request.post("/api/v1/eggs", {
+    data: {
+      name: eggName,
+      docker_images: ["ghcr.io/pelican/vanilla:latest"],
+      startup_commands: ["java -jar server.jar"],
+    },
+  })
+  expect(egg.ok()).toBeTruthy()
+  const role = await page.request.post("/api/v1/roles", {
+    data: { name: `server-creator-${suffix}`, permissions: ["egg list"] },
+  })
+  expect(role.ok()).toBeTruthy()
+  const roleId = (await role.json()).id as string
+
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Logout" }).click()
 
@@ -78,10 +97,32 @@ test("an administrator brings a node online and a user runs a server on it", asy
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
 
+  // The administrator grants the new account the egg-list role from a separate
+  // API session, so the page stays signed in as the owner.
+  const adminLogin = await request.post("/api/v1/sessions", {
+    data: { email: admin.email, password: admin.password },
+  })
+  expect(adminLogin.ok()).toBeTruthy()
+  const accounts = await request.get("/api/v1/users", {
+    params: { search: ownerEmail, per_page: 10 },
+  })
+  expect(accounts.ok()).toBeTruthy()
+  const listed = (await accounts.json()).data as { id: string; email: string }[]
+  const owner = listed.find((account) => account.email === ownerEmail)
+  if (!owner) {
+    throw new Error(`the owner ${ownerEmail} is listed`)
+  }
+  const assigned = await request.post(`/api/v1/users/${owner.id}/roles`, {
+    data: { role_id: roleId },
+  })
+  expect(assigned.ok()).toBeTruthy()
+
   await page.getByRole("button", { name: "Servers", exact: true }).click()
   await page.getByRole("link", { name: "Containers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("browser-server")
+  await page.locator("#egg").click()
+  await page.getByRole("option", { name: eggName, exact: true }).click()
   await page.getByRole("button", { name: "Create" }).click()
 
   await expect(page.getByRole("cell", { name: "running" })).toBeVisible({

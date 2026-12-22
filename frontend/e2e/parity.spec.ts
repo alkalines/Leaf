@@ -74,17 +74,19 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     page.getByRole("heading", { name: "Operating Systems", exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByRole("heading", { name: "OS Templates", exact: true }),
+    page.getByRole("heading", { name: "Local templates", exact: true }),
   ).toBeVisible()
   const suffix = Date.now()
-  await page.getByRole("button", { name: "Add template" }).click()
+  await page.getByRole("button", { name: "Add local template" }).click()
   const templateSheet = page.getByRole("dialog")
-  await templateSheet.locator("#template-name").fill(`ubuntu-${suffix}.qcow2`)
-  await templateSheet.locator("#template-distribution").fill("Ubuntu")
-  await templateSheet.locator("#template-version").fill("24.04")
+  await templateSheet.getByRole("button", { name: "URL", exact: true }).click()
   await templateSheet
     .locator("#template-source")
     .fill("https://example.test/ubuntu.qcow2")
+  await templateSheet.locator("#template-name").fill(`ubuntu-${suffix}.qcow2`)
+  await templateSheet.locator("#template-distribution").fill("Ubuntu")
+  await templateSheet.locator("#template-release").fill("24.04")
+  await templateSheet.locator("#template-variant").fill("cloud")
   await templateSheet.getByRole("button", { name: "Add", exact: true }).click()
   await expect(
     page.getByText(`ubuntu-${suffix}.qcow2`, { exact: true }),
