@@ -17,7 +17,8 @@ export type FormSheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
-  description?: string
+  /// The record or selection the form acts on, such as a volume name.
+  target?: string
   submitLabel: string
   pending?: boolean
   error?: unknown
@@ -25,12 +26,13 @@ export type FormSheetProps = {
   children: ReactNode
 }
 
-/// A right-side sheet with a title, an error line, and cancel/save actions.
+/// A right-side sheet with a title, the record it acts on, an error line, and
+/// cancel/save actions.
 export function FormSheet({
   open,
   onOpenChange,
   title,
-  description,
+  target,
   submitLabel,
   pending = false,
   error,
@@ -39,12 +41,13 @@ export function FormSheet({
 }: FormSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right">
+      <SheetContent
+        side="right"
+        {...(target ? {} : { "aria-describedby": undefined })}
+      >
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>
-          {description ? (
-            <SheetDescription>{description}</SheetDescription>
-          ) : null}
+          {target ? <SheetDescription>{target}</SheetDescription> : null}
         </SheetHeader>
         <ErrorAlert error={error} />
         <form

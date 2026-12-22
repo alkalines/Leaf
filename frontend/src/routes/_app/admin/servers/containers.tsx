@@ -11,10 +11,5 @@ export const Route = createFileRoute("/_app/admin/servers/containers")({
 })
 
 function ContainersScreen() {
-  return (
-    <AdminPlaceholder
-      title="Containers"
-      description="Container management is being built with the Pelican parity work."
-    />
-  )
+  return <AdminPlaceholder title="Containers" />
 }

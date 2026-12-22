@@ -7,10 +7,5 @@ export const Route = createFileRoute("/_app/admin/billing/payment-gateways")({
   beforeLoad: async ({ context }) => {
     await requireAdminPermission(context.queryClient, [ROOT_ADMIN_PERMISSION])
   },
-  component: () => (
-    <AdminPlaceholder
-      title="Payment Gateways"
-      description="Payment gateway configuration is being built."
-    />
-  ),
+  component: () => <AdminPlaceholder title="Payment Gateways" />,
 })

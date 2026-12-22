@@ -33,7 +33,6 @@ import {
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
@@ -296,10 +295,7 @@ export function AdminOrganizationsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Organizations"
-        description="Inspect organizations, their members, invitations, and SSO providers."
-      />
+      <AdminPageHeader title="Organizations" />
 
       <ErrorAlert error={failure} />
 
@@ -347,13 +343,13 @@ export function AdminOrganizationsScreen() {
             if (!open) setSelected(null)
           }}
         >
-          <SheetContent side="right" className="sm:max-w-2xl">
+          <SheetContent
+            side="right"
+            className="sm:max-w-2xl"
+            aria-describedby={undefined}
+          >
             <SheetHeader>
               <SheetTitle>{selected.name}</SheetTitle>
-              <SheetDescription>
-                Update the organization and manage its memberships, invitations,
-                and SSO providers.
-              </SheetDescription>
             </SheetHeader>
 
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
@@ -478,7 +474,7 @@ export function AdminOrganizationsScreen() {
           open={addingMember}
           onOpenChange={setAddingMember}
           title="Add member"
-          description={`Add an account to ${selected.name}.`}
+          target={selected.name}
           submitLabel="Add"
           pending={addMember.isPending}
           error={addMember.error}

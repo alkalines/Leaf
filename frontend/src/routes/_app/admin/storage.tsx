@@ -473,10 +473,7 @@ function StorageScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Storage"
-        description="Storage pools, servers, volumes, orphaned disks, and mounts."
-      />
+      <AdminPageHeader title="Storage" />
       <ErrorAlert error={failure} />
 
       {canStorage || canVolumes ? (
@@ -515,7 +512,6 @@ function StorageScreen() {
         open={creatingPool}
         onOpenChange={setCreatingPool}
         title="Add pool"
-        description="Register a storage pool."
         submitLabel="Create pool"
         pending={createPool.isPending}
         error={createPool.error}
@@ -554,7 +550,6 @@ function StorageScreen() {
         open={creatingServer}
         onOpenChange={setCreatingServer}
         title="Add storage server"
-        description="Register a remote storage server."
         submitLabel="Add storage server"
         pending={createServer.isPending}
         error={createServer.error}
@@ -593,7 +588,6 @@ function StorageScreen() {
         open={creatingVolume}
         onOpenChange={setCreatingVolume}
         title="Add volume"
-        description="Create a volume in a storage pool."
         submitLabel="Create volume"
         pending={createVolumeAction.isPending}
         error={createVolumeAction.error}
@@ -651,9 +645,7 @@ function StorageScreen() {
           }
         }}
         title="Attach volume"
-        description={
-          attaching ? `Attach ${attaching.name} to a server.` : undefined
-        }
+        target={attaching?.name}
         submitLabel="Attach"
         pending={attach.isPending}
         error={attach.error}
@@ -684,9 +676,7 @@ function StorageScreen() {
           }
         }}
         title="Resize volume"
-        description={
-          resizing ? `Change the size of ${resizing.name}.` : undefined
-        }
+        target={resizing?.name}
         submitLabel="Resize"
         pending={resize.isPending}
         error={resize.error}

@@ -13,17 +13,15 @@ import {
 } from "@/components/ui/empty"
 import { errorMessage } from "@/lib/api"
 
-/// The heading block every screen opens with: one clear title, an optional
-/// description, and the primary actions aligned to the right.
+/// The heading block every screen opens with: one clear title and the primary
+/// actions aligned to the right.
 export function PageHeader({
   title,
-  description,
   actions,
   eyebrow,
   className,
 }: {
   title: string
-  description?: string
   actions?: React.ReactNode
   eyebrow?: string
   className?: string
@@ -32,7 +30,7 @@ export function PageHeader({
     <header
       data-slot="page-header"
       className={cn(
-        "flex flex-wrap items-start justify-between gap-4",
+        "flex flex-wrap items-center justify-between gap-4",
         className,
       )}
     >
@@ -43,11 +41,6 @@ export function PageHeader({
           </p>
         ) : null}
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {description ? (
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            {description}
-          </p>
-        ) : null}
       </div>
       {actions ? (
         <div className="flex shrink-0 items-center gap-2">{actions}</div>
@@ -115,10 +108,10 @@ export function LoadingText({
 
 /// A titled group of settings rows with one bordered surface around them.
 /// Pass `error` to show an API failure inside the surface, and
-/// `surfaceClassName` when the body is free-form instead of divided rows.
+/// `surfaceClassName` when the body is free-form instead of divided rows. A
+/// group without content renders only its heading and actions.
 export function SettingsGroup({
   title,
-  description,
   actions,
   error,
   surfaceClassName,
@@ -126,11 +119,10 @@ export function SettingsGroup({
   className,
 }: {
   title: string
-  description?: string
   actions?: React.ReactNode
   error?: unknown
   surfaceClassName?: string
-  children: React.ReactNode
+  children?: React.ReactNode
   className?: string
 }) {
   return (
@@ -138,26 +130,21 @@ export function SettingsGroup({
       data-slot="settings-group"
       className={cn("flex flex-col gap-3", className)}
     >
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-sm font-medium">{title}</h2>
-          {description ? (
-            <p className="max-w-2xl text-sm text-muted-foreground">
-              {description}
-            </p>
-          ) : null}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-medium">{title}</h2>
         {actions ? (
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         ) : null}
       </div>
-      <Surface className={surfaceClassName ?? "divide-y divide-border"}>
-        <ErrorAlert
-          error={error}
-          className={surfaceClassName ? undefined : "px-4 py-3"}
-        />
-        {children}
-      </Surface>
+      {children || error ? (
+        <Surface className={surfaceClassName ?? "divide-y divide-border"}>
+          <ErrorAlert
+            error={error}
+            className={surfaceClassName ? undefined : "px-4 py-3"}
+          />
+          {children}
+        </Surface>
+      ) : null}
     </section>
   )
 }
@@ -203,8 +190,9 @@ export function SettingsCard({
   )
 }
 
-/// One settings row: label and description on the left, the control on the
-/// right. Stacks vertically on narrow screens.
+/// One settings row: the label on the left, the control on the right. Pass a
+/// `description` only for a unit, a limit, or an effect the label does not
+/// state. Stacks vertically on narrow screens.
 export function SettingsRow({
   title,
   description,
