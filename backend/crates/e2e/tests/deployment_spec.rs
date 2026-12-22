@@ -706,6 +706,85 @@ fn wings_points_at_the_private_shim_and_uses_a_mounted_credential() {
         !compose_text.contains("leaf-dev-token"),
         "docker-compose.yml must not embed a development token"
     );
+    let wings_template = read_repo("docker/wings-config.yml");
+    for key in [
+        "log_directory: /var/lib/pelican/logs",
+        "directory: /var/lib/pelican/etc",
+        "directory: /var/lib/pelican/etc/machine-id",
+    ] {
+        assert!(
+            wings_template.contains(key),
+            "wings writes only under the host-shared data root: {key}"
+        );
+    }
+}
+
+#[test]
+fn the_agent_shares_the_credential_owner_with_wings() {
+    let compose = compose();
+    let agent = service(&compose, "node-agent");
+    let wings = service(&compose, "wings");
+    let wings_user = user(wings).expect("the wings service names its uid");
+    assert_eq!(
+        user(agent).as_deref(),
+        Some(wings_user.as_str()),
+        "the agent runs as the uid that owns the 0600 node-local credential file Wings reads"
+    );
+    assert_eq!(
+        wings_user, "10005:10005",
+        "the credential file owner is the Wings uid"
+    );
+    let justfile = read_repo("justfile");
+    assert!(
+        justfile.contains("chown -R 10005:10005 /etc/leaf /var/lib/leaf /run/secrets"),
+        "node-up hands the agent's volumes to the credential owner"
+    );
+    assert!(
+        justfile.contains("chown 10005:10005 \"$f\"; chmod 600 \"$f\""),
+        "node-up creates the node-local credential owned by the credential owner"
+    );
+}
+
+#[test]
+fn the_toolchain_service_is_opt_in() {
+    let compose = compose();
+    let backend = service(&compose, "backend");
+    let backend_profiles = profiles(backend);
+    assert!(
+        backend_profiles
+            .iter()
+            .any(|profile| profile == "toolchain"),
+        "the backend toolchain container is opt-in: {backend_profiles:?}"
+    );
+    assert!(
+        !is_node_service(backend) && !backend_profiles.iter().any(|profile| profile == "dev"),
+        "neither the dev nor the node stack starts the backend toolchain container"
+    );
+    let justfile = read_repo("justfile");
+    assert!(
+        justfile.contains("compose --profile node up -d --wait {{node-services}}"),
+        "node-up starts only the node services"
+    );
+}
+
+#[test]
+fn node_up_demands_wings_owned_data_roots() {
+    let justfile = read_repo("justfile");
+    assert!(
+        justfile.contains(
+            "/var/lib/pelican/volumes /var/lib/pelican/archives /var/lib/pelican/backups /tmp/pelican"
+        ),
+        "node-up checks every Wings data root before starting the node services"
+    );
+    assert!(
+        justfile.contains("not owned by the Wings uid 10005; run: sudo bash scripts/setup-host.sh"),
+        "node-up names the setup-host fix when a Wings data root has the wrong owner"
+    );
+    let setup = read_repo("scripts/setup-host.sh");
+    assert!(
+        setup.contains("chown -R \"${WINGS_UID}:${WINGS_UID}\" /var/lib/pelican /tmp/pelican"),
+        "setup-host.sh converges the ownership of content an earlier root-run Wings wrote"
+    );
 }
 
 #[test]

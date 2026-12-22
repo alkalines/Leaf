@@ -113,16 +113,21 @@ RUN apt-get update \
 
 # Private IPC directories are world-writable because the isolated services run
 # as different UIDs and share the volume; every connection authenticates with
-# the node-local token the entrypoint stores in <dir>/token. The state and
-# data-root layout holds multiple roots under /var/lib/leaf (volumes, backups)
-# and the Pelican paths under /var/lib/pelican.
+# the node-local token the entrypoint stores in <dir>/token. The agent's
+# directories and the Pelican data roots belong to uid 10005, the uid the agent
+# and Wings share because the 0600 node-local credential file they both read is
+# owned by it; named volumes created from this image inherit that owner. The
+# state and data-root layout holds multiple roots under /var/lib/leaf (volumes,
+# backups) and the Pelican paths under /var/lib/pelican.
 RUN install -d -m 0777 \
         /run/leaf/firewall /run/leaf/incus /run/leaf/docker \
         /run/leaf/game /run/leaf/host-facts /run/leaf/upnp \
-    && install -d -m 0755 \
-        /etc/leaf /etc/leaf/pki \
-        /var/lib/leaf /var/lib/leaf/volumes /var/lib/leaf/backups /var/lib/leaf/firewall \
+    && install -d -m 0755 -o 10005 -g 10005 \
+        /etc/leaf /etc/leaf/pki /run/secrets \
+        /var/lib/leaf /var/lib/leaf/volumes /var/lib/leaf/backups \
         /var/lib/pelican /var/lib/pelican/volumes /var/lib/pelican/archives /var/lib/pelican/backups \
+    && install -d -m 0755 \
+        /var/lib/leaf/firewall \
         /tmp/pelican
 
 COPY --chmod=0755 --from=rust-build /out/bin/leaf-agent /usr/local/bin/leaf-agent

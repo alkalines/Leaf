@@ -1,0 +1,82 @@
+# The Wings config template `just node-up` seeds into the node-1-wings-config
+# volume; `docker/node-entrypoint.sh` renders the runtime config from it,
+# overriding `remote`, `token_id` and `token` with the private shim endpoint
+# and the node-local credential. Like the WSL template in scripts/setup-wsl.sh
+# but with the Docker node's endpoints (the API answers on the game network;
+# game-executor dials http://wings:8082), install containers on the host's
+# dedicated IPv4-only leaf-install bridge, and the writable paths redirected
+# into the shared data root — see the note under `system`.
+app_name: leaf
+uuid: 00000000-0000-0000-0000-000000000001
+token_id: node-1
+token: replaced-at-runtime
+
+remote: http://game-executor:8081
+remote_query:
+  timeout: 10
+  boot_servers_per_page: 50
+
+api:
+  host: 0.0.0.0
+  port: 8082
+  ssl:
+    enabled: false
+    cert: ""
+    key: ""
+
+system:
+  root_directory: /var/lib/pelican
+  # Wings runs as uid 10005 with every capability dropped, so it cannot write
+  # /var/log/pelican or /etc/pelican. The passwd, group and machine-id files
+  # are Docker bind sources that the host daemon resolves on the host, so they
+  # must live under the host-shared data root (/var/lib/pelican and /tmp/pelican
+  # are the only host bind mounts the wings service carries); the logs ride
+  # along under the same root. This is why the template deliberately differs
+  # from the WSL one in scripts/setup-wsl.sh, where Wings runs as root.
+  log_directory: /var/lib/pelican/logs
+  data: /var/lib/pelican/volumes
+  archive_directory: /var/lib/pelican/archives
+  backup_directory: /var/lib/pelican/backups
+  tmp_directory: /tmp/pelican
+  username: root
+  timezone: America/Sao_Paulo
+  user:
+    uid: 0
+    gid: 0
+    passwd:
+      directory: /var/lib/pelican/etc
+  machine_id:
+    directory: /var/lib/pelican/etc/machine-id
+  disk_check_interval: 0
+  check_permissions_on_boot: false
+  enable_log_rotate: false
+  crash_detection:
+    enabled: false
+  sftp:
+    bind_address: 127.0.0.1
+    bind_port: 2022
+
+docker:
+  network:
+    name: leaf-install
+    # Install containers use a dedicated IPv4-only user-defined bridge, the
+    # same kind of network the panel container uses. Docker's default bridge
+    # and IPv6-enabled bridges reset or stall outbound connections on hosts
+    # without working container IPv6 forwarding/NAT. Game servers still get
+    # their per-instance network from the provider.
+    network_mode: leaf-install
+    IPv6: false
+    ispn: false
+    driver: bridge
+    interfaces:
+      v4:
+        subnet: 172.30.0.0/16
+        gateway: 172.30.0.1
+      v6:
+        subnet: fdba:17c8:6c94::/64
+        gateway: fdba:17c8:6c94::1011
+  registries: {}
+  tmpfs_size: 100
+
+allowed_mounts: []
+allowed_origins: []

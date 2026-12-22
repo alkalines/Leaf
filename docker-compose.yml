@@ -1,3 +1,6 @@
+# The project name pins the Docker volume prefix; `just node-up` seeds the
+# wings template and credential into `alkalines-leaf_node-1-*` by that name.
+name: alkalines-leaf
 services:
   postgres:
     image: postgres:17
@@ -19,11 +22,15 @@ services:
   # cargo-nextest and cargo-hakari. The repository is bind-mounted, so every
   # cargo command runs against the working tree; the cargo-cache volume keeps
   # CARGO_HOME and CARGO_TARGET_DIR between runs. Build it with `just
-  # build-toolchain` so the dev user matches the host uid/gid.
+  # build-toolchain` so the dev user matches the host uid/gid. The `toolchain`
+  # profile keeps this one-shot container out of every `compose up`; the
+  # recipes reach it with `compose run backend …`, which enables the profile of
+  # the service it names.
   backend:
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    profiles: ["toolchain"]
     environment:
       DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
     volumes:
@@ -116,6 +123,11 @@ services:
     profiles: ["node"]
     networks: ["node-net"]
     cap_drop: ["ALL"]
+    # The agent and Wings share uid 10005: the node-local credential file is
+    # mode 0600, so the process that creates it and the process that reads it
+    # must be the same user. The agent drops every capability, including
+    # CAP_DAC_OVERRIDE, so a root agent could not read a file owned by 10005.
+    user: "10005:10005"
     command: ["/usr/local/bin/leaf-agent"]
     environment:
       AGENT_PROVIDER: real

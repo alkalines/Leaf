@@ -202,16 +202,33 @@ agent-real:
 node-up: build-panel
     @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
+    @for dir in /var/lib/pelican /var/lib/pelican/volumes /var/lib/pelican/archives /var/lib/pelican/backups /tmp/pelican; do \
+        [ -d "$dir" ] && [ "$(stat -c %u "$dir")" = 10005 ] || { echo "node-up: $dir is missing or not owned by the Wings uid 10005; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }; \
+    done
     @{{docker-cmd}} network inspect leaf-install >/dev/null 2>&1 || {{docker-cmd}} network create --driver bridge leaf-install
     {{docker-cmd}} compose --profile node build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g)
-    mkdir -p data/pki
+    # The agent and Wings share uid 10005 because the node-local credential file
+    # is mode 0600: the process that creates it and the process that reads it
+    # must be the same user, and the agent drops every capability, so root could
+    # not read a file owned by another uid. A raw run keeps CAP_CHOWN: the
+    # compose services drop ALL capabilities, so they cannot hand the node's
+    # volumes to uid 10005. It also installs the Wings config template into
+    # node-1-wings-config and creates the credential in node-1-secrets when
+    # missing.
+    {{docker-cmd}} run --rm -v "$(pwd)/docker/wings-config.yml:/seed/config.yml:ro" \
+        -v alkalines-leaf_node-1-wings-config:/etc/pelican \
+        -v alkalines-leaf_node-1-config:/etc/leaf \
+        -v alkalines-leaf_node-1-pki:/etc/leaf/pki \
+        -v alkalines-leaf_node-1-state:/var/lib/leaf \
+        -v alkalines-leaf_node-1-secrets:/run/secrets \
+        leaf-node:dev /bin/sh -c 'set -eu; install -m 0644 /seed/config.yml /etc/pelican/config.yml; chown -R 10005:10005 /etc/leaf /var/lib/leaf /run/secrets; f=/run/secrets/wings-credential; [ -f "$f" ] || (umask 077; od -An -tx1 -N32 /dev/urandom | tr -d " \n" > "$f"); chown 10005:10005 "$f"; chmod 600 "$f"'
     # The agent refuses to serve without its own certificate and the CA that
     # verifies the panel; issue them into ./data/pki when missing, then seed
     # only the node's own identity into the node-1-pki volume.
-    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
     [ -f data/pki/node-1.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
     {{docker-cmd}} compose --profile node run --rm -T --no-deps --entrypoint /bin/sh -v "$(pwd)/data/pki:/seed:ro" node-agent -c 'mkdir -p /etc/leaf/pki && cp /seed/ca.pem /seed/node-1.pem /seed/node-1-key.pem /etc/leaf/pki/ && if [ -f /seed/grant-verifying-key ]; then cp /seed/grant-verifying-key /etc/leaf/pki/; fi'
-    {{docker-cmd}} compose --profile node up -d --wait
+    {{docker-cmd}} compose --profile node up -d --wait {{node-services}}
     @for _ in $(seq 1 120); do \
         if bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
             echo "node-up: the node runtime is ready"; exit 0; \

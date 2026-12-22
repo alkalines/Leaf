@@ -11,7 +11,9 @@
 #   /var/lib/pelican/volumes, /var/lib/pelican/archives,
 #   /var/lib/pelican/backups, /tmp/pelican
 #                           Wings paths shared by the game executor (uid 10004)
-#                           and Wings (uid 10005); owned by the Wings UID
+#                           and Wings (uid 10005); owned by the Wings UID, and
+#                           re-run to converge content an earlier root Wings
+#                           left behind
 #   /run/leaf               private IPC mount point on the host
 #
 # The node containers keep their own named volumes for config, PKI, state and
@@ -71,6 +73,10 @@ install -d -m 0755 "${NODE_ROOTS[@]}"
 # a container. The Wings UID owns them; the game executor (uid 10004) can read
 # them to validate workload roots.
 install -d -m 0755 -o "${WINGS_UID}" -g "${WINGS_UID}" "${PELICAN_DIRS[@]}"
+# Existing content keeps whatever owner an earlier root-run Wings gave it
+# (states.json, wings.db, server volumes); converge it so the unprivileged
+# Wings can still write its own state.
+chown -R "${WINGS_UID}:${WINGS_UID}" /var/lib/pelican /tmp/pelican
 
 # The Docker bridge the install containers and Wings use. `just node-up`
 # creates it when missing as well; skip with a clear note when Docker is not

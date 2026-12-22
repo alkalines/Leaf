@@ -239,6 +239,11 @@ The node runtime SHALL run the network-facing agent unprivileged on a bridge net
 - **WHEN** the agent service is inspected
 - **THEN** it runs without host networking, without added capabilities, and without daemon sockets
 
+#### Scenario: Agent and Wings share the credential owner
+
+- **WHEN** the agent and Wings services are inspected
+- **THEN** they run as the same unprivileged uid, so the `0600` node-local credential file both read is owned by that uid
+
 #### Scenario: Firewall executor has only network administration
 
 - **WHEN** the firewall executor is inspected

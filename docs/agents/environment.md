@@ -35,7 +35,7 @@ Incus runs on the host, not inside the node services, so the virtualization stac
 $ sudo bash scripts/setup-host.sh   # or: just node-init
 ```
 
-`just node-up` checks for `/var/lib/incus/unix.socket` and `/var/run/docker.sock` before starting anything and prints the host setup command or the Docker start hint when a socket is missing. Docker must be running on the host for the game runtime.
+`just node-up` checks for `/var/lib/incus/unix.socket` and `/var/run/docker.sock` before starting anything and prints the host setup command or the Docker start hint when a socket is missing. It also refuses to start when a Wings data root (`/var/lib/pelican`, `/tmp/pelican`) is missing or not owned by the Wings uid `10005`; `setup-host.sh` creates them and converges the ownership of content an earlier root-run Wings wrote. Docker must be running on the host for the game runtime.
 
 ## Node services (Docker)
 
@@ -43,7 +43,7 @@ The node is a set of compose services (`docker-compose.yml`, profile `node`) bui
 
 | Service | Network | Capabilities | Host access |
 |---|---|---|---|
-| `node-agent` | `node-net` bridge, publishes `7171` | none (`cap_drop: ALL`) | own PKI, config, state and IPC volumes only |
+| `node-agent` | `node-net` bridge, publishes `7171` | none (`cap_drop: ALL`), runs as uid `10005` | own PKI, config, state and IPC volumes only |
 | `firewall-executor` | host network namespace, no TCP listener | `CAP_NET_ADMIN` only | `nft` and its firewall state volume |
 | `incus-executor` | none | none | host `/var/lib/incus/unix.socket` only |
 | `docker-policy-broker` | none | none | host `/var/run/docker.sock` only |
@@ -67,9 +67,11 @@ The node's named volumes survive `node-down` and `node-clean`:
 | `node-1-secrets` | `/run/secrets` (read-only) | the Wings credential file (a token id line and a token line) |
 | `incus-ipc`, `docker-broker-ipc`, `game-ipc`, `host-facts-ipc`, `upnp-ipc` | `/run/leaf/*` | private IPC sockets and token files |
 
-The `game-executor` keeps the node-local shim credential at `/run/leaf/game/wings-credential` on the `game-ipc` volume, and `wings` reads its credential pair from `/run/secrets/wings-credential`. A fresh node needs both the Wings config template in `node-1-wings-config` and the credential file in `node-1-secrets` before the `wings` service can render its runtime config; `just node-up` does not seed either yet, and `docker/node-entrypoint.sh` refuses to start Wings when the template or the credential is missing.
+The `game-executor` keeps the node-local shim credential at `/run/leaf/game/wings-credential` on the `game-ipc` volume, and `wings` reads its credential from `/run/secrets/wings-credential`. The agent and Wings run as the same uid (`10005`) because the credential file is mode `0600`: the process that creates it and the process that reads it must be the same user, and a root agent would still be refused, since the node services drop every capability including `CAP_DAC_OVERRIDE`. `just node-up` seeds the inputs a fresh node needs in one raw `docker run` that keeps `CAP_CHOWN`: it installs the repo's Wings config template (`docker/wings-config.yml`) into `node-1-wings-config`, hands the node volumes (`/etc/leaf`, `/var/lib/leaf`, `/run/secrets`) to uid `10005`, and creates `node-1-secrets/wings-credential` when missing with owner `10005:10005` and mode `0600`. `docker/node-entrypoint.sh` refuses to start Wings when the template or the credential is missing or mis-permissioned.
 
 The host bind mounts for `/var/lib/pelican` and `/tmp/pelican` keep Wings' paths identical inside and outside the container, because the host Docker daemon bind-mounts Wings' server data directory, its generated `passwd`/`group` and machine-id files, and the install script directory when it creates game and installer containers. `docker/node-entrypoint.sh` runs one service in the foreground, or supervises several with `--supervise` and stops them together on a signal; both log to Docker's stdout/stderr without file redirects.
+
+The Wings template (`docker/wings-config.yml`) redirects Wings' log, passwd, and machine-id paths into `/var/lib/pelican` for the same reason: Wings runs as uid `10005` and cannot write `/var/log/pelican` or `/etc/pelican`, and the passwd, group, and machine-id files are Docker bind sources the host daemon resolves on the host, so they must live under the data root the wings service shares with the host.
 
 ```console
 $ just node-up          # check host sockets, build the images, seed the node PKI, start the node services, wait for the agent
