@@ -23,10 +23,7 @@ export function AdminVirtualizationSettingsScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Virtualization Settings"
-        description="Recipes and clustering."
-      />
+      <AdminPageHeader title="Virtualization Settings" />
       {canRecipes ? <RecipesSettings /> : null}
       {canClustering ? <AdminClusteringSections /> : null}
     </div>

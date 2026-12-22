@@ -184,7 +184,7 @@ export function AdminNodesScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader title="Nodes" description="Agents that host servers." />
+      <AdminPageHeader title="Nodes" />
       <ErrorAlert error={failure} />
 
       <ResourceTable
@@ -262,7 +262,6 @@ export function AdminNodesScreen() {
         open={creating}
         onOpenChange={setCreating}
         title="Add node"
-        description="Register an agent with the panel."
         submitLabel="Register"
         pending={register.isPending}
         error={register.error}
@@ -279,7 +278,6 @@ export function AdminNodesScreen() {
           }
         }}
         title="Edit node"
-        description="Change the address and label the panel uses for this node."
         submitLabel="Save"
         pending={edit.isPending}
         error={edit.error}

@@ -81,7 +81,6 @@ export function HealthScreen() {
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="Health"
-        description="Panel and node health checks."
         actions={
           <Button
             variant="outline"

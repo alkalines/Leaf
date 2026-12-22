@@ -164,10 +164,7 @@ export function DatabaseHostsScreen() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Databases"
-        description="Database hosts, their limits, credentials, and region or node associations."
-      />
+      <AdminPageHeader title="Databases" />
 
       <ErrorAlert error={failure} />
 
@@ -228,7 +225,6 @@ export function DatabaseHostsScreen() {
         open={editor !== null}
         onOpenChange={(open) => !open && setEditor(null)}
         title={editing ? `Edit ${editing.name}` : "Add database"}
-        description="Register a database host and associate it with regions, nodes, or both."
         submitLabel={editing ? "Save database" : "Add database"}
         pending={saving.isPending}
         error={saving.error}

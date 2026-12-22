@@ -61,14 +61,9 @@ export function LdapSettings() {
     >
       <SettingsGroup
         title="LDAP directory"
-        description="Authenticate accounts against an LDAP directory."
         error={ldap.error ?? saveLdap.error}
       >
-        <SettingsRow
-          title="Enabled"
-          description="Allow sign-in against the LDAP directory."
-          htmlFor="ldap-enabled"
-        >
+        <SettingsRow title="Enabled" htmlFor="ldap-enabled">
           <Switch
             id="ldap-enabled"
             aria-label="LDAP enabled"
@@ -76,22 +71,14 @@ export function LdapSettings() {
             onCheckedChange={setEnabled}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Server"
-          description="LDAP server hostname or address."
-          htmlFor="ldap-server"
-        >
+        <SettingsRow title="Server" htmlFor="ldap-server">
           <Input
             id="ldap-server"
             value={server}
             onChange={(event) => setServer(event.target.value)}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Port"
-          description="LDAP server port."
-          htmlFor="ldap-port"
-        >
+        <SettingsRow title="Port" htmlFor="ldap-port">
           <Input
             id="ldap-port"
             type="number"
@@ -101,11 +88,7 @@ export function LdapSettings() {
             onChange={(event) => setPort(event.target.value)}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Bind DN"
-          description="Distinguished name used to bind to the directory."
-          htmlFor="ldap-bind-dn"
-        >
+        <SettingsRow title="Bind DN" htmlFor="ldap-bind-dn">
           <Input
             id="ldap-bind-dn"
             value={bindDn}
@@ -135,11 +118,7 @@ export function LdapSettings() {
             onChange={(event) => setSearchBase(event.target.value)}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Use TLS"
-          description="Connect to the directory over TLS."
-          htmlFor="ldap-tls"
-        >
+        <SettingsRow title="Use TLS" htmlFor="ldap-tls">
           <Switch
             id="ldap-tls"
             aria-label="LDAP TLS enabled"

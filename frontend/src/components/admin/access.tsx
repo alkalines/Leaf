@@ -169,10 +169,7 @@ export function AdminAccessScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Access Control"
-        description="Admin roles and their permissions."
-      />
+      <AdminPageHeader title="Access Control" />
 
       <ErrorAlert error={remove.error} />
 

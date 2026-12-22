@@ -603,7 +603,6 @@ export function AdminClusteringSections() {
         open={creatingNodeGroup}
         onOpenChange={setCreatingNodeGroup}
         title="Add node group"
-        description="Create a group of nodes that schedule together."
         submitLabel="Create node group"
         pending={createNodeGroupAction.isPending}
         error={createNodeGroupAction.error}
@@ -622,7 +621,6 @@ export function AdminClusteringSections() {
         open={addingNodeToGroup}
         onOpenChange={setAddingNodeToGroup}
         title="Add node to group"
-        description="Add a node to a node group."
         submitLabel="Add node"
         pending={addNode.isPending}
         error={addNode.error}
@@ -655,7 +653,6 @@ export function AdminClusteringSections() {
         open={creatingServerGroup}
         onOpenChange={setCreatingServerGroup}
         title="Add server group"
-        description="Create a group of servers managed as a unit."
         submitLabel="Create server group"
         pending={createServerGroupAction.isPending}
         error={createServerGroupAction.error}
@@ -674,7 +671,6 @@ export function AdminClusteringSections() {
         open={addingServerToGroup}
         onOpenChange={setAddingServerToGroup}
         title="Add server to group"
-        description="Add a server to a server group."
         submitLabel="Add server"
         pending={addServer.isPending}
         error={addServer.error}
@@ -707,7 +703,6 @@ export function AdminClusteringSections() {
         open={markingDiscovered}
         onOpenChange={setMarkingDiscovered}
         title="Mark discovered empty"
-        description="Clear the discovered instances of an import source."
         submitLabel="Mark discovered empty"
         pending={setDiscovered.isPending}
         error={setDiscovered.error}
@@ -733,7 +728,6 @@ export function AdminClusteringSections() {
         open={refreshingPassthrough}
         onOpenChange={setRefreshingPassthrough}
         title="Refresh node devices"
-        description="Ask a node to report its passthrough devices again."
         submitLabel="Refresh node devices"
         pending={refreshPassthrough.isPending}
         error={refreshPassthrough.error}

@@ -60,10 +60,7 @@ function FirewallScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Firewalls"
-        description="Host firewall rules applied to each node."
-      />
+      <AdminPageHeader title="Firewalls" />
       <ResourceTable
         title="Node firewalls"
         hideTitle
@@ -71,7 +68,7 @@ function FirewallScreen() {
           <EmptyState
             icon={Construction}
             title="To be constructed"
-            description="Node firewall management is being built."
+            className="border-0 bg-transparent"
           />
         }
         columns={columns}

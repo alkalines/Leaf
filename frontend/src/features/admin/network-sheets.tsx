@@ -262,7 +262,6 @@ export function IpGroupSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={pool === null ? "Add IP group" : "Edit IP group"}
-      description="IPv4 group settings and addresses."
       submitLabel={pool === null ? "Create IP group" : "Save"}
       pending={createPool.isPending || updatePool.isPending}
       error={error}
@@ -597,7 +596,6 @@ export function Ipv6SubnetSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={subnet === null ? "Add IPv6 subnet" : "Edit IPv6 subnet"}
-      description="IPv6 subnet settings and allocated addresses."
       submitLabel={subnet === null ? "Create IPv6 subnet" : "Save"}
       pending={createSubnet.isPending || updateSubnet.isPending}
       error={error}

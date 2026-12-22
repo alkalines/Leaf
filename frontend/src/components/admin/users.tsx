@@ -191,10 +191,7 @@ export function AdminUsersScreen() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Users"
-        description="Accounts, roles, access, and account status."
-      />
+      <AdminPageHeader title="Users" />
       <ErrorAlert error={failure} />
 
       <ResourceTable
@@ -259,7 +256,6 @@ export function AdminUsersScreen() {
         open={creating}
         onOpenChange={setCreating}
         title="Add user"
-        description="Create a panel account."
         submitLabel="Create"
         pending={create.isPending}
         error={create.error}

@@ -60,7 +60,6 @@ export function RoleEditorSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={role ? "Edit role" : "New role"}
-      description="Name the role, choose its permissions, and optionally restrict it to nodes."
       submitLabel="Save"
       pending={pending}
       error={error}

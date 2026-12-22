@@ -131,7 +131,6 @@ export function RecipesSettings() {
         open={creating}
         onOpenChange={setCreating}
         title="Add recipe"
-        description="Register a post-install script."
         submitLabel="Create recipe"
         pending={create.isPending}
         error={create.error}

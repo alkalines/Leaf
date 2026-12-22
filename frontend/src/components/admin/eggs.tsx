@@ -348,10 +348,7 @@ export function EggsScreen() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Eggs"
-        description="Game templates, variables, and the cached catalog."
-      />
+      <AdminPageHeader title="Eggs" />
 
       <ErrorAlert error={failure} />
 
@@ -564,7 +561,6 @@ export function EggsScreen() {
         open={creating}
         onOpenChange={setCreating}
         title="Create egg"
-        description="Define a game template and its runtime commands."
         submitLabel="Create egg"
         pending={create.isPending}
         error={create.error}
@@ -643,7 +639,6 @@ export function EggsScreen() {
         open={addingVariable}
         onOpenChange={setAddingVariable}
         title="Add variable"
-        description="Expose a variable to servers using this egg."
         submitLabel="Add variable"
         pending={createVariable.isPending}
         error={createVariable.error}
@@ -693,7 +688,6 @@ export function EggsScreen() {
         open={importUrlOpen}
         onOpenChange={setImportUrlOpen}
         title="Import from URL"
-        description="Download a Pelican or Leaf egg document from a URL."
         submitLabel="Import from URL"
         pending={importFromUrl.isPending}
         error={importFromUrl.error}
@@ -719,7 +713,6 @@ export function EggsScreen() {
         open={importDocumentOpen}
         onOpenChange={setImportDocumentOpen}
         title="Import egg"
-        description="Paste a Pelican or Leaf egg document as JSON."
         submitLabel="Import egg"
         pending={importDocumentAction.isPending}
         error={importDocumentAction.error}
@@ -747,7 +740,6 @@ export function EggsScreen() {
         open={repositoryOpen}
         onOpenChange={setRepositoryOpen}
         title="Set repository"
-        description="Point the catalog at a Pelican index, GitHub organization, or GitHub repository."
         submitLabel="Save repository"
         pending={saveRepository.isPending}
         error={saveRepository.error}

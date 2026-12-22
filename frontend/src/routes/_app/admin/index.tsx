@@ -73,10 +73,7 @@ function AdminOverview() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Administration"
-        description="Operational metrics for this installation."
-      />
+      <AdminPageHeader title="Administration" />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {canListServers ? (

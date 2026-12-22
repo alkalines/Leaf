@@ -205,7 +205,6 @@ export function NoticesSettings() {
           if (!next) closeSheet()
         }}
         title={editingId === null ? "Add notice" : "Edit notice"}
-        description="Publish a notice to panel users."
         submitLabel={editingId === null ? "Create notice" : "Save notice"}
         pending={save.isPending}
         error={save.error ?? users.error}
