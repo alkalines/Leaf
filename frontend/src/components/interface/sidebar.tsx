@@ -102,7 +102,8 @@ export function SidebarNav({
 }
 
 /// A collapsible sidebar category: the trigger toggles the nested list of
-/// links below it.
+/// links below it, or beside it on narrow screens where the navigation is one
+/// scrolling row.
 export function SidebarGroup({
   label,
   icon: Icon,
@@ -119,7 +120,10 @@ export function SidebarGroup({
   children: ReactNode
 }) {
   return (
-    <div data-slot="sidebar-group" className="flex flex-col">
+    <div
+      data-slot="sidebar-group"
+      className="flex shrink-0 items-center md:flex-col md:items-stretch"
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -140,7 +144,9 @@ export function SidebarGroup({
       <div
         className={cn(
           "grid transition-[grid-template-rows,opacity] duration-200 ease-out-strong motion-reduce:transition-none",
-          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+          open
+            ? "grid-rows-[1fr] opacity-100"
+            : "grid-rows-[0fr] opacity-0 max-md:hidden",
         )}
       >
         <div
@@ -149,7 +155,7 @@ export function SidebarGroup({
           inert={!open}
           className="min-h-0 overflow-hidden"
         >
-          <div className="ml-3 flex flex-col gap-0.5 border-l pt-0.5 pl-2">
+          <div className="flex gap-0.5 max-md:pl-1 md:ml-3 md:flex-col md:border-l md:pt-0.5 md:pl-2">
             {children}
           </div>
         </div>

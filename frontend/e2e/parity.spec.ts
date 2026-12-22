@@ -220,3 +220,30 @@ test("a non-root administrator without a grant sees only the permitted sections"
     page.getByRole("heading", { name: "Administration", exact: true }),
   ).toBeVisible()
 })
+
+test("the administration navigation stays one row on a narrow screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(admin.email)
+  await page.getByLabel("Password", { exact: true }).fill(admin.password)
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible({ timeout: 20_000 })
+
+  await page.goto("/admin/settings/limits")
+  const nav = page.getByRole("navigation", { name: "Administration" })
+  const category = nav.getByRole("button", { name: "Settings" })
+  const link = nav.getByRole("link", { name: "Limits & Security" })
+  await expect(link).toBeVisible()
+
+  const row = await category.boundingBox()
+  expect((await link.boundingBox())?.y).toBeCloseTo(row?.y ?? -1, 0)
+  expect((await nav.boundingBox())?.height).toBeLessThan(48)
+
+  await category.click()
+  await expect(link).toBeHidden()
+  expect((await nav.boundingBox())?.height).toBeLessThan(48)
+})
