@@ -132,10 +132,7 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Databases"
-        description="Databases provisioned for this server on its database hosts."
-      />
+      <PageHeader title="Databases" />
       <ErrorAlert error={create.error ?? remove.error ?? rotate.error} />
       <ResourceTable
         title="Databases"
@@ -205,7 +202,6 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
         open={creating}
         onOpenChange={setCreating}
         title="Create database"
-        description="Provision a database for this server."
         submitLabel="Create database"
         pending={create.isPending}
         error={create.error}

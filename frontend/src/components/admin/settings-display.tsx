@@ -40,15 +40,8 @@ export function PanelPreferencesFields({
   isLocked: (key: string) => boolean
 }) {
   return (
-    <SettingsGroup
-      title="Display and navigation"
-      description="Storage units, content width, primary navigation, and default language."
-    >
-      <SettingsRow
-        title="Display units"
-        description="Binary or decimal storage prefixes."
-        htmlFor="preferences-display-units"
-      >
+    <SettingsGroup title="Display and navigation">
+      <SettingsRow title="Display units" htmlFor="preferences-display-units">
         <SelectInput
           id="preferences-display-units"
           value={draft.displayUnits}
@@ -60,11 +53,7 @@ export function PanelPreferencesFields({
           <SelectOption value="decimal">Decimal</SelectOption>
         </SelectInput>
       </SettingsRow>
-      <SettingsRow
-        title="Display width"
-        description="Normal or wide content layout."
-        htmlFor="preferences-display-width"
-      >
+      <SettingsRow title="Display width" htmlFor="preferences-display-width">
         <SelectInput
           id="preferences-display-width"
           value={draft.displayWidth}
@@ -78,7 +67,6 @@ export function PanelPreferencesFields({
       </SettingsRow>
       <SettingsRow
         title="Navigation layout"
-        description="Side or top primary navigation."
         htmlFor="preferences-navigation-layout"
       >
         <SelectInput

@@ -285,7 +285,7 @@ export function InstallerWizard() {
   if (completed) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-4 p-6">
-        <PageHeader title="Installer" description="Installation complete" />
+        <PageHeader title="Installer" />
         <Surface className="flex flex-col gap-2 p-4 text-sm">
           <p>The panel is ready. Sign in with the administrator account.</p>
           <p className="text-muted-foreground">
@@ -320,10 +320,7 @@ export function InstallerWizard() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-6 p-6">
-      <PageHeader
-        title="Installer"
-        description="Configure the panel for first use."
-      />
+      <PageHeader title="Installer" />
 
       <ol className="flex flex-wrap gap-2 text-xs text-muted-foreground">
         {steps.map((entry) => (

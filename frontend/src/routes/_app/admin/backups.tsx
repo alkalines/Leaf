@@ -450,10 +450,7 @@ function BackupsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Backups"
-        description="Server backups and backend DB backups."
-      />
+      <AdminPageHeader title="Backups" />
       <ErrorAlert error={failure} />
 
       <ResourceTable
@@ -518,7 +515,6 @@ function BackupsScreen() {
         open={destinationSheet.open}
         onOpenChange={destinationSheet.setOpen}
         title="Add destination"
-        description="Register a backup destination."
         submitLabel="Add destination"
         pending={createDestination.isPending}
         error={createDestination.error}
@@ -595,7 +591,6 @@ function BackupsScreen() {
         open={hostSheet.open}
         onOpenChange={hostSheet.setOpen}
         title="Add host"
-        description="Register a storage host for backups."
         submitLabel="Create host"
         pending={createHost.isPending}
         error={createHost.error ?? schemas.error}
@@ -671,7 +666,7 @@ function BackupsScreen() {
           }
         }}
         title="Create server from backup"
-        description={`Restore ${orphanTarget?.name ?? "backup"} onto a node.`}
+        target={orphanTarget?.name}
         submitLabel="Create server"
         pending={createServer.isPending}
         error={createServer.error}
@@ -704,7 +699,6 @@ function BackupsScreen() {
         open={panelSheet.open}
         onOpenChange={panelSheet.setOpen}
         title="Record backup"
-        description="Record a panel database backup."
         submitLabel="Record backup"
         pending={recordPanel.isPending}
         error={recordPanel.error}

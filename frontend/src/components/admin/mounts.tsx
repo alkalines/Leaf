@@ -359,7 +359,6 @@ export function MountsSection() {
         open={creating}
         onOpenChange={setCreating}
         title="Create mount"
-        description="Share a volume with nodes, eggs, or servers."
         submitLabel="Create mount"
         pending={create.isPending}
         error={create.error}
@@ -422,7 +421,6 @@ export function MountsSection() {
         open={associationsId !== null}
         onOpenChange={(open) => !open && setAssociationsId(null)}
         title={`Associations for ${selected?.name ?? "mount"}`}
-        description="Associate the mount with nodes, eggs, or servers."
         submitLabel="Done"
         onSubmit={() => setAssociationsId(null)}
       >

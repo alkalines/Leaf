@@ -97,7 +97,7 @@ beforeEach(() => {
   panel.on(`GET /api/v1/nodes/${node.id}/overview`, () =>
     json({
       version: "1.4.0",
-      ip_addresses: ["203.0.113.5"],
+      ip_addresses: ["203.0.113.5", "10.0.0.5", "fe80::1"],
       supported_kinds: ["container"],
       system_info: {
         os: "Debian",
@@ -198,10 +198,17 @@ describe("the node detail screen", () => {
         await screen.findByLabelText("Select game-server"),
       ).toBeInTheDocument()
 
+      expect(screen.getByText("203.0.113.5")).toBeInTheDocument()
+      expect(screen.queryByText(/fe80::1/)).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "2 more" }))
+      expect(screen.getByText(/fe80::1/)).toBeInTheDocument()
+
+      expect(screen.queryByText("Log lines")).not.toBeInTheDocument()
       await userEvent.click(
         screen.getByRole("button", { name: "Collect diagnostics" }),
       )
       expect(await screen.findByText("agent started")).toBeInTheDocument()
+      expect(screen.getByText("Log lines")).toBeInTheDocument()
     },
   )
 

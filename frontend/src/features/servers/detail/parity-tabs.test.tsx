@@ -711,9 +711,6 @@ describe("the server parity pages", () => {
         cell?.parentElement?.querySelector('[data-slot="table-placeholder"]'),
       ).not.toBeNull()
       expect(
-        screen.getByText("Server notifications and webhooks are being built."),
-      ).toBeInTheDocument()
-      expect(
         screen.queryByRole("button", { name: "Create webhook" }),
       ).not.toBeInTheDocument()
     },

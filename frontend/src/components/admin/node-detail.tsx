@@ -123,7 +123,6 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title={node.data.name}
-        description={`${node.data.hostname}:${node.data.port}`}
         actions={
           <Button asChild variant="outline" size="sm">
             <Link to="/admin/nodes">
@@ -210,7 +209,6 @@ function NodeOverview({ node }: { node: NodeView }) {
       </div>
       <SettingsGroup
         title="Overview"
-        description="Capacity, connectivity, software version, and live utilization."
         actions={
           <Button
             variant="outline"
@@ -256,7 +254,7 @@ function NodeOverview({ node }: { node: NodeView }) {
           {info?.system_info.cpu_model ?? "—"}
         </SettingsRow>
         <SettingsRow title="IP addresses">
-          {info ? info.ip_addresses.join(", ") : "—"}
+          <NodeAddresses addresses={info?.ip_addresses ?? []} />
         </SettingsRow>
         <SettingsRow title="Memory in use">
           {info
@@ -273,6 +271,36 @@ function NodeOverview({ node }: { node: NodeView }) {
         </SettingsRow>
       </SettingsGroup>
     </div>
+  )
+}
+
+/// The node's first address, with the rest behind a toggle because a container
+/// host reports one address per bridge.
+function NodeAddresses({ addresses }: { addresses: string[] }) {
+  const [expanded, setExpanded] = useState(false)
+  const [first, ...rest] = addresses
+
+  if (first === undefined) {
+    return "—"
+  }
+
+  return (
+    <>
+      <span className="min-w-0 break-words sm:text-right">
+        {expanded ? addresses.join(", ") : first}
+      </span>
+      {rest.length > 0 ? (
+        <Button
+          variant="outline"
+          size="xs"
+          className="shrink-0"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "Show less" : `${rest.length} more`}
+        </Button>
+      ) : null}
+    </>
   )
 }
 
@@ -326,7 +354,6 @@ function NodeConfiguration({
     <div className="flex flex-col gap-4">
       <SettingsGroup
         title="Configuration"
-        description="The agent configuration document and its deployment command."
         actions={
           canUpdate ? (
             <>
@@ -463,7 +490,6 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
     <div className="flex flex-col gap-4">
       <SettingsGroup
         title="Diagnostics and logs"
-        description="Redacted log lines and endpoint checks collected from the node."
         actions={
           <Button
             variant="outline"
@@ -476,20 +502,16 @@ function NodeDiagnostics({ nodeId }: { nodeId: string }) {
           </Button>
         }
       >
-        <div className="flex flex-col gap-2 p-4">
-          <h3 className="text-sm font-medium">Log lines</h3>
-          {report ? (
-            <pre className="max-h-64 overflow-auto rounded-lg border bg-muted p-3 text-xs whitespace-pre-wrap">
+        {report ? (
+          <div className="flex flex-col gap-2 p-4">
+            <h3 className="text-sm font-medium">Log lines</h3>
+            <pre className="max-h-64 overflow-auto text-xs whitespace-pre-wrap">
               {report.lines.length === 0
                 ? "No log lines."
                 : report.lines.join("\n")}
             </pre>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Collect diagnostics to inspect the node.
-            </p>
-          )}
-        </div>
+          </div>
+        ) : null}
       </SettingsGroup>
       <ErrorAlert error={collect.error} />
       {report ? (
@@ -644,7 +666,6 @@ function NodeAllocations({
         open={addingAllocation}
         onOpenChange={setAddingAllocation}
         title="Add allocation"
-        description="Bind ports on this node."
         submitLabel="Add allocation"
         pending={add.isPending}
         error={add.error}
@@ -688,7 +709,6 @@ function NodeAllocations({
         open={addingBlock}
         onOpenChange={setAddingBlock}
         title="Add block"
-        description="Add a CIDR block or port range of allocations."
         submitLabel="Add block"
         pending={addBlock.isPending}
         error={addBlock.error}
@@ -744,6 +764,8 @@ function NodeAllocations({
 /// servers the administrator selects.
 function NodeServers({ node }: { node: NodeView }) {
   const [selected, setSelected] = useState<string[]>([])
+  const selectionLabel =
+    selected.length === 1 ? "1 server" : `${selected.length} servers`
   const [powerOpen, setPowerOpen] = useState(false)
   const [action, setAction] = useState<string>("stop")
   const [transferOpen, setTransferOpen] = useState(false)
@@ -886,7 +908,7 @@ function NodeServers({ node }: { node: NodeView }) {
         open={powerOpen}
         onOpenChange={setPowerOpen}
         title="Apply power action"
-        description={`Apply the action to ${selected.length} selected servers.`}
+        target={selectionLabel}
         submitLabel="Apply power action"
         pending={bulk.isPending}
         error={bulk.error}
@@ -914,7 +936,7 @@ function NodeServers({ node }: { node: NodeView }) {
         open={transferOpen}
         onOpenChange={setTransferOpen}
         title="Start transfer batch"
-        description={`Move ${selected.length} selected servers to another node.`}
+        target={selectionLabel}
         submitLabel="Start transfer batch"
         pending={transfer.isPending}
         error={transfer.error ?? transferError}

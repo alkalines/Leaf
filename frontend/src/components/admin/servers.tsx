@@ -113,10 +113,7 @@ export function AdminServersScreen() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="VMs"
-        description="Virtual machines across owners and organizations."
-      />
+      <AdminPageHeader title="VMs" />
       <ErrorAlert error={failure} />
 
       <ResourceTable

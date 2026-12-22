@@ -20,7 +20,6 @@ export function AdminOperatingSystemsScreen() {
     <div className="flex flex-col gap-8">
       <AdminPageHeader
         title="Operating Systems"
-        description="Local templates, ISOs, and media groups."
         actions={
           <Button
             variant="outline"

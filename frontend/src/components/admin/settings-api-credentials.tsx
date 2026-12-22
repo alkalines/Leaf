@@ -7,10 +7,7 @@ import { ApiCredentialsSettings } from "@/components/admin/platform/credentials"
 export function AdminApiCredentialsScreen() {
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="API Credentials"
-        description="API credential pairs used to call the panel API."
-      />
+      <AdminPageHeader title="API Credentials" />
       <ApiCredentialsSettings />
     </div>
   )

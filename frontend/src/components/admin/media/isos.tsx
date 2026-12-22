@@ -165,7 +165,6 @@ export function AdminMediaIsosSections({
         open={creating}
         onOpenChange={setCreating}
         title="Add ISO"
-        description="Register an ISO image."
         submitLabel="Add"
         pending={createIsoAction.isPending}
         error={createIsoAction.error}

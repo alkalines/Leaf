@@ -241,15 +241,8 @@ export function AdminGeneralSettingsSections() {
             savePanel.mutate(draft)
           }}
         >
-          <SettingsGroup
-            title="Branding"
-            description="Name, identity, colors, and appearance defaults shown across the panel."
-          >
-            <SettingsRow
-              title="Site name"
-              description="Shown in the browser title and wordmark."
-              htmlFor="branding-site-name"
-            >
+          <SettingsGroup title="Branding">
+            <SettingsRow title="Site name" htmlFor="branding-site-name">
               <Input
                 id="branding-site-name"
                 className="w-full sm:w-64"
@@ -262,7 +255,6 @@ export function AdminGeneralSettingsSections() {
             </SettingsRow>
             <SettingsRow
               title="Avatar provider"
-              description="Choose where user avatars come from."
               htmlFor="branding-avatar-provider"
             >
               <Select
@@ -287,10 +279,7 @@ export function AdminGeneralSettingsSections() {
                 </SelectContent>
               </Select>
             </SettingsRow>
-            <SettingsRow
-              title="Primary color"
-              description="Used for primary actions and brand surfaces."
-            >
+            <SettingsRow title="Primary color">
               <BrandingColorField
                 id="branding-primary"
                 label="Primary color"
@@ -301,10 +290,7 @@ export function AdminGeneralSettingsSections() {
                 }
               />
             </SettingsRow>
-            <SettingsRow
-              title="Accent color"
-              description="Used for highlights and interactive details."
-            >
+            <SettingsRow title="Accent color">
               <BrandingColorField
                 id="branding-accent"
                 label="Accent color"
@@ -345,10 +331,7 @@ export function AdminGeneralSettingsSections() {
             </SettingsRow>
           </SettingsGroup>
 
-          <SettingsGroup
-            title="Appearance"
-            description="Control which modes are offered and which one loads first."
-          >
+          <SettingsGroup title="Appearance">
             <SettingsRow
               title="Default theme"
               description="Applied when a user has no saved preference."
@@ -404,10 +387,7 @@ export function AdminGeneralSettingsSections() {
                 </SelectContent>
               </Select>
             </SettingsRow>
-            <SettingsRow
-              title="Light mode"
-              description="Offer the light palette to users."
-            >
+            <SettingsRow title="Light mode">
               <Switch
                 id="branding-light-enabled"
                 aria-label="Light mode enabled"
@@ -418,10 +398,7 @@ export function AdminGeneralSettingsSections() {
                 }
               />
             </SettingsRow>
-            <SettingsRow
-              title="Dark mode"
-              description="Offer the dark palette to users."
-            >
+            <SettingsRow title="Dark mode">
               <Switch
                 id="branding-dark-enabled"
                 aria-label="Dark mode enabled"
@@ -432,10 +409,7 @@ export function AdminGeneralSettingsSections() {
                 }
               />
             </SettingsRow>
-            <SettingsRow
-              title="Attribution footer"
-              description="Show “Powered by Alkalines Leaf” at the bottom of the panel."
-            >
+            <SettingsRow title="Attribution footer">
               <Switch
                 id="branding-attribution-visible"
                 aria-label="Show attribution footer"

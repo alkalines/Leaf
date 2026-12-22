@@ -7,10 +7,5 @@ export const Route = createFileRoute("/_app/admin/billing/products")({
   beforeLoad: async ({ context }) => {
     await requireAdminPermission(context.queryClient, [ROOT_ADMIN_PERMISSION])
   },
-  component: () => (
-    <AdminPlaceholder
-      title="Products"
-      description="Billing products are being built."
-    />
-  ),
+  component: () => <AdminPlaceholder title="Products" />,
 })

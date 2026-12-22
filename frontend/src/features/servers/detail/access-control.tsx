@@ -228,10 +228,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Access Control"
-        description="Accounts and organizations with access to this server."
-      />
+      <PageHeader title="Access Control" />
       {subusers.error || catalog.error ? (
         <ErrorAlert error={subusers.error ?? catalog.error} />
       ) : null}
@@ -307,7 +304,6 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
         open={adding}
         onOpenChange={setAdding}
         title="Add subuser"
-        description="Grant an account access to this server."
         submitLabel="Add"
         pending={add.isPending}
         error={add.error}
@@ -347,7 +343,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
           if (!open) setEditing(null)
         }}
         title="Edit permissions"
-        description={`Choose the permissions for ${editing?.email ?? "this account"}.`}
+        target={editing?.email}
         submitLabel="Save"
         pending={update.isPending}
         error={update.error}

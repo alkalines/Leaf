@@ -15,10 +15,7 @@ export function AdminPanelSettingsScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Panel Settings"
-        description="Branding, appearance, display, and notices."
-      />
+      <AdminPageHeader title="Panel Settings" />
       {canGeneral ? <AdminGeneralSettingsSections /> : null}
       {canNotices ? <NoticesSettings /> : null}
     </div>

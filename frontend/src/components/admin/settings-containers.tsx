@@ -73,10 +73,7 @@ export function AdminContainerSettingsScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Container Settings"
-        description="Client allocations, databases, and server behavior."
-      />
+      <AdminPageHeader title="Container Settings" />
       <ErrorAlert error={failure} />
 
       {draft ? (
@@ -87,13 +84,9 @@ export function AdminContainerSettingsScreen() {
             save.mutate(draft)
           }}
         >
-          <SettingsGroup
-            title="Allocations"
-            description="Client allocation access and the port range offered."
-          >
+          <SettingsGroup title="Allocations">
             <SettingsRow
               title="Client allocations"
-              description="Allow clients to add allocations."
               htmlFor="containers-client-allocations"
             >
               <Switch
@@ -108,7 +101,6 @@ export function AdminContainerSettingsScreen() {
             </SettingsRow>
             <SettingsRow
               title="Allocation creation"
-              description="Allow clients to create allocations in the configured range."
               htmlFor="containers-allocation-creation"
             >
               <Switch
@@ -123,7 +115,6 @@ export function AdminContainerSettingsScreen() {
             </SettingsRow>
             <SettingsRow
               title="Allocation port range"
-              description="First and last port offered to clients."
               htmlFor="containers-port-range-start"
             >
               <div className="flex items-center gap-2">
@@ -153,13 +144,9 @@ export function AdminContainerSettingsScreen() {
             </SettingsRow>
           </SettingsGroup>
 
-          <SettingsGroup
-            title="Client and server behavior"
-            description="Databases, server descriptions, and the file edit limit."
-          >
+          <SettingsGroup title="Client and server behavior">
             <SettingsRow
               title="Client databases"
-              description="Allow clients to manage databases."
               htmlFor="containers-client-databases"
             >
               <Switch
@@ -174,7 +161,6 @@ export function AdminContainerSettingsScreen() {
             </SettingsRow>
             <SettingsRow
               title="Editable server descriptions"
-              description="Allow owners to edit server descriptions."
               htmlFor="containers-editable-descriptions"
             >
               <Switch
@@ -189,7 +175,6 @@ export function AdminContainerSettingsScreen() {
             </SettingsRow>
             <SettingsRow
               title="File edit limit (MB)"
-              description="Largest file readable in the file manager, in megabytes."
               htmlFor="containers-file-edit-limit"
             >
               <Input

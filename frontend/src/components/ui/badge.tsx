@@ -96,7 +96,7 @@ export function extensionStatusTone(status: string): BadgeVariant {
 /// The badge variant for an on/off state such as an enabled provider or an
 /// active notice.
 export function activeStatusTone(active: boolean): BadgeVariant {
-  return active ? "default" : "outline"
+  return active ? "success" : "outline"
 }
 
 /// The badge variant for a quiescent flag such as maintenance or a running
@@ -109,7 +109,7 @@ export function busyStatusTone(busy: boolean): BadgeVariant {
 export function auditOutcomeTone(outcome: string): BadgeVariant {
   switch (outcome) {
     case "success":
-      return "default"
+      return "success"
     case "failure":
     case "denied":
       return "destructive"

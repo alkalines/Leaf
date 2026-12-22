@@ -15,10 +15,7 @@ export function AuditLogsScreen() {
 
   return (
     <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Audit Logs"
-        description="Audit ledger, live tasks, alerts, and panel logs."
-      />
+      <AdminPageHeader title="Audit Logs" />
       {canListLogs ? <AuditLogsSection /> : null}
       {canListLogs || canMonitor ? <OperationsSection /> : null}
       {canListLogs || canViewLogs ? <PanelLogsSection /> : null}

@@ -17,7 +17,6 @@ import { Input } from "@/components/ui/input"
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
@@ -116,7 +115,11 @@ function MediaGroupsSheetBody({
 
   return (
     <Sheet open onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="sm:max-w-2xl">
+      <SheetContent
+        side="right"
+        className="sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
         <SheetHeader>
           <SheetTitle>
             {editor
@@ -125,9 +128,6 @@ function MediaGroupsSheetBody({
                 : "Edit group"
               : "Media groups"}
           </SheetTitle>
-          <SheetDescription>
-            Group templates and ISOs to control who can see them.
-          </SheetDescription>
         </SheetHeader>
 
         {editor ? (

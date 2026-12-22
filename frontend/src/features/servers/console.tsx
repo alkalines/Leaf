@@ -25,7 +25,6 @@ import {
   sendServerCommand,
 } from "@/client"
 import { ErrorText } from "@/components/interface/primitives"
-import { StatusBadge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import {
@@ -95,13 +94,11 @@ const VNC_RETRY_INTERVAL_MS = 3000
 export function Console({
   serverId,
   name,
-  status,
   kind,
   running,
 }: {
   serverId: string
   name: string
-  status: string
   kind: string
   running: boolean
 }) {
@@ -614,8 +611,6 @@ export function Console({
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
         <ConsoleHeader
-          name={name}
-          status={status}
           center={
             <Select
               value={mode}
@@ -688,9 +683,7 @@ export function Console({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
-      <ConsoleHeader name={name} status={status}>
-        {headerActions}
-      </ConsoleHeader>
+      <ConsoleHeader>{headerActions}</ConsoleHeader>
       {running && socketError ? (
         <div
           role="alert"
@@ -750,36 +743,21 @@ export function Console({
   )
 }
 
+/// The console panel's control bar: the VM mode switch stays centered and the
+/// active mode's actions sit on the right.
 function ConsoleHeader({
-  name,
-  status,
   center,
   children,
 }: {
-  name: string
-  status: string
   center?: ReactNode
-  children?: ReactNode
+  children: ReactNode
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b bg-background px-3 py-1.5">
-      <p className="flex min-w-0 items-center gap-1.5 text-xs">
-        <span className="truncate font-medium text-foreground">{name}</span>
-        <span className="text-muted-foreground">~</span>
-        <StatusBadge tone={serverStatusTone(status)}>{status}</StatusBadge>
-      </p>
-      {center ? (
-        <div className="flex items-center justify-center gap-2">{center}</div>
-      ) : (
-        <span />
-      )}
-      {children ? (
-        <div className="flex shrink-0 items-center justify-end gap-1">
-          {children}
-        </div>
-      ) : (
-        <span />
-      )}
+      <div className="col-start-2 flex items-center justify-center">
+        {center}
+      </div>
+      <div className="flex shrink-0 items-center justify-end">{children}</div>
     </div>
   )
 }

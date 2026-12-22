@@ -10,10 +10,5 @@ export const Route = createFileRoute("/_app/admin/monitoring")({
 })
 
 function MonitoringScreen() {
-  return (
-    <AdminPlaceholder
-      title="Monitoring"
-      description="Detailed node and server monitoring is planned in the add-node-monitoring change."
-    />
-  )
+  return <AdminPlaceholder title="Monitoring" />
 }

@@ -51,12 +51,9 @@ export function Organizations({ className }: OrganizationsProps) {
                   </Item>
                 </ItemGroup>
               ) : list.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
-                  <p>You do not belong to any organization yet.</p>
-                  <Button size="sm" onClick={() => setCreateOpen(true)}>
-                    Create organization
-                  </Button>
-                </div>
+                <p className="p-4 text-sm text-muted-foreground">
+                  You do not belong to any organization yet.
+                </p>
               ) : (
                 <ItemGroup className="gap-0">
                   {list.map((organization, index) => (

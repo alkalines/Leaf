@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -388,12 +387,9 @@ export function ServersList({ kind }: { kind: ServerKind }) {
   return (
     <div className="flex flex-col gap-4">
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>New server</DialogTitle>
-            <DialogDescription>
-              It is created on the node you pick and provisioned by the worker.
-            </DialogDescription>
           </DialogHeader>
 
           <form

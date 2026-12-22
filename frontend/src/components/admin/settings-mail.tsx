@@ -93,10 +93,7 @@ export function AdminMailScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Mail"
-        description="Outgoing mail transport, notification toggles, and templates."
-      />
+      <AdminPageHeader title="Mail" />
       <SmtpPlaceholder />
       {canNotifications ? <MailNotificationSettings /> : null}
       {canTemplates ? <EmailTemplatesSettings /> : null}
@@ -140,7 +137,7 @@ function SmtpPlaceholder() {
         <EmptyState
           icon={Construction}
           title="To be constructed"
-          description="SMTP and SMTPS configuration is being built."
+          className="border-0 bg-transparent"
         />
       }
       columns={columns}
@@ -230,10 +227,7 @@ export function MailNotificationSettings() {
       ) : null}
       {draft ? (
         <>
-          <SettingsGroup
-            title="Mail notifications"
-            description="Which events send notification mail."
-          >
+          <SettingsGroup title="Mail notifications">
             {MAIL_TOGGLES.map(([key, title, lockKey]) => (
               <SettingsRow
                 key={key}

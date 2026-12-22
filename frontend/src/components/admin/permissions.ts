@@ -72,17 +72,13 @@ export function canAccessAdmin(session: AdminSession): boolean {
 export type AdminSection = {
   key:
     | "network"
-    | "firewall"
     | "storage"
     | "nodes"
     | "backups"
     | "databases"
-    | "monitoring"
     | "audit-logs"
     | "health"
-    | "webhooks"
     | "vms"
-    | "containers"
     | "eggs"
     | "operating-systems"
     | "users"
@@ -94,27 +90,17 @@ export type AdminSection = {
     | "virtualization-settings"
     | "container-settings"
     | "limits-security"
-    | "api-credentials"
     | "access-controls"
-    | "billing-invoices"
-    | "billing-expenses"
-    | "billing-products"
-    | "billing-payment-gateways"
-    | "billing-integrations"
   label: string
   to:
     | "/admin/network"
-    | "/admin/firewall"
     | "/admin/storage"
     | "/admin/nodes"
     | "/admin/backups"
     | "/admin/databases"
-    | "/admin/monitoring"
     | "/admin/audit-logs"
     | "/admin/health"
-    | "/admin/webhooks"
     | "/admin/servers/vms"
-    | "/admin/servers/containers"
     | "/admin/eggs"
     | "/admin/servers/operating-systems"
     | "/admin/users"
@@ -127,43 +113,26 @@ export type AdminSection = {
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
     | "/admin/settings/limits"
-    | "/admin/settings/api-credentials"
-    | "/admin/billing/invoices"
-    | "/admin/billing/expenses"
-    | "/admin/billing/products"
-    | "/admin/billing/payment-gateways"
-    | "/admin/billing/integrations"
   permissions: readonly string[]
 }
 
 /// A collapsible group of administration sections.
 export type AdminCategory = {
-  key:
-    | "infrastructure"
-    | "monitoring"
-    | "servers"
-    | "directory"
-    | "settings"
-    | "billing"
+  key: "infrastructure" | "monitoring" | "servers" | "directory" | "settings"
   label: string
   sections: readonly AdminSection[]
 }
 
 /// The admin sections in navigation order. Each entry names the permissions
-/// that make it reachable; a Root Admin bypasses the permission check.
-/// Placeholders without a capability permission yet are gated by `root admin`.
+/// that make it reachable; a Root Admin bypasses the permission check. A
+/// section is listed only once its screen is built: the change that delivers a
+/// reserved route adds its entry here.
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     key: "network",
     label: "Network",
     to: "/admin/network",
     permissions: ["network list", "ip-pool list"],
-  },
-  {
-    key: "firewall",
-    label: "Firewalls",
-    to: "/admin/firewall",
-    permissions: ["firewall list"],
   },
   {
     key: "storage",
@@ -190,12 +159,6 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["database list", "database view"],
   },
   {
-    key: "monitoring",
-    label: "Monitoring",
-    to: "/admin/monitoring",
-    permissions: ["monitoring view"],
-  },
-  {
     key: "audit-logs",
     label: "Audit Logs",
     to: "/admin/audit-logs",
@@ -208,22 +171,10 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["health view"],
   },
   {
-    key: "webhooks",
-    label: "Webhooks",
-    to: "/admin/webhooks",
-    permissions: ["log list"],
-  },
-  {
     key: "vms",
     label: "VMs",
     to: "/admin/servers/vms",
     permissions: ["server list"],
-  },
-  {
-    key: "containers",
-    label: "Containers",
-    to: "/admin/servers/containers",
-    permissions: [ROOT_ADMIN_PERMISSION],
   },
   {
     key: "eggs",
@@ -307,46 +258,10 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     ],
   },
   {
-    key: "api-credentials",
-    label: "API Credentials",
-    to: "/admin/settings/api-credentials",
-    permissions: ["api-credential list"],
-  },
-  {
     key: "access-controls",
     label: "Access Controls",
     to: "/admin/settings/access-controls",
     permissions: ["role list"],
-  },
-  {
-    key: "billing-invoices",
-    label: "Invoices",
-    to: "/admin/billing/invoices",
-    permissions: [ROOT_ADMIN_PERMISSION],
-  },
-  {
-    key: "billing-expenses",
-    label: "Expenses",
-    to: "/admin/billing/expenses",
-    permissions: [ROOT_ADMIN_PERMISSION],
-  },
-  {
-    key: "billing-products",
-    label: "Products",
-    to: "/admin/billing/products",
-    permissions: [ROOT_ADMIN_PERMISSION],
-  },
-  {
-    key: "billing-payment-gateways",
-    label: "Payment Gateways",
-    to: "/admin/billing/payment-gateways",
-    permissions: [ROOT_ADMIN_PERMISSION],
-  },
-  {
-    key: "billing-integrations",
-    label: "Custom Integrations",
-    to: "/admin/billing/integrations",
-    permissions: [ROOT_ADMIN_PERMISSION],
   },
 ]
 
@@ -367,7 +282,6 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     label: "Infrastructure",
     sections: [
       section("network"),
-      section("firewall"),
       section("storage"),
       section("nodes"),
       section("databases"),
@@ -376,19 +290,13 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   {
     key: "monitoring",
     label: "Monitoring",
-    sections: [
-      section("monitoring"),
-      section("audit-logs"),
-      section("health"),
-      section("webhooks"),
-    ],
+    sections: [section("audit-logs"), section("health")],
   },
   {
     key: "servers",
     label: "Servers",
     sections: [
       section("vms"),
-      section("containers"),
       section("eggs"),
       section("operating-systems"),
       section("backups"),
@@ -410,19 +318,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("virtualization-settings"),
       section("container-settings"),
       section("limits-security"),
-      section("api-credentials"),
       section("access-controls"),
-    ],
-  },
-  {
-    key: "billing",
-    label: "Billing",
-    sections: [
-      section("billing-invoices"),
-      section("billing-expenses"),
-      section("billing-products"),
-      section("billing-payment-gateways"),
-      section("billing-integrations"),
     ],
   },
 ]

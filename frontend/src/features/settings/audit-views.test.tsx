@@ -212,6 +212,9 @@ describe("the organization audit view", () => {
     expect(
       await screen.findByText("You do not belong to any organization yet."),
     ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole("button", { name: "Create organization" }),
+    ).toHaveLength(1)
     expect(panel.calls.some((call) => call.url.includes("/audit-logs"))).toBe(
       false,
     )

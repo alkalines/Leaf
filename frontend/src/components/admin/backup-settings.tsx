@@ -65,15 +65,9 @@ export function AdminBackupSettingsScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Backup Settings"
-        description="Host selection, throttling, and pruning."
-      />
+      <AdminPageHeader title="Backup Settings" />
       <ErrorAlert error={failure} />
-      <SettingsGroup
-        title="Selection and pruning"
-        description="How backups pick hosts and expire in-progress runs."
-      >
+      <SettingsGroup title="Selection and pruning">
         <SettingsRow
           title="Prune age"
           description="Seconds an in-progress backup may run before it is marked failed."

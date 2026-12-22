@@ -349,10 +349,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Schedules"
-        description="Cron schedules and the tasks they run for this server."
-      />
+      <PageHeader title="Schedules" />
       <ErrorAlert error={failure} />
       <ResourceTable
         title="Schedules"
@@ -490,7 +487,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
         open={creating}
         onOpenChange={setCreating}
         title="Create schedule"
-        description="Schedule a cron job for this server."
         submitLabel="Create schedule"
         pending={create.isPending}
         error={create.error}
@@ -551,7 +547,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
         open={importing}
         onOpenChange={setImporting}
         title="Import schedule"
-        description="Import a portable schedule document from a URL."
         submitLabel="Import from URL"
         pending={importSchedule.isPending}
         error={importSchedule.error}
@@ -570,7 +565,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
         open={addingTask}
         onOpenChange={setAddingTask}
         title={`Add task to ${selected?.name ?? "schedule"}`}
-        description="Choose an action and its payload."
         submitLabel="Add task"
         pending={createTask.isPending}
         error={createTask.error}

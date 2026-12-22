@@ -8,10 +8,7 @@ export function ActivityLogPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Activity Log"
-        description="Audit entries recorded for this server."
-      />
+      <PageHeader title="Activity Log" />
       <AuditLogView scope={scope} title="Activity Log" hideTitle />
     </div>
   )

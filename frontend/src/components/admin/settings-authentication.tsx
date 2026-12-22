@@ -175,10 +175,7 @@ export function AdminAuthenticationScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Authentication"
-        description="Panel-wide social, OIDC, and LDAP sign-in."
-      />
+      <AdminPageHeader title="Authentication" />
       <ErrorAlert error={failure} />
       {canSsoList ? (
         <ResourceTable
@@ -257,7 +254,6 @@ export function AdminAuthenticationScreen() {
           if (!open) setEditor(null)
         }}
         title={editor?.provider ? "Edit provider" : "Add provider"}
-        description="Configure a social OAuth or OIDC provider."
         submitLabel="Save provider"
         pending={saveProvider.isPending}
         error={saveProvider.error}

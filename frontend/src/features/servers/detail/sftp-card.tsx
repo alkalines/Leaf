@@ -16,7 +16,6 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -42,7 +41,7 @@ async function fetchSftpCredentials(
   }
 }
 
-function CredentialBox({
+function CredentialValue({
   label,
   value,
   testId,
@@ -54,7 +53,7 @@ function CredentialBox({
   blurred: boolean
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-md border bg-background p-3">
+    <div className="flex min-w-0 flex-col gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span
         data-testid={testId}
@@ -124,7 +123,6 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
     credentials === null
       ? `sftp://sftp-username@${ipDisplay}`
       : `sftp://${revealed ? credentials.username : "••••••••"}@${ipDisplay}`
-  const blurClass = !hasCredentials && "blur-sm select-none"
 
   return (
     <Card>
@@ -132,7 +130,6 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
         <CardTitle>
           <h2>SFTP Credentials</h2>
         </CardTitle>
-        <CardDescription>Connect to this server over SFTP.</CardDescription>
         <CardAction>
           <ButtonGroup>
             <Button
@@ -173,14 +170,14 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
             generate.error ?? credentialsQuery.error ?? addressesQuery.error
           }
         />
-        <div className="grid gap-3 sm:grid-cols-3">
-          <CredentialBox
+        <div className="grid gap-4 sm:grid-cols-3">
+          <CredentialValue
             label="IP"
             testId="sftp-ip"
             value={ipDisplay}
             blurred={!hasCredentials}
           />
-          <CredentialBox
+          <CredentialValue
             label="Username"
             testId="sftp-username"
             value={
@@ -192,7 +189,7 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
             }
             blurred={!hasCredentials}
           />
-          <CredentialBox
+          <CredentialValue
             label="Password"
             testId="sftp-password"
             value={
@@ -205,20 +202,18 @@ export function SftpCredentialsCard({ serverId }: { serverId: string }) {
             blurred={!hasCredentials}
           />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background p-3">
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-xs text-muted-foreground">URL</span>
-            <span
-              data-testid="sftp-url"
-              className={cn("font-mono text-sm break-all", blurClass)}
-            >
-              {urlDisplay}
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <CredentialValue
+            label="URL"
+            testId="sftp-url"
+            value={urlDisplay}
+            blurred={!hasCredentials}
+          />
           {sftpUrl !== null ? (
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => {
                 window.location.href = sftpUrl
               }}

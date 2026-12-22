@@ -137,7 +137,6 @@ export function EmailTemplatesSettings() {
         open={creating}
         onOpenChange={setCreating}
         title="Add template"
-        description="Create an email template."
         submitLabel="Create template"
         pending={createTemplate.isPending}
         error={createTemplate.error}

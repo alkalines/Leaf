@@ -206,10 +206,7 @@ export function NetworkScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Network"
-        description="IP groups and IPv6 subnets."
-      />
+      <AdminPageHeader title="Network" />
 
       <ResourceTable
         title="IP Groups"

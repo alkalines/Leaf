@@ -117,11 +117,14 @@ describe("the resource table", () => {
 
   it("offers the standard page sizes and a custom size", async () => {
     panel.on("GET /api/v1/things", () =>
-      json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
     )
 
     renderTable()
-    await screen.findByText("This table has no data.")
+    await screen.findByText("Alpha")
 
     await userEvent.click(
       screen.getByRole("combobox", { name: "Rows per page" }),
@@ -160,7 +163,7 @@ describe("the resource table", () => {
     })
   })
 
-  it("keeps the empty message in the table body and the footer visible", async () => {
+  it("shows the empty message in the table body and hides the footer", async () => {
     panel.on("GET /api/v1/things", () =>
       json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),
     )
@@ -174,8 +177,8 @@ describe("the resource table", () => {
     ).toBeInTheDocument()
     expect(message).toBeInTheDocument()
     expect(
-      screen.getByRole("combobox", { name: "Rows per page" }),
-    ).toBeInTheDocument()
+      screen.queryByRole("combobox", { name: "Rows per page" }),
+    ).not.toBeInTheDocument()
   })
 
   it("reveals the search input from the toolbar button and sends the term", async () => {

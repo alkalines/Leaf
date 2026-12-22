@@ -27,12 +27,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   for (const [category, links] of [
-    [
-      "Infrastructure",
-      ["Network", "Firewalls", "Storage", "Nodes", "Databases"],
-    ],
-    ["Monitoring", ["Monitoring", "Audit Logs", "Health", "Webhooks"]],
-    ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems", "Backups"]],
+    ["Infrastructure", ["Network", "Storage", "Nodes", "Databases"]],
+    ["Monitoring", ["Audit Logs", "Health"]],
+    ["Servers", ["VMs", "Eggs", "Operating Systems", "Backups"]],
     ["Directory", ["Users", "Organizations"]],
     [
       "Settings",
@@ -44,18 +41,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
         "Virtualization Settings",
         "Container Settings",
         "Limits & Security",
-        "API Credentials",
         "Access Controls",
-      ],
-    ],
-    [
-      "Billing",
-      [
-        "Invoices",
-        "Expenses",
-        "Products",
-        "Payment Gateways",
-        "Custom Integrations",
       ],
     ],
   ] as const) {
@@ -136,11 +122,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // The remaining parity screens open without an API error.
   for (const [link, heading] of [
-    ["Firewalls", "Firewalls"],
     ["Network", "Network"],
     ["Audit Logs", "Audit Logs"],
     ["Health", "Health"],
-    ["Webhooks", "Webhooks"],
     ["Databases", "Databases"],
     ["Eggs", "Eggs"],
   ] as const) {
@@ -235,4 +219,31 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await expect(
     page.getByRole("heading", { name: "Administration", exact: true }),
   ).toBeVisible()
+})
+
+test("the administration navigation stays one row on a narrow screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(admin.email)
+  await page.getByLabel("Password", { exact: true }).fill(admin.password)
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible({ timeout: 20_000 })
+
+  await page.goto("/admin/settings/limits")
+  const nav = page.getByRole("navigation", { name: "Administration" })
+  const category = nav.getByRole("button", { name: "Settings" })
+  const link = nav.getByRole("link", { name: "Limits & Security" })
+  await expect(link).toBeVisible()
+
+  const row = await category.boundingBox()
+  expect((await link.boundingBox())?.y).toBeCloseTo(row?.y ?? -1, 0)
+  expect((await nav.boundingBox())?.height).toBeLessThan(48)
+
+  await category.click()
+  await expect(link).toBeHidden()
+  expect((await nav.boundingBox())?.height).toBeLessThan(48)
 })

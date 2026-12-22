@@ -49,10 +49,7 @@ function Dashboard() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Dashboard"
-        description="A quick view of your servers and notifications."
-      />
+      <PageHeader title="Dashboard" />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -111,13 +108,8 @@ function Dashboard() {
       ) : null}
 
       <Surface className="flex flex-col gap-4 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="text-sm font-medium">Recent servers</h2>
-            <p className="text-sm text-muted-foreground">
-              Open one to power it or attach a console.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-medium">Recent servers</h2>
           <Button variant="outline" size="sm" asChild>
             <Link to="/servers">View servers</Link>
           </Button>
@@ -127,7 +119,6 @@ function Dashboard() {
           <EmptyState
             icon={Server}
             title="No servers yet"
-            description="Create a server to see it here and manage its power, console, and lifecycle."
             action={
               <Button size="sm" asChild>
                 <Link to="/servers">Create a server</Link>

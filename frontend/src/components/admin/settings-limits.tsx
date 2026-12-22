@@ -24,6 +24,14 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { SelectInput, SelectOption, useQueryData } from "@/features/admin/kit"
 import { panelSettingsKey } from "@/features/admin/panel-settings"
 import { useSession } from "@/features/sessions/hooks"
@@ -239,10 +247,7 @@ export function AdminLimitsSecurityScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="Limits & Security"
-        description="Container limits, login security, activity, maintenance, and notifications."
-      />
+      <AdminPageHeader title="Limits & Security" />
       <ErrorAlert error={failure} />
 
       {canSettings ? (
@@ -254,50 +259,59 @@ export function AdminLimitsSecurityScreen() {
               save.mutate(draft)
             }}
           >
-            <SettingsGroup
-              title="Container limits"
-              description="Rate limits, backup throttling, and the transfer batch timeout."
-            >
-              {Object.entries(draft.rateLimits).map(([action, value]) => {
-                const label = RATE_LIMIT_LABELS[action] ?? action
+            <SettingsGroup title="Container limits">
+              <Table>
+                <TableHeader className="bg-transparent">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="px-4">Action</TableHead>
+                    <TableHead className="w-32">Limit</TableHead>
+                    <TableHead className="w-36 pr-4">
+                      Period (seconds)
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {Object.entries(draft.rateLimits).map(([action, value]) => {
+                    const label = RATE_LIMIT_LABELS[action] ?? action
 
-                return (
-                  <SettingsRow
-                    key={action}
-                    title={label}
-                    description="Requests allowed per period."
-                    htmlFor={`limits-rate-${action}-limit`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Input
-                        id={`limits-rate-${action}-limit`}
-                        type="number"
-                        aria-label={`${label} limit`}
-                        className="w-24"
-                        value={value.limit}
-                        disabled={isLocked(`rate_limits.${action}.limit`)}
-                        onChange={(event) =>
-                          updateRateLimit(action, { limit: event.target.value })
-                        }
-                      />
-                      <Input
-                        type="number"
-                        aria-label={`${label} period seconds`}
-                        className="w-24"
-                        value={value.periodSeconds}
-                        disabled={isLocked(
-                          `rate_limits.${action}.period_seconds`,
-                        )}
-                        onChange={(event) =>
-                          updateRateLimit(action, {
-                            periodSeconds: event.target.value,
-                          })
-                        }
-                      />
-                    </div>
-                  </SettingsRow>
-                )
-              })}
+                    return (
+                      <TableRow key={action} className="hover:bg-transparent">
+                        <TableHead scope="row" className="px-4 text-foreground">
+                          {label}
+                        </TableHead>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            aria-label={`${label} limit`}
+                            value={value.limit}
+                            disabled={isLocked(`rate_limits.${action}.limit`)}
+                            onChange={(event) =>
+                              updateRateLimit(action, {
+                                limit: event.target.value,
+                              })
+                            }
+                          />
+                        </TableCell>
+                        <TableCell className="pr-4">
+                          <Input
+                            type="number"
+                            aria-label={`${label} period seconds`}
+                            value={value.periodSeconds}
+                            disabled={isLocked(
+                              `rate_limits.${action}.period_seconds`,
+                            )}
+                            onChange={(event) =>
+                              updateRateLimit(action, {
+                                periodSeconds: event.target.value,
+                              })
+                            }
+                          />
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
               <SettingsRow
                 title="Backup throttle limit"
                 description="Backups allowed per period; zero disables the throttle."
@@ -348,10 +362,7 @@ export function AdminLimitsSecurityScreen() {
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup
-              title="Login security"
-              description="Captcha and sign-in throttling."
-            >
+            <SettingsGroup title="Login security">
               <SettingsRow
                 title="Captcha"
                 description="Require captcha on sign-in and registration."
@@ -369,7 +380,6 @@ export function AdminLimitsSecurityScreen() {
               </SettingsRow>
               <SettingsRow
                 title="Captcha provider"
-                description="Provider used when captcha is enabled."
                 htmlFor="limits-captcha-provider"
               >
                 <SelectInput
@@ -390,7 +400,6 @@ export function AdminLimitsSecurityScreen() {
               </SettingsRow>
               <SettingsRow
                 title="Max login attempts"
-                description="Failed sign-in attempts before the account is temporarily blocked."
                 htmlFor="limits-login-attempts"
               >
                 <Input
@@ -404,11 +413,7 @@ export function AdminLimitsSecurityScreen() {
                   }
                 />
               </SettingsRow>
-              <SettingsRow
-                title="Login ban seconds"
-                description="How long a blocked account waits before trying again."
-                htmlFor="limits-login-ban"
-              >
+              <SettingsRow title="Login ban seconds" htmlFor="limits-login-ban">
                 <Input
                   id="limits-login-ban"
                   type="number"
@@ -422,10 +427,7 @@ export function AdminLimitsSecurityScreen() {
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup
-              title="Activity"
-              description="Administrator client details visibility in server feeds."
-            >
+            <SettingsGroup title="Activity">
               <SettingsRow
                 title="Hide administrator activity"
                 description="Hide administrator client addresses and user agents from server feeds while keeping the actions visible."
@@ -458,13 +460,10 @@ export function AdminLimitsSecurityScreen() {
       ) : null}
 
       {canPanel ? (
-        <SettingsGroup
-          title="Maintenance"
-          description="Block non-administrator writes while maintenance mode is on."
-        >
+        <SettingsGroup title="Maintenance">
           <SettingsRow
             title="Maintenance mode"
-            description="Administrators keep access through the panel."
+            description="Blocks writes for everyone except administrators."
             htmlFor="limits-maintenance"
           >
             <Switch
@@ -482,15 +481,10 @@ export function AdminLimitsSecurityScreen() {
         </SettingsGroup>
       ) : null}
 
-      <SettingsGroup
-        title="Notifications"
-        description="Webhook delivery timeout and retention."
-        surfaceClassName="p-4"
-      >
+      <SettingsGroup title="Notifications" surfaceClassName="p-4">
         <EmptyState
           icon={Construction}
           title="To be constructed"
-          description="Webhook timeout and retention settings are being built with the unified notification system."
           className="w-full border-0"
         />
       </SettingsGroup>

@@ -148,10 +148,7 @@ export function StartupPage({ serverId }: { serverId: string }) {
   if (startupQuery.isError) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          title="Startup"
-          description="Startup command, Docker image, and variables for this server."
-        />
+        <PageHeader title="Startup" />
         <ErrorAlert error={startupQuery.error} />
       </div>
     )
@@ -160,10 +157,7 @@ export function StartupPage({ serverId }: { serverId: string }) {
   if (!data) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          title="Startup"
-          description="Startup command, Docker image, and variables for this server."
-        />
+        <PageHeader title="Startup" />
         <Surface className="p-4">
           <p className="text-sm text-muted-foreground">Loading startup</p>
         </Surface>
@@ -175,23 +169,13 @@ export function StartupPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Startup"
-        description="Startup command, Docker image, and variables for this server."
-      />
+      <PageHeader title="Startup" />
       <ErrorAlert error={failure} />
-      <SettingsGroup
-        title="Startup configuration"
-        description="The image and command the node runs when the server starts."
-      >
+      <SettingsGroup title="Startup configuration">
         <SettingsRow title="Resolved command">
           <code className="text-xs break-all">{data.resolved_startup}</code>
         </SettingsRow>
-        <SettingsRow
-          title="Docker image"
-          description="One of the egg's allowed images."
-          htmlFor="startup-image"
-        >
+        <SettingsRow title="Docker image" htmlFor="startup-image">
           <div className="flex items-center gap-2">
             <SelectInput
               id="startup-image"
@@ -290,7 +274,6 @@ export function StartupPage({ serverId }: { serverId: string }) {
         open={editingStartup}
         onOpenChange={setEditingStartup}
         title="Edit startup"
-        description="Choose the startup command or switch the egg."
         submitLabel="Save startup"
         pending={saveStartup.isPending}
         error={saveStartup.error}
@@ -321,7 +304,6 @@ export function StartupPage({ serverId }: { serverId: string }) {
         open={editingVariable}
         onOpenChange={setEditingVariable}
         title="Update variable"
-        description="Change one user-editable startup variable."
         submitLabel="Update variable"
         pending={saveVariable.isPending}
         error={saveVariable.error}

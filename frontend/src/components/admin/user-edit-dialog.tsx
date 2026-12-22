@@ -51,7 +51,7 @@ function SwitchSettingRow({
 }: {
   id: string
   label: string
-  description: string
+  description?: string
   checked: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
@@ -59,7 +59,9 @@ function SwitchSettingRow({
     <div className="flex items-center justify-between gap-3">
       <div className="flex flex-col">
         <Label htmlFor={id}>{label}</Label>
-        <span className="text-xs text-muted-foreground">{description}</span>
+        {description ? (
+          <span className="text-xs text-muted-foreground">{description}</span>
+        ) : null}
       </div>
       <Switch
         id={id}
@@ -142,9 +144,7 @@ export function EditUserDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Edit account</DialogTitle>
-          <DialogDescription>
-            Update {user.email}'s profile, roles, and access.
-          </DialogDescription>
+          <DialogDescription>{user.email}</DialogDescription>
         </DialogHeader>
         <ErrorAlert error={failure} />
         <form
@@ -181,7 +181,6 @@ export function EditUserDialog({
                 <SwitchSettingRow
                   id="edit-user-admin"
                   label="Administrator"
-                  description="Can manage this installation."
                   checked={draft.isAdmin}
                   onCheckedChange={(checked) =>
                     setDraft({ ...draft, isAdmin: checked })

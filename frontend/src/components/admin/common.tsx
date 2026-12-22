@@ -5,37 +5,27 @@ import { EmptyState, PageHeader } from "@/components/interface/primitives"
 /// A page heading and its optional action area.
 export function AdminPageHeader({
   title,
-  description,
   actions,
 }: {
   title: string
-  description?: string
   actions?: ReactNode
 }) {
-  return (
-    <PageHeader title={title} description={description} actions={actions} />
-  )
+  return <PageHeader title={title} actions={actions} />
 }
 
-/// An inert page for a declared to-be-constructed area: it explains the state
-/// and makes no API calls or offers no controls.
+/// An inert page for a reserved route whose screen is not built: it makes no
+/// API calls and offers no controls.
 export function AdminPlaceholder({
   title,
-  description,
   icon: Icon = Construction,
 }: {
   title: string
-  description: string
   icon?: LucideIcon
 }) {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader title={title} />
-      <EmptyState
-        icon={Icon}
-        title="To be constructed"
-        description={description}
-      />
+      <EmptyState icon={Icon} title="To be constructed" />
     </div>
   )
 }

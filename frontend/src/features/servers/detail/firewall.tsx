@@ -557,7 +557,6 @@ export function FirewallPanel({ server }: { server: ServerView }) {
           }
         }}
         title="Add rule"
-        description="Allow a TCP port from anywhere."
         submitLabel="Add rule"
         pending={saveRules.isPending}
         error={saveRules.error}

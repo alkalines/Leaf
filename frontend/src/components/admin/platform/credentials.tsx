@@ -56,7 +56,7 @@ export function ApiCredentialsSettings() {
         <EmptyState
           icon={Construction}
           title="To be constructed"
-          description="API credential management is being built."
+          className="border-0 bg-transparent"
         />
       }
       columns={columns}

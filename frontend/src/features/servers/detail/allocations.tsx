@@ -187,7 +187,6 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
           }
         }}
         title="Edit allocation alias"
-        description="Show a hostname instead of the bound address on the server pages."
         submitLabel="Save alias"
         pending={updateAlias.isPending}
         error={updateAlias.error}

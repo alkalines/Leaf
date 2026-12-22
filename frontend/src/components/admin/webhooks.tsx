@@ -50,10 +50,7 @@ export function WebhooksScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Webhooks"
-        description="Global event deliveries to external endpoints."
-      />
+      <AdminPageHeader title="Webhooks" />
       <ResourceTable
         title="Global webhooks"
         hideTitle
@@ -61,7 +58,7 @@ export function WebhooksScreen() {
           <EmptyState
             icon={Construction}
             title="To be constructed"
-            description="Global webhook management is being built."
+            className="border-0 bg-transparent"
           />
         }
         columns={columns}

@@ -26,7 +26,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -380,7 +379,6 @@ export function AdminMediaLocalTemplatesSection({
           }
         }}
         title="Add local template"
-        description="Register a template from an Incus image or a URL."
         submitLabel="Add"
         pending={createTemplateAction.isPending}
         error={createTemplateAction.error}
@@ -761,12 +759,9 @@ function IncusImagePicker({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>Choose an Incus image</DialogTitle>
-          <DialogDescription>
-            Pick a node, then choose an image from its catalog.
-          </DialogDescription>
         </DialogHeader>
         {open ? (
           <IncusImagePickerBody

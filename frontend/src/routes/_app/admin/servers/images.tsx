@@ -11,10 +11,5 @@ export const Route = createFileRoute("/_app/admin/servers/images")({
 })
 
 function DockerImagesScreen() {
-  return (
-    <AdminPlaceholder
-      title="Docker Images"
-      description="Docker images and eggs are being built with the Pelican parity work."
-    />
-  )
+  return <AdminPlaceholder title="Docker Images" />
 }

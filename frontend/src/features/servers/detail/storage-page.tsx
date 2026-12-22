@@ -281,7 +281,6 @@ export function StoragePage({ serverId }: { serverId: string }) {
         open={attachingMount}
         onOpenChange={setAttachingMount}
         title="Attach mount"
-        description="Attach a user-mountable mount to this server."
         submitLabel="Attach mount"
         pending={attachMount.isPending}
         error={attachMount.error}

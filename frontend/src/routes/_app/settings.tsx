@@ -20,10 +20,7 @@ const navClass =
 function SettingsLayout() {
   return (
     <div className="flex w-full max-w-5xl flex-col gap-6">
-      <PageHeader
-        title="Settings"
-        description="Manage your account, security, appearance, and organizations."
-      />
+      <PageHeader title="Settings" />
       <div className="flex flex-col gap-6 md:flex-row md:gap-8">
         <nav
           aria-label="Settings"
