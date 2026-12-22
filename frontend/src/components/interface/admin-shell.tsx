@@ -8,27 +8,21 @@ import {
   Building2,
   Container,
   Cpu,
-  CreditCard,
   Database,
   Egg,
   HardDrive,
   HeartPulse,
   KeyRound,
   LayoutGrid,
+  type LucideIcon,
   Mail,
   Gauge,
   Monitor,
   Network,
-  Package,
-  Plug,
-  Receipt,
   ScrollText,
   Server,
   Settings,
-  Shield,
   Users,
-  Wallet,
-  Webhook,
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
@@ -49,19 +43,15 @@ import {
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, useBranding } from "@/lib/branding"
 
-const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
+const sectionIcons: Record<AdminSection["key"], LucideIcon> = {
   network: Network,
-  firewall: Shield,
   storage: HardDrive,
   nodes: Cpu,
   backups: Archive,
   databases: Database,
-  monitoring: Activity,
   "audit-logs": ScrollText,
   health: HeartPulse,
-  webhooks: Webhook,
   vms: Server,
-  containers: Container,
   eggs: Egg,
   "operating-systems": Monitor,
   users: Users,
@@ -70,25 +60,18 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   "virtualization-settings": LayoutGrid,
   "container-settings": Container,
   "limits-security": Gauge,
-  "api-credentials": KeyRound,
   "access-controls": KeyRound,
   "backup-settings": Archive,
   authentication: KeyRound,
   mail: Mail,
-  "billing-invoices": Receipt,
-  "billing-expenses": Wallet,
-  "billing-products": Package,
-  "billing-payment-gateways": CreditCard,
-  "billing-integrations": Plug,
 }
 
-const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {
+const categoryIcons: Record<AdminCategory["key"], LucideIcon> = {
   infrastructure: Server,
   monitoring: Activity,
   servers: Boxes,
   directory: Users,
   settings: Settings,
-  billing: CreditCard,
 }
 
 /// The dedicated administration shell: it replaces the normal sidebar and

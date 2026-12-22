@@ -446,7 +446,6 @@ describe("the administration shell", () => {
     expect(infrastructure).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
       ["Network", "/admin/network"],
-      ["Firewalls", "/admin/firewall"],
       ["Storage", "/admin/storage"],
       ["Nodes", "/admin/nodes"],
       ["Databases", "/admin/databases"],
@@ -474,10 +473,8 @@ describe("the administration shell", () => {
     await userEvent.click(monitoring)
     expect(monitoring).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
-      ["Monitoring", "/admin/monitoring"],
       ["Audit Logs", "/admin/audit-logs"],
       ["Health", "/admin/health"],
-      ["Webhooks", "/admin/webhooks"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
@@ -496,7 +493,6 @@ describe("the administration shell", () => {
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Limits & Security", "/admin/settings/limits"],
-      ["API Credentials", "/admin/settings/api-credentials"],
       ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(
@@ -508,7 +504,6 @@ describe("the administration shell", () => {
     await userEvent.click(servers)
     for (const [label, href] of [
       ["VMs", "/admin/servers/vms"],
-      ["Containers", "/admin/servers/containers"],
       ["Eggs", "/admin/eggs"],
       ["Operating Systems", "/admin/servers/operating-systems"],
       ["Backups", "/admin/backups"],
@@ -517,6 +512,22 @@ describe("the administration shell", () => {
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
+
+    // Sections without a built screen stay out of the navigation.
+    for (const name of [
+      "Firewalls",
+      "Monitoring",
+      "Webhooks",
+      "API Credentials",
+      "Containers",
+    ]) {
+      expect(
+        within(adminNav).queryByRole("link", { name }),
+      ).not.toBeInTheDocument()
+    }
+    expect(
+      within(adminNav).queryByRole("button", { name: "Billing" }),
+    ).not.toBeInTheDocument()
     expect(
       within(adminNav).queryByRole("link", { name: "Docker Images" }),
     ).not.toBeInTheDocument()

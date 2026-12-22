@@ -378,7 +378,6 @@ describe("the admin navigation", () => {
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Limits & Security", "/admin/settings/limits"],
-      ["API Credentials", "/admin/settings/api-credentials"],
       ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
@@ -395,7 +394,6 @@ describe("the admin navigation", () => {
     for (const [label, href] of [
       ["Audit Logs", "/admin/audit-logs"],
       ["Health", "/admin/health"],
-      ["Webhooks", "/admin/webhooks"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
         "href",

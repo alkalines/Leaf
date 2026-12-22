@@ -27,12 +27,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   for (const [category, links] of [
-    [
-      "Infrastructure",
-      ["Network", "Firewalls", "Storage", "Nodes", "Databases"],
-    ],
-    ["Monitoring", ["Monitoring", "Audit Logs", "Health", "Webhooks"]],
-    ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems", "Backups"]],
+    ["Infrastructure", ["Network", "Storage", "Nodes", "Databases"]],
+    ["Monitoring", ["Audit Logs", "Health"]],
+    ["Servers", ["VMs", "Eggs", "Operating Systems", "Backups"]],
     ["Directory", ["Users", "Organizations"]],
     [
       "Settings",
@@ -44,18 +41,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
         "Virtualization Settings",
         "Container Settings",
         "Limits & Security",
-        "API Credentials",
         "Access Controls",
-      ],
-    ],
-    [
-      "Billing",
-      [
-        "Invoices",
-        "Expenses",
-        "Products",
-        "Payment Gateways",
-        "Custom Integrations",
       ],
     ],
   ] as const) {
@@ -136,11 +122,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // The remaining parity screens open without an API error.
   for (const [link, heading] of [
-    ["Firewalls", "Firewalls"],
     ["Network", "Network"],
     ["Audit Logs", "Audit Logs"],
     ["Health", "Health"],
-    ["Webhooks", "Webhooks"],
     ["Databases", "Databases"],
     ["Eggs", "Eggs"],
   ] as const) {
