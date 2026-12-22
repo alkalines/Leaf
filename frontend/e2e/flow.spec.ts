@@ -56,6 +56,39 @@ test("an administrator brings a node online and a user runs a server on it", asy
     timeout: 60_000,
   })
 
+  // The default base directory is not writable by the unprivileged agent in
+  // the toolchain container, so give the node a writable base directory and a
+  // game-data location named like the mock provider's reported one.
+  const nodes = await page.request.get("/api/v1/nodes", {
+    params: { search: "agent", per_page: 10 },
+  })
+  expect(nodes.ok()).toBeTruthy()
+  const listedNodes = (await nodes.json()).data as {
+    id: string
+    name: string
+  }[]
+  const node = listedNodes.find((candidate) => candidate.name === "agent")
+  if (!node) {
+    throw new Error("the registered node agent is listed")
+  }
+  const configured = await page.request.patch(`/api/v1/nodes/${node.id}`, {
+    data: {
+      base_directory: "/tmp/leaf-e2e/volumes",
+      allowed_storage_parents: ["/"],
+      storage_locations: [
+        {
+          name: "mock",
+          kind: "directory",
+          path: "/tmp/leaf-e2e/games",
+          purpose: "game_data",
+        },
+      ],
+    },
+  })
+  expect(configured.ok()).toBeTruthy()
+  const configuredNode = await configured.json()
+  expect(configuredNode.push.pushed, configuredNode.push.error).toBeTruthy()
+
   // A free allocation, since creating a server needs one.
   await page.getByRole("link", { name: "agent", exact: true }).click()
   await page.getByRole("button", { name: "Add allocation" }).click()
