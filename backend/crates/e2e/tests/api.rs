@@ -225,6 +225,10 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
                 "hostname": hostname,
                 "port": 7171,
                 "location": "e2e",
+                // The mock agent runs as the unprivileged dev user in the
+                // toolchain container, so the node's data roots live under a
+                // directory it can create.
+                "base_directory": "/tmp/leaf-e2e/volumes",
                 // The agent serves its data port with the node certificate, so
                 // the panel's console relay authenticates with its own
                 // certificate and no browser ticket is needed.
@@ -243,6 +247,11 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
         .await;
     assert_eq!(node.status(), StatusCode::CREATED, "the node is registered");
     let node: Value = node.json().await.expect("a node document");
+    assert_eq!(
+        node["push"]["pushed"], true,
+        "the node configuration push applies: {}",
+        node["push"]["error"]
+    );
     let node_id = node["id"].as_str().expect("a node id").to_owned();
 
     wait_for("the node to come online", || {
