@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The gRPC contract between the panel and the node agent: what each side can rely on when it opens the `agent.v1.NodeAgent` service.
+The control contract between the panel and the node agent: what each side can rely on when the panel calls the node's action endpoint.
 
 ## Requirements
 
