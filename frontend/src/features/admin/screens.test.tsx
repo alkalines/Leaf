@@ -2053,6 +2053,10 @@ describe("the admin limits and security screen", () => {
       await screen.findByRole("heading", { name: "Limits & Security" }),
     ).toBeInTheDocument()
     const limit = await screen.findByLabelText("File pull limit")
+    for (const name of ["Action", "Limit", "Period (seconds)"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument()
+    }
+    expect(screen.getByRole("rowheader", { name: "File pull" })).toBeVisible()
     for (const heading of [
       "Container limits",
       "Login security",
