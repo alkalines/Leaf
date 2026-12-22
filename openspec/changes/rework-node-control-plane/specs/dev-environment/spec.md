@@ -66,6 +66,11 @@ The node container SHALL drop every capability and add back only `NET_ADMIN` and
 - **WHEN** `just dev` runs on a host with Docker access and Bun
 - **THEN** every Docker image is built, the node runtime and real-provider agent are running, `node-1` is online, and Vite starts on `http://localhost:5173`
 
+#### Scenario: Missing host Incus socket is reported
+
+- **WHEN** `just node-up` runs on a host without `/var/lib/incus/unix.socket`
+- **THEN** the command fails with the host setup command to run and does not start a node container that silently owns a different Incus
+
 ## REMOVED Requirements
 
 ### Requirement: Node Incus WebUI is reachable from the host

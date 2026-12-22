@@ -279,6 +279,11 @@ The control endpoint SHALL delete instances by provider id and kind (`vm`, `cont
 - **WHEN** the panel posts the delete action with a provider id and the kind `vm`, `container`, or `game`
 - **THEN** the agent resolves the provider for that kind and deletes the instance
 
+#### Scenario: Delete without kind uses the provider probe
+
+- **WHEN** the panel posts the delete action with an empty kind
+- **THEN** the agent locates the provider by probing registered providers and deletes the instance
+
 #### Scenario: Invalid kind rejected
 
 - **WHEN** the panel posts the delete action with a kind other than `vm`, `container`, or `game`
