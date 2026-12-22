@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The control contract between the panel and the node agent: what each side can rely on when the panel calls the node's action endpoint.
+The control contract between the panel and the node agent over the action endpoint: the request and response envelopes, operation handles, error model, and mutual-TLS boundary the panel can rely on when it calls a node, plus the browser-facing data port tickets that carry console, VNC, and file traffic off the action endpoint.
 
 ## Requirements
 

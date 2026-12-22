@@ -589,6 +589,7 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         "labels": {},
         "allocations": {
             "force_outgoing_ip": ip != "0.0.0.0",
+            "firewall_owned_ports": true,
             "default": { "ip": ip, "port": port },
             "mappings": { ip: [port] },
         },
@@ -738,6 +739,7 @@ fn record_for_config(
     let force_outgoing_ip = primary.is_some_and(|allocation| allocation.ip != "0.0.0.0");
     settings["allocations"] = json!({
         "force_outgoing_ip": force_outgoing_ip,
+        "firewall_owned_ports": true,
         "default": primary.map_or(Value::Null, |allocation| json!({
             "ip": allocation.ip,
             "port": allocation.port,
@@ -3302,6 +3304,62 @@ mod tests {
         .expect("a valid spec");
         let settings = settings_for("game-1", &spec);
         assert_eq!(settings["allocations"]["force_outgoing_ip"], true);
+    }
+
+    #[test]
+    fn allocations_carry_the_firewall_owned_ports_flag() {
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::from([
+                ("ip".to_owned(), "10.0.0.20".to_owned()),
+                ("port".to_owned(), "25565".to_owned()),
+            ]),
+        )
+        .expect("a valid spec");
+        let settings = settings_for("game-1", &spec);
+        assert_eq!(settings["allocations"]["firewall_owned_ports"], true);
+    }
+
+    #[test]
+    fn configuration_records_carry_the_firewall_owned_ports_flag() {
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::from([
+                ("ip".to_owned(), "10.0.0.20".to_owned()),
+                ("port".to_owned(), "25565".to_owned()),
+            ]),
+        )
+        .expect("a valid spec");
+        let config = InstanceConfiguration {
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 5,
+            image: "pelican:vanilla".to_owned(),
+            environment: BTreeMap::new(),
+            startup: "echo hello".to_owned(),
+            allocations: vec![agent_core::lifecycle::InstanceAllocation {
+                id: "alloc-1".to_owned(),
+                ip: "10.0.0.20".to_owned(),
+                port: 25565,
+                primary: true,
+            }],
+            mounts: Vec::new(),
+            process_configuration: "{}".to_owned(),
+            extras: BTreeMap::new(),
+        };
+        let record = record_for_config("game-1", &spec, &config, false);
+        assert_eq!(
+            record.settings()["allocations"]["firewall_owned_ports"],
+            true
+        );
     }
 
     #[tokio::test]

@@ -85,10 +85,12 @@ USER ${DEV_UID}:${DEV_GID}
 ENTRYPOINT ["/usr/local/bin/busybox", "sh", "/usr/local/bin/panel-entrypoint.sh"]
 CMD []
 
-# Node runtime image: the agent and Wings run as foreground processes logging to
-# Docker. Incus and Docker live on the host; the container mounts their unix
-# sockets. The Docker CLI provisions per-container bridge networks and nftables
-# provides the node firewall. Runbook: docs/agents/environment.md
+# Node runtime image: the agent starts and supervises Wings, renders the Wings
+# configuration from the panel's desired configuration, and logs both to
+# Docker. Incus and Docker live on the host; the container mounts the host root
+# at /host and reaches their sockets there. The Docker CLI provisions
+# per-container bridge networks and nftables provides the node firewall.
+# Runbook: docs/agents/environment.md
 FROM debian:bookworm-slim AS node
 
 # hadolint ignore=DL3008

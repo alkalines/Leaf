@@ -7,7 +7,7 @@ import type {
   ServerView,
   UserView,
 } from "@/client"
-import { installPanel, json, type Panel } from "@/test/panel"
+import { installPanel, json, type Panel, problem } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
 const page = <T,>(items: T[]) => ({
@@ -145,14 +145,26 @@ describe("the server Files page", () => {
       timeout: 180_000,
     },
     async () => {
-      let uploaded: unknown
+      let uploaded = ""
+      let signedBody: unknown
       panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
         json(page([file])),
       )
-      panel.on(`POST /api/v1/servers/${server.id}/files`, async (request) => {
-        uploaded = await request.json()
+      panel.on(
+        `POST /api/v1/servers/${server.id}/files/signed-url`,
+        async (request) => {
+          signedBody = await request.json()
 
-        return json(file, 201)
+          return json({
+            url: "https://node.example.com:7172/v1/files/fake-1/upload?path=%2Fmotd.txt&ticket=t1",
+            expires_at: "2026-12-22T13:00:00Z",
+          })
+        },
+      )
+      panel.on("POST /v1/files/fake-1/upload", async (request) => {
+        uploaded = await request.text()
+
+        return json({ entry: file }, 201)
       })
       openFiles(admin, { full_access: true, permissions: [] })
 
@@ -176,12 +188,12 @@ describe("the server Files page", () => {
         within(sheet).getByRole("button", { name: "Upload" }),
       )
       await waitFor(() => {
-        expect(uploaded).toMatchObject({
-          path: "/motd.txt",
-          content: "Welcome",
-          permissions: "0644",
-        })
+        expect(signedBody).toEqual({ action: "upload", path: "/motd.txt" })
+        expect(uploaded).toBe("Welcome")
       })
+      expect(
+        screen.queryByText("Relayed through the panel"),
+      ).not.toBeInTheDocument()
     },
   )
 
@@ -195,8 +207,19 @@ describe("the server Files page", () => {
       panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
         json(page([file])),
       )
-      panel.on(`GET /api/v1/servers/${server.id}/files/download`, () =>
-        json({ path: file.path, content: "motd=hi", content_base64: "" }),
+      panel.on(`POST /api/v1/servers/${server.id}/files/signed-url`, () =>
+        json({
+          url: "https://node.example.com:7172/v1/files/fake-1/download?path=%2Fserver.properties&ticket=t1",
+          expires_at: "2026-12-22T13:00:00Z",
+        }),
+      )
+      panel.on(
+        "GET /v1/files/fake-1/download",
+        () =>
+          new Response("motd=hi", {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+          }),
       )
       panel.on(`DELETE /api/v1/servers/${server.id}/files`, () => {
         deleted = true
@@ -216,6 +239,9 @@ describe("the server Files page", () => {
         await screen.findByText("Downloaded /server.properties"),
       ).toBeInTheDocument()
       expect(screen.getByText("motd=hi")).toBeInTheDocument()
+      expect(
+        screen.queryByText("Relayed through the panel"),
+      ).not.toBeInTheDocument()
 
       await userEvent.click(
         screen.getByRole("button", { name: "Actions for /server.properties" }),
@@ -259,6 +285,141 @@ describe("the server Files page", () => {
         screen.getByRole("menuitem", { name: "Download" }),
       ).toBeInTheDocument()
       expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull()
+    },
+  )
+
+  it(
+    "falls back to the panel relay when the direct download URL fails",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      let relayed = false
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/files/signed-url`, () =>
+        json({
+          url: "https://node.example.com:7172/v1/files/fake-1/download?path=%2Fserver.properties&ticket=t1",
+          expires_at: "2026-12-22T13:00:00Z",
+        }),
+      )
+      panel.on("GET /v1/files/fake-1/download", () =>
+        problem(502, "the node data port is unreachable"),
+      )
+      panel.on(`GET /api/v1/servers/${server.id}/files/download`, () => {
+        relayed = true
+
+        return json({
+          path: file.path,
+          content: "relayed=hi",
+          content_base64: "",
+        })
+      })
+      openFiles(admin, { full_access: true, permissions: [] })
+
+      expect(
+        await screen.findByText("/server.properties", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for /server.properties" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Download" }))
+      expect(await screen.findByText("relayed=hi")).toBeInTheDocument()
+      expect(relayed).toBe(true)
+      expect(
+        await screen.findByText("Relayed through the panel"),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it(
+    "falls back to the panel relay when the direct upload URL fails",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      let uploaded: unknown
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/files/signed-url`, () =>
+        json({
+          url: "https://node.example.com:7172/v1/files/fake-1/upload?path=%2Fmotd.txt&ticket=t1",
+          expires_at: "2026-12-22T13:00:00Z",
+        }),
+      )
+      panel.on("POST /v1/files/fake-1/upload", () =>
+        problem(502, "the node data port is unreachable"),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/files`, async (request) => {
+        uploaded = await request.json()
+
+        return json(file, 201)
+      })
+      openFiles(admin, { full_access: true, permissions: [] })
+
+      expect(
+        await screen.findByText("/server.properties", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "Upload file" }))
+      const sheet = await screen.findByRole("dialog")
+      await userEvent.type(within(sheet).getByLabelText("Path"), "/motd.txt")
+      await userEvent.type(within(sheet).getByLabelText("Content"), "Welcome")
+      await userEvent.click(
+        within(sheet).getByRole("button", { name: "Upload" }),
+      )
+      await waitFor(() => {
+        expect(uploaded).toMatchObject({
+          path: "/motd.txt",
+          content: "Welcome",
+          permissions: "0644",
+        })
+      })
+      expect(
+        await screen.findByText("Relayed through the panel"),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it(
+    "shows the error when the node refuses the file ticket",
+    {
+      timeout: 180_000,
+    },
+    async () => {
+      panel.on(`GET /api/v1/servers/${server.id}/files`, () =>
+        json(page([file])),
+      )
+      panel.on(`POST /api/v1/servers/${server.id}/files/signed-url`, () =>
+        problem(503, "the node data endpoint refused the file ticket"),
+      )
+      openFiles(admin, { full_access: true, permissions: [] })
+
+      expect(
+        await screen.findByText("/server.properties", {}, SLOW),
+      ).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for /server.properties" }),
+      )
+      await userEvent.click(screen.getByRole("menuitem", { name: "Download" }))
+      await waitFor(() => {
+        expect(
+          panel.calls.some((request) =>
+            request.url.includes("files/signed-url"),
+          ),
+        ).toBe(true)
+      })
+      expect(
+        await screen.findByText(
+          "the node data endpoint refused the file ticket",
+        ),
+      ).toBeInTheDocument()
+      expect(
+        panel.calls.some((request) =>
+          request.url.includes(`/servers/${server.id}/files/download`),
+        ),
+      ).toBe(false)
     },
   )
 })

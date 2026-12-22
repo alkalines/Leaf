@@ -20,6 +20,10 @@ frontend := "frontend"
 # read the same variable. Any prefix docker accepts works.
 docker-cmd := env_var_or_default('LEAF_DOCKER', 'docker')
 
+# Direct mode publishes the node agent's data port; external mode keeps it
+# behind a terminator or tunnel and publishes no port.
+node-compose-files := if env_var_or_default('LEAF_NODE_DIRECT', '') == '1' { "-f docker-compose.yml -f docker-compose.node-direct.yml" } else { "" }
+
 # Compile, lint and test: no services needed, so compose starts none.
 cargo-run := docker-cmd + " compose run --rm -T --no-deps backend cargo"
 # Commands that talk to Postgres: let compose bring the database up.
@@ -182,8 +186,9 @@ pki-init:
 agent-issue-cert:
     {{cargo-run-pki}} run -q -p leaf-agent -- --issue-node-cert
 
-# Check that the node container is running the real-provider agent. The node
-# entrypoint starts the agent and Wings together, so this only reports state.
+# Check that the node container is running the real-provider agent. The agent
+# renders the Wings configuration and supervises Wings, so this only reports
+# state.
 agent-real:
     @if {{docker-cmd}} compose --profile node exec -T node bash -c 'exec 3<>/dev/tcp/127.0.0.1/7171' 2>/dev/null; then \
         echo "agent-real: the real node agent is running in the node container"; \
@@ -191,15 +196,21 @@ agent-real:
         echo "agent-real: the node agent is not running; start the node with just node-up" >&2; exit 1; \
     fi
 
-# Bring the node runtime up: check the host sockets, build the image, start the
-# container, and wait for the agent port. Idempotent; the node container mounts
-# the host Incus and Docker sockets and logs both processes to Docker.
+# Bring the node runtime up: check the host sockets and shared root, build the
+# image, start the container, and wait for the agent port. Idempotent; the node
+# container mounts the host root at /host and logs the agent and Wings to
+# Docker. Set LEAF_NODE_DIRECT=1 (or run `just node-direct`) to publish the
+# agent's data port.
 node-up:
     @[ -S /var/lib/incus/unix.socket ] || { echo "node-up: host Incus socket /var/lib/incus/unix.socket is missing; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     @[ -S /var/run/docker.sock ] || { echo "node-up: host Docker socket /var/run/docker.sock is missing; start Docker on the host" >&2; exit 1; }
+    @findmnt -n -o PROPAGATION / 2>/dev/null | grep -q '^shared' || { echo "node-up: the host root is not shared; run: sudo bash scripts/setup-host.sh" >&2; exit 1; }
     {{docker-cmd}} compose --profile node build node
     mkdir -p data/pki
-    {{docker-cmd}} compose --profile node up -d node
+    {{docker-cmd}} compose --profile node {{node-compose-files}} up -d node
+    @if [ "{{env_var_or_default('LEAF_NODE_DIRECT', '')}}" = "1" ]; then \
+        echo "node-up: publishing the node data port on 7172"; \
+    fi
     @cid="$({{docker-cmd}} compose --profile node ps -q node)"; \
     if [ -z "$cid" ]; then \
         echo "node-up: the node container is not running" >&2; exit 1; \
@@ -214,6 +225,10 @@ node-up:
         sleep 1; \
     done; \
     echo "node-up: the node runtime did not become ready within 2 minutes; see docker logs $cid" >&2; exit 1
+
+# Start the node runtime with its data port published for direct mode.
+node-direct:
+    LEAF_NODE_DIRECT=1 just node-up
 
 # Configure the host Incus daemon the node container uses. Run with sudo.
 node-init:

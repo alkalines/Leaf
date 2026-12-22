@@ -175,6 +175,37 @@ async fn the_boot_list_carries_the_servers_and_their_meta() {
 }
 
 #[tokio::test]
+async fn a_server_record_marks_the_node_firewall_as_owning_its_ports() {
+    let shim = Shim::new(credentials());
+    let mut record = record_with_state(UUID, InstanceState::Stopped);
+    record.runtime.settings = serde_json::json!({
+        "image": "images:alpine/3.22",
+        "allocations": {
+            "default": { "ip": "10.0.0.20", "port": 25565 },
+            "mappings": { "10.0.0.20": [25565] },
+        },
+    });
+    shim.put(record);
+    let app = app(shim);
+
+    let list = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let page = body_json(list).await;
+    assert_eq!(
+        page["data"][0]["settings"]["allocations"]["firewall_owned_ports"],
+        true
+    );
+
+    let one = send(&app, "GET", &format!("/api/remote/servers/{UUID}"), None).await;
+    assert_eq!(one.status(), StatusCode::OK);
+    let config = body_json(one).await;
+    assert_eq!(
+        config["settings"]["allocations"]["firewall_owned_ports"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn the_boot_list_only_carries_the_calling_nodes_servers() {
     let shim = shim_with_server();
     shim.put_on(

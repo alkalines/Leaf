@@ -5,6 +5,25 @@ output and source (`node/wings/remote`). `wings-shim` answers these in the
 panel's place; this file is the shim's source of truth and changes together with
 it.
 
+The shim is fed by the node agent through the control endpoint (`POST
+/v1/actions` over mTLS). The agent applies each game server's runtime record
+and publishes it to the shim before Wings fetches the list. The record carries
+only the provider id, kind, resources, image, network addresses, and game
+runtime spec, and its settings mark `allocations.firewall_owned_ports: true` so
+Wings publishes no Docker host ports and the node firewall owns the public
+ports. A game server's data directory is placed on a node storage location
+inside an allowed host parent: the agent creates the directory and links
+Wings' `<system.data>/<uuid>` path to it before Wings starts the server.
+
+Browser console, VNC, and file traffic does not cross this contract. The node's
+data port serves `/v1/console/{instance}`, `/v1/vnc/{instance}`, and
+`/v1/files/{instance}/{download,upload}` with a single-use ticket the node
+mints for the panel; the panel's console and signed file routes relay to the
+data port over the panel certificate when the node's relay policy is
+`fallback` and the browser cannot reach the data URL, and never relay when the
+policy is `never`. SFTP stays Wings' own listener (port 2022 by default),
+reached through the node's SFTP alias or a tunnel hostname.
+
 The fork is a submodule pinned to the version this file was captured from. When
 the submodule moves, re-capture: a call the shim does not answer is a 404 in
 Wings' log, and a field it answers wrongly is a server that never boots.
@@ -158,17 +177,19 @@ failed install states remain.
 
 `type` is `password` or `public_key`; for `public_key`, `password` carries the
 authorized key line. `username` is the user's username and the server's full or
-short identifier separated by a dot. The response names the server and its
-permissions:
+short identifier separated by a dot. The shim forwards the request to the
+panel's `POST /api/remote/sftp/auth` with the node credential and returns the
+panel's answer:
 
 ```json
 { "server": "<uuid>", "user": "user", "permissions": ["*"] }
 ```
 
-A `4xx` here is Wings' "invalid credentials" path, so the shim answers `401`
-for a wrong password or key, `403` when the user lacks `file.sftp` (with a
-`server:sftp.deny` activity record), and `429` after repeated failures inside
-the throttle window.
+The panel owns the SFTP accounts and records a refusal as an activity event. A
+`4xx` here is Wings' "invalid credentials" path, so the panel answers `401`
+for a wrong password or key, `403` when the user lacks `file.sftp`, and `429`
+after repeated failures inside the throttle window. When the panel is
+unreachable the login fails with an error.
 
 ### `GET /backups/{backup}?size={bytes}`
 

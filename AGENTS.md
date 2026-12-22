@@ -97,7 +97,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - **Secrets stay out of git**: `.env`, `data/pki/`, tokens and certificates. Never paste a secret into docs, specs, commit messages or logs.
 - **The backend owns all business rules.** The frontend renders and calls the API; a rule implemented only in React is a bug.
 - **Authorization is checked in the backend, per request.** Server access is limited to the owner or an admin (`CurrentUser` and `AdminOnly` extractors). Never trust a client-supplied user or owner id; derive identity from the verified session.
-- **Passwords with Argon2; panel ↔ agent always over gRPC + mTLS, including in dev.** Never add a plaintext or TLS-less path between panel and node, not even behind a dev flag.
+- **Passwords with Argon2; panel ↔ agent always over the action endpoint + mTLS, including in dev.** Never add a plaintext or TLS-less path between panel and node, not even behind a dev flag.
 - **The dependency direction is inward.** `domain`/`app` never import `infra`, `http`, `sea-orm`, `axum` or `prost`; `node/*` never imports panel crates. A new outward edge needs a design decision, not a `use`.
 - **Do not weaken a check to pass**: no `#[allow]`/`#![allow]` sweeps, no Oxlint rule exclusions, no disabled lint in `[workspace.lints]`, no `#[ignore]`, no deleted assertions. Fix the code or justify the exception on that line.
 - **No production data.** Use the dev Postgres from `just dev-db` and the dev certificates; never point tests at a real deployment.

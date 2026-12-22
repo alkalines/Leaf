@@ -4,7 +4,13 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { Pencil, Play, Plus, Trash2, Wrench } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import { type NodeView, registerNode, removeNode, updateNode } from "@/client"
+import {
+  type NodeView,
+  registerNode,
+  removeNode,
+  type UpdateNode,
+  updateNode,
+} from "@/client"
 import { ConfirmDialog } from "@/components/interface/confirm-dialog"
 import { ErrorAlert } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
@@ -92,7 +98,7 @@ export function AdminNodesScreen() {
           hostname: input.draft.hostname,
           port: Number(input.draft.port),
           location: input.draft.location,
-        },
+        } as UpdateNode,
         throwOnError: true,
       })
     },
@@ -107,7 +113,7 @@ export function AdminNodesScreen() {
     mutationFn: async (input: { id: string; status: string }) => {
       await updateNode({
         path: { id: input.id },
-        body: { status: input.status },
+        body: { status: input.status } as UpdateNode,
         throwOnError: true,
       })
     },

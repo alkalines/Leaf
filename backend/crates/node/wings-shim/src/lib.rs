@@ -2,9 +2,10 @@
 //!
 //! Wings calls the panel for the server list, one server's configuration, its
 //! install script, and to report what happened. The shim holds that state in
-//! memory, filled from what the agent received over gRPC, and never reaches the
-//! panel's database. It also answers the daemon-facing SFTP authentication,
-//! state reset, transfer callback, and container status endpoints.
+//! memory, filled from what the agent received over the control endpoint, and
+//! never reaches the panel's database. It also answers the daemon-facing SFTP
+//! authentication, state reset, transfer callback, and container status
+//! endpoints.
 
 mod backup;
 mod routes;
@@ -146,6 +147,20 @@ impl ServerRecord {
     pub fn install(&self) -> &InstallScript {
         &self.runtime.install
     }
+}
+
+/// Mark the node firewall as owning this server's public ports in the settings
+/// Wings reads, so the container publishes no Docker host ports.
+fn mark_firewall_owned_ports(record: &mut ServerRecord) {
+    let Some(allocations) = record
+        .runtime
+        .settings
+        .get_mut("allocations")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    allocations.insert("firewall_owned_ports".to_owned(), Value::Bool(true));
 }
 
 /// The script Wings runs to install a server.
@@ -514,7 +529,8 @@ impl Shim {
     }
 
     /// Add or replace a server assigned to `node`.
-    pub fn put_on(&self, node: &str, record: ServerRecord) {
+    pub fn put_on(&self, node: &str, mut record: ServerRecord) {
+        mark_firewall_owned_ports(&mut record);
         let uuid = record.uuid.clone();
         let suspended = record.settings().get("suspended").and_then(Value::as_bool);
         let mut servers = self.servers.write().unwrap_or_else(PoisonError::into_inner);

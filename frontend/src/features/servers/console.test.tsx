@@ -210,6 +210,12 @@ beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/users/me", () => json(account()))
   panel.on("GET /api/v1/servers/s1/commands/history", () => json(page([])))
+  panel.on("GET /api/v1/servers/s1/console", () =>
+    problem(400, "expected a websocket upgrade"),
+  )
+  panel.on("GET /api/v1/servers/s1/vnc", () =>
+    problem(400, "expected a websocket upgrade"),
+  )
   FakeSocket.instances = []
   written.length = 0
   typed.length = 0
@@ -464,6 +470,12 @@ describe("the console", () => {
         password: "session-pw",
         keymap: "de-de",
       }),
+    )
+    panel.on("GET /api/v1/servers/s1/vnc", () =>
+      problem(400, "expected a websocket upgrade"),
+    )
+    panel.on("GET /api/v1/servers/s1/console", () =>
+      problem(400, "expected a websocket upgrade"),
     )
     rfbAttachments.length = 0
     FakeSocket.instances.length = 0
@@ -768,5 +780,133 @@ describe("the console", () => {
     expect(screen.queryByText(/Start the server/)).not.toBeInTheDocument()
     expect(written.join("")).toContain("last line from the server\n")
     expect(screen.queryByLabelText("Command")).not.toBeInTheDocument()
+  })
+
+  it("connects the terminal to the node data URL with a ticket", async () => {
+    panel.on("GET /api/v1/servers/s1/console", () =>
+      json({
+        url: "wss://node.example.com:7172/v1/console/fake-container?ticket=t1",
+        ticket: "t1",
+        expires_at_unix_ms: 1_800_000_000_000,
+      }),
+    )
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    expect(FakeSocket.instances[0].url).toBe(
+      "wss://node.example.com:7172/v1/console/fake-container?ticket=t1",
+    )
+    expect(
+      screen.queryByText("Relayed through the panel"),
+    ).not.toBeInTheDocument()
+    FakeSocket.instances[0].onopen?.()
+    typed[0]("ls\n")
+    expect(FakeSocket.instances[0].sent).toContain("ls\n")
+  })
+
+  it("falls back to the panel relay when the node data URL fails", async () => {
+    panel.on("GET /api/v1/servers/s1/console", () =>
+      json({
+        url: "wss://node.example.com:7172/v1/console/fake-container?ticket=t1",
+        ticket: "t1",
+        expires_at_unix_ms: 1_800_000_000_000,
+      }),
+    )
+
+    renderConsole()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(1)
+    })
+    expect(FakeSocket.instances[0].url).toContain("node.example.com")
+    FakeSocket.instances[0].drop()
+
+    await waitFor(() => {
+      expect(FakeSocket.instances).toHaveLength(2)
+    })
+    expect(FakeSocket.instances[1].url).toContain("/api/v1/servers/s1/console")
+    expect(
+      await screen.findByText("Relayed through the panel"),
+    ).toBeInTheDocument()
+  })
+
+  it("shows the error when the node refuses the console ticket", async () => {
+    panel.on("GET /api/v1/servers/s1/console", () =>
+      problem(503, "the node data endpoint refused the console ticket"),
+    )
+
+    renderConsole()
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the node data endpoint refused the console ticket",
+    )
+    expect(FakeSocket.instances).toHaveLength(0)
+  })
+
+  it("attaches noVNC to the node data URL with a ticket for a virtual machine", async () => {
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "de-de",
+      }),
+    )
+    panel.on("GET /api/v1/servers/s1/vnc", () =>
+      json({
+        url: "wss://node.example.com:7172/v1/vnc/vm-1?ticket=vnc-1",
+        ticket: "vnc-1",
+        expires_at_unix_ms: 1_800_000_000_000,
+      }),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbAttachments).toHaveLength(1)
+    })
+    expect(rfbAttachments[0].url).toBe(
+      "wss://node.example.com:7172/v1/vnc/vm-1?ticket=vnc-1&keymap=de-de",
+    )
+    expect(rfbAttachments[0].password).toBe("session-pw")
+  })
+
+  it("falls back to the panel VNC relay when the node data URL fails", async () => {
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "en-us",
+      }),
+    )
+    panel.on("GET /api/v1/servers/s1/vnc", () =>
+      json({
+        url: "wss://node.example.com:7172/v1/vnc/vm-1?ticket=vnc-1",
+        ticket: "vnc-1",
+        expires_at_unix_ms: 1_800_000_000_000,
+      }),
+    )
+
+    renderConsole({ kind: "vm" })
+
+    await waitFor(() => {
+      expect(rfbAttachments).toHaveLength(1)
+    })
+    expect(rfbAttachments[0].url).toContain("node.example.com")
+    act(() => {
+      rfbClients[0].emit("disconnect")
+    })
+
+    await waitFor(() => {
+      expect(rfbAttachments).toHaveLength(2)
+    })
+    expect(rfbAttachments[1].url).toContain("/api/v1/servers/s1/vnc")
+    expect(
+      await screen.findByText("Relayed through the panel"),
+    ).toBeInTheDocument()
   })
 })

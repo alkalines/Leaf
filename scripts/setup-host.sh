@@ -41,4 +41,11 @@ incus profile device add default root disk path=/ pool=leaf 2>/dev/null || true
 incus profile device add default eth0 nic network=incusbr0 name=eth0 2>/dev/null || true
 incus config set core.https_address=:8443
 
-echo "setup-host: host Incus is ready at /var/lib/incus/unix.socket"
+# The node container mounts the host root with recursive slave propagation, so
+# a filesystem mounted under a declared storage parent appears at /host without
+# recreating the container.
+if [ "$(findmnt -n -o PROPAGATION / 2>/dev/null)" != "shared" ]; then
+    mount --make-rshared /
+fi
+
+echo "setup-host: host Incus is ready at /var/lib/incus/unix.socket; the node data port is published on 7172 with LEAF_NODE_DIRECT=1 just node-up"

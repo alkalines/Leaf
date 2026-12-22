@@ -44,6 +44,7 @@ import {
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { StatusBadge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { tableColumns } from "@/features/admin/columns"
@@ -56,6 +57,10 @@ import {
   type RowAction,
 } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
+
+function isDirectTransferUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
 
 type ToolKind =
   | "search"
@@ -137,6 +142,7 @@ export function ServerFileTools({
   const [signedPath, setSignedPath] = useState("")
   const [signedAction, setSignedAction] = useState("download")
   const [signedUrl, setSignedUrl] = useState("")
+  const [signedRelayed, setSignedRelayed] = useState(false)
 
   const afterChange = () => {
     setTool(null)
@@ -244,6 +250,7 @@ export function ServerFileTools({
     },
     onSuccess: (url) => {
       setSignedUrl(url)
+      setSignedRelayed(!isDirectTransferUrl(url))
       setTool(null)
     },
   })
@@ -442,6 +449,7 @@ export function ServerFileTools({
             onClick={() => {
               setResults([])
               setSignedUrl("")
+              setSignedRelayed(false)
             }}
           >
             <X className="size-3.5" />
@@ -451,11 +459,14 @@ export function ServerFileTools({
       </SettingsGroup>
 
       {signedUrl ? (
-        <Surface className="p-3">
+        <Surface className="flex flex-col gap-2 p-3">
           {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- status live region rendered as a paragraph; output would change its layout. */}
           <p role="status" className="text-xs break-all text-muted-foreground">
             {signedUrl}
           </p>
+          {signedRelayed ? (
+            <StatusBadge tone="outline">Relayed through the panel</StatusBadge>
+          ) : null}
         </Surface>
       ) : null}
 
@@ -665,6 +676,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
   const [chmodMode, setChmodMode] = useState("0644")
   const [deleting, setDeleting] = useState<FileEntryView | null>(null)
   const [downloaded, setDownloaded] = useState<DownloadedFileView | null>(null)
+  const [relayed, setRelayed] = useState(false)
 
   const invalidate = () => {
     void queryClient.invalidateQueries({
@@ -674,6 +686,38 @@ export function FilesPage({ serverId }: { serverId: string }) {
 
   const upload = useMutation({
     mutationFn: async () => {
+      const { data: signed } = await createSignedFileUrl({
+        path: { id: serverId },
+        body: { action: "upload", path: uploadPath },
+        throwOnError: true,
+      })
+      const url = signed?.url ?? ""
+      if (isDirectTransferUrl(url)) {
+        try {
+          const response = await fetch(url, {
+            method: "POST",
+            body: uploadContent,
+          })
+          if (response.ok) {
+            setRelayed(false)
+
+            return
+          }
+        } catch {
+          // fall back to the panel relay route
+        }
+      } else if (url !== "") {
+        const response = await fetch(url, {
+          method: "PUT",
+          body: uploadContent,
+        })
+        if (!response.ok) {
+          throw new Error(`the file upload failed (${response.status})`)
+        }
+        setRelayed(true)
+
+        return
+      }
       await uploadServerFile({
         path: { id: serverId },
         body: {
@@ -683,6 +727,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
         },
         throwOnError: true,
       })
+      setRelayed(true)
     },
     onSuccess: () => {
       setUploading(false)
@@ -740,11 +785,48 @@ export function FilesPage({ serverId }: { serverId: string }) {
 
   const download = useMutation({
     mutationFn: async (target: string) => {
+      const { data: signed } = await createSignedFileUrl({
+        path: { id: serverId },
+        body: { action: "download", path: target },
+        throwOnError: true,
+      })
+      const url = signed?.url ?? ""
+      if (isDirectTransferUrl(url)) {
+        try {
+          const response = await fetch(url)
+          if (response.ok) {
+            const content = await response.text()
+            setRelayed(false)
+
+            return {
+              path: target,
+              content,
+              content_base64: "",
+            } satisfies DownloadedFileView
+          }
+        } catch {
+          // fall back to the panel relay route
+        }
+      } else if (url !== "") {
+        const response = await fetch(url)
+        if (!response.ok) {
+          throw new Error(`the file download failed (${response.status})`)
+        }
+        const content = await response.text()
+        setRelayed(true)
+
+        return {
+          path: target,
+          content,
+          content_base64: "",
+        } satisfies DownloadedFileView
+      }
       const { data } = await downloadServerFile({
         path: { id: serverId },
         query: { path: target },
         throwOnError: true,
       })
+      setRelayed(true)
 
       return data ?? null
     },
@@ -838,6 +920,11 @@ export function FilesPage({ serverId }: { serverId: string }) {
         title="Files"
         description="Browse and manage files on this server."
       />
+      {relayed ? (
+        <div>
+          <StatusBadge tone="outline">Relayed through the panel</StatusBadge>
+        </div>
+      ) : null}
       <ErrorAlert
         error={
           upload.error ??

@@ -61,6 +61,54 @@ const node = {
   allocated_memory_mb: 1024,
   allocated_disk_gb: 10,
   software_versions: { agent: "1.4.0" },
+  allowed_storage_parents: ["/data", "/mnt"],
+  data_endpoint: {
+    public_base_url: "https://alpha.example.com:7172",
+    console_url: null,
+    files_url: null,
+    listen_address: "127.0.0.1:7172",
+    tls: "external",
+    relay_policy: "fallback",
+  },
+  data_roots: {
+    volumes: "/var/lib/leaf/volumes",
+    backups: "/var/lib/leaf/backups",
+    archives: "/var/lib/leaf/archives",
+    temp: "/var/lib/leaf/tmp",
+    media: "/var/lib/leaf/media",
+  },
+  incus: { pools: [], networks: [], profiles: [] },
+  location_inventory: [
+    {
+      name: "fast",
+      kind: "directory",
+      path: "/data/fast",
+      purpose: "game_data",
+      total_bytes: 100 * 1024 ** 3,
+      used_bytes: 10 * 1024 ** 3,
+      free_bytes: 90 * 1024 ** 3,
+    },
+  ] as unknown as NodeView["location_inventory"],
+  pool_inventory: [] as unknown as NodeView["pool_inventory"],
+  reported_instances: [
+    {
+      provider_id: "vm-1",
+      kind: "vm",
+      state: "running",
+      uptime_seconds: 125,
+      rx_bytes: 1024,
+      tx_bytes: 2048,
+    },
+    {
+      provider_id: "orphan-1",
+      kind: "container",
+      state: "starting",
+      uptime_seconds: 0,
+      rx_bytes: 0,
+      tx_bytes: 0,
+    },
+  ] as unknown as NodeView["reported_instances"],
+  storage_locations: [] as unknown as NodeView["storage_locations"],
 } satisfies NodeView
 
 const hostedServer = {
@@ -159,6 +207,23 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/admin/servers", () => json(page([hostedServer])))
   panel.on("GET /api/v1/nodes", () => json(page([node])))
+  panel.on(`GET /api/v1/nodes/${node.id}/firewall`, () =>
+    json({
+      node_id: node.id,
+      kind: "native",
+      supported: true,
+      enabled: true,
+      rules: [
+        {
+          action: "allow",
+          protocol: "tcp",
+          source: "0.0.0.0/0",
+          destination: "203.0.113.10",
+          ports: "25565",
+        },
+      ],
+    }),
+  )
 })
 
 describe("the node detail screen", () => {
@@ -326,6 +391,71 @@ describe("the node detail screen", () => {
       ).toBeInTheDocument()
       expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
       expect(screen.queryByText("203.0.113.10:27015")).toBeNull()
+    },
+  )
+
+  it(
+    "shows the instances the node reports, including unmanaged ones",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+
+      renderApp(`/admin/nodes/${node.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("vm-1")).toBeInTheDocument()
+      expect(screen.getByText("orphan-1")).toBeInTheDocument()
+      expect(screen.getByText("starting")).toBeInTheDocument()
+    },
+  )
+
+  it(
+    "shows the storage locations with capacity and usage",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+
+      renderApp(`/admin/nodes/${node.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("fast")).toBeInTheDocument()
+      expect(screen.getByText("/data/fast")).toBeInTheDocument()
+      expect(screen.getByText("10.0 GiB of 100.0 GiB")).toBeInTheDocument()
+    },
+  )
+
+  it(
+    "shows the node firewall state and rules",
+    {
+      timeout: 90_000,
+    },
+    async () => {
+      panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+
+      renderApp(`/admin/nodes/${node.id}`)
+
+      expect(
+        await screen.findByRole("heading", { name: "alpha" }, SLOW),
+      ).toBeInTheDocument()
+      const firewallSection = (
+        await screen.findByRole("heading", { name: "Firewall" })
+      ).closest("section")
+      expect(firewallSection).not.toBeNull()
+      expect(
+        within(firewallSection as HTMLElement).getByText("native"),
+      ).toBeInTheDocument()
+      expect(
+        within(firewallSection as HTMLElement).getByText("Enabled"),
+      ).toBeInTheDocument()
+      expect(await screen.findByText("25565")).toBeInTheDocument()
     },
   )
 })

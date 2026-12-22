@@ -94,6 +94,8 @@ function mockFirewall(initial: RuleView[]) {
     node_id: node.id,
     plan_id: null,
     rules,
+    forwarded_ports: [],
+    mappings: [],
   })
   panel.on(`GET /api/v1/servers/${server.id}/firewall`, () => json(state()))
   panel.on(

@@ -28,7 +28,7 @@
 - [x] 4.4 Make the worker heartbeat read `node.status` and record the node readings, the pool and location inventory, and every reported instance's state, uptime, and network counters, including instances the panel does not own; add red `app-nodes` tests for the snapshot heartbeat, a starting instance, an unmanaged instance, and a silent node going offline; verify `cargo test -p app-nodes` passes.
 - [x] 4.5 Replace the on-demand instance state read in `app-servers` schedule runner with the state recorded from the snapshot; add a red test that a starting instance is not read on demand and follows the snapshot; verify `cargo test -p app-servers` passes.
 - [ ] 4.6 Persist the reported pool and location inventory and instance states where the storage overview and the node detail read them, with a migration and red persistence tests; verify `cargo test -p persistence` passes.
-- [ ] 4.7 Show the reported instances, storage locations, and firewall state on the admin node detail screen; add red frontend tests for the instance states, location capacity rows, and firewall state; run the focused frontend tests and verify `bun run lint` passes.
+- [x] 4.7 Show the reported instances, storage locations, and firewall state on the admin node detail screen; add red frontend tests for the instance states, location capacity rows, and firewall state; run the focused frontend tests and verify `bun run lint` passes.
 
 ## 5. Node configuration, Wings, and Incus ownership
 
@@ -37,7 +37,7 @@
 - [x] 5.3 Make the agent supervise Wings: start Wings with the rendered configuration, restart it when the file changes, and stop it when the agent exits; add red agent tests over a fake child process; verify `cargo test -p leaf-agent` passes.
 - [x] 5.4 Make the agent reconcile Incus storage pools, networks, and profiles against the desired configuration: create what is missing, leave what matches, and report a refusal with the Incus reason; add red `provider-incus` tests; verify `cargo test -p provider-incus` passes.
 - [x] 5.5 Push the desired configuration on node create and update through the control endpoint and report a push failure while keeping the saved change; add red `app-nodes` and `http-nodes` tests; verify `cargo test -p app-nodes -p http-nodes` passes.
-- [ ] 5.6 Make the node container start only the agent: update `docker/node-entrypoint.sh`, remove the baked Wings configuration template from the image and compose, and update `docs/agents/environment.md` and `docs/agents/node.md`; verify `docker compose config` where Docker is reachable and `just --dry-run node-up`.
+- [x] 5.6 Make the node container start only the agent: update `docker/node-entrypoint.sh`, remove the baked Wings configuration template from the image and compose, and update `docs/agents/environment.md` and `docs/agents/node.md`; verify `docker compose config` where Docker is reachable and `just --dry-run node-up`.
 
 ## 6. Storage locations, placement, and container mounts
 
@@ -46,7 +46,7 @@
 - [x] 6.3 Make the instance root disk pool selectable in `provider-incus` instead of the hardcoded `leaf` (create, resize, rebuild, config update, and orphan-disk listing across all pools), carrying the chosen pool on the create action; add red tests that a chosen pool is used and that resize keeps it; verify `cargo test -p provider-incus` passes.
 - [x] 6.4 Place a game server's data directory on its chosen location: the agent creates the real directory under the location and a symlink at the Wings path before Wings creates the server, and reports the placement; add red tests for the symlink target, an existing directory, and a location change refusal; verify `cargo test -p agent-http` passes.
 - [x] 6.5 Record and choose placement in the panel: store the pool or location with the server, pick the location with the most free space that fits unless an administrator chose one, and skip a full location; add red `app-servers` tests; verify `cargo test -p app-servers` passes.
-- [ ] 6.6 Mount the host root once at `/host` with shared propagation and drop capabilities in `docker-compose.yml`, publish the data port only in direct mode, and update `justfile` and `scripts/setup-host.sh` for the shared root check (`mount --make-rshared /`) and the data port; verify `docker compose config` where Docker is reachable.
+- [x] 6.6 Mount the host root once at `/host` with shared propagation and drop capabilities in `docker-compose.yml`, publish the data port only in direct mode, and update `justfile` and `scripts/setup-host.sh` for the shared root check (`mount --make-rshared /`) and the data port; verify `docker compose config` where Docker is reachable.
 
 ## 7. Storage pools through the node
 
@@ -74,21 +74,21 @@
 - [x] 10.1 Add ticket minting and verification to the agent: a ticket names one instance, one action, an expiry under a minute, and for a file transfer one path, signed with a node secret and carrying a single-use nonce; add red tests for a valid ticket, a wrong action, another instance, an expired ticket, a reused ticket, a tampered ticket, and a throttled series of failures; verify `cargo test -p agent-core` passes.
 - [x] 10.2 Serve the data port on the agent: console websocket (text and VNC), file download and upload, ticket-only, and no actions; in direct mode TLS with the configured certificate and a public listen address, in external mode loopback plaintext behind the terminator or tunnel; add red tests for a console session, a VNC session, a file round-trip, a missing ticket, a plaintext refusal in direct mode, and a rejected action; verify `cargo test -p agent-http` passes.
 - [x] 10.3 Add the ticket actions (`instance.console_ticket`, `instance.file_ticket`) to the action server and make the panel's console, VNC, and signed file routes authorize the caller, ask the node for the ticket, and answer the node's public data URL (per-purpose URL when set) instead of relaying bytes; add red `http-servers` tests that the browser is answered a node URL with a ticket and that no console or file payload crosses the panel; verify `cargo test -p http-servers -p agent-http` passes. `AgentPool::open_console` currently returns `Unsupported` — replace that path with the ticket flow.
-- [ ] 10.4 Point the console page at the node's data URL with the ticket for both the text terminal and noVNC; add red frontend tests for the ticket handshake and a refused ticket error; run the focused frontend tests and verify `bun run lint` passes.
+- [x] 10.4 Point the console page at the node's data URL with the ticket for both the text terminal and noVNC; add red frontend tests for the ticket handshake and a refused ticket error; run the focused frontend tests and verify `bun run lint` passes.
 - [x] 10.5 Accept the panel's client certificate on the node data port for console and file relay connections, refusing any other certificate; add red `agent-http` tests for the panel certificate, a foreign certificate, and neither; verify `cargo test -p agent-http` passes.
 - [x] 10.6 Add the panel relay fallback: the console WebSocket and signed file routes relay to the node's data port over the panel's certificate when the browser cannot reach the direct URL, and a node's relay policy chooses `fallback`, `always`, or `never`; add red `http-servers` and `app-nodes` tests for fallback after a direct failure, always, never, and a direct success that never relays; verify `cargo test -p http-servers -p app-nodes` passes.
-- [ ] 10.7 Make the console page and file manager fall back to the panel's relay route when the direct data URL fails, and show the relayed state; add red frontend tests for direct success, fallback, and `never` showing an error; run the focused frontend tests and verify `bun run lint` passes.
-- [ ] 10.8 Update `docs/agents/node.md` and `backend/crates/node/wings-shim/ENDPOINTS.md` for the action endpoint, the data port and tickets, the relay fallback and its policy, the forwarded SFTP call, and the storage parents; verify `openspec validate --all --strict` passes.
+- [x] 10.7 Make the console page and file manager fall back to the panel's relay route when the direct data URL fails, and show the relayed state; add red frontend tests for direct success, fallback, and `never` showing an error; run the focused frontend tests and verify `bun run lint` passes.
+- [x] 10.8 Update `docs/agents/node.md` and `backend/crates/node/wings-shim/ENDPOINTS.md` for the action endpoint, the data port and tickets, the relay fallback and its policy, the forwarded SFTP call, and the storage parents; verify `openspec validate --all --strict` passes.
 
 ## 11. Contract boundary and documentation
 
-- [ ] 11.1 Update the `CLAUDE.md` boundary that names gRPC as the panel/node transport to name the action endpoint over mTLS, and update `docs/agents/architecture.md` for the contract crate, the agent HTTP server, and the data port; verify `openspec validate --all --strict` passes.
-- [ ] 11.2 Update the `agent-protocol` main spec purpose to describe the control contract instead of the gRPC service; verify `openspec validate --all --strict` passes.
+- [x] 11.1 Update the `CLAUDE.md` boundary that names gRPC as the panel/node transport to name the action endpoint over mTLS, and update `docs/agents/architecture.md` for the contract crate, the agent HTTP server, and the data port; verify `openspec validate --all --strict` passes.
+- [x] 11.2 Update the `agent-protocol` main spec purpose to describe the control contract instead of the gRPC service; verify `openspec validate --all --strict` passes.
 
 ## 12. Verification
 
-- [ ] 12.1 Run `openspec validate rework-node-control-plane --strict` and fix every validation issue.
-- [ ] 12.2 Run the affected crate tests, the focused frontend tests, and `just verify` where the environment allows; report any command blocked by unreachable Docker or missing host sockets.
+- [x] 12.1 Run `openspec validate rework-node-control-plane --strict` and fix every validation issue.
+- [x] 12.2 Run the affected crate tests, the focused frontend tests, and `just verify` where the environment allows; report any command blocked by unreachable Docker or missing host sockets.
 
 ## Workflow follow-up
 

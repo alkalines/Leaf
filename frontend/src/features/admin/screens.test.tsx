@@ -78,6 +78,27 @@ const node = {
   upload_size_bytes: 0,
   public: true,
   tags: [],
+  allowed_storage_parents: [],
+  data_endpoint: {
+    public_base_url: "https://127.0.0.1:7172",
+    console_url: null,
+    files_url: null,
+    listen_address: "127.0.0.1:7172",
+    tls: "external",
+    relay_policy: "fallback",
+  },
+  data_roots: {
+    volumes: "/var/lib/leaf/volumes",
+    backups: "/var/lib/leaf/backups",
+    archives: "/var/lib/leaf/archives",
+    temp: "/var/lib/leaf/tmp",
+    media: "/var/lib/leaf/media",
+  },
+  incus: {},
+  location_inventory: [] as unknown as NodeView["location_inventory"],
+  pool_inventory: [] as unknown as NodeView["pool_inventory"],
+  reported_instances: [] as unknown as NodeView["reported_instances"],
+  storage_locations: [] as unknown as NodeView["storage_locations"],
 } satisfies NodeView
 
 const branding = {
