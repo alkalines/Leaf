@@ -100,7 +100,7 @@ test("an administrator brings a node online and a user runs a server on it", asy
   // The administrator grants the new account the egg-list role from a separate
   // API session, so the page stays signed in as the owner.
   const adminLogin = await request.post("/api/v1/sessions", {
-    data: { email: admin.email, password: admin.password },
+    data: { identifier: admin.email, password: admin.password },
   })
   expect(adminLogin.ok()).toBeTruthy()
   const accounts = await request.get("/api/v1/users", {
