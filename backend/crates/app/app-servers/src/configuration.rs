@@ -49,6 +49,10 @@ pub(crate) fn instance_extras(
 ) -> BTreeMap<String, String> {
     let mut extras = BTreeMap::new();
     extras.insert("name".to_owned(), server.name().to_owned());
+    // The node places a game server's data directory and Wings' server record
+    // under the panel's server id, so the create names it before the provider
+    // returns an id of its own.
+    extras.insert("uuid".to_owned(), server.id().to_string());
     if server.skip_install_scripts() {
         extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
     }

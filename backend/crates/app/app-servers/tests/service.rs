@@ -3613,6 +3613,41 @@ async fn game_provisioning_installs_and_records_the_install_time() {
 }
 
 #[tokio::test]
+async fn game_provisioning_names_the_server_id_as_the_provider_uuid() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    let created = fixture
+        .service
+        .create(actor, request)
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let expected = created.id().to_string();
+    let request = fixture
+        .gateway
+        .instance_requests()
+        .into_iter()
+        .find(|request| request.kind == "game")
+        .expect("the node is asked to create the game server");
+    assert_eq!(
+        request.extras.get("uuid").map(String::as_str),
+        Some(expected.as_str()),
+        "the node places the game data and Wings under the panel's server id"
+    );
+}
+
+#[tokio::test]
 async fn game_provisioning_writes_the_eula_acceptance_into_the_install_script() {
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
