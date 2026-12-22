@@ -30,6 +30,11 @@ Backend Cargo commands SHALL run with incremental compilation disabled and a sha
 - **WHEN** `just build-images` builds the panel or node runtime image
 - **THEN** the Rust build stage uses a 4 GiB sccache cache mount and removes its scratch target directory before the build layer finishes
 
+#### Scenario: Operator user commands run in the panel container
+
+- **WHEN** an operator runs `just user create|edit|delete|admin …` with the dev stack running
+- **THEN** the command runs `leaf-api user …` inside the running panel container against the dev database without invoking Cargo
+
 ### Requirement: Cache commands inspect and clean build storage
 
 `just cache-inspect` SHALL report build cache usage, `just cache-prune` SHALL prune obsolete artifacts, and `just cache-clean` SHALL remove build artifacts while preserving the `cargo-cache` volume, the Cargo registry, application data and all Docker volumes. `just cache-clean-builder` SHALL prune the Docker builder cache without removing volumes or application data.

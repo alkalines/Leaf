@@ -103,14 +103,15 @@ dev-db:
 migrate: cache-init
     {{cargo-run-db}} run -p db-migration
 
-# Create, edit, delete, or grant Root Admin to a panel account.
-user *args: cache-init
+# Create, edit, delete, or grant Root Admin to a panel account. Runs inside the
+# running panel container against the dev database, without invoking Cargo.
+user *args:
     # Usage:
     #   just user create <email> <password> [--username <name>] [--display-name <name>] [--admin]
     #   just user edit <identifier> [--email <email>] [--username <name>] [--display-name <name>] [--password <password>] [--admin|--no-admin]
     #   just user delete <identifier>
     #   just user admin <identifier>
-    {{docker-cmd}} compose run --rm -T -e API_DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf backend bash /workspace/scripts/cargo-run.sh cargo run -q -p leaf-api -- user "$@"
+    {{docker-cmd}} compose --profile dev exec -T panel /usr/local/bin/leaf-api user "$@"
 
 # --- The backend dev stack --------------------------------------------------
 

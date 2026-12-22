@@ -51,6 +51,8 @@ The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` targ
 
 `just dev-up` issues the development certificates when missing, applies migrations, reconciles the mock node `agent` at `agent:7171` and seeds free allocations before starting the services. `just dev-real` does the same for `node-1` at `node-1:7171`, stops the mock agent, and waits for the worker heartbeat to bring the real node online. `just dev-logs` follows the stack and `just dev-down` stops it.
 
+`just user create|edit|delete|admin …` runs `leaf-api user …` inside the running `panel` container against the dev database. It does not invoke Cargo; rebuild the panel image with `just build-panel` (or restart the dev stack) after changing the backend CLI.
+
 ## Host services (Incus and Docker)
 
 Incus runs on the host, not inside the node container, so the virtualization stack follows the distribution's kernel, KVM and packages. `scripts/setup-host.sh` installs Incus for Debian/Ubuntu, Arch and Fedora, enables `incus.socket` and `incus`, creates the `leaf` dir pool, the `incusbr0` network and the default profile, publishes the Incus HTTPS API on `:8443`, and makes the host root shared (`mount --make-rshared /`) so the node container's `/host` mount receives new filesystems.
