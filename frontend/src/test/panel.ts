@@ -22,11 +22,14 @@ export function installPanel(origin = "http://panel.test"): Panel {
   const routes = new Map<string, Handler>()
   const calls: Request[] = []
 
-  const handler = async (input: RequestInfo | URL): Promise<Response> => {
+  const handler = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const request =
       input instanceof Request
         ? input
-        : new Request(new URL(String(input), origin))
+        : new Request(new URL(String(input), origin), init)
     calls.push(request)
 
     const key = `${request.method} ${new URL(request.url).pathname}`

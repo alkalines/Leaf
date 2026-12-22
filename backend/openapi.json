@@ -11825,6 +11825,242 @@
         }
       }
     },
+    "/api/v1/nodes/{id}/locations": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/locations`: the node's storage locations.",
+        "description": "# Errors\n\nReturns `403` without node view and `404` for an unknown or invisible node.",
+        "operationId": "listNodeLocations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against the resource's label fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "URL-encoded JSON describing a [`FilterGroup`].",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_LocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes/{id}/locations`: add a storage location.",
+        "description": "# Errors\n\nReturns `403` without node update, `404` for an unknown node, `409` for a\ntaken name, and `422` when the location is invalid or outside every allowed\nparent.",
+        "operationId": "createNodeLocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/locations/{name}": {
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /nodes/{id}/locations/{name}`: remove a storage location.",
+        "description": "# Errors\n\nReturns `403` without node update and `404` for an unknown node or\nlocation.",
+        "operationId": "deleteNodeLocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The location name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "deleted"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /nodes/{id}/locations/{name}`: replace a storage location.",
+        "description": "# Errors\n\nReturns `403` without node update, `404` for an unknown node or location,\n`409` for a taken name, and `422` when the location is invalid or outside\nevery allowed parent.",
+        "operationId": "updateNodeLocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The location name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}/media/refresh": {
       "post": {
         "tags": [],
@@ -26512,6 +26748,205 @@
         }
       }
     },
+    "/api/v1/storage/nodes/{id}/pools": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /storage/nodes/{id}/pools`: the pools a node reports.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator and propagates node failures.",
+        "operationId": "listNodeStoragePools",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodePoolView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /storage/nodes/{id}/pools`: create an Incus pool on a node.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `409` for an existing pool, `422`\nfor invalid fields, and `503` when the node is unreachable.",
+        "operationId": "createNodeStoragePool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNodePool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "node unreachable"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/nodes/{id}/pools/{name}": {
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /storage/nodes/{id}/pools/{name}`: delete an Incus pool on a node.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `409` when the pool holds volumes,\nand `503` when the node is unreachable.",
+        "operationId": "deleteNodeStoragePool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The pool name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "deleted"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "503": {
+            "description": "node unreachable"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /storage/nodes/{id}/pools/{name}`: update an Incus pool on a node.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool, `422` for\ninvalid fields, and `503` when the node is unreachable.",
+        "operationId": "updateNodeStoragePool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The pool name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNodePoolRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "node unreachable"
+          }
+        }
+      }
+    },
     "/api/v1/storage/orphans": {
       "get": {
         "tags": [],
@@ -33817,6 +34252,39 @@
           }
         }
       },
+      "CreateNodePool": {
+        "type": "object",
+        "description": "What an administrator posts to create a pool on a node.",
+        "required": [
+          "name",
+          "driver",
+          "source"
+        ],
+        "properties": {
+          "configuration": {
+            "type": "object",
+            "description": "Pool configuration keys and values.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "driver": {
+            "type": "string",
+            "description": "The Incus driver: `dir`, `zfs`, `lvm`, or `ceph`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The pool name."
+          },
+          "source": {
+            "$ref": "#/components/schemas/PoolSourceView",
+            "description": "Where the pool keeps its data."
+          }
+        }
+      },
       "CreateNotice": {
         "type": "object",
         "description": "What an administrator posts to create a notice.",
@@ -34077,6 +34545,16 @@
             ],
             "description": "The egg the server uses, when any."
           },
+          "egg_variables": {
+            "type": "object",
+            "description": "Initial values for the egg's variables, keyed by environment name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "external_id": {
             "type": [
               "string",
@@ -34119,6 +34597,13 @@
             "type": "string",
             "description": "`vm`, `container` or `game`."
           },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The storage location an administrator chose for game data, when any."
+          },
           "memory_mb": {
             "type": "integer",
             "format": "int64",
@@ -34156,6 +34641,13 @@
               "null"
             ],
             "description": "The VPS plan to place it on, when chosen."
+          },
+          "pool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Incus pool an administrator chose for the root disk, when any."
           },
           "startup": {
             "type": [
@@ -34704,6 +35196,30 @@
           "scope": {
             "type": "string",
             "description": "`admin` or `end_user`."
+          }
+        }
+      },
+      "DataPortTicketView": {
+        "type": "object",
+        "description": "The node's data URL and ticket for a console, VNC, or file action.",
+        "required": [
+          "url",
+          "ticket",
+          "expires_at_unix_ms"
+        ],
+        "properties": {
+          "expires_at_unix_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Expiry in milliseconds since the Unix epoch."
+          },
+          "ticket": {
+            "type": "string",
+            "description": "The single-use ticket."
+          },
+          "url": {
+            "type": "string",
+            "description": "The browser-reachable node data URL with the ticket attached."
           }
         }
       },
@@ -38011,6 +38527,88 @@
           }
         }
       },
+      "LocationView": {
+        "type": "object",
+        "description": "One storage location as the API renders it.",
+        "required": [
+          "name",
+          "kind",
+          "purpose"
+        ],
+        "properties": {
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Reported free capacity in bytes, when measurable.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "Whether it is a directory or a block source."
+          },
+          "name": {
+            "type": "string",
+            "description": "The location name."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host directory path for a directory location."
+          },
+          "pool_driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Incus pool driver, for an instance location."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What the location is used for."
+          },
+          "push": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodePushView",
+                "description": "The result of pushing the change to the agent, on mutation responses."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device-level source for a block location."
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Reported total capacity in bytes, when measurable.",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Reported used capacity in bytes, when measurable.",
+            "minimum": 0
+          }
+        }
+      },
       "LockRequest": {
         "type": "object",
         "description": "What an administrator posts to lock or unlock a server.",
@@ -38320,6 +38918,45 @@
           "sent": {
             "type": "integer",
             "description": "Messages sent.",
+            "minimum": 0
+          }
+        }
+      },
+      "MappingView": {
+        "type": "object",
+        "description": "One active dynamic port mapping.",
+        "required": [
+          "protocol",
+          "public_port",
+          "private_port",
+          "description",
+          "expires_at_unix_ms"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Human-readable description."
+          },
+          "expires_at_unix_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Expiry in milliseconds since the Unix epoch.",
+            "minimum": 0
+          },
+          "private_port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Port on the instance's private address.",
+            "minimum": 0
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`tcp` or `udp`."
+          },
+          "public_port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Port exposed on the public address.",
             "minimum": 0
           }
         }
@@ -38818,10 +39455,22 @@
           "upload_size_bytes",
           "public",
           "tags",
+          "data_roots",
+          "data_endpoint",
+          "allowed_storage_parents",
+          "storage_locations",
+          "incus",
           "panel_url",
           "ca_certificate"
         ],
         "properties": {
+          "allowed_storage_parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The host directories the node allows locations inside."
+          },
           "base_directory": {
             "type": "string",
             "description": "Directory holding server volumes."
@@ -38873,6 +39522,14 @@
             "description": "Port the SFTP service listens on.",
             "minimum": 0
           },
+          "data_endpoint": {
+            "type": "object",
+            "description": "The browser-facing data endpoint."
+          },
+          "data_roots": {
+            "type": "object",
+            "description": "The data roots derived under the base directory."
+          },
           "description": {
             "type": [
               "string",
@@ -38902,6 +39559,10 @@
             "type": "string",
             "description": "The node id."
           },
+          "incus": {
+            "type": "object",
+            "description": "The Incus resources the node should hold."
+          },
           "name": {
             "type": "string",
             "description": "The operator-facing name."
@@ -38930,6 +39591,10 @@
               "null"
             ],
             "description": "Optional hostname advertised for SFTP."
+          },
+          "storage_locations": {
+            "type": "object",
+            "description": "The storage locations defined on the node."
           },
           "tags": {
             "type": "array",
@@ -39169,6 +39834,42 @@
           }
         }
       },
+      "NodePoolView": {
+        "type": "object",
+        "description": "One storage pool as a node reports it.",
+        "required": [
+          "name",
+          "driver"
+        ],
+        "properties": {
+          "driver": {
+            "type": "string",
+            "description": "The pool driver."
+          },
+          "name": {
+            "type": "string",
+            "description": "The pool name."
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Total space in bytes, when known.",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Used space in bytes, when known.",
+            "minimum": 0
+          }
+        }
+      },
       "NodePushView": {
         "type": "object",
         "description": "Whether a node update reached its agent.",
@@ -39308,6 +40009,14 @@
           "daemon_connect_port",
           "daemon_sftp_port",
           "base_directory",
+          "data_roots",
+          "data_endpoint",
+          "allowed_storage_parents",
+          "storage_locations",
+          "incus",
+          "reported_instances",
+          "pool_inventory",
+          "location_inventory",
           "upload_size_bytes",
           "public",
           "tags"
@@ -39330,6 +40039,13 @@
             "format": "int64",
             "description": "Memory in megabytes allocated to the node's servers.",
             "minimum": 0
+          },
+          "allowed_storage_parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The host directories the node allows locations inside."
           },
           "base_directory": {
             "type": "string",
@@ -39368,6 +40084,14 @@
             "description": "Port the SFTP service listens on.",
             "minimum": 0
           },
+          "data_endpoint": {
+            "type": "object",
+            "description": "The browser-facing data endpoint."
+          },
+          "data_roots": {
+            "type": "object",
+            "description": "The data roots derived under the base directory."
+          },
           "description": {
             "type": [
               "string",
@@ -39394,6 +40118,10 @@
             "type": "string",
             "description": "The node id."
           },
+          "incus": {
+            "type": "object",
+            "description": "The Incus resources the node should hold."
+          },
           "kinds": {
             "type": "array",
             "items": {
@@ -39412,6 +40140,10 @@
             "type": "string",
             "description": "Operator-facing location label."
           },
+          "location_inventory": {
+            "type": "object",
+            "description": "The storage location inventory the node last reported."
+          },
           "memory_overallocate_percent": {
             "type": "integer",
             "format": "int32",
@@ -39426,6 +40158,10 @@
           "name": {
             "type": "string",
             "description": "Operator-facing name."
+          },
+          "pool_inventory": {
+            "type": "object",
+            "description": "The storage pool inventory the node last reported."
           },
           "port": {
             "type": "integer",
@@ -39447,6 +40183,10 @@
                 "type": "null"
               }
             ]
+          },
+          "reported_instances": {
+            "type": "object",
+            "description": "Every instance the node last reported, managed or not."
           },
           "scheme": {
             "type": "string",
@@ -39472,6 +40212,10 @@
           "status": {
             "type": "string",
             "description": "The derived connection status."
+          },
+          "storage_locations": {
+            "type": "object",
+            "description": "The storage locations defined on the node."
           },
           "tags": {
             "type": "array",
@@ -43003,6 +43747,106 @@
           }
         }
       },
+      "PageOf_LocationView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One storage location as the API renders it.",
+              "required": [
+                "name",
+                "kind",
+                "purpose"
+              ],
+              "properties": {
+                "free_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Reported free capacity in bytes, when measurable.",
+                  "minimum": 0
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "Whether it is a directory or a block source."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The location name."
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The host directory path for a directory location."
+                },
+                "pool_driver": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The Incus pool driver, for an instance location."
+                },
+                "purpose": {
+                  "type": "string",
+                  "description": "What the location is used for."
+                },
+                "push": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NodePushView",
+                      "description": "The result of pushing the change to the agent, on mutation responses."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The device-level source for a block location."
+                },
+                "total_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Reported total capacity in bytes, when measurable.",
+                  "minimum": 0
+                },
+                "used_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Reported used capacity in bytes, when measurable.",
+                  "minimum": 0
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
       "PageOf_MediaGroupView": {
         "type": "object",
         "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
@@ -43254,6 +44098,14 @@
                 "daemon_connect_port",
                 "daemon_sftp_port",
                 "base_directory",
+                "data_roots",
+                "data_endpoint",
+                "allowed_storage_parents",
+                "storage_locations",
+                "incus",
+                "reported_instances",
+                "pool_inventory",
+                "location_inventory",
                 "upload_size_bytes",
                 "public",
                 "tags"
@@ -43276,6 +44128,13 @@
                   "format": "int64",
                   "description": "Memory in megabytes allocated to the node's servers.",
                   "minimum": 0
+                },
+                "allowed_storage_parents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The host directories the node allows locations inside."
                 },
                 "base_directory": {
                   "type": "string",
@@ -43314,6 +44173,14 @@
                   "description": "Port the SFTP service listens on.",
                   "minimum": 0
                 },
+                "data_endpoint": {
+                  "type": "object",
+                  "description": "The browser-facing data endpoint."
+                },
+                "data_roots": {
+                  "type": "object",
+                  "description": "The data roots derived under the base directory."
+                },
                 "description": {
                   "type": [
                     "string",
@@ -43340,6 +44207,10 @@
                   "type": "string",
                   "description": "The node id."
                 },
+                "incus": {
+                  "type": "object",
+                  "description": "The Incus resources the node should hold."
+                },
                 "kinds": {
                   "type": "array",
                   "items": {
@@ -43358,6 +44229,10 @@
                   "type": "string",
                   "description": "Operator-facing location label."
                 },
+                "location_inventory": {
+                  "type": "object",
+                  "description": "The storage location inventory the node last reported."
+                },
                 "memory_overallocate_percent": {
                   "type": "integer",
                   "format": "int32",
@@ -43372,6 +44247,10 @@
                 "name": {
                   "type": "string",
                   "description": "Operator-facing name."
+                },
+                "pool_inventory": {
+                  "type": "object",
+                  "description": "The storage pool inventory the node last reported."
                 },
                 "port": {
                   "type": "integer",
@@ -43393,6 +44272,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "reported_instances": {
+                  "type": "object",
+                  "description": "Every instance the node last reported, managed or not."
                 },
                 "scheme": {
                   "type": "string",
@@ -43418,6 +44301,10 @@
                 "status": {
                   "type": "string",
                   "description": "The derived connection status."
+                },
+                "storage_locations": {
+                  "type": "object",
+                  "description": "The storage locations defined on the node."
                 },
                 "tags": {
                   "type": "array",
@@ -46655,6 +47542,47 @@
           }
         }
       },
+      "PoolSourceView": {
+        "type": "object",
+        "description": "Where an Incus storage pool keeps its data.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "dataset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ZFS dataset name."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`directory`, `zfs_dataset`, `lvm_volume_group`, or `ceph_pool`."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host directory path for a directory pool."
+          },
+          "pool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Ceph pool name."
+          },
+          "volume_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The LVM volume group name."
+          }
+        }
+      },
       "PoolView": {
         "type": "object",
         "description": "One storage pool as the API renders it.",
@@ -47119,6 +48047,26 @@
           }
         }
       },
+      "PublicPortView": {
+        "type": "object",
+        "description": "One public port the node firewall forwards.",
+        "required": [
+          "protocol",
+          "port"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The public port.",
+            "minimum": 0
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`tcp` or `udp`."
+          }
+        }
+      },
       "PullFile": {
         "type": "object",
         "description": "What an owner posts to pull a remote URL into the server.",
@@ -47506,6 +48454,16 @@
           "location"
         ],
         "properties": {
+          "allowed_storage_parents": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The host directories the node allows locations inside."
+          },
           "base_directory": {
             "type": [
               "string",
@@ -47544,6 +48502,10 @@
             "description": "SFTP port; defaults to 2022.",
             "minimum": 0
           },
+          "data_endpoint": {
+            "type": "object",
+            "description": "The browser-facing data endpoint; omitted keeps the default."
+          },
           "description": {
             "type": [
               "string",
@@ -47554,6 +48516,10 @@
           "hostname": {
             "type": "string",
             "description": "Host or IP the agent listens on."
+          },
+          "incus": {
+            "type": "object",
+            "description": "The Incus resources the node should hold."
           },
           "location": {
             "type": "string",
@@ -47589,6 +48555,10 @@
               "null"
             ],
             "description": "Optional hostname advertised for SFTP."
+          },
+          "storage_locations": {
+            "type": "object",
+            "description": "The storage locations defined on the node."
           },
           "tags": {
             "type": "array",
@@ -49449,9 +50419,32 @@
         "required": [
           "server_id",
           "node_id",
-          "rules"
+          "rules",
+          "forwarded_ports",
+          "mappings"
         ],
         "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the node reports filtering enabled; absent when not reported."
+          },
+          "forwarded_ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicPortView"
+            },
+            "description": "The forwarded public ports the node reports."
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MappingView"
+            },
+            "description": "The active dynamic mappings the node reports."
+          },
           "node_id": {
             "type": "string",
             "description": "The node id."
@@ -49463,12 +50456,19 @@
             ],
             "description": "The applied plan, when any."
           },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node's last refusal of a rule set, when it rejected one."
+          },
           "rules": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RuleView"
             },
-            "description": "The effective rules."
+            "description": "The effective rules, from the node's report when available."
           },
           "server_id": {
             "type": "string",
@@ -51703,7 +52703,22 @@
       "UpdateNode": {
         "type": "object",
         "description": "What an administrator changes about a node.",
+        "required": [
+          "data_endpoint",
+          "storage_locations",
+          "incus"
+        ],
         "properties": {
+          "allowed_storage_parents": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The host directories the node allows locations inside."
+          },
           "base_directory": {
             "type": [
               "string",
@@ -51762,6 +52777,10 @@
             "description": "A new SFTP port.",
             "minimum": 0
           },
+          "data_endpoint": {
+            "type": "object",
+            "description": "The browser-facing data endpoint."
+          },
           "description": {
             "type": [
               "string",
@@ -51792,6 +52811,10 @@
               "null"
             ],
             "description": "A new hostname."
+          },
+          "incus": {
+            "type": "object",
+            "description": "The Incus resources the node should hold."
           },
           "kinds": {
             "type": [
@@ -51871,6 +52894,10 @@
             ],
             "description": "The status an administrator sets, which is how maintenance is entered."
           },
+          "storage_locations": {
+            "type": "object",
+            "description": "The storage locations defined on the node."
+          },
           "tags": {
             "type": [
               "array",
@@ -51889,6 +52916,33 @@
             "format": "int64",
             "description": "A new upload size limit in bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "UpdateNodePoolRequest": {
+        "type": "object",
+        "description": "What an administrator posts to update a pool on a node.",
+        "properties": {
+          "configuration": {
+            "type": "object",
+            "description": "Pool configuration keys and values.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PoolSourceView",
+                "description": "A replacement source, when it changes."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -53606,6 +54660,50 @@
           "type": {
             "type": "string",
             "description": "The type name."
+          }
+        }
+      },
+      "WriteLocation": {
+        "type": "object",
+        "description": "What an administrator posts to add or replace a storage location.",
+        "required": [
+          "name",
+          "kind",
+          "purpose"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`directory` or `block`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The location name."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host directory path for a directory location."
+          },
+          "pool_driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Incus pool driver, for an instance location."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "`instance_disks`, `game_data`, `backups`, or `archives`."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device-level source for a block location."
           }
         }
       }

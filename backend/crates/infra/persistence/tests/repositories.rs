@@ -102,6 +102,81 @@ async fn pg_node_repository_honours_the_contract() {
 }
 
 #[tokio::test]
+async fn pg_node_repository_persists_reported_inventory_and_instances() {
+    use domain_nodes::snapshot::{
+        LocationSnapshot, PoolSnapshot, ReportedInstance, SnapshotReadings, StatusSnapshot,
+        StorageLocationKind, StorageLocationPurpose,
+    };
+    use domain_nodes::{InstanceState, Node, NodeRepository, NodeStatus};
+    use leaf_kernel::id::NodeId;
+    use persistence::PgNodeRepository;
+
+    let connection = connect_locked().await;
+    clear(&connection).await;
+    let repository = PgNodeRepository::new(connection);
+    let mut node = Node::new(
+        NodeId::new(),
+        "node-snapshot".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    node.record_snapshot(StatusSnapshot {
+        readings: SnapshotReadings {
+            cpu_percent: 12.5,
+            memory_used_mb: 512,
+            memory_total_mb: 4_096,
+            disk_used_gb: 10,
+            disk_total_gb: 100,
+            rx_bytes: 10,
+            tx_bytes: 20,
+        },
+        instances: vec![ReportedInstance {
+            provider_id: "leaf-unmanaged".to_owned(),
+            kind: "container".to_owned(),
+            state: InstanceState::Starting,
+            uptime_seconds: 0,
+            rx_bytes: 1,
+            tx_bytes: 2,
+        }],
+        pools: vec![PoolSnapshot {
+            name: "fast".to_owned(),
+            driver: "zfs".to_owned(),
+            source: Some("tank/leaf".to_owned()),
+            total_bytes: Some(1_000),
+            used_bytes: Some(400),
+            free_bytes: Some(600),
+            configuration: std::collections::BTreeMap::new(),
+        }],
+        locations: vec![LocationSnapshot {
+            name: "data".to_owned(),
+            kind: StorageLocationKind::Directory,
+            path: Some("/data".to_owned()),
+            source: None,
+            purpose: StorageLocationPurpose::GameData,
+            pool_driver: None,
+            total_bytes: Some(500),
+            used_bytes: Some(100),
+            free_bytes: Some(400),
+        }],
+        firewall: domain_nodes::FirewallStatus::default(),
+    });
+
+    repository.create(&node).await.expect("the node is stored");
+    let stored = repository
+        .find_by_id(node.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+
+    assert_eq!(stored.reported_instances(), node.reported_instances());
+    assert_eq!(stored.pool_inventory(), node.pool_inventory());
+    assert_eq!(stored.location_inventory(), node.location_inventory());
+}
+
+#[tokio::test]
 async fn pg_server_repository_honours_the_contract() {
     use domain_servers::repository::Seed;
     use leaf_kernel::id::{NodeId, OrganizationId, UserId};

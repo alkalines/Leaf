@@ -595,3 +595,126 @@ async fn a_view_permission_reads_the_node_firewall_but_cannot_change_it() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn server_firewall_shows_the_state_the_node_reports() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.set_provider_id(Some("vm-provider-1".to_owned()));
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+
+    let mut node = domain_nodes::Node::new(
+        fixture.node,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    node.record_snapshot(domain_nodes::StatusSnapshot {
+        firewall: domain_nodes::FirewallStatus {
+            available: true,
+            error: None,
+            instances: vec![domain_nodes::InstanceFirewallState {
+                provider_id: "vm-provider-1".to_owned(),
+                kind: "vm".to_owned(),
+                public_ip: Some("198.51.100.10".to_owned()),
+                public_ipv6: None,
+                public_ipv6_prefix: None,
+                private_cidr: "10.100.0.0/24".to_owned(),
+                private_ip: "10.100.0.2".to_owned(),
+                private_cidr_v6: None,
+                private_ip_v6: None,
+                enabled: true,
+                public_ports: vec![domain_nodes::PublicPort {
+                    protocol: "tcp".to_owned(),
+                    port: 25565,
+                }],
+                rules: vec![domain_nodes::gateway::FirewallRuleSpec {
+                    action: "allow".to_owned(),
+                    protocol: "tcp".to_owned(),
+                    source: "0.0.0.0/0".to_owned(),
+                    destination: "0.0.0.0/0".to_owned(),
+                    ports: "25565".to_owned(),
+                }],
+                mappings: vec![domain_nodes::DynamicPortMapping {
+                    protocol: "udp".to_owned(),
+                    public_port: 19132,
+                    private_port: 19132,
+                    description: "bedrock".to_owned(),
+                    expires_at_unix_ms: 1_800_000_000_000,
+                }],
+            }],
+        },
+        ..domain_nodes::StatusSnapshot::default()
+    });
+    domain_nodes::NodeRepository::create(&*fixture.harness.nodes, &node)
+        .await
+        .expect("node stored");
+
+    let response = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/firewall", record.id()),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let view = json(response).await;
+    assert_eq!(view["enabled"], true);
+    assert_eq!(view["rules"][0]["ports"], "25565");
+    assert_eq!(view["forwarded_ports"][0]["port"], 25565);
+    assert_eq!(view["mappings"][0]["description"], "bedrock");
+}
+
+#[tokio::test]
+async fn server_firewall_records_a_node_refusal() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.set_provider_id(Some("vm-provider-1".to_owned()));
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    fixture.harness.gateway.refuse("node rejected the rule set");
+
+    let refused = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/servers/{}/firewall/rules", record.id()),
+        Some(serde_json::json!({ "rules": [rule("allow", "80")] })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let view = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/firewall", record.id()),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(view["rules"].as_array().expect("rules").len(), 0);
+    assert!(
+        view["refusal"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("node rejected the rule set")),
+        "{view}"
+    );
+}

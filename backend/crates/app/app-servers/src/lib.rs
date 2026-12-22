@@ -13,6 +13,7 @@ pub mod service;
 pub mod startup;
 pub mod task_types;
 mod tasks;
+mod tickets;
 pub mod transfer;
 
 pub use configuration::{

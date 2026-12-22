@@ -663,3 +663,155 @@ async fn a_list_permission_reads_pools_but_cannot_create_them() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn node_pool_routes_create_update_and_delete_through_the_node() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/storage/nodes/{}/pools", fixture.node);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &base,
+        Some(serde_json::json!({
+            "name": "fast",
+            "driver": "dir",
+            "source": { "kind": "directory", "path": "/data/fast" }
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool = json(created).await;
+    assert_eq!(pool["name"], "fast");
+    assert_eq!(pool["kind"], "file");
+    assert_eq!(pool["path"], "/data/fast");
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "pool_create:fast:dir"),
+        "{:?}",
+        fixture.harness.gateway.calls()
+    );
+
+    let updated = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("{base}/fast"),
+        Some(serde_json::json!({
+            "source": { "kind": "directory", "path": "/data/moved" },
+            "configuration": { "size": "20GiB" }
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(json(updated).await["path"], "/data/moved");
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("{base}/fast"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "pool_delete:fast"),
+        "{:?}",
+        fixture.harness.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn node_pool_create_reports_an_unreachable_node_without_creating_anything() {
+    let fixture = fixture().await;
+    fixture.harness.gateway.refuse("node unreachable");
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/storage/nodes/{}/pools", fixture.node),
+        Some(serde_json::json!({
+            "name": "fast",
+            "driver": "dir",
+            "source": { "kind": "directory", "path": "/data/fast" }
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/storage/pools", None).await).await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 0);
+}
+
+#[tokio::test]
+async fn node_pool_delete_refuses_a_pool_holding_volumes() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/storage/nodes/{}/pools", fixture.node);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &base,
+        Some(serde_json::json!({
+            "name": "fast",
+            "driver": "dir",
+            "source": { "kind": "directory", "path": "/data/fast" }
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool_id = json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let volume = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/volumes",
+        Some(serde_json::json!({
+            "name": "data",
+            "size_gb": 1,
+            "pool_id": pool_id,
+            "format": "raw"
+        })),
+    )
+    .await;
+    assert_eq!(volume.status(), StatusCode::CREATED);
+
+    let refused = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("{base}/fast"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert!(
+        !fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("pool_delete:")),
+        "{:?}",
+        fixture.harness.gateway.calls()
+    );
+}

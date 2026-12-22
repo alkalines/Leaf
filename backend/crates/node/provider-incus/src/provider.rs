@@ -53,6 +53,7 @@ pub(crate) enum TransferKind {
     },
 }
 
+type PoolCache = Arc<Mutex<Option<(Instant, Vec<agent_core::status::PoolSnapshot>)>>>;
 /// The provider that hosts containers and virtual machines on Incus.
 #[derive(Clone)]
 pub struct IncusProvider {
@@ -61,6 +62,7 @@ pub struct IncusProvider {
     fetcher: Arc<dyn UrlFetcher>,
     transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
     cpu_samples: Arc<Mutex<BTreeMap<String, (u64, Instant)>>>,
+    pool_cache: PoolCache,
 }
 
 impl IncusProvider {
@@ -74,6 +76,7 @@ impl IncusProvider {
             fetcher: Arc::new(HttpFetcher),
             transfers: Arc::new(Mutex::new(BTreeMap::new())),
             cpu_samples: Arc::new(Mutex::new(BTreeMap::new())),
+            pool_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -142,10 +145,26 @@ impl IncusProvider {
     pub(crate) fn api(&self) -> &IncusApi {
         &self.api
     }
+
+    /// The cached pool snapshot and when it was read, when one is held.
+    pub(crate) fn cached_pools(&self) -> Option<(Instant, Vec<agent_core::status::PoolSnapshot>)> {
+        self.pool_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replace the cached pool snapshot.
+    pub(crate) fn store_pools(&self, at: Instant, pools: Vec<agent_core::status::PoolSnapshot>) {
+        *self
+            .pool_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((at, pools));
+    }
 }
 
 /// Turn a client failure into the domain's vocabulary.
-fn domain_error(error: &IncusError) -> DomainError {
+pub(crate) fn domain_error(error: &IncusError) -> DomainError {
     match error {
         IncusError::Refused { status, .. } if *status == 404 => DomainError::not_found("instance"),
         IncusError::Refused { status, detail } if *status == 409 => {
@@ -161,7 +180,9 @@ fn domain_error(error: &IncusError) -> DomainError {
 fn state_of(status: IncusStatus) -> InstanceState {
     match status {
         IncusStatus::Creating => InstanceState::Provisioning,
+        IncusStatus::Starting => InstanceState::Starting,
         IncusStatus::Running => InstanceState::Running,
+        IncusStatus::Stopping => InstanceState::Stopping,
         IncusStatus::Stopped => InstanceState::Stopped,
         IncusStatus::Error => InstanceState::Error,
         IncusStatus::Deleting => InstanceState::Deleting,
@@ -260,6 +281,7 @@ impl InstanceProvider for IncusProvider {
                 cores: spec.cores(),
                 memory_mb: spec.memory_mb(),
                 disk_gb: spec.disk_gb(),
+                pool: spec.pool().unwrap_or("leaf").to_owned(),
                 network: Some(network.clone()),
             })
             .await
@@ -460,7 +482,9 @@ mod tests {
     #[test]
     fn every_incus_status_has_an_agent_state() {
         assert_eq!(state_of(IncusStatus::Creating), InstanceState::Provisioning);
+        assert_eq!(state_of(IncusStatus::Starting), InstanceState::Starting);
         assert_eq!(state_of(IncusStatus::Running), InstanceState::Running);
+        assert_eq!(state_of(IncusStatus::Stopping), InstanceState::Stopping);
         assert_eq!(state_of(IncusStatus::Stopped), InstanceState::Stopped);
         assert_eq!(state_of(IncusStatus::Error), InstanceState::Error);
         assert_eq!(state_of(IncusStatus::Deleting), InstanceState::Deleting);

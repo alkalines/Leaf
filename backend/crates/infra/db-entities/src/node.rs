@@ -54,6 +54,22 @@ pub struct Model {
     pub bandwidth_rx_bytes: i64,
     /// Bytes transmitted by the node's network interfaces.
     pub bandwidth_tx_bytes: i64,
+    /// Reported storage pools, as jsonb.
+    pub pool_inventory: Json,
+    /// Reported storage locations, as jsonb.
+    pub location_inventory: Json,
+    /// Reported instances, as jsonb.
+    pub reported_instances: Json,
+    /// Allowed storage parent paths, as jsonb.
+    pub allowed_storage_parents: Json,
+    /// Configured storage locations, as jsonb.
+    pub storage_locations: Json,
+    /// Browser-facing data endpoint, as jsonb.
+    pub data_endpoint: Json,
+    /// Desired Incus resources, as jsonb.
+    pub incus_config: Json,
+    /// Reported firewall state, as jsonb.
+    pub firewall_state: Json,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

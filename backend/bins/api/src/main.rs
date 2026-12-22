@@ -1017,6 +1017,7 @@ async fn build_state(
             Arc::new(PgFirewallPlanRepository::new(connection.clone())),
             Arc::new(PgServerFirewallRepository::new(connection.clone())),
             servers.clone(),
+            nodes.clone(),
             gateway.clone(),
         )
         .with_addresses(networking.clone()),
@@ -1562,10 +1563,16 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
         Box::pin(async move {
             let node = domain_nodes::NodeRepository::find_by_id(repository.as_ref(), id).await?;
 
-            Ok(node.map(|node| NodeAddress {
-                host: node.hostname().to_owned(),
-                port: node.port(),
-                server_name: node.name().to_owned(),
+            Ok(node.map(|node| {
+                let endpoint = node.data_endpoint();
+                NodeAddress {
+                    host: node.hostname().to_owned(),
+                    port: node.port(),
+                    server_name: node.name().to_owned(),
+                    data_base_url: endpoint.public_base_url.clone(),
+                    data_listen_address: Some(endpoint.listen_address.clone()),
+                    data_tls_mode: endpoint.tls.clone(),
+                }
             }))
         })
     })

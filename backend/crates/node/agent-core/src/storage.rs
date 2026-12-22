@@ -3,6 +3,7 @@
 //! Capacity that a provider cannot report stays `None` rather than a guessed
 //! number, matching the storage spec's rule for unknown pool capacity.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -17,12 +18,97 @@ pub struct PoolInfo {
     pub name: String,
     /// The pool type (`file`, `lvm`, `zfs`, `ceph`, ...).
     pub kind: String,
+    /// The pool's source text, when it has one.
+    pub source: Option<String>,
+    /// Total capacity in bytes, when known.
+    pub total_bytes: Option<u64>,
+    /// Used capacity in bytes, when known.
+    pub used_bytes: Option<u64>,
+    /// Pool configuration keys and values.
+    pub configuration: BTreeMap<String, String>,
+}
+
+/// Where an Incus storage pool keeps its data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PoolSource {
+    /// A directory inside one of the node's allowed parents.
+    Directory {
+        /// The host directory path.
+        path: String,
+    },
+    /// A ZFS dataset.
+    ZfsDataset {
+        /// The dataset name.
+        dataset: String,
+    },
+    /// An LVM volume group.
+    LvmVolumeGroup {
+        /// The volume group name.
+        volume_group: String,
+    },
+    /// A Ceph pool.
+    CephPool {
+        /// The Ceph pool name.
+        pool: String,
+    },
+}
+
+impl PoolSource {
+    /// Classify a source text by the pool driver.
+    #[must_use]
+    pub fn from_driver(driver: &str, source: impl Into<String>) -> Self {
+        let source = source.into();
+        match driver {
+            "zfs" => Self::ZfsDataset { dataset: source },
+            "lvm" | "lvmcluster" => Self::LvmVolumeGroup {
+                volume_group: source,
+            },
+            "ceph" => Self::CephPool { pool: source },
+            _ => Self::Directory { path: source },
+        }
+    }
+
+    /// The source text the driver names.
+    #[must_use]
+    pub fn source_text(&self) -> &str {
+        match self {
+            Self::Directory { path } => path,
+            Self::ZfsDataset { dataset } => dataset,
+            Self::LvmVolumeGroup { volume_group } => volume_group,
+            Self::CephPool { pool } => pool,
+        }
+    }
+}
+
+/// One storage pool with its driver, source and configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolConfig {
+    /// The pool name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// The pool's device-level source, when it has one.
+    pub source: Option<PoolSource>,
+    /// Pool configuration keys and values.
+    pub configuration: BTreeMap<String, String>,
     /// Total capacity in bytes, when known.
     pub total_bytes: Option<u64>,
     /// Used capacity in bytes, when known.
     pub used_bytes: Option<u64>,
 }
 
+impl PoolConfig {
+    /// The configuration document a create or update sends, with the source
+    /// under the driver's `source` key.
+    #[must_use]
+    pub fn request_configuration(&self) -> BTreeMap<String, String> {
+        let mut configuration = self.configuration.clone();
+        if let Some(source) = &self.source {
+            configuration.insert("source".to_owned(), source.source_text().to_owned());
+        }
+        configuration
+    }
+}
 /// One volume as the node reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VolumeInfo {
@@ -91,6 +177,52 @@ pub trait StorageProvider: Send + Sync {
     /// storage, or the provider's own failure.
     async fn list_pools(&self) -> Result<Vec<PoolInfo>, DomainError> {
         Err(DomainError::unsupported("storage pools"))
+    }
+
+    /// Read one pool's driver, source and configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// pool management, [`DomainError::NotFound`] for an unknown pool, or the
+    /// provider's refusal with its reason.
+    async fn pool_config(&self, _name: &str) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("pool configuration"))
+    }
+
+    /// Create a storage pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// pool management, [`DomainError::Validation`] for an invalid definition,
+    /// [`DomainError::Conflict`] for an existing pool, or the provider's
+    /// refusal with its reason.
+    async fn create_pool(&self, _pool: &PoolConfig) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("pool create"))
+    }
+
+    /// Update a storage pool's configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// pool management, [`DomainError::NotFound`] for an unknown pool, or the
+    /// provider's refusal with its reason.
+    async fn update_pool(&self, _pool: &PoolConfig) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("pool update"))
+    }
+
+    /// Delete a storage pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// pool management, [`DomainError::NotFound`] for an unknown pool,
+    /// [`DomainError::Conflict`] when the pool still holds volumes, or the
+    /// provider's refusal with its reason.
+    async fn delete_pool(&self, _name: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("pool delete"))
     }
 
     /// Create a volume in a pool.

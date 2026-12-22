@@ -10,7 +10,10 @@ mod network;
 mod provider;
 
 pub use files::UrlFetcher;
-pub use network::{ContainerNetworkProvisioner, DockerCliNetworkProvisioner, create_args};
+pub use network::{
+    ContainerNetworkProvisioner, ContainerPortInspector, DockerCliContainerPortInspector,
+    DockerCliNetworkProvisioner, create_args,
+};
 pub use provider::WingsProvider;
 
 use std::sync::Arc;
@@ -74,6 +77,9 @@ pub struct WingsUtilization {
     /// Disk in use, in bytes.
     #[serde(default)]
     pub disk_bytes: u64,
+    /// How long the server has been running, in milliseconds.
+    #[serde(default)]
+    pub uptime: u64,
     /// Network counters.
     #[serde(default)]
     pub network: WingsNetwork,

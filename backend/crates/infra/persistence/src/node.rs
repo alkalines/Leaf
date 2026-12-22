@@ -68,6 +68,14 @@ impl NodeRepository for PgNodeRepository {
             storage_pools: Set(storage_pools_to_json(node.readings())),
             bandwidth_rx_bytes: Set(to_db_capacity(node.readings().rx_bytes)),
             bandwidth_tx_bytes: Set(to_db_capacity(node.readings().tx_bytes)),
+            pool_inventory: Set(pool_inventory_to_json(node)),
+            location_inventory: Set(location_inventory_to_json(node)),
+            reported_instances: Set(reported_instances_to_json(node)),
+            allowed_storage_parents: Set(allowed_parents_to_json(node)),
+            storage_locations: Set(storage_locations_to_json(node)),
+            data_endpoint: Set(data_endpoint_to_json(node)),
+            incus_config: Set(incus_to_json(node)),
+            firewall_state: Set(firewall_state_to_json(node)),
         }
         .insert(&self.connection)
         .await
@@ -140,6 +148,14 @@ impl NodeRepository for PgNodeRepository {
         active.storage_pools = Set(storage_pools_to_json(node.readings()));
         active.bandwidth_rx_bytes = Set(to_db_capacity(node.readings().rx_bytes));
         active.bandwidth_tx_bytes = Set(to_db_capacity(node.readings().tx_bytes));
+        active.pool_inventory = Set(pool_inventory_to_json(node));
+        active.location_inventory = Set(location_inventory_to_json(node));
+        active.reported_instances = Set(reported_instances_to_json(node));
+        active.allowed_storage_parents = Set(allowed_parents_to_json(node));
+        active.storage_locations = Set(storage_locations_to_json(node));
+        active.data_endpoint = Set(data_endpoint_to_json(node));
+        active.incus_config = Set(incus_to_json(node));
+        active.firewall_state = Set(firewall_state_to_json(node));
         active
             .update(&self.connection)
             .await
@@ -169,6 +185,10 @@ impl NodeRepository for PgNodeRepository {
 }
 
 /// Map a row onto the domain entity, validating the values it stores.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the row-to-entity mapping restores every node column in one place"
+)]
 fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     let port = u16::try_from(row.port)
         .map_err(|_| DomainError::validation("port", "outside 1..=65535"))?;
@@ -247,6 +267,31 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
         rx_bytes: row.bandwidth_rx_bytes.max(0).cast_unsigned(),
         tx_bytes: row.bandwidth_tx_bytes.max(0).cast_unsigned(),
     });
+    node.restore_snapshot_inventory(
+        serde_json::from_value(row.reported_instances).unwrap_or_default(),
+        serde_json::from_value(row.pool_inventory).unwrap_or_default(),
+        serde_json::from_value(row.location_inventory).unwrap_or_default(),
+    );
+    node.restore_firewall_state(serde_json::from_value(row.firewall_state).unwrap_or_default());
+    let parents =
+        serde_json::from_value::<Vec<String>>(row.allowed_storage_parents).unwrap_or_default();
+    if !parents.is_empty() {
+        node.set_allowed_storage_parents(parents)?;
+    }
+    let locations =
+        serde_json::from_value::<Vec<domain_nodes::StorageLocation>>(row.storage_locations)
+            .unwrap_or_default();
+    if !locations.is_empty() {
+        node.set_storage_locations(locations)?;
+    }
+    let endpoint =
+        serde_json::from_value::<domain_nodes::DataEndpoint>(row.data_endpoint).unwrap_or_default();
+    if !endpoint.public_base_url.trim().is_empty() {
+        node.set_data_endpoint(endpoint)?;
+    }
+    let incus =
+        serde_json::from_value::<domain_nodes::IncusConfig>(row.incus_config).unwrap_or_default();
+    node.set_incus(incus)?;
     Ok(node)
 }
 
@@ -283,4 +328,49 @@ fn storage_pools_to_json(readings: &NodeReadings) -> serde_json::Value {
 fn to_db_upload_size(value: u64) -> Result<i64, DomainError> {
     i64::try_from(value)
         .map_err(|_| DomainError::validation("upload_size_bytes", "must not exceed i64::MAX"))
+}
+
+/// Encode the reported pool inventory as a json array.
+fn pool_inventory_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.pool_inventory())
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Encode the reported location inventory as a json array.
+fn location_inventory_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.location_inventory())
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Encode the reported instances as a json array.
+fn reported_instances_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.reported_instances())
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Encode the allowed storage parents as a json array.
+fn allowed_parents_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.allowed_storage_parents())
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Encode the storage locations as a json array.
+fn storage_locations_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.storage_locations())
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Encode the browser-facing data endpoint as json.
+fn data_endpoint_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.data_endpoint()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Encode the desired Incus resources as json.
+fn incus_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.incus()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Encode the reported firewall state as json.
+fn firewall_state_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.firewall()).unwrap_or_else(|_| serde_json::json!({}))
 }

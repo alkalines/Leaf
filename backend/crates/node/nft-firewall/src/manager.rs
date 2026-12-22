@@ -423,6 +423,7 @@ mod tests {
             public_ip: Some(public_ip),
             public_ipv6: None,
             public_ipv6_prefix: None,
+            public_ports: Vec::new(),
         }
     }
 

@@ -239,6 +239,26 @@ impl Fixture {
             .expect("the sleep lock is not poisoned")
             .clone()
     }
+    async fn record_reported_state(&self, state: InstanceState) {
+        let mut node = self
+            .nodes
+            .find_by_id(self.node)
+            .await
+            .expect("lookup succeeds")
+            .expect("the node exists");
+        node.record_snapshot(domain_nodes::StatusSnapshot {
+            instances: vec![domain_nodes::ReportedInstance {
+                provider_id: "fake-container".to_owned(),
+                kind: "container".to_owned(),
+                state,
+                uptime_seconds: 0,
+                rx_bytes: 0,
+                tx_bytes: 0,
+            }],
+            ..domain_nodes::StatusSnapshot::default()
+        });
+        self.nodes.update(&node).await.expect("the node updates");
+    }
 }
 
 #[tokio::test]
@@ -286,7 +306,7 @@ async fn scheduled_tasks_run_in_order_with_offsets() {
 #[tokio::test]
 async fn online_only_schedule_skips_when_server_is_stopped() {
     let fixture = fixture().await;
-    fixture.gateway.set_instance_state(InstanceState::Stopped);
+    fixture.record_reported_state(InstanceState::Stopped).await;
     let id = fixture
         .add_schedule(true, true, vec![TaskSpec::new("power", "restart")])
         .await;
@@ -298,9 +318,8 @@ async fn online_only_schedule_skips_when_server_is_stopped() {
         .await
         .expect("the schedule is skipped");
 
-    assert_eq!(
-        fixture.gateway.calls(),
-        vec!["state:fake-container".to_owned()],
+    assert!(
+        fixture.gateway.calls().is_empty(),
         "no task runs while the server is stopped"
     );
     let stored = fixture.stored_schedule(id).await;
@@ -312,7 +331,7 @@ async fn online_only_schedule_skips_when_server_is_stopped() {
 }
 
 #[tokio::test]
-async fn online_only_schedule_skips_when_state_cannot_be_read() {
+async fn online_only_schedule_skips_when_snapshot_has_no_instance() {
     let fixture = fixture_with_gateway(true).await;
     let id = fixture
         .add_schedule(true, true, vec![TaskSpec::new("power", "restart")])
@@ -327,9 +346,44 @@ async fn online_only_schedule_skips_when_state_cannot_be_read() {
 
     assert!(
         fixture.gateway.calls().is_empty(),
-        "no task runs when the node cannot report the state"
+        "no task runs when the snapshot does not report the instance"
     );
     assert!(!fixture.stored_schedule(id).await.is_processing());
+}
+
+#[tokio::test]
+async fn online_only_schedule_follows_reported_snapshot_without_reading_state() {
+    let fixture = fixture().await;
+    fixture.record_reported_state(InstanceState::Starting).await;
+    let id = fixture
+        .add_schedule(true, true, vec![TaskSpec::new("power", "restart")])
+        .await;
+    fixture.advance_to_due();
+
+    fixture
+        .runner
+        .run_due()
+        .await
+        .expect("the schedule is skipped");
+
+    assert!(
+        fixture.gateway.calls().is_empty(),
+        "the runner does not read the instance state on demand, got {:?}",
+        fixture.gateway.calls()
+    );
+    assert!(!fixture.stored_schedule(id).await.is_processing());
+
+    fixture.record_reported_state(InstanceState::Running).await;
+    fixture
+        .runner
+        .run(id)
+        .await
+        .expect("the schedule runs from the snapshot state");
+    assert_eq!(
+        fixture.gateway.calls(),
+        vec!["power:fake-container:Restart".to_owned()],
+        "the running snapshot lets the task run without a state read"
+    );
 }
 
 #[tokio::test]

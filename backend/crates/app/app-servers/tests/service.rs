@@ -302,6 +302,8 @@ fn new_server(node: NodeId) -> NewServer {
         egg_id: None,
         startup: None,
         egg_variables: std::collections::BTreeMap::new(),
+        pool: None,
+        location: None,
     }
 }
 
@@ -4434,4 +4436,175 @@ async fn the_worker_restores_a_legacy_destination_backup_from_its_store() {
         .expect("lookup")
         .expect("present");
     assert_eq!(restored.status(), ServerStatus::Running);
+}
+
+fn location(
+    name: &str,
+    purpose: domain_nodes::StorageLocationPurpose,
+    free_gb: u64,
+) -> domain_nodes::LocationSnapshot {
+    let total = 100 * 1_073_741_824;
+    let free = free_gb * 1_073_741_824;
+    domain_nodes::LocationSnapshot {
+        name: name.to_owned(),
+        kind: domain_nodes::StorageLocationKind::Directory,
+        path: Some(format!("/data/{name}")),
+        source: None,
+        purpose,
+        pool_driver: Some("dir".to_owned()),
+        total_bytes: Some(total),
+        used_bytes: Some(total.saturating_sub(free)),
+        free_bytes: Some(free),
+    }
+}
+
+async fn record_locations(fixture: &Fixture, locations: Vec<domain_nodes::LocationSnapshot>) {
+    let mut node = fixture.nodes.list().await.expect("lists")[0].clone();
+    node.record_snapshot(domain_nodes::StatusSnapshot {
+        locations,
+        ..domain_nodes::StatusSnapshot::default()
+    });
+    fixture.nodes.update(&node).await.expect("updated");
+}
+
+#[tokio::test]
+async fn placement_picks_the_location_with_the_most_free_space_that_fits() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    record_locations(
+        &fixture,
+        vec![
+            location(
+                "full",
+                domain_nodes::StorageLocationPurpose::InstanceDisks,
+                1,
+            ),
+            location(
+                "small",
+                domain_nodes::StorageLocationPurpose::InstanceDisks,
+                15,
+            ),
+            location(
+                "big",
+                domain_nodes::StorageLocationPurpose::InstanceDisks,
+                60,
+            ),
+        ],
+    )
+    .await;
+
+    let created = fixture
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect("the server is created");
+
+    assert_eq!(created.placement().pool(), Some("big"));
+    assert_eq!(created.placement().location(), None);
+}
+
+#[tokio::test]
+async fn placement_uses_an_administrators_choice() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    record_locations(
+        &fixture,
+        vec![
+            location(
+                "small",
+                domain_nodes::StorageLocationPurpose::InstanceDisks,
+                15,
+            ),
+            location(
+                "big",
+                domain_nodes::StorageLocationPurpose::InstanceDisks,
+                60,
+            ),
+        ],
+    )
+    .await;
+    let mut request = new_server(node);
+    request.pool = Some("small".to_owned());
+
+    let created = fixture
+        .service
+        .create(admin(), request)
+        .await
+        .expect("the server is created");
+
+    assert_eq!(created.placement().pool(), Some("small"));
+}
+
+#[tokio::test]
+async fn placement_records_the_game_data_location() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    record_locations(
+        &fixture,
+        vec![location(
+            "games",
+            domain_nodes::StorageLocationPurpose::GameData,
+            80,
+        )],
+    )
+    .await;
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+
+    let created = fixture
+        .service
+        .create(owner(), request)
+        .await
+        .expect("the server is created");
+
+    assert_eq!(created.placement().location(), Some("games"));
+    assert_eq!(created.placement().pool(), None);
+}
+
+#[tokio::test]
+async fn placement_refuses_when_every_location_is_full() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    record_locations(
+        &fixture,
+        vec![location(
+            "full",
+            domain_nodes::StorageLocationPurpose::InstanceDisks,
+            1,
+        )],
+    )
+    .await;
+
+    let error = fixture
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect_err("no location fits");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    assert_eq!(fixture.servers.list().await.expect("lists"), Vec::new());
+}
+
+#[tokio::test]
+async fn a_created_server_holds_its_public_port_allocation() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    let created = fixture
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect("the server is created");
+
+    let allocations = fixture
+        .servers
+        .list_allocations(node)
+        .await
+        .expect("allocations");
+    assert!(
+        allocations
+            .iter()
+            .any(|allocation| allocation.server_id() == Some(created.id())),
+        "the created server holds a public port allocation"
+    );
 }

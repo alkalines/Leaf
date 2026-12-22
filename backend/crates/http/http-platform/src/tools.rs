@@ -1568,6 +1568,23 @@ pub async fn create_signed_url(
         }
     }
     let path = normalize_file_path(&request.path).map_err(ApiError::from)?;
+    let ticket_action = match action {
+        TransferAction::Download => domain_nodes::FileTicketAction::Download,
+        TransferAction::Upload => domain_nodes::FileTicketAction::Upload,
+    };
+    if let Some(ticket) = state
+        .servers
+        .file_ticket_handoff(&server, ticket_action, &path)
+        .await
+        .map_err(ApiError::from)?
+    {
+        let expires_at = jiff::Timestamp::from_millisecond(ticket.expires_at_unix_ms)
+            .unwrap_or_else(|_| jiff::Timestamp::now());
+        return Ok(Json(SignedUrlView {
+            url: ticket.url,
+            expires_at: expires_at.to_string(),
+        }));
+    }
     let instance = server
         .provider_id()
         .ok_or_else(|| DomainError::conflict("the server has no provider id"))?

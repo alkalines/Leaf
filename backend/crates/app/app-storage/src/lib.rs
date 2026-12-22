@@ -8,12 +8,13 @@
 use std::sync::Arc;
 
 use domain_nodes::NodeGateway;
-use domain_nodes::gateway::NodeGatewayParity;
+pub use domain_nodes::gateway::PoolSource;
+use domain_nodes::gateway::{NewPoolSpec, NodeGatewayParity, PoolConfig, PoolInfo};
 use domain_servers::ServerRepository;
 use domain_storage::{
-    DiskRepository, OrphanedDisk, OrphanedDiskId, PoolId, PoolKind, PoolRepository, RaidArray,
-    ServerDisk, SmartReport, StoragePool, StorageServer, StorageServerId, StorageServerKind,
-    StorageServerRepository, Volume, VolumeId, VolumeRepository,
+    DiskRepository, OrphanedDisk, OrphanedDiskId, PoolCapacity, PoolId, PoolKind, PoolRepository,
+    RaidArray, ServerDisk, SmartReport, StoragePool, StorageServer, StorageServerId,
+    StorageServerKind, StorageServerRepository, Volume, VolumeId, VolumeRepository,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -40,6 +41,28 @@ pub struct NewVolume {
     pub pool_id: PoolId,
     /// The disk format (`raw` or `qcow2`).
     pub format: String,
+}
+
+/// What a caller supplies to create a pool on a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewNodePool {
+    /// The pool name.
+    pub name: String,
+    /// The Incus driver, such as `dir`, `zfs`, `lvm`, or `ceph`.
+    pub driver: String,
+    /// Where the pool keeps its data.
+    pub source: PoolSource,
+    /// Pool configuration keys and values.
+    pub configuration: std::collections::BTreeMap<String, String>,
+}
+
+/// What a caller supplies to update a pool on a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateNodePool {
+    /// A replacement source, when it changes.
+    pub source: Option<PoolSource>,
+    /// Pool configuration keys and values.
+    pub configuration: std::collections::BTreeMap<String, String>,
 }
 
 /// Pool, volume, disk, and health use cases.
@@ -179,6 +202,114 @@ impl StorageService {
                 pool.report_capacity(domain_storage::PoolCapacity::known(total, used));
                 self.pools.update(&pool).await?;
             }
+        }
+        Ok(())
+    }
+
+    /// List the storage pools a node reports.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the gateway's failure.
+    pub async fn list_node_pools(&self, node: NodeId) -> Result<Vec<PoolInfo>, DomainError> {
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        parity.list_pools(node).await
+    }
+
+    /// Create a pool on a node and record it in the panel.
+    ///
+    /// The node is called before the panel record is stored, so an unreachable
+    /// node leaves no pool behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an invalid name or driver,
+    /// propagates the node's refusal, and propagates storage failures.
+    pub async fn create_node_pool(
+        &self,
+        node: NodeId,
+        new: NewNodePool,
+    ) -> Result<StoragePool, DomainError> {
+        let kind = pool_kind_from_driver(&new.driver)?;
+        let mut pool = StoragePool::new(
+            PoolId::new(),
+            new.name.clone(),
+            kind,
+            new.source.as_text().to_owned(),
+        )?;
+        pool.add_node(node);
+        let spec = NewPoolSpec {
+            name: new.name,
+            driver: new.driver,
+            source: new.source,
+            configuration: new.configuration,
+        };
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        let created = parity.create_pool(node, &spec).await?;
+        apply_capacity(&mut pool, &created);
+        self.pools.create(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Update a pool on a node and keep the panel record in sync.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for a pool the node does not have,
+    /// propagates the node's refusal, and propagates storage failures.
+    pub async fn update_node_pool(
+        &self,
+        node: NodeId,
+        name: &str,
+        update: UpdateNodePool,
+    ) -> Result<StoragePool, DomainError> {
+        let mut pool = self
+            .pools
+            .list_by_node(node)
+            .await?
+            .into_iter()
+            .find(|pool| pool.name() == name)
+            .ok_or_else(|| DomainError::not_found("pool"))?;
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        let updated = parity
+            .update_pool(node, name, update.source.as_ref(), &update.configuration)
+            .await?;
+        pool.edit(updated.name.clone(), updated.source.as_text().to_owned())?;
+        apply_capacity(&mut pool, &updated);
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Delete a pool on a node, refusing one holding volumes or disks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when a volume or server disk uses the
+    /// pool, and propagates the node's refusal and storage failures.
+    pub async fn delete_node_pool(&self, node: NodeId, name: &str) -> Result<(), DomainError> {
+        let pool = self
+            .pools
+            .list_by_node(node)
+            .await?
+            .into_iter()
+            .find(|pool| pool.name() == name);
+        if let Some(pool) = &pool {
+            let mut in_use = !self.volumes.list_by_pool(pool.id()).await?.is_empty();
+            for pool_node in pool.nodes() {
+                if !self.disks.list_node_disks(*pool_node).await?.is_empty() {
+                    in_use = true;
+                }
+            }
+            pool.ensure_deletable(in_use)?;
+        }
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        parity.delete_pool(node, name).await?;
+        if let Some(pool) = pool {
+            self.pools.delete(pool.id()).await?;
         }
         Ok(())
     }
@@ -623,5 +754,22 @@ impl StorageService {
     /// Propagates storage failures.
     pub async fn raid_arrays(&self, node: NodeId) -> Result<Vec<RaidArray>, DomainError> {
         self.disks.list_raid(node).await
+    }
+}
+
+fn pool_kind_from_driver(driver: &str) -> Result<PoolKind, DomainError> {
+    match driver {
+        "dir" => Ok(PoolKind::File),
+        "zfs" => Ok(PoolKind::Zfs),
+        "lvm" => Ok(PoolKind::Lvm),
+        "ceph" => Ok(PoolKind::Ceph),
+        "" => Err(DomainError::validation("driver", "blank")),
+        _ => Ok(PoolKind::Other),
+    }
+}
+
+fn apply_capacity(pool: &mut StoragePool, config: &PoolConfig) {
+    if let (Some(total), Some(used)) = (config.total_bytes, config.used_bytes) {
+        pool.report_capacity(PoolCapacity::known(total, used));
     }
 }

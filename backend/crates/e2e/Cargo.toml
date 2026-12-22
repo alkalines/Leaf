@@ -36,6 +36,12 @@ domain-audit = { workspace = true, features = ["fakes"] }
 leaf-kernel = { workspace = true, features = ["fakes"] }
 reqwest.workspace = true
 serde_json.workspace = true
+agent-api.workspace = true
+agent-client.workspace = true
+agent-core = { workspace = true, features = ["mock"] }
+agent-http.workspace = true
+pki.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 futures.workspace = true

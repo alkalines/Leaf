@@ -28,6 +28,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 http-core = { workspace = true, features = ["testing"] }
 domain-firewall = { workspace = true, features = ["fakes"] }
 http-sessions.workspace = true
+domain-nodes = { workspace = true, features = ["fakes"] }
 domain-servers = { workspace = true, features = ["fakes"] }
 tower.workspace = true
 tower-sessions.workspace = true

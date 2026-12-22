@@ -1,0 +1,9 @@
+# Direct-mode data port for the node runtime. The node's data endpoint serves
+# its own TLS certificate in direct mode, so the browser-facing data port is
+# published. In external mode (the default) a terminator or tunnel publishes
+# the public URL and the container publishes no port. Use with:
+#   LEAF_NODE_DIRECT=1 just node-up
+services:
+  node:
+    ports:
+      - "${LEAF_NODE_DATA_PORT:-7172}:7172"

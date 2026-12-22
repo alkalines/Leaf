@@ -88,10 +88,12 @@ services:
     volumes:
       - ./data/pki:/data/pki
 
-  # The node runtime: the agent and Wings run as foreground processes logging to
-  # Docker. Incus and Docker live on the host; the container reaches them through
-  # the mounted unix sockets. Host networking lets the node firewall manage the
-  # host's nftables table. Profile `node`, started with `just node-up`.
+  # The node runtime: the agent starts and supervises Wings, rendering the
+  # Wings configuration itself. Incus and Docker live on the host; the
+  # container reaches their sockets through the host root mount at /host.
+  # Host networking lets the node firewall manage the host's nftables table.
+  # Profile `node`, started with `just node-up`. Direct mode adds the data
+  # port with docker-compose.node-direct.yml (LEAF_NODE_DIRECT=1).
   node:
     build:
       context: .
@@ -99,6 +101,8 @@ services:
       target: node
     profiles: ["node"]
     network_mode: host
+    cap_drop:
+      - ALL
     cap_add:
       - NET_ADMIN
       - NET_RAW
@@ -115,16 +119,15 @@ services:
       AGENT_UPNP_HTTP_BIND: 0.0.0.0:8089
       AGENT_UPNP_LOCATION_HOST: ${LEAF_UPNP_LOCATION_HOST:-127.0.0.1}
       AGENT_UPNP_MAX_TTL_SECONDS: "3600"
+      INCUS_SOCKET: /host/var/lib/incus/unix.socket
+      DOCKER_HOST: unix:///host/var/run/docker.sock
     volumes:
       - ./data:/data
-      # Host Docker bind-mounts Wings files by their path inside the container
-      # (server data, passwd/group, machine-id, install scripts), so both sides
-      # must be the same absolute path.
-      - /var/lib/pelican:/var/lib/pelican
-      - /etc/pelican:/etc/pelican
-      - /tmp/pelican:/tmp/pelican
-      - /var/lib/incus:/var/lib/incus
-      - /var/run/docker.sock:/var/run/docker.sock
+      # The host root appears once at /host with recursive slave propagation,
+      # so a filesystem mounted under a declared parent on the host is visible
+      # without recreating the container. The agent links each declared parent
+      # to /host/<parent> inside the container.
+      - /:/host:rslave
 
 volumes:
   pgdata:

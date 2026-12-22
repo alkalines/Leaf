@@ -24,8 +24,8 @@ use agent_core::network::{
 use agent_core::passthrough::PassthroughProvider;
 use agent_core::provider::{ExternalId, ProgressSink};
 use agent_core::storage::{
-    DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
-    VolumeInfo,
+    DiskResizeResult, OrphanedDiskInfo, PoolConfig, PoolInfo, RaidArrayInfo, SmartDiskInfo,
+    StorageProvider, VolumeInfo,
 };
 use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
@@ -153,7 +153,7 @@ async fn instance_name(provider: &IncusProvider, id: &ExternalId) -> Result<Stri
 }
 
 /// The metadata array of a recursive list response.
-fn metadata_array(response: &Value) -> Vec<Value> {
+pub(crate) fn metadata_array(response: &Value) -> Vec<Value> {
     response
         .get("metadata")
         .and_then(Value::as_array)
@@ -162,7 +162,7 @@ fn metadata_array(response: &Value) -> Vec<Value> {
 }
 
 /// Read one string field from a JSON object.
-fn string_field(value: &Value, field: &str) -> String {
+pub(crate) fn string_field(value: &Value, field: &str) -> String {
     value
         .get(field)
         .and_then(Value::as_str)
@@ -460,17 +460,64 @@ impl StorageProvider for IncusProvider {
             .await
             .map_err(|error| domain_error(&error))?;
         Ok(metadata_array(&response)
-            .into_iter()
-            .map(|pool| {
-                let used = pool.get("used").and_then(Value::as_u64);
-                PoolInfo {
-                    name: string_field(&pool, "name"),
-                    kind: string_field(&pool, "driver"),
-                    total_bytes: pool.get("total").and_then(Value::as_u64),
-                    used_bytes: used,
-                }
-            })
+            .iter()
+            .map(crate::pool::parse_pool_info)
             .collect())
+    }
+
+    async fn pool_config(&self, name: &str) -> Result<PoolConfig, DomainError> {
+        let response = self
+            .api()
+            .request("GET", &format!("/storage-pools/{name}"), None)
+            .await
+            .map_err(|error| crate::pool::pool_error(&error))?;
+        let metadata = response
+            .get("metadata")
+            .ok_or_else(|| DomainError::unavailable("the answer carries no storage pool"))?;
+        Ok(crate::pool::parse_pool_config(metadata))
+    }
+
+    async fn create_pool(&self, pool: &PoolConfig) -> Result<PoolConfig, DomainError> {
+        if pool.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "must not be blank"));
+        }
+        if pool.driver.trim().is_empty() {
+            return Err(DomainError::validation("driver", "must not be blank"));
+        }
+        let body = json!({
+            "name": pool.name,
+            "driver": pool.driver,
+            "config": pool.request_configuration(),
+        });
+        self.api()
+            .request("POST", "/storage-pools", Some(body))
+            .await
+            .map_err(|error| crate::pool::pool_error(&error))?;
+        Ok(PoolConfig {
+            total_bytes: None,
+            used_bytes: None,
+            ..pool.clone()
+        })
+    }
+
+    async fn update_pool(&self, pool: &PoolConfig) -> Result<PoolConfig, DomainError> {
+        if pool.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "must not be blank"));
+        }
+        let body = json!({ "config": pool.request_configuration() });
+        self.api()
+            .request("PUT", &format!("/storage-pools/{}", pool.name), Some(body))
+            .await
+            .map_err(|error| crate::pool::pool_error(&error))?;
+        Ok(pool.clone())
+    }
+
+    async fn delete_pool(&self, name: &str) -> Result<(), DomainError> {
+        self.api()
+            .request("DELETE", &format!("/storage-pools/{name}"), None)
+            .await
+            .map_err(|error| crate::pool::pool_error(&error))
+            .map(|_| ())
     }
 
     async fn create_volume(
@@ -576,40 +623,68 @@ impl StorageProvider for IncusProvider {
     }
 
     async fn list_orphaned_disks(&self) -> Result<Vec<OrphanedDiskInfo>, DomainError> {
-        let response = self
+        let pools = self
             .api()
-            .request(
-                "GET",
-                "/storage-pools/leaf/volumes/custom?recursion=1",
-                None,
-            )
+            .request("GET", "/storage-pools?recursion=1", None)
             .await
             .map_err(|error| domain_error(&error))?;
-        Ok(metadata_array(&response)
-            .into_iter()
-            .map(|volume| OrphanedDiskInfo {
-                id: ExternalId::new(string_field(&volume, "name")),
-                pool: "leaf".to_owned(),
-                size_gb: volume
-                    .get("config")
-                    .and_then(|config| config.get("size"))
-                    .and_then(Value::as_str)
-                    .and_then(parse_gib)
-                    .unwrap_or(0),
-            })
-            .collect())
+        let mut disks = Vec::new();
+        for pool in metadata_array(&pools) {
+            let pool_name = string_field(&pool, "name");
+            if pool_name.is_empty() {
+                continue;
+            }
+            let response = self
+                .api()
+                .request(
+                    "GET",
+                    &format!("/storage-pools/{pool_name}/volumes/custom?recursion=1"),
+                    None,
+                )
+                .await
+                .map_err(|error| domain_error(&error))?;
+            for volume in metadata_array(&response) {
+                disks.push(OrphanedDiskInfo {
+                    id: ExternalId::new(string_field(&volume, "name")),
+                    pool: pool_name.clone(),
+                    size_gb: volume
+                        .get("config")
+                        .and_then(|config| config.get("size"))
+                        .and_then(Value::as_str)
+                        .and_then(parse_gib)
+                        .unwrap_or(0),
+                });
+            }
+        }
+        Ok(disks)
     }
 
     async fn remove_orphaned_disk(&self, id: &ExternalId) -> Result<(), DomainError> {
-        self.api()
-            .request(
-                "DELETE",
-                &format!("/storage-pools/leaf/volumes/custom/{}", id.as_str()),
-                None,
-            )
+        let pools = self
+            .api()
+            .request("GET", "/storage-pools?recursion=1", None)
             .await
-            .map_err(|error| domain_error(&error))
-            .map(|_| ())
+            .map_err(|error| domain_error(&error))?;
+        for pool in metadata_array(&pools) {
+            let pool_name = string_field(&pool, "name");
+            if pool_name.is_empty() {
+                continue;
+            }
+            match self
+                .api()
+                .request(
+                    "DELETE",
+                    &format!("/storage-pools/{pool_name}/volumes/custom/{}", id.as_str()),
+                    None,
+                )
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(IncusError::Refused { status: 404, .. }) => {}
+                Err(error) => return Err(domain_error(&error)),
+            }
+        }
+        Err(DomainError::not_found("orphaned disk"))
     }
 
     async fn list_smart(&self) -> Result<Vec<SmartDiskInfo>, DomainError> {
@@ -618,6 +693,22 @@ impl StorageProvider for IncusProvider {
 
     async fn list_raid(&self) -> Result<Vec<RaidArrayInfo>, DomainError> {
         Err(DomainError::unsupported("raid health"))
+    }
+}
+
+impl IncusProvider {
+    /// The pool holding an instance's root disk, defaulting to `leaf`.
+    async fn root_pool(&self, instance: &str) -> Result<String, DomainError> {
+        let existing = self
+            .api()
+            .request("GET", &format!("/instances/{instance}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(existing
+            .pointer("/metadata/devices/root/pool")
+            .and_then(Value::as_str)
+            .unwrap_or("leaf")
+            .to_owned())
     }
 }
 
@@ -764,6 +855,8 @@ impl LifecycleProvider for IncusProvider {
         mut progress: Box<dyn ProgressSink>,
     ) -> Result<(), DomainError> {
         progress.step("applying resources", Some(40)).await;
+        let name = IncusProvider::name_of(id);
+        let pool = self.root_pool(&name).await?;
         let body = json!({
             "config": {
                 "limits.cpu": request.cores.to_string(),
@@ -773,17 +866,13 @@ impl LifecycleProvider for IncusProvider {
                 "root": {
                     "type": "disk",
                     "path": "/",
-                    "pool": "leaf",
+                    "pool": pool,
                     "size": format!("{}GiB", request.disk_gb),
                 },
             },
         });
         self.api()
-            .request(
-                "PATCH",
-                &format!("/instances/{}", IncusProvider::name_of(id)),
-                Some(body),
-            )
+            .request("PATCH", &format!("/instances/{name}"), Some(body))
             .await
             .map_err(|error| domain_error(&error))?;
         progress.step("resized", Some(100)).await;
@@ -968,13 +1057,18 @@ impl LifecycleProvider for IncusProvider {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+        let pool = existing
+            .pointer("/metadata/devices/root/pool")
+            .and_then(Value::as_str)
+            .unwrap_or("leaf")
+            .to_owned();
         let mut devices = Map::new();
         devices.insert(
             "root".to_owned(),
             json!({
                 "type": "disk",
                 "path": "/",
-                "pool": "leaf",
+                "pool": pool,
                 "size": format!("{}GiB", config.disk_gb),
             }),
         );

@@ -6,7 +6,7 @@
 shared/kernel        IDs (newtypes), DomainError, Clock port
 shared/config        config structs (figment)
 shared/telemetry     tracing init
-proto                .proto + tonic codegen
+agent-api            action contract: envelope, error codes, typed action payloads
 domain/domain-users     User, Email, PasswordHash · UserRepository port · `fakes` feature
 domain/domain-nodes     Node, NodeStatus · NodeRepository, NodeGateway ports · `fakes` feature
 domain/domain-servers   Server, ServerSpec, ServerStatus · ServerRepository, JobQueue ports · `fakes` feature
@@ -18,7 +18,7 @@ app/app-servers      ServerService, ProvisioningService
 infra/db-entities    SeaORM entities
 infra/db-migration   migrations
 infra/persistence    Pg*Repository (repository adapters)
-infra/agent-client   AgentPool (NodeGateway adapter, tonic client)
+infra/agent-client   AgentPool (NodeGateway adapter, action client + data-port relay)
 infra/pki            CertificateAuthority (rcgen)
 infra/crypto         Argon2Hasher, TOTP
 infra/jobs           apalis jobs, ApalisJobQueue (JobQueue adapter)
@@ -28,7 +28,7 @@ http/http-users      /users, /users/me, password, 2FA
 http/http-audit      /logs, /logs/{id}, /logs/integrity, /organizations/{id}/audit-logs, /me/audit-logs
 http/http-servers    /servers, power-actions, WebSockets
 node/agent-core      InstanceProvider port, ProviderRegistry, private-network and firewall ports, MockProvider (`mock` feature)
-node/agent-grpc      tonic NodeAgent service
+node/agent-http      action server over mTLS, operation registry, browser data port (tickets, relay)
 node/provider-incus  Incus adapter
 node/provider-wings  adapter for the Wings fork
 node/nft-firewall    nftables instance firewall (public-IP DNAT/SNAT, rules, rollback)
@@ -50,11 +50,11 @@ bins/api · bins/worker · bins/agent   composition roots
 | `domain-audit` | `kernel` |
 | `app-audit` | `domain-*`, `kernel` |
 | `http-audit` | `http-core`, `app-audit`, `domain-audit` |
-| `agent-client` | `domain-nodes`, `proto`, `pki` |
+| `agent-client` | `domain-nodes`, `agent-api`, `pki` |
 | `http-core` | `app-*`, `kernel` |
 | `http-*` | `http-core`, `app-*` |
 | `agent-core` | `kernel` |
-| `agent-grpc` | `agent-core`, `proto` |
+| `agent-http` | `agent-core`, `agent-api` |
 | `provider-*`, `wings-shim` | `agent-core` |
 | `bins/*` | whatever they need to wire |
 

@@ -58,9 +58,13 @@ pki_dir="/workspace/data/pki"
 node_name="agent"
 
 log "starting the mock agent"
+# The toolchain container runs as the unprivileged dev user, so the agent's
+# default /etc/pelican/config.yml is not writable: the node configuration
+# push renders the Wings config there. Keep it under the temp directory.
 AGENT_NODE_ID="$node_name" \
     AGENT_BIND="0.0.0.0:7171" \
     AGENT_PKI_DIR="$pki_dir" \
+    AGENT_WINGS_CONFIG_PATH="$tmp/wings-config.yml" \
     cargo run -q -p leaf-agent -- --mock >"$tmp/agent.log" 2>&1 &
 pids+=($!)
 

@@ -7,6 +7,9 @@
 mod api;
 mod catalog;
 mod files;
+mod pool;
+mod reconcile;
+mod status;
 mod vnc;
 
 pub use vnc::{VncPorts, fresh_password, ports as vnc_ports, raw_qemu};

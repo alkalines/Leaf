@@ -10,8 +10,12 @@ use serde::{Deserialize, Serialize};
 pub enum InstanceState {
     /// The provider is still creating it.
     Provisioning,
+    /// It is starting.
+    Starting,
     /// It exists and is powered on.
     Running,
+    /// It is stopping.
+    Stopping,
     /// It exists and is powered off.
     Stopped,
     /// The last operation failed.
@@ -23,10 +27,12 @@ pub enum InstanceState {
 impl InstanceState {
     /// Every state, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 5] {
+    pub fn all() -> [Self; 7] {
         [
             Self::Provisioning,
+            Self::Starting,
             Self::Running,
+            Self::Stopping,
             Self::Stopped,
             Self::Error,
             Self::Deleting,
@@ -38,7 +44,9 @@ impl InstanceState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Provisioning => "provisioning",
+            Self::Starting => "starting",
             Self::Running => "running",
+            Self::Stopping => "stopping",
             Self::Stopped => "stopped",
             Self::Error => "error",
             Self::Deleting => "deleting",

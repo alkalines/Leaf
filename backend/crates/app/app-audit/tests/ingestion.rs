@@ -307,3 +307,34 @@ async fn activity_retention_leaves_audit_entries() {
             .is_valid()
     );
 }
+
+#[tokio::test]
+async fn daemon_event_without_a_user_is_stored_without_an_actor() {
+    let harness = harness();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let server = store_server(&harness, node, ServerOwner::User(owner)).await;
+    let record = DaemonActivityRecord {
+        user: None,
+        server: Some(server.to_string()),
+        event: "server:sftp.denied".to_owned(),
+        metadata: json!({ "username": "owner.abc", "reason": "invalid credentials" }),
+        ip: Some("203.0.113.7".to_owned()),
+        timestamp: Some("2026-12-15T10:00:00Z".to_owned()),
+    };
+
+    let stored = harness
+        .service
+        .ingest_batch(node, &[record])
+        .await
+        .expect("ingest");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].event(), AuditEvent::ServerSftpDenied);
+    assert!(
+        stored[0]
+            .actor()
+            .and_then(domain_audit::Actor::user_id)
+            .is_none()
+    );
+    assert_eq!(stored[0].properties()["username"], "owner.abc");
+}

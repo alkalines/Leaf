@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::sync::Arc;
 
 use agent_core::{NodeDiagnostics, NodeSystemInfo};
-use agent_grpc::NodeSystemSource;
+use agent_http::NodeSystemSource;
 use leaf_config::AgentConfig;
 use leaf_telemetry::LogBuffer;
 
@@ -62,7 +62,7 @@ impl NodeSystemSource for HostSystem {
 
     fn diagnostics(&self) -> NodeDiagnostics {
         let endpoints = BTreeMap::from([
-            ("grpc_bind".to_owned(), self.bind.clone()),
+            ("control_bind".to_owned(), self.bind.clone()),
             ("provider".to_owned(), self.provider.clone()),
             ("shim_bind".to_owned(), self.shim_bind.clone()),
             ("wings_url".to_owned(), self.wings_url.clone()),

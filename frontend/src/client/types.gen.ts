@@ -2771,6 +2771,30 @@ export type CreateNat = {
 };
 
 /**
+ * What an administrator posts to create a pool on a node.
+ */
+export type CreateNodePool = {
+    /**
+     * Pool configuration keys and values.
+     */
+    configuration?: {
+        [key: string]: string;
+    };
+    /**
+     * The Incus driver: `dir`, `zfs`, `lvm`, or `ceph`.
+     */
+    driver: string;
+    /**
+     * The pool name.
+     */
+    name: string;
+    /**
+     * Where the pool keeps its data.
+     */
+    source: PoolSourceView;
+};
+
+/**
  * What an administrator posts to create a notice.
  */
 export type CreateNotice = {
@@ -2951,6 +2975,12 @@ export type CreateServer = {
      */
     egg_id?: string | null;
     /**
+     * Initial values for the egg's variables, keyed by environment name.
+     */
+    egg_variables?: {
+        [key: string]: string;
+    };
+    /**
      * The external identifier, when set.
      */
     external_id?: string | null;
@@ -2979,6 +3009,10 @@ export type CreateServer = {
      */
     kind: string;
     /**
+     * The storage location an administrator chose for game data, when any.
+     */
+    location?: string | null;
+    /**
      * Memory, in megabytes.
      */
     memory_mb?: number;
@@ -3002,6 +3036,10 @@ export type CreateServer = {
      * The VPS plan to place it on, when chosen.
      */
     plan_id?: string | null;
+    /**
+     * The Incus pool an administrator chose for the root disk, when any.
+     */
+    pool?: string | null;
     /**
      * The selected startup command; defaults to the egg's first command.
      */
@@ -3407,6 +3445,24 @@ export type CredentialView = {
      * `admin` or `end_user`.
      */
     scope: string;
+};
+
+/**
+ * The node's data URL and ticket for a console, VNC, or file action.
+ */
+export type DataPortTicketView = {
+    /**
+     * Expiry in milliseconds since the Unix epoch.
+     */
+    expires_at_unix_ms: number;
+    /**
+     * The single-use ticket.
+     */
+    ticket: string;
+    /**
+     * The browser-reachable node data URL with the ticket attached.
+     */
+    url: string;
 };
 
 /**
@@ -5720,6 +5776,49 @@ export type LoadBalancerView = {
 };
 
 /**
+ * One storage location as the API renders it.
+ */
+export type LocationView = {
+    /**
+     * Reported free capacity in bytes, when measurable.
+     */
+    free_bytes?: number | null;
+    /**
+     * Whether it is a directory or a block source.
+     */
+    kind: string;
+    /**
+     * The location name.
+     */
+    name: string;
+    /**
+     * The host directory path for a directory location.
+     */
+    path?: string | null;
+    /**
+     * The Incus pool driver, for an instance location.
+     */
+    pool_driver?: string | null;
+    /**
+     * What the location is used for.
+     */
+    purpose: string;
+    push?: NodePushView | null;
+    /**
+     * The device-level source for a block location.
+     */
+    source?: string | null;
+    /**
+     * Reported total capacity in bytes, when measurable.
+     */
+    total_bytes?: number | null;
+    /**
+     * Reported used capacity in bytes, when measurable.
+     */
+    used_bytes?: number | null;
+};
+
+/**
  * What an administrator posts to lock or unlock a server.
  */
 export type LockRequest = {
@@ -5930,6 +6029,32 @@ export type MailSentView = {
      * Messages sent.
      */
     sent: number;
+};
+
+/**
+ * One active dynamic port mapping.
+ */
+export type MappingView = {
+    /**
+     * Human-readable description.
+     */
+    description: string;
+    /**
+     * Expiry in milliseconds since the Unix epoch.
+     */
+    expires_at_unix_ms: number;
+    /**
+     * Port on the instance's private address.
+     */
+    private_port: number;
+    /**
+     * `tcp` or `udp`.
+     */
+    protocol: string;
+    /**
+     * Port exposed on the public address.
+     */
+    public_port: number;
 };
 
 /**
@@ -6275,6 +6400,10 @@ export type NodeAssociation = {
  */
 export type NodeConfigurationView = {
     /**
+     * The host directories the node allows locations inside.
+     */
+    allowed_storage_parents: Array<string>;
+    /**
      * Directory holding server volumes.
      */
     base_directory: string;
@@ -6311,6 +6440,18 @@ export type NodeConfigurationView = {
      */
     daemon_sftp_port: number;
     /**
+     * The browser-facing data endpoint.
+     */
+    data_endpoint: {
+        [key: string]: unknown;
+    };
+    /**
+     * The data roots derived under the base directory.
+     */
+    data_roots: {
+        [key: string]: unknown;
+    };
+    /**
      * Optional operator description.
      */
     description?: string | null;
@@ -6330,6 +6471,12 @@ export type NodeConfigurationView = {
      * The node id.
      */
     id: string;
+    /**
+     * The Incus resources the node should hold.
+     */
+    incus: {
+        [key: string]: unknown;
+    };
     /**
      * The operator-facing name.
      */
@@ -6354,6 +6501,12 @@ export type NodeConfigurationView = {
      * Optional hostname advertised for SFTP.
      */
     sftp_alias?: string | null;
+    /**
+     * The storage locations defined on the node.
+     */
+    storage_locations: {
+        [key: string]: unknown;
+    };
     /**
      * Tags used to match deployment requests.
      */
@@ -6521,6 +6674,28 @@ export type NodeOverviewView = {
 };
 
 /**
+ * One storage pool as a node reports it.
+ */
+export type NodePoolView = {
+    /**
+     * The pool driver.
+     */
+    driver: string;
+    /**
+     * The pool name.
+     */
+    name: string;
+    /**
+     * Total space in bytes, when known.
+     */
+    total_bytes?: number | null;
+    /**
+     * Used space in bytes, when known.
+     */
+    used_bytes?: number | null;
+};
+
+/**
  * Whether a node update reached its agent.
  */
 export type NodePushView = {
@@ -6619,6 +6794,10 @@ export type NodeView = {
      */
     allocated_memory_mb: number;
     /**
+     * The host directories the node allows locations inside.
+     */
+    allowed_storage_parents: Array<string>;
+    /**
      * Directory holding server volumes.
      */
     base_directory: string;
@@ -6647,6 +6826,18 @@ export type NodeView = {
      */
     daemon_sftp_port: number;
     /**
+     * The browser-facing data endpoint.
+     */
+    data_endpoint: {
+        [key: string]: unknown;
+    };
+    /**
+     * The data roots derived under the base directory.
+     */
+    data_roots: {
+        [key: string]: unknown;
+    };
+    /**
      * Optional operator description.
      */
     description?: string | null;
@@ -6667,6 +6858,12 @@ export type NodeView = {
      */
     id: string;
     /**
+     * The Incus resources the node should hold.
+     */
+    incus: {
+        [key: string]: unknown;
+    };
+    /**
      * The instance kinds the node serves.
      */
     kinds: Array<string>;
@@ -6678,6 +6875,12 @@ export type NodeView = {
      * Operator-facing location label.
      */
     location: string;
+    /**
+     * The storage location inventory the node last reported.
+     */
+    location_inventory: {
+        [key: string]: unknown;
+    };
     /**
      * Memory overallocation percentage; `-1` means unlimited.
      */
@@ -6691,6 +6894,12 @@ export type NodeView = {
      */
     name: string;
     /**
+     * The storage pool inventory the node last reported.
+     */
+    pool_inventory: {
+        [key: string]: unknown;
+    };
+    /**
      * The agent's gRPC port.
      */
     port: number;
@@ -6699,6 +6908,12 @@ export type NodeView = {
      */
     public: boolean;
     push?: NodePushView | null;
+    /**
+     * Every instance the node last reported, managed or not.
+     */
+    reported_instances: {
+        [key: string]: unknown;
+    };
     /**
      * Scheme the daemon API uses.
      */
@@ -6717,6 +6932,12 @@ export type NodeView = {
      * The derived connection status.
      */
     status: string;
+    /**
+     * The storage locations defined on the node.
+     */
+    storage_locations: {
+        [key: string]: unknown;
+    };
     /**
      * Tags used to match deployment requests.
      */
@@ -9181,6 +9402,62 @@ export type PageOfLoadBalancerView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfLocationView = {
+    /**
+     * The items on this page.
+     */
+    data: Array<{
+        /**
+         * Reported free capacity in bytes, when measurable.
+         */
+        free_bytes?: number | null;
+        /**
+         * Whether it is a directory or a block source.
+         */
+        kind: string;
+        /**
+         * The location name.
+         */
+        name: string;
+        /**
+         * The host directory path for a directory location.
+         */
+        path?: string | null;
+        /**
+         * The Incus pool driver, for an instance location.
+         */
+        pool_driver?: string | null;
+        /**
+         * What the location is used for.
+         */
+        purpose: string;
+        push?: NodePushView | null;
+        /**
+         * The device-level source for a block location.
+         */
+        source?: string | null;
+        /**
+         * Reported total capacity in bytes, when measurable.
+         */
+        total_bytes?: number | null;
+        /**
+         * Reported used capacity in bytes, when measurable.
+         */
+        used_bytes?: number | null;
+    }>;
+    /**
+     * Where this page sits in the whole.
+     */
+    meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfMediaGroupView = {
     /**
      * The items on this page.
@@ -9351,6 +9628,10 @@ export type PageOfNodeView = {
          */
         allocated_memory_mb: number;
         /**
+         * The host directories the node allows locations inside.
+         */
+        allowed_storage_parents: Array<string>;
+        /**
          * Directory holding server volumes.
          */
         base_directory: string;
@@ -9379,6 +9660,18 @@ export type PageOfNodeView = {
          */
         daemon_sftp_port: number;
         /**
+         * The browser-facing data endpoint.
+         */
+        data_endpoint: {
+            [key: string]: unknown;
+        };
+        /**
+         * The data roots derived under the base directory.
+         */
+        data_roots: {
+            [key: string]: unknown;
+        };
+        /**
          * Optional operator description.
          */
         description?: string | null;
@@ -9399,6 +9692,12 @@ export type PageOfNodeView = {
          */
         id: string;
         /**
+         * The Incus resources the node should hold.
+         */
+        incus: {
+            [key: string]: unknown;
+        };
+        /**
          * The instance kinds the node serves.
          */
         kinds: Array<string>;
@@ -9410,6 +9709,12 @@ export type PageOfNodeView = {
          * Operator-facing location label.
          */
         location: string;
+        /**
+         * The storage location inventory the node last reported.
+         */
+        location_inventory: {
+            [key: string]: unknown;
+        };
         /**
          * Memory overallocation percentage; `-1` means unlimited.
          */
@@ -9423,6 +9728,12 @@ export type PageOfNodeView = {
          */
         name: string;
         /**
+         * The storage pool inventory the node last reported.
+         */
+        pool_inventory: {
+            [key: string]: unknown;
+        };
+        /**
          * The agent's gRPC port.
          */
         port: number;
@@ -9431,6 +9742,12 @@ export type PageOfNodeView = {
          */
         public: boolean;
         push?: NodePushView | null;
+        /**
+         * Every instance the node last reported, managed or not.
+         */
+        reported_instances: {
+            [key: string]: unknown;
+        };
         /**
          * Scheme the daemon API uses.
          */
@@ -9449,6 +9766,12 @@ export type PageOfNodeView = {
          * The derived connection status.
          */
         status: string;
+        /**
+         * The storage locations defined on the node.
+         */
+        storage_locations: {
+            [key: string]: unknown;
+        };
         /**
          * Tags used to match deployment requests.
          */
@@ -11746,6 +12069,32 @@ export type PoolIpView = {
 };
 
 /**
+ * Where an Incus storage pool keeps its data.
+ */
+export type PoolSourceView = {
+    /**
+     * The ZFS dataset name.
+     */
+    dataset?: string | null;
+    /**
+     * `directory`, `zfs_dataset`, `lvm_volume_group`, or `ceph_pool`.
+     */
+    kind: string;
+    /**
+     * The host directory path for a directory pool.
+     */
+    path?: string | null;
+    /**
+     * The Ceph pool name.
+     */
+    pool?: string | null;
+    /**
+     * The LVM volume group name.
+     */
+    volume_group?: string | null;
+};
+
+/**
  * One storage pool as the API renders it.
  */
 export type PoolView = {
@@ -12068,6 +12417,20 @@ export type PublicBrandingView = {
 };
 
 /**
+ * One public port the node firewall forwards.
+ */
+export type PublicPortView = {
+    /**
+     * The public port.
+     */
+    port: number;
+    /**
+     * `tcp` or `udp`.
+     */
+    protocol: string;
+};
+
+/**
  * What an owner posts to pull a remote URL into the server.
  */
 export type PullFile = {
@@ -12333,6 +12696,10 @@ export type RegisterHook = {
  */
 export type RegisterNode = {
     /**
+     * The host directories the node allows locations inside.
+     */
+    allowed_storage_parents?: Array<string> | null;
+    /**
      * Directory holding server volumes; defaults to `/var/lib/leaf/volumes`.
      */
     base_directory?: string | null;
@@ -12353,6 +12720,12 @@ export type RegisterNode = {
      */
     daemon_sftp_port?: number | null;
     /**
+     * The browser-facing data endpoint; omitted keeps the default.
+     */
+    data_endpoint?: {
+        [key: string]: unknown;
+    };
+    /**
      * Optional operator description.
      */
     description?: string | null;
@@ -12360,6 +12733,12 @@ export type RegisterNode = {
      * Host or IP the agent listens on.
      */
     hostname: string;
+    /**
+     * The Incus resources the node should hold.
+     */
+    incus?: {
+        [key: string]: unknown;
+    };
     /**
      * Operator-facing location label.
      */
@@ -12384,6 +12763,12 @@ export type RegisterNode = {
      * Optional hostname advertised for SFTP.
      */
     sftp_alias?: string | null;
+    /**
+     * The storage locations defined on the node.
+     */
+    storage_locations?: {
+        [key: string]: unknown;
+    };
     /**
      * Tags used to match deployment requests.
      */
@@ -13677,6 +14062,18 @@ export type ServerDiskView = {
  */
 export type ServerFirewallView = {
     /**
+     * Whether the node reports filtering enabled; absent when not reported.
+     */
+    enabled?: boolean | null;
+    /**
+     * The forwarded public ports the node reports.
+     */
+    forwarded_ports: Array<PublicPortView>;
+    /**
+     * The active dynamic mappings the node reports.
+     */
+    mappings: Array<MappingView>;
+    /**
      * The node id.
      */
     node_id: string;
@@ -13685,7 +14082,11 @@ export type ServerFirewallView = {
      */
     plan_id?: string | null;
     /**
-     * The effective rules.
+     * The node's last refusal of a rule set, when it rejected one.
+     */
+    refusal?: string | null;
+    /**
+     * The effective rules, from the node's report when available.
      */
     rules: Array<RuleView>;
     /**
@@ -15167,6 +15568,10 @@ export type UpdateMediaGroup = {
  */
 export type UpdateNode = {
     /**
+     * The host directories the node allows locations inside.
+     */
+    allowed_storage_parents?: Array<string> | null;
+    /**
      * A new base directory.
      */
     base_directory?: string | null;
@@ -15195,6 +15600,12 @@ export type UpdateNode = {
      */
     daemon_sftp_port?: number | null;
     /**
+     * The browser-facing data endpoint.
+     */
+    data_endpoint: {
+        [key: string]: unknown;
+    };
+    /**
      * A new description; blank clears it.
      */
     description?: string | null;
@@ -15210,6 +15621,12 @@ export type UpdateNode = {
      * A new hostname.
      */
     hostname?: string | null;
+    /**
+     * The Incus resources the node should hold.
+     */
+    incus: {
+        [key: string]: unknown;
+    };
     /**
      * The instance kinds the node serves.
      */
@@ -15251,6 +15668,12 @@ export type UpdateNode = {
      */
     status?: string | null;
     /**
+     * The storage locations defined on the node.
+     */
+    storage_locations: {
+        [key: string]: unknown;
+    };
+    /**
      * A new tag set.
      */
     tags?: Array<string> | null;
@@ -15258,6 +15681,19 @@ export type UpdateNode = {
      * A new upload size limit in bytes.
      */
     upload_size_bytes?: number | null;
+};
+
+/**
+ * What an administrator posts to update a pool on a node.
+ */
+export type UpdateNodePoolRequest = {
+    /**
+     * Pool configuration keys and values.
+     */
+    configuration?: {
+        [key: string]: string;
+    };
+    source?: PoolSourceView | null;
 };
 
 /**
@@ -16364,6 +16800,36 @@ export type WebhookView = {
      * The type name.
      */
     type: string;
+};
+
+/**
+ * What an administrator posts to add or replace a storage location.
+ */
+export type WriteLocation = {
+    /**
+     * `directory` or `block`.
+     */
+    kind: string;
+    /**
+     * The location name.
+     */
+    name: string;
+    /**
+     * The host directory path for a directory location.
+     */
+    path?: string | null;
+    /**
+     * The Incus pool driver, for an instance location.
+     */
+    pool_driver?: string | null;
+    /**
+     * `instance_disks`, `game_data`, `backups`, or `archives`.
+     */
+    purpose: string;
+    /**
+     * The device-level source for a block location.
+     */
+    source?: string | null;
 };
 
 export type AcmeChallengeData = {
@@ -24681,6 +25147,182 @@ export type SetNodeFirewallEnabledResponses = {
 };
 
 export type SetNodeFirewallEnabledResponse = SetNodeFirewallEnabledResponses[keyof SetNodeFirewallEnabledResponses];
+
+export type ListNodeLocationsData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * The 1-based page number.
+         */
+        page?: number;
+        /**
+         * Items per page, at most 200.
+         */
+        per_page?: number;
+        /**
+         * Case-insensitive text matched against the resource's label fields.
+         */
+        search?: string;
+        /**
+         * URL-encoded JSON describing a [`FilterGroup`].
+         */
+        filter?: string;
+    };
+    url: '/api/v1/nodes/{id}/locations';
+};
+
+export type ListNodeLocationsErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+};
+
+export type ListNodeLocationsResponses = {
+    200: PageOfLocationView;
+};
+
+export type ListNodeLocationsResponse = ListNodeLocationsResponses[keyof ListNodeLocationsResponses];
+
+export type CreateNodeLocationData = {
+    body: WriteLocation;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/nodes/{id}/locations';
+};
+
+export type CreateNodeLocationErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
+    /**
+     * validation
+     */
+    422: unknown;
+};
+
+export type CreateNodeLocationResponses = {
+    201: LocationView;
+};
+
+export type CreateNodeLocationResponse = CreateNodeLocationResponses[keyof CreateNodeLocationResponses];
+
+export type DeleteNodeLocationData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+        /**
+         * The location name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/nodes/{id}/locations/{name}';
+};
+
+export type DeleteNodeLocationErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+};
+
+export type DeleteNodeLocationResponses = {
+    /**
+     * deleted
+     */
+    204: void;
+};
+
+export type DeleteNodeLocationResponse = DeleteNodeLocationResponses[keyof DeleteNodeLocationResponses];
+
+export type UpdateNodeLocationData = {
+    body: WriteLocation;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+        /**
+         * The location name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/nodes/{id}/locations/{name}';
+};
+
+export type UpdateNodeLocationErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
+    /**
+     * validation
+     */
+    422: unknown;
+};
+
+export type UpdateNodeLocationResponses = {
+    200: LocationView;
+};
+
+export type UpdateNodeLocationResponse = UpdateNodeLocationResponses[keyof UpdateNodeLocationResponses];
 
 export type RefreshNodeMediaData = {
     body?: never;
@@ -34897,6 +35539,165 @@ export type RefreshOrphanedDisksResponses = {
 };
 
 export type RefreshOrphanedDisksResponse = RefreshOrphanedDisksResponses[keyof RefreshOrphanedDisksResponses];
+
+export type ListNodeStoragePoolsData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage/nodes/{id}/pools';
+};
+
+export type ListNodeStoragePoolsErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+};
+
+export type ListNodeStoragePoolsResponses = {
+    200: Array<NodePoolView>;
+};
+
+export type ListNodeStoragePoolsResponse = ListNodeStoragePoolsResponses[keyof ListNodeStoragePoolsResponses];
+
+export type CreateNodeStoragePoolData = {
+    body: CreateNodePool;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/storage/nodes/{id}/pools';
+};
+
+export type CreateNodeStoragePoolErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
+    /**
+     * validation
+     */
+    422: unknown;
+    /**
+     * node unreachable
+     */
+    503: unknown;
+};
+
+export type CreateNodeStoragePoolResponses = {
+    201: PoolView;
+};
+
+export type CreateNodeStoragePoolResponse = CreateNodeStoragePoolResponses[keyof CreateNodeStoragePoolResponses];
+
+export type DeleteNodeStoragePoolData = {
+    body?: never;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+        /**
+         * The pool name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/storage/nodes/{id}/pools/{name}';
+};
+
+export type DeleteNodeStoragePoolErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * conflict
+     */
+    409: unknown;
+    /**
+     * node unreachable
+     */
+    503: unknown;
+};
+
+export type DeleteNodeStoragePoolResponses = {
+    /**
+     * deleted
+     */
+    204: void;
+};
+
+export type DeleteNodeStoragePoolResponse = DeleteNodeStoragePoolResponses[keyof DeleteNodeStoragePoolResponses];
+
+export type UpdateNodeStoragePoolData = {
+    body: UpdateNodePoolRequest;
+    path: {
+        /**
+         * The node id
+         */
+        id: string;
+        /**
+         * The pool name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/storage/nodes/{id}/pools/{name}';
+};
+
+export type UpdateNodeStoragePoolErrors = {
+    /**
+     * no session
+     */
+    401: unknown;
+    /**
+     * refused
+     */
+    403: unknown;
+    /**
+     * not found
+     */
+    404: unknown;
+    /**
+     * validation
+     */
+    422: unknown;
+    /**
+     * node unreachable
+     */
+    503: unknown;
+};
+
+export type UpdateNodeStoragePoolResponses = {
+    200: PoolView;
+};
+
+export type UpdateNodeStoragePoolResponse = UpdateNodeStoragePoolResponses[keyof UpdateNodeStoragePoolResponses];
 
 export type ListOrphanedDisksData = {
     body?: never;

@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use agent_core::firewall::{
     DynamicMapping, DynamicMappingRequest, InstanceFirewallState, InstanceFirewallTarget,
-    Ipv6Prefix, PrivateNetwork, ValidatedRule, validate_mapping,
+    Ipv6Prefix, PrivateNetwork, PublicPort, ValidatedRule, validate_mapping,
 };
 use agent_core::kind::InstanceKind;
 use agent_core::network::FirewallRuleSpec;
@@ -33,6 +33,9 @@ pub struct InstanceEntry {
     pub rules: Vec<FirewallRuleSpec>,
     /// Active dynamic mappings.
     pub mappings: Vec<DynamicMapping>,
+    /// The forwarded public ports.
+    #[serde(default)]
+    pub public_ports: Vec<PublicPort>,
 }
 
 impl InstanceEntry {
@@ -49,6 +52,7 @@ impl InstanceEntry {
             enabled: self.enabled,
             rules: self.rules.clone(),
             mappings: self.mappings.clone(),
+            public_ports: self.public_ports.clone(),
         }
     }
 }
@@ -91,6 +95,7 @@ impl FirewallState {
         for rule in rules {
             ValidatedRule::parse(rule)?;
         }
+        let public_ports = validated_public_ports(&target.public_ports)?;
         if let Some(other) = self.instances.values().find(|entry| {
             entry.provider_id != target.provider_id && entry.network.overlaps(&network)
         }) {
@@ -113,6 +118,7 @@ impl FirewallState {
             enabled: true,
             rules: rules.to_vec(),
             mappings: Vec::new(),
+            public_ports,
         })
     }
 
@@ -242,6 +248,24 @@ impl FirewallState {
     }
 }
 
+/// Validate public ports, normalize their protocol and drop duplicates.
+fn validated_public_ports(ports: &[PublicPort]) -> Result<Vec<PublicPort>, DomainError> {
+    let mut normalized: Vec<PublicPort> = Vec::with_capacity(ports.len());
+    for port in ports {
+        port.validate()?;
+        let candidate = PublicPort {
+            protocol: port.protocol.trim().to_lowercase(),
+            port: port.port,
+        };
+        if !normalized.iter().any(|existing| {
+            existing.protocol == candidate.protocol && existing.port == candidate.port
+        }) {
+            normalized.push(candidate);
+        }
+    }
+    Ok(normalized)
+}
+
 /// Reject addresses that cannot act as a public mapping target.
 ///
 /// # Errors
@@ -361,6 +385,7 @@ mod tests {
             public_ip,
             public_ipv6: None,
             public_ipv6_prefix: None,
+            public_ports: Vec::new(),
         }
     }
 
@@ -376,6 +401,7 @@ mod tests {
             public_ip: None,
             public_ipv6,
             public_ipv6_prefix,
+            public_ports: Vec::new(),
         }
     }
 
@@ -521,5 +547,30 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn public_ports_are_validated_and_reported_in_the_state() {
+        let mut state = FirewallState::new();
+        let mut game = target(
+            "game-1",
+            InstanceKind::Game,
+            Some(Ipv4Addr::new(203, 0, 113, 20)),
+        );
+        game.public_ports = vec![agent_core::firewall::PublicPort {
+            protocol: "tcp".to_owned(),
+            port: 25565,
+        }];
+        state.set_rules(&game, &[]).expect("entry");
+        assert_eq!(
+            state.instances["game-1"].to_state().public_ports,
+            game.public_ports
+        );
+
+        game.public_ports = vec![agent_core::firewall::PublicPort {
+            protocol: "icmp".to_owned(),
+            port: 25565,
+        }];
+        assert!(state.set_rules(&game, &[]).is_err());
     }
 }

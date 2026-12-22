@@ -2,13 +2,15 @@
 //!
 //! Wings calls the panel for the server list, one server's configuration, its
 //! install script, and to report what happened. The shim holds that state in
-//! memory, filled from what the agent received over gRPC, and never reaches the
-//! panel's database. It also answers the daemon-facing SFTP authentication,
-//! state reset, transfer callback, and container status endpoints.
+//! memory, filled from what the agent received over the control endpoint, and
+//! never reaches the panel's database. It also answers the daemon-facing SFTP
+//! authentication, state reset, transfer callback, and container status
+//! endpoints.
 
 mod backup;
 mod routes;
 mod sftp;
+pub use sftp::{HttpPanelSftp, PanelSftp, SftpAuthRequest, SftpPanelError};
 
 use backup::BackupTracker;
 pub use backup::{
@@ -20,6 +22,7 @@ pub use backup::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
+use agent_core::kind::InstanceKind;
 use agent_core::state::InstanceState;
 use axum::Router;
 use axum::http::HeaderMap;
@@ -30,12 +33,6 @@ use serde_json::Value;
 
 /// How long a container status report stays authoritative, in seconds.
 pub const STATUS_FRESHNESS_SECS: i64 = 30;
-
-/// How many failed SFTP logins inside the window trigger throttling.
-pub const SFTP_FAILURE_LIMIT: usize = 5;
-
-/// The window in which failed SFTP logins count toward throttling, in seconds.
-pub const SFTP_FAILURE_WINDOW_SECS: i64 = 60;
 
 /// The identity Wings authenticates with.
 ///
@@ -84,20 +81,86 @@ impl Credentials {
     }
 }
 
-/// One server as Wings needs it: an id and the two raw documents it passes to
-/// the process.
+/// The resources an instance runs with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeResources {
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory in megabytes.
+    pub memory_mb: u64,
+    /// Disk in gigabytes.
+    pub disk_gb: u64,
+}
+
+/// The game-specific runtime documents Wings reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ServerRecord {
-    /// The server's uuid, which is the panel's server id.
-    pub uuid: String,
+pub struct GameRuntimeSpec {
     /// Raw JSON the process reads.
     pub settings: Value,
     /// Raw JSON the process reads.
     pub process_configuration: Value,
     /// The installation script.
     pub install: InstallScript,
+}
+
+/// One server as Wings needs it: its runtime spec and nothing about the
+/// client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServerRecord {
+    /// The server's uuid, which is the panel's server id.
+    pub uuid: String,
+    /// The instance kind.
+    pub kind: InstanceKind,
+    /// The resources the instance runs with.
+    pub resources: RuntimeResources,
+    /// The container image the instance runs.
+    pub image: String,
+    /// The network addresses bound to the instance.
+    #[serde(default)]
+    pub network_addresses: Vec<String>,
+    /// The game runtime spec Wings reads.
+    pub runtime: GameRuntimeSpec,
     /// What the shim last heard about the server's state.
     pub state: InstanceState,
+}
+
+impl ServerRecord {
+    /// The settings document Wings reads.
+    #[must_use]
+    pub fn settings(&self) -> &Value {
+        &self.runtime.settings
+    }
+
+    /// The settings document Wings reads, for mutation.
+    pub fn settings_mut(&mut self) -> &mut Value {
+        &mut self.runtime.settings
+    }
+
+    /// The process configuration document Wings reads.
+    #[must_use]
+    pub fn process_configuration(&self) -> &Value {
+        &self.runtime.process_configuration
+    }
+
+    /// The installation script Wings runs.
+    #[must_use]
+    pub fn install(&self) -> &InstallScript {
+        &self.runtime.install
+    }
+}
+
+/// Mark the node firewall as owning this server's public ports in the settings
+/// Wings reads, so the container publishes no Docker host ports.
+fn mark_firewall_owned_ports(record: &mut ServerRecord) {
+    let Some(allocations) = record
+        .runtime
+        .settings
+        .get_mut("allocations")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    allocations.insert("firewall_owned_ports".to_owned(), Value::Bool(true));
 }
 
 /// The script Wings runs to install a server.
@@ -179,9 +242,9 @@ impl ServerState {
 
     fn from_instance(state: InstanceState) -> Self {
         match state {
-            InstanceState::Provisioning => Self::Provisioning,
+            InstanceState::Provisioning | InstanceState::Starting => Self::Provisioning,
             InstanceState::Running => Self::Running,
-            InstanceState::Stopped => Self::Stopped,
+            InstanceState::Stopping | InstanceState::Stopped => Self::Stopped,
             InstanceState::Error => Self::Error,
             InstanceState::Deleting => Self::Deleting,
         }
@@ -229,44 +292,13 @@ pub enum TransferStatus {
     Failed(String),
 }
 
-/// How a user reaches a server over SFTP.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SftpAccess {
-    /// The server's owner, with every permission.
-    Owner,
-    /// A panel administrator, with every permission.
-    Admin,
-    /// A subuser with an explicit permission set.
-    Subuser {
-        /// The `<area>.<action>` permissions the subuser holds.
-        permissions: Vec<String>,
-    },
-}
-
-/// One user's SFTP login for one server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SftpAccount {
-    /// The login username, the part before the dot in `user.server`.
-    pub username: String,
-    /// The server's uuid.
-    pub server: String,
-    /// The password, when password authentication is allowed.
-    pub password: Option<String>,
-    /// The registered SSH public keys, in `authorized_keys` form.
-    pub ssh_keys: Vec<String>,
-    /// The user's relation to the server.
-    pub access: SftpAccess,
-}
-
 /// One activity record the shim keeps for the panel.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityEvent {
     /// The event name, such as `server:sftp.deny`.
     pub event: String,
     /// The server the event concerns.
     pub server: String,
-    /// The user the event names, when known.
-    pub user: Option<String>,
     /// The client address, when known.
     pub ip: Option<String>,
     /// Event-specific properties.
@@ -276,7 +308,7 @@ pub struct ActivityEvent {
 /// One activity record in the shape the agent drains to the panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivityRecord {
-    /// The user id that performed the action, when known.
+    /// The user id that performed the action, when known; always absent.
     pub user: Option<String>,
     /// The server id the event concerns.
     pub server: Option<String>,
@@ -345,8 +377,7 @@ pub struct Shim {
     node: String,
     credentials: Arc<RwLock<BTreeMap<String, Credentials>>>,
     servers: Arc<RwLock<BTreeMap<String, ServerEntry>>>,
-    sftp_accounts: Arc<RwLock<Vec<SftpAccount>>>,
-    sftp_failures: Arc<RwLock<BTreeMap<String, Vec<Timestamp>>>>,
+    panel_sftp: Option<Arc<dyn PanelSftp>>,
     backups: Arc<RwLock<BTreeMap<String, BackupHolding>>>,
     backup_tracker: Arc<BackupTracker>,
     transfers: Arc<RwLock<BTreeMap<String, TransferEntry>>>,
@@ -378,8 +409,7 @@ impl Shim {
             node,
             credentials: Arc::new(RwLock::new(credentials_map)),
             servers: Arc::new(RwLock::new(BTreeMap::new())),
-            sftp_accounts: Arc::new(RwLock::new(Vec::new())),
-            sftp_failures: Arc::new(RwLock::new(BTreeMap::new())),
+            panel_sftp: None,
             backups: Arc::new(RwLock::new(BTreeMap::new())),
             backup_tracker: Arc::new(BackupTracker::new(node_id)),
             transfers: Arc::new(RwLock::new(BTreeMap::new())),
@@ -387,6 +417,13 @@ impl Shim {
             activity: Arc::new(RwLock::new(Vec::new())),
             clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Forward SFTP authentication to `panel`.
+    #[must_use]
+    pub fn with_panel_sftp(mut self, panel: Arc<dyn PanelSftp>) -> Self {
+        self.panel_sftp = Some(panel);
+        self
     }
 
     /// Accept another node's credential, so the shim can answer for both ends
@@ -492,9 +529,10 @@ impl Shim {
     }
 
     /// Add or replace a server assigned to `node`.
-    pub fn put_on(&self, node: &str, record: ServerRecord) {
+    pub fn put_on(&self, node: &str, mut record: ServerRecord) {
+        mark_firewall_owned_ports(&mut record);
         let uuid = record.uuid.clone();
-        let suspended = record.settings.get("suspended").and_then(Value::as_bool);
+        let suspended = record.settings().get("suspended").and_then(Value::as_bool);
         let mut servers = self.servers.write().unwrap_or_else(PoisonError::into_inner);
 
         if let Some(entry) = servers.get_mut(&uuid) {
@@ -660,22 +698,10 @@ impl Shim {
             return false;
         };
         entry.suspended = true;
-        if let Some(settings) = entry.record.settings.as_object_mut() {
+        if let Some(settings) = entry.record.settings_mut().as_object_mut() {
             settings.insert("suspended".to_owned(), Value::Bool(true));
         }
         true
-    }
-
-    /// Register an SFTP login for one server.
-    pub fn put_sftp_account(&self, account: SftpAccount) {
-        let mut accounts = self
-            .sftp_accounts
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        accounts.retain(|existing| {
-            !(existing.username == account.username && existing.server == account.server)
-        });
-        accounts.push(account);
     }
 
     /// Record which node holds one backup of a server.
@@ -787,7 +813,7 @@ impl Shim {
         self.take_activity()
             .into_iter()
             .map(|event| ActivityRecord {
-                user: event.user,
+                user: None,
                 server: Some(event.server),
                 event: event.event,
                 metadata: event.properties,
@@ -950,5 +976,78 @@ mod tests {
 
         let expired = Credentials::expiring("leaf-dev-node", "leaf-dev-token", now);
         assert!(!expired.valid("leaf-dev-token", now));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use agent_core::kind::InstanceKind;
+    use serde_json::json;
+
+    fn contains_key(value: &Value, key: &str) -> bool {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .any(|(name, child)| name.eq_ignore_ascii_case(key) || contains_key(child, key)),
+            Value::Array(items) => items.iter().any(|item| contains_key(item, key)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn an_instance_record_carries_only_the_runtime_spec() {
+        let record = ServerRecord {
+            uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+            kind: InstanceKind::Game,
+            resources: RuntimeResources {
+                cores: 2,
+                memory_mb: 2048,
+                disk_gb: 20,
+            },
+            image: "pelican:paper".to_owned(),
+            network_addresses: vec!["203.0.113.10:25565".to_owned()],
+            runtime: GameRuntimeSpec {
+                settings: json!({ "invocation": "java -jar server.jar" }),
+                process_configuration: json!({}),
+                install: InstallScript {
+                    container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
+                    entrypoint: "ash".to_owned(),
+                    script: "echo installing".to_owned(),
+                },
+            },
+            state: InstanceState::Stopped,
+        };
+        let encoded = serde_json::to_value(&record).expect("encoded");
+
+        assert_eq!(encoded["uuid"], "6a1c1f1e-0000-4000-8000-0000000000b1");
+        assert_eq!(encoded["kind"], "game");
+        assert_eq!(encoded["resources"]["cores"], 2);
+        assert_eq!(encoded["resources"]["memory_mb"], 2048);
+        assert_eq!(encoded["resources"]["disk_gb"], 20);
+        assert_eq!(encoded["image"], "pelican:paper");
+        assert_eq!(encoded["network_addresses"][0], "203.0.113.10:25565");
+        assert_eq!(
+            encoded["runtime"]["settings"]["invocation"],
+            "java -jar server.jar"
+        );
+        for forbidden in [
+            "owner",
+            "owner_id",
+            "user",
+            "username",
+            "password",
+            "ssh_keys",
+            "sftp",
+            "credentials",
+            "email",
+            "billing",
+            "display_name",
+        ] {
+            assert!(
+                !contains_key(&encoded, forbidden),
+                "the record must not carry `{forbidden}`: {encoded}"
+            );
+        }
     }
 }

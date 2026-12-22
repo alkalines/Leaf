@@ -130,6 +130,10 @@ pub struct InstanceRequest {
     /// Provider-specific settings the node's provider reads at creation, such
     /// as the game server's startup command and egg install script.
     pub extras: BTreeMap<String, String>,
+    /// The Incus pool that holds the instance root disk, when chosen.
+    pub pool: Option<String>,
+    /// The storage location of a game server's data directory, when chosen.
+    pub location: Option<String>,
 }
 /// One allocation as the panel sends it in an instance configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,16 +203,19 @@ pub enum PowerAction {
 pub enum InstanceState {
     /// The instance is being created.
     Provisioning,
+    /// The instance is starting.
+    Starting,
     /// The instance is powered on.
     Running,
-    /// The instance is powered off or stopping.
+    /// The instance is stopping.
+    Stopping,
+    /// The instance is powered off.
     Stopped,
     /// The node reported an error.
     Error,
     /// The instance is being removed.
     Deleting,
 }
-
 /// Resource usage the agent reports for one instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStats {
@@ -244,6 +251,16 @@ pub enum ConsoleFrame {
     },
 }
 
+/// Receives the progress steps of a long-running node operation.
+///
+/// The adapter reports each step once, in order, while it reads the operation;
+/// a caller that only needs the outcome passes `None`.
+pub trait ProgressObserver: Send + Sync {
+    /// One step of the operation. `percent` is absent while the node cannot
+    /// estimate the progress.
+    fn step(&self, message: &str, percent: Option<u32>);
+}
+
 /// Calls the panel makes to a node's agent.
 #[async_trait]
 pub trait NodeGateway: NodeGatewayParity + Send + Sync {
@@ -256,14 +273,33 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     /// Push the node's configuration to its agent.
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
 
+    /// Read the node's full status snapshot.
+    async fn status(&self, node: NodeId) -> Result<crate::snapshot::StatusSnapshot, DomainError>;
+
     /// Read the host's system information.
     async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError>;
-
     /// Read the host's IP addresses.
     async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError>;
 
     /// Collect recent log lines and endpoint information from the node.
     async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError>;
+
+    /// Create an instance while forwarding the operation's progress steps.
+    ///
+    /// A gateway that does not report steps keeps the plain behaviour.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`create_instance`](Self::create_instance)
+    /// reports.
+    async fn create_instance_with_progress(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
+        self.create_instance(node, request).await
+    }
 
     /// Create the instance a server describes, returning the provider's id.
     async fn create_instance(
@@ -384,6 +420,79 @@ pub struct PoolInfo {
     pub used_bytes: Option<u64>,
 }
 
+/// Where an Incus storage pool keeps its data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PoolSource {
+    /// A directory inside one of the node's allowed parents.
+    Directory {
+        /// The host directory path.
+        path: String,
+    },
+    /// A ZFS dataset.
+    ZfsDataset {
+        /// The dataset name.
+        dataset: String,
+    },
+    /// An LVM volume group.
+    LvmVolumeGroup {
+        /// The volume group name.
+        volume_group: String,
+    },
+    /// A Ceph pool.
+    CephPool {
+        /// The Ceph pool name.
+        pool: String,
+    },
+}
+
+impl PoolSource {
+    /// The pool's source as text: a path, dataset, volume group, or Ceph pool.
+    #[must_use]
+    pub fn as_text(&self) -> &str {
+        match self {
+            Self::Directory { path } => path,
+            Self::ZfsDataset { dataset } => dataset,
+            Self::LvmVolumeGroup { volume_group } => volume_group,
+            Self::CephPool { pool } => pool,
+        }
+    }
+}
+
+/// One storage pool with its driver, source, and configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolConfig {
+    /// The pool name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// The pool's source.
+    pub source: PoolSource,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: BTreeMap<String, String>,
+    /// Total capacity in bytes, when measurable.
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    /// Used capacity in bytes, when measurable.
+    #[serde(default)]
+    pub used_bytes: Option<u64>,
+}
+
+/// What a caller supplies to create a pool on a node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPoolSpec {
+    /// The new pool's name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// The pool's source.
+    pub source: PoolSource,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: BTreeMap<String, String>,
+}
+
 /// A volume the node reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolumeInfo {
@@ -446,6 +555,30 @@ pub struct FirewallTargetSpec {
     pub public_ipv6: Option<String>,
     /// The delegated public IPv6 router prefix, when the instance has one.
     pub public_ipv6_prefix: Option<String>,
+    /// The instance's public ports (its allocations).
+    #[serde(default)]
+    pub public_ports: Vec<crate::snapshot::PublicPort>,
+}
+
+/// Which file transfer a file ticket authorizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileTicketAction {
+    /// Download one file.
+    Download,
+    /// Upload one file.
+    Upload,
+}
+
+/// The node's data URL and the ticket that opens one action on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataPortTicket {
+    /// The browser-reachable data URL for the action.
+    pub url: String,
+    /// The single-use ticket.
+    pub ticket: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: i64,
 }
 
 /// A firewall rule as the panel sends it.
@@ -673,6 +806,56 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("storage pools"))
     }
 
+    /// Create a storage pool on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn create_pool(
+        &self,
+        _node: NodeId,
+        _spec: &NewPoolSpec,
+    ) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool create"))
+    }
+
+    /// Update a storage pool's definition on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn update_pool(
+        &self,
+        _node: NodeId,
+        _name: &str,
+        _source: Option<&PoolSource>,
+        _configuration: &BTreeMap<String, String>,
+    ) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool update"))
+    }
+
+    /// Delete a storage pool on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn delete_pool(&self, _node: NodeId, _name: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("storage pool delete"))
+    }
+
+    /// Read one storage pool's configuration from a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn pool_config(&self, _node: NodeId, _name: &str) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool config"))
+    }
+
     /// Create a volume.
     ///
     /// # Errors
@@ -882,6 +1065,37 @@ pub trait NodeGatewayParity: Send + Sync {
         _hostname: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("hostname"))
+    }
+
+    /// Ask the node for a console or VNC data-port ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not mint data
+    /// port tickets and propagates the node's refusal.
+    async fn console_ticket(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _vnc: bool,
+    ) -> Result<DataPortTicket, DomainError> {
+        Err(DomainError::unsupported("console ticket"))
+    }
+
+    /// Ask the node for a file transfer data-port ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not mint data
+    /// port tickets and propagates the node's refusal.
+    async fn file_ticket(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _action: FileTicketAction,
+        _path: &str,
+    ) -> Result<DataPortTicket, DomainError> {
+        Err(DomainError::unsupported("file ticket"))
     }
 
     /// Change the root password.
@@ -1389,6 +1603,39 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("file upload"))
     }
 
+    /// Relay a file download over the node's data port with the panel
+    /// certificate, without a browser ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve the
+    /// data port and propagates the node's refusal.
+    async fn relay_download_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("file relay download"))
+    }
+
+    /// Relay a file upload over the node's data port with the panel
+    /// certificate, without a browser ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve the
+    /// data port and propagates the node's refusal.
+    async fn relay_upload_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file relay upload"))
+    }
+
     /// Create a backup archive in the selected store.
     ///
     /// # Errors
@@ -1483,6 +1730,152 @@ pub trait NodeGatewayParity: Send + Sync {
         _store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
         Err(DomainError::unsupported("backup download"))
+    }
+
+    /// Download media while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`download_media`](Self::download_media) reports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the gateway mirrors the node protocol's download request fields one to one"
+    )]
+    async fn download_media_with_progress(
+        &self,
+        node: NodeId,
+        kind: &str,
+        id: &str,
+        name: &str,
+        source: &str,
+        source_kind: &str,
+        image_kind: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.download_media(node, kind, id, name, source, source_kind, image_kind)
+            .await
+    }
+
+    /// Snapshot an instance into a template while forwarding progress.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`create_template`](Self::create_template) reports.
+    async fn create_template_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        name: &str,
+        description: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.create_template(node, provider_id, name, description)
+            .await
+    }
+
+    /// Rebuild an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`rebuild`](Self::rebuild) reports.
+    async fn rebuild_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        template: &str,
+        root_password: &str,
+        hostname: Option<&str>,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.rebuild(node, provider_id, template, root_password, hostname)
+            .await
+    }
+
+    /// Clone an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`clone`](Self::clone) reports.
+    async fn clone_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &CloneSpec,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
+        self.clone(node, provider_id, spec).await
+    }
+
+    /// Resize an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`resize`](Self::resize) reports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the gateway mirrors the node protocol's resize request fields one to one"
+    )]
+    async fn resize_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+        live: bool,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.resize(node, provider_id, cores, memory_mb, disk_gb, live)
+            .await
+    }
+
+    /// Migrate an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`migrate`](Self::migrate) reports.
+    async fn migrate_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &MigrateSpec,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.migrate(node, provider_id, spec).await
+    }
+
+    /// Run an install script while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`run_install_script`](Self::run_install_script)
+    /// reports.
+    async fn run_install_script_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.run_install_script(node, provider_id).await
+    }
+
+    /// Transfer an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`transfer_instance`](Self::transfer_instance)
+    /// reports.
+    async fn transfer_instance_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        target_node: NodeId,
+        allocations: &[String],
+        credential: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.transfer_instance(node, provider_id, target_node, allocations, credential)
+            .await
     }
 }
 

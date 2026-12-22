@@ -592,6 +592,41 @@ pub struct DynamicMapping {
     pub expires_at_unix_ms: u64,
 }
 
+/// One public port an instance's allocation opens through the node firewall.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PublicPort {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// The public port.
+    pub port: u16,
+}
+
+impl PublicPort {
+    /// Validate a public port's protocol and port number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the protocol is not `tcp` or
+    /// `udp`, or the port is zero.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        match self.protocol.trim() {
+            "tcp" | "udp" => {}
+            other => {
+                return Err(DomainError::validation(
+                    "protocol",
+                    format!("a public port is tcp or udp, not `{other}`"),
+                ));
+            }
+        }
+        if self.port == 0 {
+            return Err(DomainError::validation(
+                "port",
+                "a public port must be between 1 and 65535",
+            ));
+        }
+        Ok(())
+    }
+}
 /// What the panel asks the node firewall to enforce for one instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceFirewallTarget {
@@ -605,6 +640,8 @@ pub struct InstanceFirewallTarget {
     pub public_ipv6: Option<Ipv6Addr>,
     /// The delegated public IPv6 router prefix, when the instance has one.
     pub public_ipv6_prefix: Option<Ipv6Prefix>,
+    /// The instance's public ports (its allocations).
+    pub public_ports: Vec<PublicPort>,
 }
 
 /// The firewall state of one instance as the agent reports it.
@@ -628,6 +665,8 @@ pub struct InstanceFirewallState {
     pub rules: Vec<FirewallRuleSpec>,
     /// Active dynamic mappings.
     pub mappings: Vec<DynamicMapping>,
+    /// The forwarded public ports.
+    pub public_ports: Vec<PublicPort>,
 }
 
 /// The node-level instance firewall port.
@@ -800,6 +839,9 @@ impl InstanceFirewallProvider for MockInstanceFirewall {
         for rule in rules {
             ValidatedRule::parse(rule)?;
         }
+        for port in &target.public_ports {
+            port.validate()?;
+        }
         let mut map = self.lock();
         let now = self.now_ms();
         Self::prune(&mut map, now);
@@ -828,6 +870,7 @@ impl InstanceFirewallProvider for MockInstanceFirewall {
                 enabled: true,
                 rules: rules.to_vec(),
                 mappings,
+                public_ports: target.public_ports.clone(),
             },
         );
         Ok(())
@@ -1091,6 +1134,7 @@ mod tests {
             public_ip: Some(Ipv4Addr::new(203, 0, 113, 10)),
             public_ipv6: Some("2001:db8::10".parse().expect("v6")),
             public_ipv6_prefix: Some(Ipv6Prefix::parse("2001:db8:1:2::/64").expect("prefix")),
+            public_ports: Vec::new(),
         };
         firewall
             .apply_rules(&target, &[rule("allow", "tcp", "3389")])
@@ -1124,5 +1168,36 @@ mod tests {
         assert!(!state.enabled);
         assert_eq!(state.rules, Vec::new());
         assert_eq!(state.mappings, Vec::new());
+    }
+
+    #[tokio::test]
+    async fn mock_firewall_reports_public_ports_and_refuses_an_invalid_one() {
+        let firewall = MockInstanceFirewall::default();
+        let target = InstanceFirewallTarget {
+            provider_id: "game-1".to_owned(),
+            kind: InstanceKind::Game,
+            public_ip: Some(Ipv4Addr::new(203, 0, 113, 20)),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+            public_ports: vec![PublicPort {
+                protocol: "tcp".to_owned(),
+                port: 25565,
+            }],
+        };
+        firewall
+            .apply_rules(&target, &[])
+            .await
+            .expect("rules apply");
+        let state = firewall.state("game-1").await.expect("state");
+        assert_eq!(state.public_ports, target.public_ports);
+
+        let invalid = InstanceFirewallTarget {
+            public_ports: vec![PublicPort {
+                protocol: "sctp".to_owned(),
+                port: 25565,
+            }],
+            ..target
+        };
+        assert!(firewall.apply_rules(&invalid, &[]).await.is_err());
     }
 }

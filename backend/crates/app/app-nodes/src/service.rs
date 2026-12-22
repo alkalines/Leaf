@@ -10,9 +10,10 @@ use domain_audit::{
 };
 use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemInfo};
 use domain_nodes::{
-    ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, NODE_CREDENTIAL_PREFIX,
-    NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node, NodeCertificateAuthority, NodeConfig,
-    NodeCredentialGrant, NodeReadings, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE,
+    DataEndpoint, DataRoots, ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, IncusConfig,
+    NODE_CREDENTIAL_PREFIX, NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node,
+    NodeCertificateAuthority, NodeConfig, NodeCredentialGrant, NodeRepository, NodeScheme,
+    NodeStatus, REDACTED_VALUE, StorageLocation,
 };
 use domain_servers::ServerRepository;
 use jiff::Timestamp;
@@ -55,6 +56,14 @@ pub struct NewNode {
     pub description: Option<String>,
     /// Tags used to match deployment requests.
     pub tags: Vec<String>,
+    /// The browser-facing data endpoint; `None` keeps the default.
+    pub data_endpoint: Option<DataEndpoint>,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Option<Vec<String>>,
+    /// The storage locations defined on the node.
+    pub storage_locations: Option<Vec<StorageLocation>>,
+    /// The Incus resources the node should hold.
+    pub incus: Option<IncusConfig>,
 }
 
 /// What an administrator can change about a node.
@@ -106,6 +115,14 @@ pub struct NodeChanges {
     pub description: Option<String>,
     /// Tags used to match deployment requests.
     pub tags: Option<Vec<String>>,
+    /// The browser-facing data endpoint.
+    pub data_endpoint: Option<DataEndpoint>,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Option<Vec<String>>,
+    /// The storage locations defined on the node.
+    pub storage_locations: Option<Vec<StorageLocation>>,
+    /// The Incus resources the node should hold.
+    pub incus: Option<IncusConfig>,
 }
 
 /// How long a node may stay silent before it reads offline.
@@ -151,6 +168,16 @@ pub struct NodeConfigDocument {
     pub sftp_alias: Option<String>,
     /// Directory holding server volumes.
     pub base_directory: String,
+    /// The data roots derived under the base directory.
+    pub data_roots: DataRoots,
+    /// The browser-facing data endpoint.
+    pub data_endpoint: DataEndpoint,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Vec<String>,
+    /// The storage locations defined on the node.
+    pub storage_locations: Vec<StorageLocation>,
+    /// The Incus resources the node should hold.
+    pub incus: IncusConfig,
     /// Upload size limit in bytes.
     pub upload_size_bytes: u64,
     /// Whether the node is offered for automatic deployment.
@@ -311,7 +338,9 @@ impl NodeService {
         self.nodes.as_ref()
     }
 
-    /// Register a node.
+    /// Register a node and push its desired configuration.
+    ///
+    /// A failed push still saves the node and reports the failure.
     ///
     /// # Errors
     ///
@@ -321,7 +350,7 @@ impl NodeService {
         &self,
         actor: impl Into<AuditContext>,
         new: NewNode,
-    ) -> Result<Node, DomainError> {
+    ) -> Result<NodeUpdateOutcome, DomainError> {
         let context = actor.into();
         let mut node = Node::new(
             NodeId::new(),
@@ -349,6 +378,18 @@ impl NodeService {
         }
         if let Some(directory) = new.base_directory {
             node.set_base_directory(&directory)?;
+        }
+        if let Some(parents) = new.allowed_storage_parents {
+            node.set_allowed_storage_parents(parents)?;
+        }
+        if let Some(locations) = new.storage_locations {
+            node.set_storage_locations(locations)?;
+        }
+        if let Some(endpoint) = new.data_endpoint {
+            node.set_data_endpoint(endpoint)?;
+        }
+        if let Some(incus) = new.incus {
+            node.set_incus(incus)?;
         }
         if let Some(bytes) = new.upload_size_bytes {
             node.set_upload_size_bytes(bytes);
@@ -378,7 +419,14 @@ impl NodeService {
         }));
         self.audit.append(&draft).await?;
 
-        Ok(node)
+        let config = NodeConfig::from_node(&node);
+        let push_error = self
+            .gateway
+            .update_config(node.id(), &config)
+            .await
+            .err()
+            .map(|error| error.to_string());
+        Ok(NodeUpdateOutcome { node, push_error })
     }
 
     /// Every node.
@@ -499,6 +547,18 @@ impl NodeService {
         if let Some(directory) = changes.base_directory {
             node.set_base_directory(&directory)?;
         }
+        if let Some(parents) = changes.allowed_storage_parents {
+            node.set_allowed_storage_parents(parents)?;
+        }
+        if let Some(locations) = changes.storage_locations {
+            node.set_storage_locations(locations)?;
+        }
+        if let Some(endpoint) = changes.data_endpoint {
+            node.set_data_endpoint(endpoint)?;
+        }
+        if let Some(incus) = changes.incus {
+            node.set_incus(incus)?;
+        }
         if let Some(bytes) = changes.upload_size_bytes {
             node.set_upload_size_bytes(bytes);
         }
@@ -601,6 +661,133 @@ impl NodeService {
         Ok(NodeUpdateOutcome { node, push_error })
     }
 
+    /// The storage locations defined on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node.
+    pub async fn locations(&self, id: NodeId) -> Result<Vec<StorageLocation>, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        Ok(node.storage_locations().to_vec())
+    }
+
+    /// Add a storage location to a node and push the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Conflict`] for a taken location name, and
+    /// [`DomainError::Validation`] when the location is outside every allowed
+    /// parent or otherwise invalid.
+    pub async fn add_location(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+        location: StorageLocation,
+    ) -> Result<NodeUpdateOutcome, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let mut locations = node.storage_locations().to_vec();
+        if locations
+            .iter()
+            .any(|existing| existing.name == location.name)
+        {
+            return Err(DomainError::conflict("a location with this name exists"));
+        }
+        locations.push(location);
+        self.update(
+            actor,
+            id,
+            NodeChanges {
+                storage_locations: Some(locations),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+    }
+
+    /// Replace one storage location on a node and push the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node or location,
+    /// [`DomainError::Conflict`] for a taken location name, and
+    /// [`DomainError::Validation`] when the location is invalid.
+    pub async fn update_location(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+        name: &str,
+        location: StorageLocation,
+    ) -> Result<NodeUpdateOutcome, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let mut locations = node.storage_locations().to_vec();
+        let Some(index) = locations.iter().position(|existing| existing.name == name) else {
+            return Err(DomainError::not_found("location"));
+        };
+        if location.name != name
+            && locations
+                .iter()
+                .any(|existing| existing.name == location.name)
+        {
+            return Err(DomainError::conflict("a location with this name exists"));
+        }
+        locations[index] = location;
+        self.update(
+            actor,
+            id,
+            NodeChanges {
+                storage_locations: Some(locations),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+    }
+
+    /// Remove one storage location from a node and push the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node or location.
+    pub async fn remove_location(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+        name: &str,
+    ) -> Result<NodeUpdateOutcome, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let mut locations = node.storage_locations().to_vec();
+        let before = locations.len();
+        locations.retain(|existing| existing.name != name);
+        if locations.len() == before {
+            return Err(DomainError::not_found("location"));
+        }
+        self.update(
+            actor,
+            id,
+            NodeChanges {
+                storage_locations: Some(locations),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+    }
+
     /// Nodes that can host a server with the requested resources.
     ///
     /// # Errors
@@ -695,19 +882,10 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
         let previous = node.status();
 
-        match self.gateway.info(id).await {
-            Ok(_) => {
+        match self.gateway.status(id).await {
+            Ok(snapshot) => {
                 node.record_report(self.clock.as_ref());
-                if let Ok(stats) = self.gateway.stats(id).await {
-                    node.record_readings(NodeReadings {
-                        load_centi: stats.load_centi,
-                        memory_used_mb: stats.memory_used_mb,
-                        disk_used_gb: stats.disk_used_gb,
-                        storage_pools: stats.storage_pools,
-                        rx_bytes: stats.rx_bytes,
-                        tx_bytes: stats.tx_bytes,
-                    });
-                }
+                node.record_snapshot(snapshot);
             }
             Err(_) => node.mark_unreachable(),
         }
@@ -919,6 +1097,11 @@ impl NodeService {
             daemon_sftp_port: node.daemon_sftp_port(),
             sftp_alias: node.sftp_alias().map(str::to_owned),
             base_directory: node.base_directory().to_owned(),
+            data_roots: node.data_roots(),
+            data_endpoint: node.data_endpoint().clone(),
+            allowed_storage_parents: node.allowed_storage_parents().to_vec(),
+            storage_locations: node.storage_locations().to_vec(),
+            incus: node.incus().clone(),
             upload_size_bytes: node.upload_size_bytes(),
             public: node.is_public(),
             description: node.description().map(str::to_owned),

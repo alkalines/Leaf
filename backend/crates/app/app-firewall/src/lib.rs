@@ -8,8 +8,9 @@ use domain_firewall::{
     FirewallRule, NodeFirewall, NodeFirewallKind, PlanScope, PortRange, RuleAction, ServerFirewall,
     ServerFirewallRepository,
 };
-use domain_nodes::NodeGateway;
 use domain_nodes::gateway::{FirewallRuleSpec, FirewallTargetSpec, NodeGatewayParity};
+pub use domain_nodes::{DynamicPortMapping, InstanceFirewallState, PublicPort};
+use domain_nodes::{NodeGateway, NodeRepository};
 use domain_servers::{Server, ServerAddressAllocator, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -32,8 +33,18 @@ pub struct FirewallService {
     plans: Arc<dyn FirewallPlanRepository>,
     firewalls: Arc<dyn ServerFirewallRepository>,
     servers: Arc<dyn ServerRepository>,
+    nodes: Arc<dyn NodeRepository>,
     gateway: Arc<dyn NodeGateway>,
     addresses: Option<Arc<dyn ServerAddressAllocator>>,
+}
+
+/// A server's firewall record together with the state its node reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFirewallState {
+    /// The panel's stored firewall record, including its last refusal.
+    pub firewall: ServerFirewall,
+    /// The instance's firewall state as the node last reported it.
+    pub reported: Option<InstanceFirewallState>,
 }
 
 impl FirewallService {
@@ -43,12 +54,14 @@ impl FirewallService {
         plans: Arc<dyn FirewallPlanRepository>,
         firewalls: Arc<dyn ServerFirewallRepository>,
         servers: Arc<dyn ServerRepository>,
+        nodes: Arc<dyn NodeRepository>,
         gateway: Arc<dyn NodeGateway>,
     ) -> Self {
         Self {
             plans,
             firewalls,
             servers,
+            nodes,
             gateway,
             addresses: None,
         }
@@ -177,8 +190,15 @@ impl FirewallService {
             .find_server_firewall(server_id)
             .await?
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
+        let previous = firewall.clone();
         firewall.apply_plan(&plan, actor, actor_is_admin)?;
-        self.push(&server, &firewall).await?;
+        if let Err(error) = self.push(&server, &firewall).await {
+            let mut stored = previous;
+            stored.record_refusal(error.to_string());
+            self.firewalls.save_server_firewall(&stored).await?;
+            return Err(error);
+        }
+        firewall.clear_refusal();
         self.firewalls.save_server_firewall(&firewall).await?;
         Ok(firewall)
     }
@@ -200,13 +220,17 @@ impl FirewallService {
             .find_server_firewall(server_id)
             .await?
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
+        let previous = firewall.clone();
         firewall.clear();
         if let Some(provider_id) = server.provider_id() {
             let gateway = Arc::clone(&self.gateway);
             let parity: &dyn NodeGatewayParity = gateway.as_ref();
-            parity
-                .remove_firewall(server.node_id(), provider_id)
-                .await?;
+            if let Err(error) = parity.remove_firewall(server.node_id(), provider_id).await {
+                let mut stored = previous;
+                stored.record_refusal(error.to_string());
+                self.firewalls.save_server_firewall(&stored).await?;
+                return Err(error);
+            }
         }
         self.firewalls.save_server_firewall(&firewall).await?;
         Ok(())
@@ -233,6 +257,40 @@ impl FirewallService {
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id())))
     }
 
+    /// The server's firewall record and the firewall state its node reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server.
+    pub async fn server_firewall_state(
+        &self,
+        server_id: ServerId,
+    ) -> Result<ServerFirewallState, DomainError> {
+        let server = self
+            .servers
+            .find_by_id(server_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let firewall = self
+            .firewalls
+            .find_server_firewall(server_id)
+            .await?
+            .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
+        let reported = match (
+            server.provider_id(),
+            self.nodes.find_by_id(server.node_id()).await?,
+        ) {
+            (Some(provider_id), Some(node)) => node
+                .firewall()
+                .instances
+                .iter()
+                .find(|instance| instance.provider_id == provider_id)
+                .cloned(),
+            _ => None,
+        };
+        Ok(ServerFirewallState { firewall, reported })
+    }
+
     /// Replace a server's rules directly, as an administrator.
     ///
     /// # Errors
@@ -254,10 +312,44 @@ impl FirewallService {
             .find_server_firewall(server_id)
             .await?
             .unwrap_or_else(|| ServerFirewall::new(server_id, server.node_id()));
+        let previous = firewall.clone();
         firewall.set_rules(rules);
-        self.push(&server, &firewall).await?;
+        if let Err(error) = self.push(&server, &firewall).await {
+            let mut stored = previous;
+            stored.record_refusal(error.to_string());
+            self.firewalls.save_server_firewall(&stored).await?;
+            return Err(error);
+        }
+        firewall.clear_refusal();
         self.firewalls.save_server_firewall(&firewall).await?;
         Ok(firewall)
+    }
+
+    /// Re-apply a server's stored firewall rules after its allocations change.
+    ///
+    /// A server with no stored firewall record is left untouched: nothing is
+    /// pushed until a plan or rule set is applied.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the node's refusal and storage failures.
+    pub async fn reapply(&self, server_id: ServerId) -> Result<(), DomainError> {
+        let Some(server) = self.servers.find_by_id(server_id).await? else {
+            return Ok(());
+        };
+        let Some(firewall) = self.firewalls.find_server_firewall(server_id).await? else {
+            return Ok(());
+        };
+        if server.provider_id().is_none() {
+            return Ok(());
+        }
+        if let Err(error) = self.push(&server, &firewall).await {
+            let mut stored = firewall;
+            stored.record_refusal(error.to_string());
+            self.firewalls.save_server_firewall(&stored).await?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Apply a plan to several servers, recording each outcome.
@@ -325,11 +417,13 @@ impl FirewallService {
         };
         let specs: Vec<FirewallRuleSpec> = firewall.rules().iter().map(rule_spec).collect();
         let (public_ip, public_ipv6, public_ipv6_prefix) = self.public_addresses(server).await;
+        let public_ports = self.public_ports(server).await?;
         let target = FirewallTargetSpec {
             kind: server.kind().as_str().to_owned(),
             public_ip,
             public_ipv6,
             public_ipv6_prefix,
+            public_ports,
         };
         let gateway = Arc::clone(&self.gateway);
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
@@ -362,6 +456,26 @@ impl FirewallService {
             .find(|address| address.ipv6 && address.router)
             .map(|address| address.address.clone());
         (public_ip, public_ipv6, public_ipv6_prefix)
+    }
+
+    async fn public_ports(
+        &self,
+        server: &Server,
+    ) -> Result<Vec<domain_nodes::PublicPort>, DomainError> {
+        let mut ports: Vec<domain_nodes::PublicPort> = self
+            .servers
+            .list_allocations(server.node_id())
+            .await?
+            .into_iter()
+            .filter(|allocation| allocation.server_id() == Some(server.id()))
+            .map(|allocation| domain_nodes::PublicPort {
+                protocol: "tcp".to_owned(),
+                port: allocation.port(),
+            })
+            .collect();
+        ports.sort_by_key(|port| (port.protocol.clone(), port.port));
+        ports.dedup();
+        Ok(ports)
     }
 }
 

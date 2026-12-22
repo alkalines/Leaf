@@ -83,6 +83,135 @@ const VNC_SHORTCUTS: VncShortcut[] = [
 const VNC_RETRY_LIMIT = 10
 const VNC_RETRY_INTERVAL_MS = 3000
 
+const DIRECT_CONNECT_TIMEOUT_MS = 3000
+
+type ConsoleTicket = {
+  url: string
+  ticket: string
+  expires_at_unix_ms: number
+}
+
+type ConsoleSocket = {
+  send: (data: string) => void
+  close: () => void
+}
+
+/// Ask the panel's console route for a node data-port ticket. A `400` means
+/// the node's relay policy does not offer a direct URL, so the caller relays.
+async function requestConsoleTicket(
+  path: string,
+): Promise<ConsoleTicket | null> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  })
+  const contentType = response.headers.get("content-type") ?? ""
+  if (response.status === 400) {
+    return null
+  }
+  if (!response.ok) {
+    const detail = await response
+      .json()
+      .then((body: { detail?: string }) => body.detail)
+      .catch(() => undefined)
+    throw new Error(
+      detail ?? `The console route refused the request (${response.status}).`,
+    )
+  }
+  if (!contentType.includes("application/json")) {
+    return null
+  }
+
+  return (await response.json()) as ConsoleTicket
+}
+
+/// Open one direct data-port socket. It fails over to the panel relay on an
+/// immediate error or a short connect timeout, and never retries the node URL.
+function openDirectSocket(
+  url: string,
+  handlers: {
+    onMessage: (data: string | ArrayBuffer) => void
+    onOpen: () => void
+    onFail: () => void
+    onClose: () => void
+  },
+): ConsoleSocket {
+  let settled = false
+  let opened = false
+  let closedByUs = false
+  let socket: WebSocket | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const fail = () => {
+    if (settled) {
+      return
+    }
+    settled = true
+    clearTimeout(timer)
+    socket?.close()
+    handlers.onFail()
+  }
+
+  try {
+    socket = new WebSocket(url)
+  } catch {
+    settled = true
+    handlers.onFail()
+
+    return { send: () => {}, close: () => {} }
+  }
+
+  timer = setTimeout(fail, DIRECT_CONNECT_TIMEOUT_MS)
+  socket.binaryType = "arraybuffer"
+  socket.onopen = () => {
+    if (settled) {
+      return
+    }
+    settled = true
+    opened = true
+    clearTimeout(timer)
+    handlers.onOpen()
+  }
+  socket.onmessage = (event) => handlers.onMessage(event.data)
+  socket.onerror = () => {
+    if (!opened) {
+      fail()
+    }
+  }
+  socket.onclose = () => {
+    if (!opened) {
+      fail()
+
+      return
+    }
+    if (!closedByUs) {
+      handlers.onClose()
+    }
+  }
+
+  return {
+    send(data) {
+      if (socket?.readyState === 1) {
+        socket.send(data)
+      }
+    },
+    close() {
+      closedByUs = true
+      clearTimeout(timer)
+      socket?.close()
+    },
+  }
+}
+
+function withKeymap(url: string, keymap: string): string {
+  if (keymap.trim() === "") {
+    return url
+  }
+  const separator = url.includes("?") ? "&" : "?"
+
+  return `${url}${separator}keymap=${encodeURIComponent(keymap)}`
+}
+
 /// The browser console attached to a server.
 ///
 /// A container or a game server gets the xterm console over the panel's
@@ -116,6 +245,7 @@ export function Console({
   const vncRetryCount = useRef(0)
   const [vncAttempt, setVncAttempt] = useState(0)
   const [socketError, setSocketError] = useState<string | null>(null)
+  const [relayed, setRelayed] = useState(false)
   const [hasOutput, setHasOutput] = useState(false)
   const [command, setCommand] = useState("")
   const [commandError, setCommandError] = useState<string | null>(null)
@@ -182,38 +312,86 @@ export function Console({
     }
 
     let disposed = false
+    let socket: ConsoleSocket | null = null
     setSocketError(null)
-    const socket = connect({
-      url: socketUrl(`/api/v1/servers/${serverId}/console`),
-      onMessage: (data) => {
-        if (data instanceof ArrayBuffer) {
-          const bytes = new Uint8Array(data)
-          term.write(bytes)
-          output.current += new TextDecoder().decode(bytes)
-          setHasOutput(true)
+    setRelayed(false)
+
+    const onMessage = (data: string | ArrayBuffer) => {
+      if (data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(data)
+        term.write(bytes)
+        output.current += new TextDecoder().decode(bytes)
+        setHasOutput(true)
+        return
+      }
+
+      term.write(data)
+      output.current += data
+      setHasOutput(true)
+    }
+    const onOpen = () => {
+      if (!disposed) {
+        setSocketError(null)
+      }
+      sendResize.current()
+    }
+    const onClose = () => {
+      if (!disposed) {
+        setSocketError(
+          "The console connection closed unexpectedly. Check the server state and the node connection, then try again.",
+        )
+      }
+    }
+    const relay = () => {
+      if (disposed) {
+        return
+      }
+      socket = connect({
+        url: socketUrl(`/api/v1/servers/${serverId}/console`),
+        onMessage,
+        onOpen,
+        onClose,
+      })
+      setRelayed(true)
+    }
+
+    const start = async () => {
+      try {
+        const ticket = await requestConsoleTicket(
+          `/api/v1/servers/${serverId}/console`,
+        )
+        if (disposed) {
           return
         }
+        if (ticket === null) {
+          relay()
 
-        term.write(data)
-        output.current += data
-        setHasOutput(true)
-      },
-      onOpen: () => {
-        if (!disposed) {
-          setSocketError(null)
+          return
         }
-        sendResize.current()
-      },
-      onClose: () => {
+        socket = openDirectSocket(ticket.url, {
+          onMessage,
+          onOpen,
+          onFail: () => {
+            if (!disposed) {
+              relay()
+            }
+          },
+          onClose,
+        })
+      } catch (error) {
         if (!disposed) {
           setSocketError(
-            "The console connection closed unexpectedly. Check the server state and the node connection, then try again.",
+            error instanceof Error
+              ? error.message
+              : "The console ticket was refused.",
           )
         }
-      },
-    })
+      }
+    }
+    void start()
+
     sendResize.current = () => {
-      socket.send(
+      socket?.send(
         JSON.stringify({
           type: "resize",
           columns: term.cols,
@@ -223,14 +401,14 @@ export function Console({
     }
 
     const typed = term.onData((input) => {
-      socket.send(input)
+      socket?.send(input)
     })
 
     return () => {
       disposed = true
       sendResize.current = () => {}
       typed.dispose()
-      socket.close()
+      socket?.close()
     }
   }, [serverId, usesTerminal, running, session.isPending, rows, fontSize])
 
@@ -240,6 +418,7 @@ export function Console({
     output.current = ""
     setHasOutput(false)
     setSocketError(null)
+    setRelayed(false)
     setCommand("")
     setCommandError(null)
     historyServer.current = serverId
@@ -270,9 +449,9 @@ export function Console({
     setVncError(null)
   }, [serverId, running, mode])
 
-  // A VM's console is the noVNC client over the panel's VNC websocket proxy.
-  // The session call returns the password the node expects; the proxy itself
-  // opens the node session with the server's stored keymap and password.
+  // A VM's console is the noVNC client. The session call returns the password
+  // the node expects; the panel route hands out the node's data URL with a
+  // ticket when direct access is allowed, otherwise it relays the websocket.
   useEffect(() => {
     if (!usesVnc || !running || !host.current) {
       return
@@ -319,38 +498,66 @@ export function Console({
         if (disposed || !host.current || !data) {
           return
         }
+        const ticket = await requestConsoleTicket(
+          `/api/v1/servers/${serverId}/vnc`,
+        )
+        if (disposed || !host.current) {
+          return
+        }
 
-        const url = socketUrl(`/api/v1/servers/${serverId}/vnc`)
-        const client = new RFB(host.current, url, {
-          credentials: { password: data.password },
-        })
-        rfb.current = client
-        const connected = () => {
-          if (!disposed) {
-            vncRetryCount.current = 0
-            setVncConnected(true)
-            setVncRetrying(false)
-            setVncError(null)
+        const mount = (url: string, viaRelay: boolean) => {
+          if (disposed || !host.current) {
+            return
+          }
+          setRelayed(viaRelay)
+          const client = new RFB(host.current, url, {
+            credentials: { password: data.password },
+          })
+          rfb.current = client
+          let connectedOnce = false
+          const connected = () => {
+            connectedOnce = true
+            if (!disposed) {
+              vncRetryCount.current = 0
+              setVncConnected(true)
+              setVncRetrying(false)
+              setVncError(null)
+            }
+          }
+          const fallbackOrFail = (message: string) => {
+            if (!connectedOnce && !viaRelay) {
+              detach()
+              mount(socketUrl(`/api/v1/servers/${serverId}/vnc`), true)
+
+              return
+            }
+            fail(message)
+          }
+          const disconnected = () => {
+            fallbackOrFail(
+              "The VNC session closed. Restart the virtual machine or try again.",
+            )
+          }
+          const securityFailure = () => {
+            fallbackOrFail("The VNC session failed authentication.")
+          }
+          client.addEventListener("connect", connected)
+          client.addEventListener("disconnect", disconnected)
+          client.addEventListener("securityfailure", securityFailure)
+          client.scaleViewport = true
+          client.focus()
+          detach = () => {
+            client.removeEventListener("connect", connected)
+            client.removeEventListener("disconnect", disconnected)
+            client.removeEventListener("securityfailure", securityFailure)
+            client.disconnect()
           }
         }
-        const disconnected = () => {
-          fail(
-            "The VNC session closed. Restart the virtual machine or try again.",
-          )
-        }
-        const securityFailure = () => {
-          fail("The VNC session failed authentication.")
-        }
-        client.addEventListener("connect", connected)
-        client.addEventListener("disconnect", disconnected)
-        client.addEventListener("securityfailure", securityFailure)
-        client.scaleViewport = true
-        client.focus()
-        detach = () => {
-          client.removeEventListener("connect", connected)
-          client.removeEventListener("disconnect", disconnected)
-          client.removeEventListener("securityfailure", securityFailure)
-          client.disconnect()
+
+        if (ticket) {
+          mount(withKeymap(ticket.url, data.keymap), false)
+        } else {
+          mount(socketUrl(`/api/v1/servers/${serverId}/vnc`), true)
         }
       } catch (error) {
         fail(toApiError(error).message)
@@ -616,6 +823,7 @@ export function Console({
         <ConsoleHeader
           name={name}
           status={status}
+          relayed={relayed}
           center={
             <Select
               value={mode}
@@ -688,7 +896,7 @@ export function Console({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
-      <ConsoleHeader name={name} status={status}>
+      <ConsoleHeader name={name} status={status} relayed={relayed}>
         {headerActions}
       </ConsoleHeader>
       {running && socketError ? (
@@ -754,11 +962,13 @@ function ConsoleHeader({
   name,
   status,
   center,
+  relayed = false,
   children,
 }: {
   name: string
   status: string
   center?: ReactNode
+  relayed?: boolean
   children?: ReactNode
 }) {
   return (
@@ -767,6 +977,9 @@ function ConsoleHeader({
         <span className="truncate font-medium text-foreground">{name}</span>
         <span className="text-muted-foreground">~</span>
         <StatusBadge tone={serverStatusTone(status)}>{status}</StatusBadge>
+        {relayed ? (
+          <StatusBadge tone="outline">Relayed through the panel</StatusBadge>
+        ) : null}
       </p>
       {center ? (
         <div className="flex items-center justify-center gap-2">{center}</div>

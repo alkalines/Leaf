@@ -6,18 +6,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+agent-api.workspace = true
 agent-core = { workspace = true, features = ["mock"] }
-agent-grpc.workspace = true
+leaf-kernel.workspace = true
+agent-http.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 pki.workspace = true
-leaf-proto.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
-tonic.workspace = true
-tonic-health.workspace = true
-tonic-reflection.workspace = true
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 tracing.workspace = true
 axum.workspace = true
 reqwest.workspace = true
@@ -33,6 +30,10 @@ workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 # Incus is a unix-socket service; the provider does not build on Windows.
 [target.'cfg(unix)'.dependencies]
 provider-incus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

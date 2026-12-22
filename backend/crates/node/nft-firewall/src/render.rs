@@ -216,6 +216,14 @@ fn render_prerouting(script: &mut String, entry: &InstanceEntry) {
         }
         render_dnat(script, public_ip, private_ip, &validated);
     }
+    for port in &entry.public_ports {
+        writeln!(
+            script,
+            "    ip daddr {public_ip} meta l4proto {} th dport {} dnat ip to {private_ip}:{}",
+            port.protocol, port.port, port.port
+        )
+        .expect("writing to a string");
+    }
     for mapping in &entry.mappings {
         let protocol = mapping.protocol.as_str();
         let public_port = mapping.public_port;
@@ -401,6 +409,14 @@ fn render_forward(script: &mut String, entry: &InstanceEntry) {
         )
         .expect("writing to a string");
     }
+    for port in &entry.public_ports {
+        writeln!(
+            script,
+            "    ip daddr {private_ip} meta l4proto {} th dport {} accept",
+            port.protocol, port.port
+        )
+        .expect("writing to a string");
+    }
     writeln!(script, "    ip daddr {subnet} drop").expect("writing to a string");
 }
 
@@ -533,6 +549,7 @@ mod tests {
             public_ip: Some(public_ip),
             public_ipv6: None,
             public_ipv6_prefix: None,
+            public_ports: Vec::new(),
         }
     }
 
@@ -548,6 +565,7 @@ mod tests {
             public_ip: None,
             public_ipv6,
             public_ipv6_prefix,
+            public_ports: Vec::new(),
         }
     }
 
@@ -786,5 +804,103 @@ mod tests {
         assert!(!script.contains("ip6 saddr 198.51.100.0/24"), "{script}");
         assert!(script.contains("meta l4proto icmp accept"), "{script}");
         assert!(script.contains("meta l4proto icmpv6 accept"), "{script}");
+    }
+
+    fn target_with_ports(
+        provider_id: &str,
+        kind: InstanceKind,
+        public_ip: Ipv4Addr,
+        ports: Vec<agent_core::firewall::PublicPort>,
+    ) -> InstanceFirewallTarget {
+        InstanceFirewallTarget {
+            provider_id: provider_id.to_owned(),
+            kind,
+            public_ip: Some(public_ip),
+            public_ipv6: None,
+            public_ipv6_prefix: None,
+            public_ports: ports,
+        }
+    }
+
+    fn port(protocol: &str, port: u16) -> agent_core::firewall::PublicPort {
+        agent_core::firewall::PublicPort {
+            protocol: protocol.to_owned(),
+            port,
+        }
+    }
+
+    #[test]
+    fn a_public_port_is_forwarded_and_egress_is_source_natted() {
+        let mut state = FirewallState::new();
+        let game = target_with_ports(
+            "game-1",
+            InstanceKind::Game,
+            Ipv4Addr::new(203, 0, 113, 20),
+            vec![port("tcp", 25565)],
+        );
+        state.set_rules(&game, &[]).expect("entry");
+        let script = render(&state, "eth0").expect("a script");
+
+        assert!(
+            script.contains(
+                "ip daddr 203.0.113.20 meta l4proto tcp th dport 25565 dnat ip to 10.102."
+            ),
+            "{script}"
+        );
+        assert!(script.contains(":25565"), "{script}");
+        assert!(
+            script.contains("ip daddr 10.102.")
+                && script.contains("meta l4proto tcp th dport 25565 accept"),
+            "the forward chain allows the allocation: {script}"
+        );
+        assert!(script.contains("snat ip to 203.0.113.20"), "{script}");
+    }
+
+    #[test]
+    fn an_unlisted_port_stays_denied() {
+        let mut state = FirewallState::new();
+        let game = target_with_ports(
+            "game-1",
+            InstanceKind::Game,
+            Ipv4Addr::new(203, 0, 113, 20),
+            vec![port("tcp", 25565)],
+        );
+        state.set_rules(&game, &[]).expect("entry");
+        let script = render(&state, "eth0").expect("a script");
+
+        assert!(!script.contains("th dport 25566 accept"), "{script}");
+        assert!(!script.contains("th dport 25566 dnat"), "{script}");
+        assert!(script.contains("ip daddr 10.102."), "{script}");
+        assert!(script.contains("drop"), "{script}");
+    }
+
+    #[test]
+    fn removing_an_allocation_removes_its_forwarding() {
+        let mut state = FirewallState::new();
+        let game = target_with_ports(
+            "game-1",
+            InstanceKind::Game,
+            Ipv4Addr::new(203, 0, 113, 20),
+            vec![port("tcp", 25565)],
+        );
+        state.set_rules(&game, &[]).expect("entry");
+        let before = render(&state, "eth0").expect("a script");
+        assert!(before.contains("th dport 25565 dnat"), "{before}");
+
+        let removed = target_with_ports(
+            "game-1",
+            InstanceKind::Game,
+            Ipv4Addr::new(203, 0, 113, 20),
+            Vec::new(),
+        );
+        state.set_rules(&removed, &[]).expect("entry");
+        let after = render(&state, "eth0").expect("a script");
+
+        assert!(!after.contains("th dport 25565 dnat"), "{after}");
+        assert!(!after.contains("th dport 25565 accept"), "{after}");
+        assert!(
+            state.instances["game-1"].to_state().public_ports.is_empty(),
+            "the state reports no forwarded ports"
+        );
     }
 }

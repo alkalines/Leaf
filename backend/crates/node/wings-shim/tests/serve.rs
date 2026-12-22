@@ -7,7 +7,9 @@
 //!
 //! Run on the node: `cargo test -p wings-shim --test serve -- --ignored --nocapture`
 
-use wings_shim::{Credentials, InstallScript, ServerRecord, Shim};
+use wings_shim::{
+    Credentials, GameRuntimeSpec, InstallScript, RuntimeResources, ServerRecord, Shim,
+};
 
 #[tokio::test]
 #[ignore = "serves a shim for a manual Wings run"]
@@ -17,39 +19,49 @@ async fn serve_one_game_server() {
 
     shim.put(ServerRecord {
         uuid: uuid.to_owned(),
-        settings: serde_json::json!({
-            "uuid": uuid,
-            "id": 1,
-            "meta": { "name": "leaf-smoke" },
-            "suspended": false,
-            "invocation": "echo hello from wings",
-            "skip_egg_scripts": false,
-            "environment": { "SERVER_MEMORY": "512", "SERVER_PORT": "25565" },
-            "labels": {},
-            "allocations": { "default": { "ip": "0.0.0.0", "port": 25565 } },
-            "build": {
-                "memory_limit": 512,
-                "swap": 0,
-                "io_weight": 500,
-                "cpu_limit": 100,
-                "disk_space": 5120,
-                "threads": "",
-                "oom_killer": false,
+        kind: agent_core::kind::InstanceKind::Game,
+        resources: RuntimeResources {
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 5,
+        },
+        image: "alpine:3.22".to_owned(),
+        network_addresses: vec!["0.0.0.0:25565".to_owned()],
+        runtime: GameRuntimeSpec {
+            settings: serde_json::json!({
+                "uuid": uuid,
+                "id": 1,
+                "meta": { "name": "leaf-smoke" },
+                "suspended": false,
+                "invocation": "echo hello from wings",
+                "skip_egg_scripts": false,
+                "environment": { "SERVER_MEMORY": "512", "SERVER_PORT": "25565" },
+                "labels": {},
+                "allocations": { "default": { "ip": "0.0.0.0", "port": 25565 } },
+                "build": {
+                    "memory_limit": 512,
+                    "swap": 0,
+                    "io_weight": 500,
+                    "cpu_limit": 100,
+                    "disk_space": 5120,
+                    "threads": "",
+                    "oom_killer": false,
+                },
+                "crash_detection_enabled": false,
+                "mounts": [],
+                "egg": { "id": 1, "file_denylist": [] },
+                "container": { "image": "alpine:3.22" },
+            }),
+            process_configuration: serde_json::json!({
+                "startup": { "done": [], "user_interaction": [], "strip_ansi": false },
+                "stop": { "type": "command", "value": "stop" },
+                "configs": [],
+            }),
+            install: InstallScript {
+                container_image: "alpine:3.22".to_owned(),
+                entrypoint: "ash".to_owned(),
+                script: "echo installed".to_owned(),
             },
-            "crash_detection_enabled": false,
-            "mounts": [],
-            "egg": { "id": 1, "file_denylist": [] },
-            "container": { "image": "alpine:3.22" },
-        }),
-        process_configuration: serde_json::json!({
-            "startup": { "done": [], "user_interaction": [], "strip_ansi": false },
-            "stop": { "type": "command", "value": "stop" },
-            "configs": [],
-        }),
-        install: InstallScript {
-            container_image: "alpine:3.22".to_owned(),
-            entrypoint: "ash".to_owned(),
-            script: "echo installed".to_owned(),
         },
         state: agent_core::state::InstanceState::Stopped,
     });

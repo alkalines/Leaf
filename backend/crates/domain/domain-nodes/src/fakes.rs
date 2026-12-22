@@ -11,11 +11,13 @@ use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
     FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceRequest, InstanceState,
-    InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway, NodeGatewayParity,
-    NodeInfo, NodeStats, NodeSystemInfo, OsImage, PowerAction, StoragePoolReading,
+    InstanceStats, MediaEntry, MigrateSpec, NewPoolSpec, NodeDiagnostics, NodeGateway,
+    NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, OsImage, PoolConfig, PoolSource,
+    PowerAction, StoragePoolReading,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
+use crate::snapshot::{PoolSnapshot, SnapshotReadings, StatusSnapshot};
 
 /// A [`NodeRepository`] that keeps records in memory.
 #[derive(Debug, Default)]
@@ -101,13 +103,43 @@ pub struct FakeNodeGateway {
     instance_state: Arc<Mutex<InstanceState>>,
     exec_exit_code: Arc<Mutex<i32>>,
     install_failure: Arc<Mutex<Option<String>>>,
-    instance_configs: Arc<Mutex<Vec<(String, InstanceConfiguration)>>>,
-    instance_requests: Arc<Mutex<Vec<InstanceRequest>>>,
     firewall_calls: Arc<Mutex<Vec<FirewallCall>>>,
     firewall_removals: Arc<Mutex<Vec<String>>>,
+    instance_configs: Arc<Mutex<Vec<(String, InstanceConfiguration)>>>,
+    instance_requests: Arc<Mutex<Vec<InstanceRequest>>>,
+    console_ticket: Arc<Mutex<Option<crate::DataPortTicket>>>,
+    file_ticket: Arc<Mutex<Option<crate::DataPortTicket>>>,
+    snapshot: Arc<Mutex<StatusSnapshot>>,
+    answer_any: Arc<Mutex<bool>>,
 }
 
 type FirewallCall = (String, FirewallTargetSpec, Vec<FirewallRuleSpec>);
+
+fn default_snapshot() -> StatusSnapshot {
+    StatusSnapshot {
+        readings: SnapshotReadings {
+            cpu_percent: 0.12,
+            memory_used_mb: 512,
+            memory_total_mb: 4096,
+            disk_used_gb: 20,
+            disk_total_gb: 100,
+            rx_bytes: 1_024,
+            tx_bytes: 2_048,
+        },
+        instances: Vec::new(),
+        pools: vec![PoolSnapshot {
+            name: "default".to_owned(),
+            driver: "dir".to_owned(),
+            source: None,
+            total_bytes: Some(100 * 1024 * 1024 * 1024),
+            used_bytes: Some(20 * 1024 * 1024 * 1024),
+            free_bytes: Some(80 * 1024 * 1024 * 1024),
+            configuration: BTreeMap::new(),
+        }],
+        locations: Vec::new(),
+        firewall: crate::snapshot::FirewallStatus::default(),
+    }
+}
 
 impl FakeNodeGateway {
     /// A gateway that answers for `known` and reports `absent` for any other id.
@@ -170,17 +202,20 @@ impl FakeNodeGateway {
             backup_status: Arc::new(Mutex::new("successful".to_owned())),
             files: Arc::new(Mutex::new(BTreeMap::new())),
             pushed_configs: Arc::new(Mutex::new(Vec::new())),
+            firewall_calls: Arc::new(Mutex::new(Vec::new())),
+            firewall_removals: Arc::new(Mutex::new(Vec::new())),
+            instance_configs: Arc::new(Mutex::new(Vec::new())),
+            instance_requests: Arc::new(Mutex::new(Vec::new())),
+            console_ticket: Arc::new(Mutex::new(None)),
+            file_ticket: Arc::new(Mutex::new(None)),
             instance_state: Arc::new(Mutex::new(InstanceState::Running)),
+            snapshot: Arc::new(Mutex::new(default_snapshot())),
+            answer_any: Arc::new(Mutex::new(false)),
             exec_exit_code: Arc::new(Mutex::new(0)),
             extra_known: Arc::new(Mutex::new(Vec::new())),
             install_failure: Arc::new(Mutex::new(None)),
-            instance_configs: Arc::new(Mutex::new(Vec::new())),
-            instance_requests: Arc::new(Mutex::new(Vec::new())),
-            firewall_calls: Arc::new(Mutex::new(Vec::new())),
-            firewall_removals: Arc::new(Mutex::new(Vec::new())),
         }
     }
-
     /// Make every instance call fail with `reason`, as an unreachable or
     /// refusing node does.
     ///
@@ -317,6 +352,18 @@ impl FakeNodeGateway {
             .take();
     }
 
+    /// Replace the status snapshot the gateway reports.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_status_snapshot(&self, snapshot: StatusSnapshot) {
+        *self
+            .snapshot
+            .lock()
+            .expect("no test panics while holding it") = snapshot;
+    }
+
     fn ensure_reachable(&self) -> Result<(), DomainError> {
         match self
             .unreachable
@@ -441,6 +488,24 @@ impl FakeNodeGateway {
         );
     }
 
+    /// Make console ticket requests answer `ticket`, or refuse them when `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the ticket lock is poisoned.
+    pub fn set_console_ticket(&self, ticket: Option<crate::DataPortTicket>) {
+        *self.console_ticket.lock().expect("not poisoned") = ticket;
+    }
+
+    /// Make file ticket requests answer `ticket`, or refuse them when `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the ticket lock is poisoned.
+    pub fn set_file_ticket(&self, ticket: Option<crate::DataPortTicket>) {
+        *self.file_ticket.lock().expect("not poisoned") = ticket;
+    }
+
     /// Set the state the gateway reports for instances.
     ///
     /// # Panics
@@ -476,8 +541,24 @@ impl FakeNodeGateway {
             .lock()
             .expect("the image lock is not poisoned") = images;
     }
+
+    /// Let the gateway answer for any node id, including one created later.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn answer_for_every_node(&self) {
+        *self
+            .answer_any
+            .lock()
+            .expect("no test panics while holding it") = true;
+    }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
         if node == self.known
+            || *self
+                .answer_any
+                .lock()
+                .expect("no test panics while holding it")
             || self
                 .extra_known
                 .lock()
@@ -687,6 +768,16 @@ impl NodeGateway for FakeNodeGateway {
         self.record(format!("delete:{provider_id}"));
 
         Ok(())
+    }
+
+    async fn status(&self, node: NodeId) -> Result<StatusSnapshot, DomainError> {
+        self.ensure_known(node)?;
+        self.ensure_reachable()?;
+        Ok(self
+            .snapshot
+            .lock()
+            .expect("no test panics while holding it")
+            .clone())
     }
 
     async fn power_instance(
@@ -1687,6 +1778,43 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(entry)
     }
 
+    async fn relay_download_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        self.record(format!("relay_download_file {provider_id} {path}"));
+        <Self as NodeGatewayParity>::download_file(
+            self,
+            node,
+            provider_id,
+            path,
+            "panel-certificate",
+        )
+        .await
+    }
+
+    async fn relay_upload_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        self.record(format!("relay_upload_file {provider_id} {path}"));
+        <Self as NodeGatewayParity>::upload_file(
+            self,
+            node,
+            provider_id,
+            path,
+            content,
+            "panel-certificate",
+            0,
+        )
+        .await
+    }
+
     async fn create_backup(
         &self,
         node: NodeId,
@@ -1808,6 +1936,114 @@ impl NodeGatewayParity for FakeNodeGateway {
             .lock()
             .expect("no test panics while holding it")
             .clone())
+    }
+
+    async fn create_pool(
+        &self,
+        node: NodeId,
+        spec: &NewPoolSpec,
+    ) -> Result<PoolConfig, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.record(format!("pool_create:{}:{}", spec.name, spec.driver));
+        Ok(PoolConfig {
+            name: spec.name.clone(),
+            driver: spec.driver.clone(),
+            source: spec.source.clone(),
+            configuration: spec.configuration.clone(),
+            total_bytes: Some(100 * 1_073_741_824),
+            used_bytes: Some(10 * 1_073_741_824),
+        })
+    }
+
+    async fn update_pool(
+        &self,
+        node: NodeId,
+        name: &str,
+        source: Option<&PoolSource>,
+        configuration: &BTreeMap<String, String>,
+    ) -> Result<PoolConfig, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.record(format!("pool_update:{name}"));
+        Ok(PoolConfig {
+            name: name.to_owned(),
+            driver: "dir".to_owned(),
+            source: source.cloned().unwrap_or(PoolSource::Directory {
+                path: "/data/default".to_owned(),
+            }),
+            configuration: configuration.clone(),
+            total_bytes: Some(100 * 1_073_741_824),
+            used_bytes: Some(10 * 1_073_741_824),
+        })
+    }
+
+    async fn delete_pool(&self, node: NodeId, name: &str) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.record(format!("pool_delete:{name}"));
+        Ok(())
+    }
+
+    async fn pool_config(&self, node: NodeId, name: &str) -> Result<PoolConfig, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        Ok(PoolConfig {
+            name: name.to_owned(),
+            driver: "dir".to_owned(),
+            source: PoolSource::Directory {
+                path: "/data/default".to_owned(),
+            },
+            configuration: BTreeMap::new(),
+            total_bytes: Some(100 * 1_073_741_824),
+            used_bytes: Some(10 * 1_073_741_824),
+        })
+    }
+
+    async fn console_ticket(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        vnc: bool,
+    ) -> Result<crate::DataPortTicket, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        self.record(format!("console_ticket:{provider_id}:{vnc}"));
+        self.console_ticket
+            .lock()
+            .expect("not poisoned")
+            .clone()
+            .ok_or_else(|| DomainError::unsupported("console ticket"))
+    }
+
+    async fn file_ticket(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        action: crate::FileTicketAction,
+        path: &str,
+    ) -> Result<crate::DataPortTicket, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        let _ = action;
+        self.record(format!("file_ticket:{provider_id}:{path}"));
+        self.file_ticket
+            .lock()
+            .expect("not poisoned")
+            .clone()
+            .ok_or_else(|| DomainError::unsupported("file ticket"))
     }
 }
 

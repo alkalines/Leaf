@@ -11,9 +11,9 @@ use jiff::Timestamp;
 use leaf_kernel::clock::{Clock, FixedClock};
 use tower::ServiceExt;
 use wings_shim::{
-    BackupPart, BackupRecord, Credentials, InstallScript, MAX_CONCURRENT_UPLOADS, MIN_PART_SIZE,
-    RestoreRecord, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess, SftpAccount, Shim,
-    TransferRecord, TransferStatus,
+    BackupPart, BackupRecord, Credentials, GameRuntimeSpec, InstallScript, MAX_CONCURRENT_UPLOADS,
+    MIN_PART_SIZE, PanelSftp, RestoreRecord, RuntimeResources, STATUS_FRESHNESS_SECS, ServerRecord,
+    ServerState, SftpAuthRequest, SftpPanelError, Shim, TransferRecord, TransferStatus,
 };
 
 const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
@@ -44,12 +44,22 @@ fn node_b_credentials() -> Credentials {
 fn record_with_state(uuid: &str, state: InstanceState) -> ServerRecord {
     ServerRecord {
         uuid: uuid.to_owned(),
-        settings: serde_json::json!({ "image": "images:alpine/3.22" }),
-        process_configuration: serde_json::json!({ "startup": { "command": "sh" } }),
-        install: InstallScript {
-            container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
-            entrypoint: "ash".to_owned(),
-            script: "echo installing".to_owned(),
+        kind: agent_core::kind::InstanceKind::Game,
+        resources: RuntimeResources {
+            cores: 1,
+            memory_mb: 512,
+            disk_gb: 5,
+        },
+        image: "pelican:vanilla".to_owned(),
+        network_addresses: Vec::new(),
+        runtime: GameRuntimeSpec {
+            settings: serde_json::json!({ "image": "images:alpine/3.22" }),
+            process_configuration: serde_json::json!({ "startup": { "command": "sh" } }),
+            install: InstallScript {
+                container_image: "ghcr.io/pelican/installers:alpine".to_owned(),
+                entrypoint: "ash".to_owned(),
+                script: "echo installing".to_owned(),
+            },
         },
         state,
     }
@@ -140,16 +150,6 @@ fn sftp_key_body(username: &str, key: &str) -> String {
     .to_string()
 }
 
-fn owner_account() -> SftpAccount {
-    SftpAccount {
-        username: "owner".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Owner,
-    }
-}
-
 fn transfer_to_node_b(allocations: Vec<String>, backups: Vec<String>) -> TransferRecord {
     TransferRecord {
         uuid: UUID.to_owned(),
@@ -172,6 +172,37 @@ async fn the_boot_list_carries_the_servers_and_their_meta() {
     assert_eq!(page["data"][0]["settings"]["image"], "images:alpine/3.22");
     assert_eq!(page["meta"]["last_page"], 1);
     assert_eq!(page["meta"]["total"], 1);
+}
+
+#[tokio::test]
+async fn a_server_record_marks_the_node_firewall_as_owning_its_ports() {
+    let shim = Shim::new(credentials());
+    let mut record = record_with_state(UUID, InstanceState::Stopped);
+    record.runtime.settings = serde_json::json!({
+        "image": "images:alpine/3.22",
+        "allocations": {
+            "default": { "ip": "10.0.0.20", "port": 25565 },
+            "mappings": { "10.0.0.20": [25565] },
+        },
+    });
+    shim.put(record);
+    let app = app(shim);
+
+    let list = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let page = body_json(list).await;
+    assert_eq!(
+        page["data"][0]["settings"]["allocations"]["firewall_owned_ports"],
+        true
+    );
+
+    let one = send(&app, "GET", &format!("/api/remote/servers/{UUID}"), None).await;
+    assert_eq!(one.status(), StatusCode::OK);
+    let config = body_json(one).await;
+    assert_eq!(
+        config["settings"]["allocations"]["firewall_owned_ports"],
+        true
+    );
 }
 
 #[tokio::test]
@@ -318,151 +349,169 @@ async fn an_interrupted_transfer_is_marked_failed_by_a_node_restart() {
     assert_eq!(shim.reserved_allocations(), Vec::<String>::new());
 }
 
-#[tokio::test]
-async fn the_owner_authenticates_over_sftp_with_the_short_server_id() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
+struct FakePanel {
+    response: Mutex<Result<serde_json::Value, SftpPanelError>>,
+    requests: Mutex<Vec<SftpAuthRequest>>,
+}
 
-    let short = send(
+impl FakePanel {
+    fn new(response: Result<serde_json::Value, SftpPanelError>) -> Arc<Self> {
+        Arc::new(Self {
+            response: Mutex::new(response),
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn set(&self, response: Result<serde_json::Value, SftpPanelError>) {
+        *self.response.lock().expect("not poisoned") = response;
+    }
+
+    fn requests(&self) -> Vec<SftpAuthRequest> {
+        self.requests.lock().expect("not poisoned").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl PanelSftp for FakePanel {
+    async fn authenticate(
+        &self,
+        request: &SftpAuthRequest,
+    ) -> Result<serde_json::Value, SftpPanelError> {
+        self.requests
+            .lock()
+            .expect("not poisoned")
+            .push(request.clone());
+        self.response.lock().expect("not poisoned").clone()
+    }
+}
+
+fn shim_with_panel(panel: &Arc<FakePanel>) -> Shim {
+    shim_with_server().with_panel_sftp(panel.clone())
+}
+
+#[tokio::test]
+async fn sftp_auth_forwards_the_login_to_the_panel_and_returns_its_answer() {
+    let panel = FakePanel::new(Ok(serde_json::json!({
+        "server": UUID,
+        "user": "owner",
+        "permissions": ["*"],
+    })));
+    let app = app(shim_with_panel(&panel));
+
+    let response = send(
         &app,
         "POST",
         "/api/remote/sftp/auth",
         Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
     )
     .await;
-    assert_eq!(short.status(), StatusCode::OK);
-    let body = body_json(short).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
     assert_eq!(body["server"], UUID);
     assert_eq!(body["user"], "owner");
     assert_eq!(body["permissions"], serde_json::json!(["*"]));
 
-    let full = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("owner.{UUID}"), "secret")),
-    )
-    .await;
-    assert_eq!(full.status(), StatusCode::OK);
+    let requests = panel.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].kind, "password");
+    assert_eq!(requests[0].username, format!("owner.{SHORT_ID}"));
+    assert_eq!(requests[0].password, "secret");
+    assert_eq!(requests[0].ip.as_deref(), Some("127.0.0.1"));
 }
 
 #[tokio::test]
-async fn an_ssh_key_authenticates_over_sftp() {
+async fn sftp_key_auth_forwards_the_public_key_type() {
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest owner@host";
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "owner".to_owned(),
-        server: UUID.to_owned(),
-        password: None,
-        ssh_keys: vec![key.to_owned()],
-        access: SftpAccess::Owner,
-    });
-    let app = app(shim);
+    let panel = FakePanel::new(Ok(serde_json::json!({
+        "server": UUID,
+        "user": "owner",
+        "permissions": ["*"],
+    })));
+    let app = app(shim_with_panel(&panel));
 
     let response = send(
         &app,
         "POST",
         "/api/remote/sftp/auth",
-        Some(&sftp_key_body(&format!("owner.{SHORT_ID}"), key)),
+        Some(&sftp_key_body(&format!("owner.{UUID}"), key)),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    let requests = panel.requests();
+    assert_eq!(requests[0].kind, "public_key");
+    assert_eq!(requests[0].password, key);
 }
 
 #[tokio::test]
-async fn a_subuser_with_file_sftp_is_accepted() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "member".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Subuser {
-            permissions: vec!["file.read".to_owned(), "file.sftp".to_owned()],
-        },
-    });
-    let app = app(shim);
+async fn sftp_refusals_return_the_panels_status_without_recording_a_shim_event() {
+    let panel = FakePanel::new(Err(SftpPanelError::InvalidCredentials));
+    let shim = shim_with_panel(&panel);
+    let app = app(shim.clone());
+    let body = sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong");
 
-    let response = send(
-        &app,
-        "POST",
-        "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = body_json(response).await;
-    assert_eq!(
-        body["permissions"],
-        serde_json::json!(["file.read", "file.sftp"])
+    let invalid = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
+    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+
+    panel.set(Err(SftpPanelError::Denied));
+    let denied = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(
+        shim.activity().is_empty(),
+        "the panel records the refusal, not the shim"
     );
 }
 
 #[tokio::test]
-async fn a_subuser_without_sftp_permission_is_refused_and_denied() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(SftpAccount {
-        username: "member".to_owned(),
-        server: UUID.to_owned(),
-        password: Some("secret".to_owned()),
-        ssh_keys: Vec::new(),
-        access: SftpAccess::Subuser {
-            permissions: vec!["file.read".to_owned()],
-        },
-    });
-    let app = app(shim.clone());
+async fn sftp_throttling_returns_the_panels_too_many_requests() {
+    let panel = FakePanel::new(Err(SftpPanelError::Throttled));
+    let app = app(shim_with_panel(&panel));
 
     let response = send(
         &app,
         "POST",
         "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
+        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(shim.activity().iter().any(|event| {
-        event.event == "server:sftp.deny"
-            && event.server == UUID
-            && event.user.as_deref() == Some("member")
-    }));
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]
-async fn a_wrong_sftp_password_is_401() {
-    let shim = shim_with_server();
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
+async fn sftp_login_fails_when_the_panel_is_unreachable() {
+    let panel = FakePanel::new(Err(SftpPanelError::Unreachable(
+        "connection refused".to_owned(),
+    )));
+    let app = app(shim_with_panel(&panel));
 
     let response = send(
         &app,
         "POST",
         "/api/remote/sftp/auth",
-        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong")),
+        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let body = body_json(response).await;
+    assert!(
+        body["errors"][0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("connection refused")),
+        "{body}"
+    );
 }
 
 #[tokio::test]
-async fn repeated_sftp_failures_are_throttled() {
-    let (clock, shared) = fixed_clock("2026-12-17T12:00:00Z");
-    let shim = shim_with_server().with_clock(shared);
-    shim.put_sftp_account(owner_account());
-    let app = app(shim);
-    let body = sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong");
+async fn sftp_login_fails_when_no_panel_forwarder_is_configured() {
+    let app = app(shim_with_server());
 
-    for _ in 0..5 {
-        let response = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    let throttled = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
-
-    clock.advance(61);
-    let after_window = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
-    assert_eq!(after_window.status(), StatusCode::UNAUTHORIZED);
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
@@ -756,10 +805,19 @@ async fn archive_transfer_reset_and_activity_are_recorded() {
     assert!(shim.activity().iter().any(|event| {
         event.event == "server:file.delete"
             && event.server == "srv-1"
-            && event.user.as_deref() == Some("user-1")
             && event.ip.as_deref() == Some("10.0.0.7")
             && event.properties["path"] == "/world"
     }));
+    let event = shim
+        .activity()
+        .into_iter()
+        .next()
+        .expect("an activity event");
+    let encoded = serde_json::to_value(&event).expect("encodes");
+    assert!(
+        encoded.get("user").is_none(),
+        "the shim's activity events carry no user field: {encoded}"
+    );
     let drained = shim.take_activity();
     assert_eq!(drained.len(), 1);
     assert_eq!(shim.activity().len(), 0);

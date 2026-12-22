@@ -1725,3 +1725,72 @@ async fn remote_activity_dispatches_each_webhook_once() {
         "daemon activity dispatches once through the activity hook"
     );
 }
+
+#[tokio::test]
+async fn sftp_auth_answers_a_node_credential_and_records_invalid_credentials() {
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let (node, token) = add_node(&harness, known, "node-a").await;
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let server = create_server(&harness, owner.id(), node, "mine").await;
+    let app = app(&harness);
+    let auth = bearer(node, &token);
+
+    let wrong = call(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&auth),
+        Some(json!({
+            "type": "password",
+            "username": format!("owner.{}", server.short_id()),
+            "password": "wrong",
+            "ip": "127.0.0.1",
+        })),
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+    let accepted = call(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&auth),
+        Some(json!({
+            "type": "password",
+            "username": format!("owner.{}", server.short_id()),
+            "password": "pw",
+        })),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+
+    let page = domain_audit::AuditRepository::query_activity(
+        harness.audit.repository.as_ref(),
+        &domain_audit::ActivityQuery {
+            event: Some(domain_audit::AuditEvent::ServerSftpDenied),
+            ..domain_audit::ActivityQuery::default()
+        },
+        &domain_audit::ActivityScope::Global,
+    )
+    .await
+    .expect("activity");
+    let records = page.entries();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].properties()["username"],
+        format!("owner.{}", server.short_id())
+    );
+    assert_eq!(records[0].properties()["reason"], "invalid credentials");
+    assert!(
+        records[0]
+            .actor()
+            .and_then(domain_audit::Actor::user_id)
+            .is_none()
+    );
+}

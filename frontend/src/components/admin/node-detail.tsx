@@ -25,6 +25,7 @@ import {
   getNode,
   getNodeConfiguration,
   getNodeDeployment,
+  getNodeFirewall,
   getNodeOverview,
   issueNodeEnrollmentToken,
   type NodeView,
@@ -45,7 +46,11 @@ import {
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
-import { nodeStatusTone, StatusBadge } from "@/components/ui/badge"
+import {
+  nodeStatusTone,
+  serverStatusTone,
+  StatusBadge,
+} from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { tableColumns } from "@/features/admin/columns"
@@ -134,6 +139,9 @@ export function NodeDetailScreen({ nodeId }: { nodeId: string }) {
         }
       />
       <NodeOverview node={node.data} />
+      <NodeReportedInstances node={node.data} />
+      <NodeStorageLocations node={node.data} />
+      {can("firewall view") ? <NodeFirewall nodeId={nodeId} /> : null}
       <NodeConfiguration node={node.data} canUpdate={can("node update")} />
       <NodeDiagnostics nodeId={nodeId} />
       {can("allocation list") ? (
@@ -272,6 +280,328 @@ function NodeOverview({ node }: { node: NodeView }) {
           {info ? (info.utilization.load_centi / 100).toFixed(2) : "—"}
         </SettingsRow>
       </SettingsGroup>
+    </div>
+  )
+}
+
+type ReportedInstanceRow = {
+  provider_id: string
+  kind: string
+  state: string
+  uptime_seconds?: number
+  rx_bytes?: number
+  tx_bytes?: number
+}
+
+type LocationInventoryRow = {
+  name: string
+  kind: string
+  path?: string | null
+  source?: string | null
+  purpose: string
+  pool_driver?: string | null
+  total_bytes?: number | null
+  used_bytes?: number | null
+  free_bytes?: number | null
+}
+
+type FirewallRuleRow = {
+  action: string
+  protocol: string
+  source: string
+  destination: string
+  ports: string
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null) {
+    return "unknown"
+  }
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"]
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`
+}
+
+function formatCapacity(
+  used: number | null | undefined,
+  total: number | null | undefined,
+): string {
+  if (total == null) {
+    return "unknown"
+  }
+
+  return `${formatBytes(used ?? 0)} of ${formatBytes(total)}`
+}
+
+function formatUptime(seconds: number | undefined): string {
+  return seconds && seconds > 0 ? `${seconds}s` : "—"
+}
+
+function NodeReportedInstances({ node }: { node: NodeView }) {
+  const instances: ReportedInstanceRow[] = Array.isArray(
+    node.reported_instances,
+  )
+    ? (node.reported_instances as ReportedInstanceRow[])
+    : []
+  const columns = useMemo<ColumnDef<DataGridFeatures, ReportedInstanceRow>[]>(
+    () =>
+      tableColumns<ReportedInstanceRow>([
+        {
+          id: "provider_id",
+          accessorKey: "provider_id",
+          title: "Instance",
+          cell: (row) => <span className="font-medium">{row.provider_id}</span>,
+          hideable: false,
+        },
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "state",
+          accessorKey: "state",
+          title: "State",
+          cell: (row) => (
+            <StatusBadge tone={serverStatusTone(row.state)}>
+              {row.state}
+            </StatusBadge>
+          ),
+        },
+        {
+          id: "uptime",
+          title: "Uptime",
+          cell: (row) => formatUptime(row.uptime_seconds),
+        },
+        {
+          id: "network",
+          title: "Network",
+          cell: (row) =>
+            `${formatBytes(row.rx_bytes)} in · ${formatBytes(row.tx_bytes)} out`,
+        },
+      ]),
+    [],
+  )
+
+  return (
+    <ResourceTable
+      title="Reported instances"
+      description="Every instance the node reports, including unmanaged ones."
+      columns={columns}
+      getRowId={(instance) => instance.provider_id}
+      getRowLabel={(instance) => instance.provider_id}
+      queryKey={["nodes", node.id, "reported-instances", instances]}
+      query={async (request) => {
+        // server-paging: allowed — reported instances arrive in one node snapshot
+        return clientPage(instances, request, (instance) =>
+          [instance.provider_id, instance.kind, instance.state].join(" "),
+        )
+      }}
+      searchPlaceholder="Search instances…"
+      filters={[
+        { key: "provider_id", label: "Instance", type: "text" },
+        { key: "kind", label: "Kind", type: "text" },
+        { key: "state", label: "State", type: "text" },
+      ]}
+      showRowActions={false}
+    />
+  )
+}
+
+function NodeStorageLocations({ node }: { node: NodeView }) {
+  const locations: LocationInventoryRow[] = Array.isArray(
+    node.location_inventory,
+  )
+    ? (node.location_inventory as LocationInventoryRow[])
+    : []
+  const columns = useMemo<ColumnDef<DataGridFeatures, LocationInventoryRow>[]>(
+    () =>
+      tableColumns<LocationInventoryRow>([
+        {
+          id: "name",
+          accessorKey: "name",
+          title: "Location",
+          cell: (row) => <span className="font-medium">{row.name}</span>,
+          hideable: false,
+        },
+        {
+          id: "kind",
+          accessorKey: "kind",
+          title: "Kind",
+          cell: (row) => row.kind,
+        },
+        {
+          id: "purpose",
+          accessorKey: "purpose",
+          title: "Purpose",
+          cell: (row) => row.purpose,
+        },
+        {
+          id: "path",
+          title: "Path",
+          cell: (row) => row.path ?? row.source ?? "—",
+        },
+        {
+          id: "usage",
+          title: "Usage",
+          cell: (row) => formatCapacity(row.used_bytes, row.total_bytes),
+        },
+        {
+          id: "free",
+          title: "Free",
+          cell: (row) => formatBytes(row.free_bytes),
+        },
+      ]),
+    [],
+  )
+
+  return (
+    <ResourceTable
+      title="Storage locations"
+      description="The directory and block locations the node reports, with capacity and usage."
+      columns={columns}
+      getRowId={(location) => location.name}
+      getRowLabel={(location) => location.name}
+      queryKey={["nodes", node.id, "storage-locations", locations]}
+      query={async (request) => {
+        // server-paging: allowed — location inventory arrives in one node snapshot
+        return clientPage(locations, request, (location) =>
+          [location.name, location.kind, location.purpose, location.path ?? ""]
+            .join(" ")
+            .trim(),
+        )
+      }}
+      searchPlaceholder="Search locations…"
+      filters={[
+        { key: "name", label: "Location", type: "text" },
+        { key: "purpose", label: "Purpose", type: "text" },
+        { key: "kind", label: "Kind", type: "text" },
+      ]}
+      showRowActions={false}
+    />
+  )
+}
+
+function NodeFirewall({ nodeId }: { nodeId: string }) {
+  const firewall = useRead(
+    ["nodes", nodeId, "firewall"],
+    async () => {
+      const { data } = await getNodeFirewall({
+        path: { id: nodeId },
+        throwOnError: true,
+      })
+
+      return data
+    },
+    true,
+  )
+
+  if (firewall.isError) {
+    return <ErrorAlert error={firewall.error} />
+  }
+
+  if (!firewall.data) {
+    return null
+  }
+
+  const rules: FirewallRuleRow[] = firewall.data.rules
+  const columns = useMemo<ColumnDef<DataGridFeatures, FirewallRuleRow>[]>(
+    () =>
+      tableColumns<FirewallRuleRow>([
+        {
+          id: "action",
+          accessorKey: "action",
+          title: "Action",
+          cell: (row) => <span className="font-medium">{row.action}</span>,
+          hideable: false,
+        },
+        {
+          id: "protocol",
+          accessorKey: "protocol",
+          title: "Protocol",
+          cell: (row) => row.protocol,
+        },
+        {
+          id: "source",
+          accessorKey: "source",
+          title: "Source",
+          cell: (row) => row.source,
+        },
+        {
+          id: "destination",
+          accessorKey: "destination",
+          title: "Destination",
+          cell: (row) => row.destination,
+        },
+        {
+          id: "ports",
+          accessorKey: "ports",
+          title: "Ports",
+          cell: (row) => row.ports,
+        },
+      ]),
+    [],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingsGroup
+        title="Firewall"
+        description="The node firewall state and rules the agent reports."
+      >
+        <SettingsRow title="Kind">{firewall.data.kind}</SettingsRow>
+        <SettingsRow title="Supported">
+          {firewall.data.supported ? "Yes" : "No"}
+        </SettingsRow>
+        <SettingsRow title="State">
+          <StatusBadge tone={firewall.data.enabled ? "success" : "outline"}>
+            {firewall.data.enabled ? "Enabled" : "Disabled"}
+          </StatusBadge>
+        </SettingsRow>
+      </SettingsGroup>
+      <ResourceTable
+        title="Firewall rules"
+        columns={columns}
+        getRowId={(rule) =>
+          [
+            rule.action,
+            rule.protocol,
+            rule.source,
+            rule.destination,
+            rule.ports,
+          ].join("|")
+        }
+        getRowLabel={(rule) =>
+          `${rule.action} ${rule.protocol} ${rule.source} to ${rule.destination} ${rule.ports}`
+        }
+        queryKey={["nodes", nodeId, "firewall-rules", rules]}
+        query={async (request) => {
+          // server-paging: allowed — firewall rules arrive in one node firewall document
+          return clientPage(rules, request, (rule) =>
+            [
+              rule.action,
+              rule.protocol,
+              rule.source,
+              rule.destination,
+              rule.ports,
+            ].join(" "),
+          )
+        }}
+        searchPlaceholder="Search firewall rules…"
+        filters={[
+          { key: "action", label: "Action", type: "text" },
+          { key: "protocol", label: "Protocol", type: "text" },
+          { key: "ports", label: "Ports", type: "text" },
+        ]}
+        showRowActions={false}
+      />
     </div>
   )
 }
