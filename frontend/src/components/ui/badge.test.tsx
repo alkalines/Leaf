@@ -1,6 +1,10 @@
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import { activeStatusTone, StatusBadge } from "@/components/ui/badge"
+import {
+  activeStatusTone,
+  auditOutcomeTone,
+  StatusBadge,
+} from "@/components/ui/badge"
 
 describe("StatusBadge", () => {
   it("renders the label with the tone variant", () => {
@@ -8,8 +12,13 @@ describe("StatusBadge", () => {
 
     expect(screen.getByText("Enabled")).toHaveAttribute(
       "data-variant",
-      "default",
+      "success",
     )
+  })
+
+  it("shows a successful audit outcome in the success color", () => {
+    expect(auditOutcomeTone("success")).toBe("success")
+    expect(auditOutcomeTone("denied")).toBe("destructive")
   })
 
   it("uses the outline variant for an inactive state", () => {

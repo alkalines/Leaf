@@ -97,21 +97,118 @@ export function foregroundForColor(color: string): string {
   return relativeLuminance(parsed) > 0.45 ? "#000000" : "#ffffff"
 }
 
+/// The page background of each theme, matching `--background` in `index.css`.
+const THEME_BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" } as const
+
+/// The WCAG minimum contrast between a control and the surface behind it.
+const MIN_CONTROL_CONTRAST = 3
+
+type BrandTheme = keyof typeof THEME_BACKGROUND
+
+/// WCAG contrast ratio between two `#rrggbb` colors, or 1 when either is
+/// invalid.
+export function contrastRatio(first: string, second: string): number {
+  const a = parseHexColor(first)
+  const b = parseHexColor(second)
+
+  if (!a || !b) return 1
+
+  const [low, high] = [relativeLuminance(a), relativeLuminance(b)].sort(
+    (left, right) => left - right,
+  )
+
+  return (high + 0.05) / (low + 0.05)
+}
+
+/// Split a color into HSL hue in degrees and saturation and lightness in 0..1.
+function toHsl([red, green, blue]: [number, number, number]) {
+  const [r, g, b] = [red / 255, green / 255, blue / 255]
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const chroma = max - min
+  const lightness = (max + min) / 2
+
+  if (chroma === 0) return { hue: 0, saturation: 0, lightness }
+
+  const sector =
+    max === r
+      ? ((g - b) / chroma + 6) % 6
+      : max === g
+        ? (b - r) / chroma + 2
+        : (r - g) / chroma + 4
+
+  return {
+    hue: sector * 60,
+    saturation: chroma / (1 - Math.abs(2 * lightness - 1)),
+    lightness,
+  }
+}
+
+function hslToHex(hue: number, saturation: number, lightness: number): string {
+  const amplitude = saturation * Math.min(lightness, 1 - lightness)
+  const channel = (offset: number) => {
+    const position = (offset + hue / 30) % 12
+    const value =
+      lightness -
+      amplitude * Math.max(-1, Math.min(position - 3, 9 - position, 1))
+
+    return Math.round(value * 255)
+      .toString(16)
+      .padStart(2, "0")
+  }
+
+  return `#${channel(0)}${channel(8)}${channel(4)}`
+}
+
+/// The brand color as one theme renders it: the configured color when it
+/// already stands out from the background, or the closest shade of the same
+/// hue that does.
+export function readableBrandColor(color: string, theme: BrandTheme): string {
+  const parsed = parseHexColor(color)
+  const background = THEME_BACKGROUND[theme]
+
+  if (!parsed || contrastRatio(color, background) >= MIN_CONTROL_CONTRAST) {
+    return color
+  }
+
+  const { hue, saturation, lightness } = toHsl(parsed)
+  const step = theme === "dark" ? 0.01 : -0.01
+  let shade = color
+
+  for (
+    let next = lightness + step;
+    next > 0 &&
+    next < 1 &&
+    contrastRatio(shade, background) < MIN_CONTROL_CONTRAST;
+    next += step
+  ) {
+    shade = hslToHex(hue, saturation, next)
+  }
+
+  return shade
+}
+
+/// Write one readable value per theme; `index.css` picks the active one, so a
+/// theme switch needs no script.
+function applyBrandColor(name: "primary" | "accent", color: string) {
+  const { style } = document.documentElement
+
+  for (const theme of ["light", "dark"] as const) {
+    const shade = readableBrandColor(color, theme)
+    style.setProperty(`--brand-${name}-${theme}`, shade)
+    style.setProperty(
+      `--brand-${name}-foreground-${theme}`,
+      foregroundForColor(shade),
+    )
+  }
+}
+
 /// Apply site name, favicon, and palette variables to the live document.
 function applyBranding(branding: PublicBrandingView) {
   document.title = branding.site_name
 
-  const root = document.documentElement
-  root.style.setProperty("--primary", branding.primary_color)
-  root.style.setProperty(
-    "--primary-foreground",
-    foregroundForColor(branding.primary_color),
-  )
-  root.style.setProperty("--accent", branding.accent_color)
-  root.style.setProperty(
-    "--accent-foreground",
-    foregroundForColor(branding.accent_color),
-  )
+  applyBrandColor("primary", branding.primary_color)
+  applyBrandColor("accent", branding.accent_color)
 
   let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
   if (branding.favicon) {
