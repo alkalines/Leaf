@@ -9,6 +9,7 @@
 mod backup;
 mod routes;
 mod sftp;
+pub use sftp::{HttpPanelSftp, PanelSftp, SftpAuthRequest, SftpPanelError};
 
 use backup::BackupTracker;
 pub use backup::{
@@ -31,12 +32,6 @@ use serde_json::Value;
 
 /// How long a container status report stays authoritative, in seconds.
 pub const STATUS_FRESHNESS_SECS: i64 = 30;
-
-/// How many failed SFTP logins inside the window trigger throttling.
-pub const SFTP_FAILURE_LIMIT: usize = 5;
-
-/// The window in which failed SFTP logins count toward throttling, in seconds.
-pub const SFTP_FAILURE_WINDOW_SECS: i64 = 60;
 
 /// The identity Wings authenticates with.
 ///
@@ -282,44 +277,13 @@ pub enum TransferStatus {
     Failed(String),
 }
 
-/// How a user reaches a server over SFTP.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SftpAccess {
-    /// The server's owner, with every permission.
-    Owner,
-    /// A panel administrator, with every permission.
-    Admin,
-    /// A subuser with an explicit permission set.
-    Subuser {
-        /// The `<area>.<action>` permissions the subuser holds.
-        permissions: Vec<String>,
-    },
-}
-
-/// One user's SFTP login for one server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SftpAccount {
-    /// The login username, the part before the dot in `user.server`.
-    pub username: String,
-    /// The server's uuid.
-    pub server: String,
-    /// The password, when password authentication is allowed.
-    pub password: Option<String>,
-    /// The registered SSH public keys, in `authorized_keys` form.
-    pub ssh_keys: Vec<String>,
-    /// The user's relation to the server.
-    pub access: SftpAccess,
-}
-
 /// One activity record the shim keeps for the panel.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityEvent {
     /// The event name, such as `server:sftp.deny`.
     pub event: String,
     /// The server the event concerns.
     pub server: String,
-    /// The user the event names, when known.
-    pub user: Option<String>,
     /// The client address, when known.
     pub ip: Option<String>,
     /// Event-specific properties.
@@ -329,7 +293,7 @@ pub struct ActivityEvent {
 /// One activity record in the shape the agent drains to the panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivityRecord {
-    /// The user id that performed the action, when known.
+    /// The user id that performed the action, when known; always absent.
     pub user: Option<String>,
     /// The server id the event concerns.
     pub server: Option<String>,
@@ -398,8 +362,7 @@ pub struct Shim {
     node: String,
     credentials: Arc<RwLock<BTreeMap<String, Credentials>>>,
     servers: Arc<RwLock<BTreeMap<String, ServerEntry>>>,
-    sftp_accounts: Arc<RwLock<Vec<SftpAccount>>>,
-    sftp_failures: Arc<RwLock<BTreeMap<String, Vec<Timestamp>>>>,
+    panel_sftp: Option<Arc<dyn PanelSftp>>,
     backups: Arc<RwLock<BTreeMap<String, BackupHolding>>>,
     backup_tracker: Arc<BackupTracker>,
     transfers: Arc<RwLock<BTreeMap<String, TransferEntry>>>,
@@ -431,8 +394,7 @@ impl Shim {
             node,
             credentials: Arc::new(RwLock::new(credentials_map)),
             servers: Arc::new(RwLock::new(BTreeMap::new())),
-            sftp_accounts: Arc::new(RwLock::new(Vec::new())),
-            sftp_failures: Arc::new(RwLock::new(BTreeMap::new())),
+            panel_sftp: None,
             backups: Arc::new(RwLock::new(BTreeMap::new())),
             backup_tracker: Arc::new(BackupTracker::new(node_id)),
             transfers: Arc::new(RwLock::new(BTreeMap::new())),
@@ -440,6 +402,13 @@ impl Shim {
             activity: Arc::new(RwLock::new(Vec::new())),
             clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Forward SFTP authentication to `panel`.
+    #[must_use]
+    pub fn with_panel_sftp(mut self, panel: Arc<dyn PanelSftp>) -> Self {
+        self.panel_sftp = Some(panel);
+        self
     }
 
     /// Accept another node's credential, so the shim can answer for both ends
@@ -719,18 +688,6 @@ impl Shim {
         true
     }
 
-    /// Register an SFTP login for one server.
-    pub fn put_sftp_account(&self, account: SftpAccount) {
-        let mut accounts = self
-            .sftp_accounts
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        accounts.retain(|existing| {
-            !(existing.username == account.username && existing.server == account.server)
-        });
-        accounts.push(account);
-    }
-
     /// Record which node holds one backup of a server.
     pub fn put_backup(&self, server: &str, backup: &str, node: &str) {
         self.backups
@@ -840,7 +797,7 @@ impl Shim {
         self.take_activity()
             .into_iter()
             .map(|event| ActivityRecord {
-                user: event.user,
+                user: None,
                 server: Some(event.server),
                 event: event.event,
                 metadata: event.properties,

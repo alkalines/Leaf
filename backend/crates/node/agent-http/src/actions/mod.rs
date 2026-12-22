@@ -230,7 +230,7 @@ impl ActionServer {
             .drain_activity()
             .into_iter()
             .map(|record| ActivityRecord {
-                user: record.user,
+                user: None,
                 server: record.server,
                 event: record.event,
                 metadata_json: record.metadata_json,

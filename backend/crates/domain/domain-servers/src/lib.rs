@@ -12,6 +12,7 @@ pub mod job;
 pub mod kind;
 pub mod limits;
 pub mod owner;
+pub mod placement;
 pub mod power;
 pub mod repository;
 pub mod schedule;
@@ -38,6 +39,7 @@ pub use job::JobQueue;
 pub use kind::ServerKind;
 pub use limits::{FeatureLimits, ResourceLimits};
 pub use owner::ServerOwner;
+pub use placement::ServerPlacement;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::{PlacementLock, ServerRepository};
 pub use schedule::{

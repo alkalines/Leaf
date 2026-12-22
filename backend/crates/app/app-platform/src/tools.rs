@@ -1046,14 +1046,15 @@ impl ToolsService {
         &self,
         server_id: ServerId,
         path: &str,
-        token: &str,
+        _token: &str,
     ) -> Result<Vec<u8>, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
         let (node, provider_id) = Self::file_target(&server)?;
-        let content = self
-            .gateway
-            .download_file(node, &provider_id, &path, token)
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let content = parity
+            .relay_download_file(node, &provider_id, &path)
             .await?;
         self.record_file_activity(
             None,
@@ -1078,14 +1079,15 @@ impl ToolsService {
         server_id: ServerId,
         path: &str,
         data: &[u8],
-        token: &str,
+        _token: &str,
     ) -> Result<FileEntry, DomainError> {
         let path = normalize_file_path(path)?;
         let server = self.load_server(server_id).await?;
         let (node, provider_id) = Self::file_target(&server)?;
-        let entry = self
-            .gateway
-            .upload_file(node, &provider_id, &path, data, token, 0)
+        let gateway = Arc::clone(&self.gateway);
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let entry = parity
+            .relay_upload_file(node, &provider_id, &path, data)
             .await?;
         self.record_file_activity(
             None,

@@ -18,17 +18,19 @@ pub use config::{
     NodeCredentialGrant, REDACTED_VALUE, RelayPolicy, StorageLocation,
 };
 pub use gateway::{
-    BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
-    FileContent, FileEntry, FirewallRuleSpec, InstanceState, MediaEntry, MigrateDiskSpec,
-    MigrateSpec, NodeActivityRecord, NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo,
-    NodeStats, NodeSystemInfo, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo,
-    SmartDiskInfo, StoragePoolReading, VncSessionInfo, VolumeInfo,
+    BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DataPortTicket,
+    DiskResizeOutcome, FileContent, FileEntry, FileTicketAction, FirewallRuleSpec, InstanceState,
+    MediaEntry, MigrateDiskSpec, MigrateSpec, NewPoolSpec, NodeActivityRecord, NodeDiagnostics,
+    NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, OrphanedDiskInfo,
+    PassthroughDeviceInfo, PoolConfig, PoolInfo, PoolSource, RaidArrayInfo, SmartDiskInfo,
+    StoragePoolReading, VncSessionInfo, VolumeInfo,
 };
 pub use node::{CapacityShortage, Node, NodeReadings};
 pub use repository::NodeRepository;
 pub use scheme::NodeScheme;
 pub use snapshot::{
-    LocationSnapshot, PoolSnapshot, ReportedInstance, SnapshotReadings, StatusSnapshot,
-    StorageLocationKind, StorageLocationPurpose,
+    DynamicPortMapping, FirewallStatus, InstanceFirewallState, LocationSnapshot, PoolSnapshot,
+    PublicPort, ReportedInstance, SnapshotReadings, StatusSnapshot, StorageLocationKind,
+    StorageLocationPurpose,
 };
 pub use status::NodeStatus;

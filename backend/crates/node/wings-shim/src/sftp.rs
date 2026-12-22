@@ -1,12 +1,16 @@
-//! SFTP credential validation and throttling for the Wings shim.
+//! SFTP authentication forwarding to the panel.
+//!
+//! Wings posts the login to the shim; the shim forwards it to the panel's
+//! `/api/remote/sftp/auth` with the node's own credential, so the node never
+//! holds user records, passwords, or SSH keys.
 
-use std::sync::PoisonError;
+use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{ActivityEvent, SFTP_FAILURE_LIMIT, SFTP_FAILURE_WINDOW_SECS, SftpAccess, Shim};
+use crate::Shim;
 
 /// What Wings posts to validate SFTP credentials.
 #[derive(Debug, Deserialize)]
@@ -24,147 +28,117 @@ fn default_kind() -> String {
     "password".to_owned()
 }
 
-/// Why an SFTP login was refused.
-pub(crate) enum SftpFailure {
-    /// Too many failed logins in the window.
-    Throttled,
+/// One SFTP login forwarded to the panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SftpAuthRequest {
+    /// `password` or `public_key`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The `user.server` login name.
+    pub username: String,
+    /// The password or public key.
+    pub password: String,
+    /// The client address, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+}
+
+/// Why the panel refused or could not answer an SFTP login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SftpPanelError {
     /// The username, server, password, or key did not match.
     InvalidCredentials,
-    /// The user exists but lacks the `file.sftp` permission.
-    Denied { server: String, user: String },
+    /// The login was authenticated but is not allowed SFTP access.
+    Denied,
+    /// Too many failed logins inside the window.
+    Throttled,
+    /// The panel could not be reached or answered unexpectedly.
+    Unreachable(String),
+}
+
+/// The panel's SFTP authentication endpoint.
+#[async_trait]
+pub trait PanelSftp: Send + Sync {
+    /// Forward one login and return the panel's answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the panel's refusal, or [`SftpPanelError::Unreachable`] when the
+    /// panel cannot be reached or answers unexpectedly.
+    async fn authenticate(&self, request: &SftpAuthRequest) -> Result<Value, SftpPanelError>;
+}
+
+/// Forwards SFTP logins to the panel's `/api/remote/sftp/auth` over HTTP.
+#[derive(Debug, Clone)]
+pub struct HttpPanelSftp {
+    url: String,
+    credential: String,
+    client: reqwest::Client,
+}
+
+impl HttpPanelSftp {
+    /// Build a forwarder for `base_url` using the node's `credential`.
+    #[must_use]
+    pub fn new(base_url: &str, credential: impl Into<String>) -> Self {
+        let base = base_url.trim_end_matches('/');
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            url: format!("{base}/api/remote/sftp/auth"),
+            credential: credential.into(),
+            client,
+        }
+    }
+}
+
+#[async_trait]
+impl PanelSftp for HttpPanelSftp {
+    async fn authenticate(&self, request: &SftpAuthRequest) -> Result<Value, SftpPanelError> {
+        let response = self
+            .client
+            .post(&self.url)
+            .bearer_auth(&self.credential)
+            .json(request)
+            .send()
+            .await
+            .map_err(|error| SftpPanelError::Unreachable(error.to_string()))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::OK {
+            return response
+                .json::<Value>()
+                .await
+                .map_err(|error| SftpPanelError::Unreachable(error.to_string()));
+        }
+        match status.as_u16() {
+            401 => Err(SftpPanelError::InvalidCredentials),
+            403 => Err(SftpPanelError::Denied),
+            429 => Err(SftpPanelError::Throttled),
+            _ => Err(SftpPanelError::Unreachable(format!(
+                "the panel answered HTTP {status}"
+            ))),
+        }
+    }
 }
 
 impl Shim {
-    /// Validate one SFTP login and update the failure throttle and activity log.
-    pub(crate) fn authenticate_sftp(
+    /// Forward one SFTP login to the panel.
+    pub(crate) async fn authenticate_sftp(
         &self,
-        caller: &str,
         request: &SftpRequest,
-    ) -> Result<Value, SftpFailure> {
-        let now = self.now();
-        let key = request.username.as_str();
-        if self.sftp_throttled(key, now) {
-            return Err(SftpFailure::Throttled);
-        }
-
-        match self.validate_sftp(caller, request) {
-            Ok(response) => {
-                self.clear_sftp_failures(key);
-                Ok(response)
-            }
-            Err(failure) => {
-                self.record_sftp_failure(key, now);
-                if let SftpFailure::Denied { server, user } = &failure {
-                    self.record_activity(ActivityEvent {
-                        event: "server:sftp.deny".to_owned(),
-                        server: server.clone(),
-                        user: Some(user.clone()),
-                        ip: Some(request.ip.clone()),
-                        properties: json!({ "reason": "the user lacks file.sftp" }),
-                    });
-                }
-                Err(failure)
-            }
-        }
-    }
-
-    fn validate_sftp(&self, caller: &str, request: &SftpRequest) -> Result<Value, SftpFailure> {
-        let Some((username, server_ref)) = request.username.rsplit_once('.') else {
-            return Err(SftpFailure::InvalidCredentials);
+    ) -> Result<Value, SftpPanelError> {
+        let Some(panel) = self.panel_sftp.as_ref() else {
+            return Err(SftpPanelError::Unreachable(
+                "the panel SFTP endpoint is not configured".to_owned(),
+            ));
         };
-
-        // The username names a server on the calling node, by full uuid or
-        // short identifier; another node's server is not visible here.
-        let server = {
-            let servers = self.servers.read().unwrap_or_else(PoisonError::into_inner);
-            servers
-                .values()
-                .find(|entry| {
-                    entry.node == caller
-                        && (entry.record.uuid == server_ref || entry.short_id == server_ref)
-                })
-                .map(|entry| entry.record.uuid.clone())
-        }
-        .ok_or(SftpFailure::InvalidCredentials)?;
-
-        let account = {
-            let accounts = self
-                .sftp_accounts
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            accounts
-                .iter()
-                .find(|account| account.username == username && account.server == server)
-                .cloned()
-        }
-        .ok_or(SftpFailure::InvalidCredentials)?;
-
-        let authenticated = match request.kind.as_str() {
-            "public_key" => account
-                .ssh_keys
-                .iter()
-                .any(|key| key.trim() == request.password.trim()),
-            "password" => account
-                .password
-                .as_deref()
-                .is_some_and(|password| password == request.password),
-            _ => false,
+        let forwarded = SftpAuthRequest {
+            kind: request.kind.clone(),
+            username: request.username.clone(),
+            password: request.password.clone(),
+            ip: (!request.ip.is_empty()).then(|| request.ip.clone()),
         };
-        if !authenticated {
-            return Err(SftpFailure::InvalidCredentials);
-        }
-
-        match &account.access {
-            SftpAccess::Owner | SftpAccess::Admin => Ok(json!({
-                "server": server,
-                "user": account.username,
-                "permissions": ["*"],
-            })),
-            SftpAccess::Subuser { permissions } => {
-                if !permissions
-                    .iter()
-                    .any(|permission| permission == "file.sftp")
-                {
-                    return Err(SftpFailure::Denied {
-                        server,
-                        user: account.username,
-                    });
-                }
-                Ok(json!({
-                    "server": server,
-                    "user": account.username,
-                    "permissions": permissions,
-                }))
-            }
-        }
-    }
-
-    fn sftp_throttled(&self, key: &str, now: Timestamp) -> bool {
-        let mut failures = self
-            .sftp_failures
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(entries) = failures.get_mut(key) else {
-            return false;
-        };
-        let cutoff = now - SignedDuration::from_secs(SFTP_FAILURE_WINDOW_SECS);
-        entries.retain(|at| *at > cutoff);
-        entries.len() >= SFTP_FAILURE_LIMIT
-    }
-
-    fn record_sftp_failure(&self, key: &str, now: Timestamp) {
-        self.sftp_failures
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.to_owned())
-            .or_default()
-            .push(now);
-    }
-
-    fn clear_sftp_failures(&self, key: &str) {
-        self.sftp_failures
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(key);
+        panel.authenticate(&forwarded).await
     }
 }

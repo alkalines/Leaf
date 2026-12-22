@@ -17,7 +17,7 @@ use app_servers::service::{Actor, NewServer};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_access::ServerPermission;
@@ -216,8 +216,13 @@ pub struct CreateServer {
     /// Maximum backups; zero means none.
     #[serde(default)]
     pub backup_limit: Option<u32>,
+    /// The Incus pool an administrator chose for the root disk, when any.
+    #[serde(default)]
+    pub pool: Option<String>,
+    /// The storage location an administrator chose for game data, when any.
+    #[serde(default)]
+    pub location: Option<String>,
 }
-
 /// What an owner changes about a server.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateServer {
@@ -955,6 +960,8 @@ pub async fn create(
                 egg_id: egg.as_ref().map(domain_eggs::Egg::id),
                 startup,
                 egg_variables,
+                pool: request.pool,
+                location: request.location,
             },
         )
         .await
@@ -1599,6 +1606,14 @@ pub async fn console(
             ServerPermission::ControlConsole,
         ])
         .map_err(ApiError::from)?;
+    if let Some(ticket) = state
+        .servers
+        .console_ticket_handoff(&server, false)
+        .await
+        .map_err(ApiError::from)?
+    {
+        return Ok(Json(console::DataPortTicketView::from(ticket)).into_response());
+    }
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))
@@ -2318,6 +2333,11 @@ pub async fn add_allocation(
             .await
             .map_err(ApiError::from)?;
     }
+    state
+        .firewall
+        .reapply(server.id())
+        .await
+        .map_err(ApiError::from)?;
     http_core::record_server_activity(
         &state,
         &user.audit(),
@@ -2504,6 +2524,11 @@ pub async fn release_allocation(
                 .map_err(ApiError::from)?;
         }
     }
+    state
+        .firewall
+        .reapply(server.id())
+        .await
+        .map_err(ApiError::from)?;
     http_core::record_server_activity(
         &state,
         &actor.audit,
@@ -3651,6 +3676,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             console::KeymapRequest,
             console::VncPasswordRequest,
             console::VncSessionView,
+            console::DataPortTicketView,
             console::ConsoleSessionView,
             schedules::CreateSchedule,
             schedules::UpdateSchedule,

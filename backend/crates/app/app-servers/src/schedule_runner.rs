@@ -148,10 +148,9 @@ impl ScheduleRunner {
         let Some(server) = self.servers.find_by_id(schedule.server_id()).await? else {
             return Ok(());
         };
-        if schedule.is_online_only() && !self.server_online(&server).await {
+        if schedule.is_online_only() && !self.server_online(&server).await? {
             return Ok(());
         }
-
         let tasks = self.schedules.list_tasks(schedule.id()).await?;
         let started = self.clock.now();
         for task in tasks {
@@ -194,17 +193,18 @@ impl ScheduleRunner {
         }
     }
 
-    /// Online-only schedules require the node to report the instance running.
-    async fn server_online(&self, server: &Server) -> bool {
+    /// Online-only schedules require the node's last snapshot to report the
+    /// instance running; the runner never reads the instance state on demand.
+    async fn server_online(&self, server: &Server) -> Result<bool, DomainError> {
         let Some(provider_id) = server.provider_id() else {
-            return false;
+            return Ok(false);
         };
-        let gateway = self.gateway.clone();
-        let parity: &dyn NodeGatewayParity = gateway.as_ref();
-        matches!(
-            parity.instance_state(server.node_id(), provider_id).await,
-            Ok(InstanceState::Running)
-        )
+        let Some(node) = self.nodes.find_by_id(server.node_id()).await? else {
+            return Ok(false);
+        };
+        Ok(node.reported_instances().iter().any(|instance| {
+            instance.provider_id == provider_id && instance.state == InstanceState::Running
+        }))
     }
 
     async fn in_conflict(&self, server: &Server) -> Result<bool, DomainError> {

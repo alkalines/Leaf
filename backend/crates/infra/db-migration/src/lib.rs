@@ -40,6 +40,8 @@ pub mod m20261225_000001_unify_audit_logs;
 pub mod m20261226_000001_drop_distributions;
 pub mod m20261227_000001_node_snapshot_inventory;
 pub mod m20261227_000002_node_desired_config;
+pub mod m20261228_000001_server_placement;
+pub mod m20261228_000002_node_firewall_state;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -87,6 +89,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_000001_drop_distributions::Migration),
             Box::new(m20261227_000001_node_snapshot_inventory::Migration),
             Box::new(m20261227_000002_node_desired_config::Migration),
+            Box::new(m20261228_000001_server_placement::Migration),
+            Box::new(m20261228_000002_node_firewall_state::Migration),
         ]
     }
 }

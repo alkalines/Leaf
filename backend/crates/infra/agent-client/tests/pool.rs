@@ -83,6 +83,7 @@ impl Agent {
             host: "127.0.0.1".to_owned(),
             port: self.port,
             server_name: "node-1".to_owned(),
+            data_base_url: String::new(),
         }
     }
 }
@@ -407,9 +408,10 @@ fn game_request() -> domain_nodes::gateway::InstanceRequest {
         iso_id: None,
         skip_install_scripts: false,
         extras: std::collections::BTreeMap::new(),
+        pool: None,
+        location: None,
     }
 }
-
 #[tokio::test]
 async fn long_running_actions_forward_the_operation_progress() {
     let fixture = Fixture::new();

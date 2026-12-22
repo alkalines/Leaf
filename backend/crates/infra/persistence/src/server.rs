@@ -101,6 +101,7 @@ impl ServerRepository for PgServerRepository {
             egg_id: Set(server.egg_id().map(|id| id.as_uuid())),
             startup: Set(server.startup().map(str::to_owned)),
             egg_variables: Set(to_json(server.egg_variables())),
+            placement: Set(placement_to_json(server)),
         }
         .insert(&self.connection)
         .await
@@ -189,6 +190,7 @@ impl ServerRepository for PgServerRepository {
         active.egg_id = Set(server.egg_id().map(|id| id.as_uuid()));
         active.startup = Set(server.startup().map(str::to_owned));
         active.egg_variables = Set(to_json(server.egg_variables()));
+        active.placement = Set(placement_to_json(server));
         active
             .update(&self.connection)
             .await
@@ -668,6 +670,7 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
     server.set_egg_id(row.egg_id.map(EggId::from_uuid));
     server.set_startup(row.startup);
     server.set_egg_variables(from_json(&row.egg_variables));
+    server.set_placement(placement_from_json(&row.placement));
     Ok(server)
 }
 
@@ -826,5 +829,15 @@ fn to_json(extras: &std::collections::BTreeMap<String, String>) -> serde_json::V
 
 /// Decode the extras, treating a malformed column as empty.
 fn from_json(value: &serde_json::Value) -> std::collections::BTreeMap<String, String> {
+    serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
+/// Encode the server's placement as json.
+fn placement_to_json(server: &Server) -> serde_json::Value {
+    serde_json::to_value(server.placement()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Decode the server's placement, treating a malformed column as empty.
+fn placement_from_json(value: &serde_json::Value) -> domain_servers::ServerPlacement {
     serde_json::from_value(value.clone()).unwrap_or_default()
 }

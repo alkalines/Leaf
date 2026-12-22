@@ -12,6 +12,7 @@ use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
 use crate::limits::{FeatureLimits, ResourceLimits};
 use crate::owner::ServerOwner;
+use crate::placement::ServerPlacement;
 use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
 use crate::status::ServerStatus;
@@ -113,6 +114,8 @@ pub struct Server {
     startup: Option<String>,
     #[serde(default)]
     egg_variables: BTreeMap<String, String>,
+    #[serde(default)]
+    placement: ServerPlacement,
 }
 
 impl Server {
@@ -181,7 +184,19 @@ impl Server {
             egg_id: None,
             startup: None,
             egg_variables: BTreeMap::new(),
+            placement: ServerPlacement::default(),
         })
+    }
+
+    /// Where the server lives on its node.
+    #[must_use]
+    pub fn placement(&self) -> &ServerPlacement {
+        &self.placement
+    }
+
+    /// Record where the server lives on its node.
+    pub fn set_placement(&mut self, placement: ServerPlacement) {
+        self.placement = placement;
     }
 
     /// The server identifier.

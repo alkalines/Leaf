@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 
 mod actions;
 mod parity;
+mod relay;
 
 /// The panel's certificate material, PEM encoded.
 #[derive(Debug, Clone)]
@@ -80,6 +81,8 @@ pub struct NodeAddress {
     pub port: u16,
     /// The name the node's certificate was issued for.
     pub server_name: String,
+    /// The browser-facing data endpoint's public base URL.
+    pub data_base_url: String,
 }
 
 impl NodeAddress {
@@ -652,6 +655,7 @@ impl NodeGateway for AgentPool {
                     free_bytes: location.free_bytes,
                 })
                 .collect(),
+            firewall: firewall_from_api(snapshot.firewall),
         })
     }
 
@@ -721,6 +725,9 @@ impl NodeGateway for AgentPool {
         if request.skip_install_scripts {
             extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
         }
+        if let Some(location) = &request.location {
+            extras.insert("location".to_owned(), location.clone());
+        }
         let body = CreateInstanceRequest {
             server_id: String::new(),
             spec: InstanceSpec {
@@ -732,7 +739,7 @@ impl NodeGateway for AgentPool {
                 extras,
                 template_id: request.template_id.clone(),
                 iso_id: request.iso_id.clone(),
-                pool: None,
+                pool: request.pool.clone(),
             },
         };
         self.run_operation_for_id(node, actions::INSTANCE_CREATE, &body, progress)
@@ -800,17 +807,17 @@ impl NodeGateway for AgentPool {
     }
 
     /// Console bytes travel on the node's data port, not on the action
-    /// endpoint; the panel relay reaches that port directly.
+    /// endpoint; the panel relay connects to that port with its own client
+    /// certificate.
     async fn open_console(
         &self,
-        _node: NodeId,
-        _provider_id: &str,
-        _input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
-        _output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
+        node: NodeId,
+        provider_id: &str,
+        input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError> {
-        Err(DomainError::unsupported(
-            "console relay over the action endpoint; console bytes travel on the node data port",
-        ))
+        self.open_console_relay(node, provider_id, input, output)
+            .await
     }
 
     async fn drain_activity(
@@ -834,5 +841,58 @@ impl NodeGateway for AgentPool {
                 timestamp: record.timestamp,
             })
             .collect())
+    }
+}
+
+fn firewall_from_api(status: agent_api::FirewallStatus) -> domain_nodes::FirewallStatus {
+    domain_nodes::FirewallStatus {
+        available: status.available,
+        error: status.error.map(|error| error.message().to_owned()),
+        instances: status
+            .instances
+            .into_iter()
+            .map(|instance| domain_nodes::InstanceFirewallState {
+                provider_id: instance.provider_id,
+                kind: instance.kind.as_str().to_owned(),
+                public_ip: instance.public_ip,
+                public_ipv6: instance.public_ipv6,
+                public_ipv6_prefix: instance.public_ipv6_prefix,
+                private_cidr: instance.private_cidr,
+                private_ip: instance.private_ip,
+                private_cidr_v6: instance.private_cidr_v6,
+                private_ip_v6: instance.private_ip_v6,
+                enabled: instance.enabled,
+                public_ports: instance
+                    .public_ports
+                    .into_iter()
+                    .map(|port| domain_nodes::PublicPort {
+                        protocol: port.protocol,
+                        port: port.port,
+                    })
+                    .collect(),
+                rules: instance
+                    .rules
+                    .into_iter()
+                    .map(|rule| domain_nodes::gateway::FirewallRuleSpec {
+                        action: rule.action,
+                        protocol: rule.protocol,
+                        source: rule.source,
+                        destination: rule.destination,
+                        ports: rule.ports,
+                    })
+                    .collect(),
+                mappings: instance
+                    .mappings
+                    .into_iter()
+                    .map(|mapping| domain_nodes::DynamicPortMapping {
+                        protocol: mapping.protocol,
+                        public_port: mapping.public_port,
+                        private_port: mapping.private_port,
+                        description: mapping.description,
+                        expires_at_unix_ms: mapping.expires_at_unix_ms,
+                    })
+                    .collect(),
+            })
+            .collect(),
     }
 }

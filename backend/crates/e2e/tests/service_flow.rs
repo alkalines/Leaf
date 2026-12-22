@@ -142,6 +142,8 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
                 egg_id: None,
                 startup: None,
                 egg_variables: std::collections::BTreeMap::new(),
+                pool: None,
+                location: None,
             },
         )
         .await
@@ -290,6 +292,8 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
                 egg_id: None,
                 startup: None,
                 egg_variables: std::collections::BTreeMap::new(),
+                pool: None,
+                location: None,
             },
         )
         .await

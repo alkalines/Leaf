@@ -2,10 +2,10 @@
 
 use std::str::FromStr;
 
-use app_storage::{NewPool, NewVolume};
+use app_storage::{NewNodePool, NewPool, NewVolume, PoolSource, UpdateNodePool};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get as route_get, post as route_post};
+use axum::routing::{delete, get as route_get, patch as route_patch, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_storage::{
@@ -50,6 +50,63 @@ pub struct CreatePool {
     pub kind: String,
     /// The path or backend configuration.
     pub path: String,
+}
+
+/// Where an Incus storage pool keeps its data.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct PoolSourceView {
+    /// `directory`, `zfs_dataset`, `lvm_volume_group`, or `ceph_pool`.
+    pub kind: String,
+    /// The host directory path for a directory pool.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The ZFS dataset name.
+    #[serde(default)]
+    pub dataset: Option<String>,
+    /// The LVM volume group name.
+    #[serde(default)]
+    pub volume_group: Option<String>,
+    /// The Ceph pool name.
+    #[serde(default)]
+    pub pool: Option<String>,
+}
+
+/// What an administrator posts to create a pool on a node.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateNodePool {
+    /// The pool name.
+    pub name: String,
+    /// The Incus driver: `dir`, `zfs`, `lvm`, or `ceph`.
+    pub driver: String,
+    /// Where the pool keeps its data.
+    pub source: PoolSourceView,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: std::collections::BTreeMap<String, String>,
+}
+
+/// What an administrator posts to update a pool on a node.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateNodePoolRequest {
+    /// A replacement source, when it changes.
+    #[serde(default)]
+    pub source: Option<PoolSourceView>,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: std::collections::BTreeMap<String, String>,
+}
+
+/// One storage pool as a node reports it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodePoolView {
+    /// The pool name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// Total space in bytes, when known.
+    pub total_bytes: Option<u64>,
+    /// Used space in bytes, when known.
+    pub used_bytes: Option<u64>,
 }
 
 /// One storage server as the API renders it.
@@ -349,6 +406,144 @@ pub async fn refresh_capacity(
     state
         .storage
         .refresh_capacity(node)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /storage/nodes/{id}/pools`: the pools a node reports.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator and propagates node failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/storage/nodes/{id}/pools",
+    operation_id = "listNodeStoragePools",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = Vec<NodePoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn list_node_pools(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<NodePoolView>>, ApiError> {
+    actor.require(Permission::StorageList)?;
+    let pools = state
+        .storage
+        .list_node_pools(parse_node(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(
+        pools
+            .iter()
+            .map(|pool| NodePoolView {
+                name: pool.name.clone(),
+                driver: pool.kind.clone(),
+                total_bytes: pool.total_bytes,
+                used_bytes: pool.used_bytes,
+            })
+            .collect(),
+    ))
+}
+
+/// `POST /storage/nodes/{id}/pools`: create an Incus pool on a node.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `409` for an existing pool, `422`
+/// for invalid fields, and `503` when the node is unreachable.
+#[utoipa::path(
+    post,
+    path = "/api/v1/storage/nodes/{id}/pools",
+    operation_id = "createNodeStoragePool",
+    request_body = CreateNodePool,
+    params(("id" = String, description = "The node id")),
+    responses((status = 201, body = PoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 422, description = "validation"), (status = 503, description = "node unreachable"))
+)]
+pub async fn create_node_pool(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CreateNodePool>,
+) -> Result<(StatusCode, Json<PoolView>), ApiError> {
+    actor.require(Permission::StorageCreate)?;
+    let source = parse_pool_source(&request.source)?;
+    let pool = state
+        .storage
+        .create_node_pool(
+            parse_node(&id)?,
+            NewNodePool {
+                name: request.name,
+                driver: request.driver,
+                source,
+                configuration: request.configuration,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(pool_view(&pool))))
+}
+
+/// `PATCH /storage/nodes/{id}/pools/{name}`: update an Incus pool on a node.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool, `422` for
+/// invalid fields, and `503` when the node is unreachable.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/storage/nodes/{id}/pools/{name}",
+    operation_id = "updateNodeStoragePool",
+    request_body = UpdateNodePoolRequest,
+    params(("id" = String, description = "The node id"), ("name" = String, description = "The pool name")),
+    responses((status = 200, body = PoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"), (status = 503, description = "node unreachable"))
+)]
+pub async fn update_node_pool(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+    Json(request): Json<UpdateNodePoolRequest>,
+) -> Result<Json<PoolView>, ApiError> {
+    actor.require(Permission::StorageUpdate)?;
+    let source = request.source.as_ref().map(parse_pool_source).transpose()?;
+    let pool = state
+        .storage
+        .update_node_pool(
+            parse_node(&id)?,
+            &name,
+            UpdateNodePool {
+                source,
+                configuration: request.configuration,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
+}
+
+/// `DELETE /storage/nodes/{id}/pools/{name}`: delete an Incus pool on a node.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `409` when the pool holds volumes,
+/// and `503` when the node is unreachable.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/storage/nodes/{id}/pools/{name}",
+    operation_id = "deleteNodeStoragePool",
+    params(("id" = String, description = "The node id"), ("name" = String, description = "The pool name")),
+    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 503, description = "node unreachable"))
+)]
+pub async fn delete_node_pool(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::StorageDelete)?;
+    state
+        .storage
+        .delete_node_pool(parse_node(&id)?, &name)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -866,6 +1061,35 @@ fn parse_server(id: &str) -> Result<ServerId, ApiError> {
         .map_err(|_| ApiError::bad_request("malformed server id"))
 }
 
+fn parse_pool_source(view: &PoolSourceView) -> Result<PoolSource, ApiError> {
+    let missing = |field: &'static str| {
+        ApiError::from(leaf_kernel::error::DomainError::validation(
+            field, "missing",
+        ))
+    };
+    match view.kind.as_str() {
+        "directory" => Ok(PoolSource::Directory {
+            path: view.path.clone().ok_or_else(|| missing("path"))?,
+        }),
+        "zfs_dataset" => Ok(PoolSource::ZfsDataset {
+            dataset: view.dataset.clone().ok_or_else(|| missing("dataset"))?,
+        }),
+        "lvm_volume_group" => Ok(PoolSource::LvmVolumeGroup {
+            volume_group: view
+                .volume_group
+                .clone()
+                .ok_or_else(|| missing("volume_group"))?,
+        }),
+        "ceph_pool" => Ok(PoolSource::CephPool {
+            pool: view.pool.clone().ok_or_else(|| missing("pool"))?,
+        }),
+        other => Err(ApiError::from(leaf_kernel::error::DomainError::validation(
+            "kind",
+            format!("unknown pool source kind `{other}`"),
+        ))),
+    }
+}
+
 fn pool_view(pool: &StoragePool) -> PoolView {
     let capacity = pool.capacity();
     PoolView {
@@ -973,6 +1197,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/volumes/{id}", delete(delete_volume))
         .route("/api/v1/volumes/{id}/resize", route_post(resize_volume))
+        .route(
+            "/api/v1/storage/nodes/{id}/pools",
+            route_get(list_node_pools).post(create_node_pool),
+        )
+        .route(
+            "/api/v1/storage/nodes/{id}/pools/{name}",
+            route_patch(update_node_pool).delete(delete_node_pool),
+        )
         .route("/api/v1/volumes/{id}/attach", route_post(attach_volume))
         .route("/api/v1/volumes/{id}/detach", route_post(detach_volume))
         .route("/api/v1/servers/{id}/volumes", route_get(server_volumes))
@@ -1000,6 +1232,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_pool,
             refresh_capacity,
             list_storage_servers,
+            list_node_pools,
+            create_node_pool,
+            update_node_pool,
+            delete_node_pool,
             create_storage_server,
             list_volumes,
             create_volume,
@@ -1019,6 +1255,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             PoolView,
             CreatePool,
             StorageServerView,
+            PoolSourceView,
+            CreateNodePool,
+            UpdateNodePoolRequest,
+            NodePoolView,
             CreateStorageServer,
             VolumeView,
             CreateVolume,

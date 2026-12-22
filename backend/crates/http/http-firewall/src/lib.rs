@@ -1,7 +1,7 @@
 //! `/firewall`: plans, application to servers, server rules, and node firewall
 //! status.
 
-use app_firewall::NewFirewallPlan;
+use app_firewall::{DynamicPortMapping, NewFirewallPlan, PublicPort, ServerFirewallState};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_firewall::{
     BulkApplyReport, FirewallPlan, FirewallPlanId, FirewallRule, NodeFirewall, PlanScope,
-    PortRange, Protocol, RuleAction, ServerFirewall,
+    PortRange, Protocol, RuleAction,
 };
 use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
@@ -97,6 +97,30 @@ pub struct BulkFailureView {
     pub reason: String,
 }
 
+/// One public port the node firewall forwards.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PublicPortView {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// The public port.
+    pub port: u16,
+}
+
+/// One active dynamic port mapping.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MappingView {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Port exposed on the public address.
+    pub public_port: u16,
+    /// Port on the instance's private address.
+    pub private_port: u16,
+    /// Human-readable description.
+    pub description: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: u64,
+}
+
 /// One server's firewall as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ServerFirewallView {
@@ -106,8 +130,16 @@ pub struct ServerFirewallView {
     pub node_id: String,
     /// The applied plan, when any.
     pub plan_id: Option<String>,
-    /// The effective rules.
+    /// The effective rules, from the node's report when available.
     pub rules: Vec<RuleView>,
+    /// Whether the node reports filtering enabled; absent when not reported.
+    pub enabled: Option<bool>,
+    /// The forwarded public ports the node reports.
+    pub forwarded_ports: Vec<PublicPortView>,
+    /// The active dynamic mappings the node reports.
+    pub mappings: Vec<MappingView>,
+    /// The node's last refusal of a rule set, when it rejected one.
+    pub refusal: Option<String>,
 }
 
 /// One node's firewall as the API renders it.
@@ -288,12 +320,17 @@ pub async fn apply_plan(
         .server_id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    let firewall = state
+    let _ = state
         .firewall
         .apply_plan(id, server, actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(server_firewall_view(&firewall)))
+    let view_state = state
+        .firewall
+        .server_firewall_state(server)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(server_firewall_view(&view_state)))
 }
 
 /// `POST /firewall/plans/{id}/bulk-apply`: apply a plan to several servers.
@@ -352,12 +389,12 @@ pub async fn server_firewall(
 ) -> Result<Json<ServerFirewallView>, ApiError> {
     let server = parse_server(&id)?;
     let _ = user.server_access(&state, server).await?;
-    let firewall = state
+    let view_state = state
         .firewall
-        .server_firewall(server)
+        .server_firewall_state(server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(server_firewall_view(&firewall)))
+    Ok(Json(server_firewall_view(&view_state)))
 }
 
 /// `PUT /servers/{id}/firewall/rules`: replace a server's rules directly.
@@ -387,12 +424,17 @@ pub async fn set_server_rules(
         .iter()
         .map(parse_rule)
         .collect::<Result<Vec<_>, _>>()?;
-    let firewall = state
+    let _ = state
         .firewall
         .set_server_rules(server, rules)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(server_firewall_view(&firewall)))
+    let view_state = state
+        .firewall
+        .server_firewall_state(server)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(server_firewall_view(&view_state)))
 }
 
 /// `DELETE /servers/{id}/firewall`: remove the plan and clear the node's rules.
@@ -572,12 +614,52 @@ fn plan_view(plan: &FirewallPlan) -> FirewallPlanView {
     }
 }
 
-fn server_firewall_view(firewall: &ServerFirewall) -> ServerFirewallView {
+fn server_firewall_view(state: &ServerFirewallState) -> ServerFirewallView {
+    let firewall = &state.firewall;
+    let reported = state.reported.as_ref();
+    let rules = match reported {
+        Some(reported) => reported
+            .rules
+            .iter()
+            .map(|rule| RuleView {
+                action: rule.action.clone(),
+                protocol: rule.protocol.clone(),
+                source: rule.source.clone(),
+                destination: rule.destination.clone(),
+                ports: rule.ports.clone(),
+            })
+            .collect(),
+        None => firewall.rules().iter().map(rule_view).collect(),
+    };
     ServerFirewallView {
         server_id: firewall.server_id().to_string(),
         node_id: firewall.node_id().to_string(),
         plan_id: firewall.plan_id().map(|id| id.to_string()),
-        rules: firewall.rules().iter().map(rule_view).collect(),
+        rules,
+        enabled: reported.map(|reported| reported.enabled),
+        forwarded_ports: reported.map_or_default(|reported| {
+            reported.public_ports.iter().map(public_port_view).collect()
+        }),
+        mappings: reported
+            .map_or_default(|reported| reported.mappings.iter().map(mapping_view).collect()),
+        refusal: firewall.refusal().map(ToOwned::to_owned),
+    }
+}
+
+fn public_port_view(port: &PublicPort) -> PublicPortView {
+    PublicPortView {
+        protocol: port.protocol.clone(),
+        port: port.port,
+    }
+}
+
+fn mapping_view(mapping: &DynamicPortMapping) -> MappingView {
+    MappingView {
+        protocol: mapping.protocol.clone(),
+        public_port: mapping.public_port,
+        private_port: mapping.private_port,
+        description: mapping.description.clone(),
+        expires_at_unix_ms: mapping.expires_at_unix_ms,
     }
 }
 
@@ -669,6 +751,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             BulkApplyView,
             BulkFailureView,
             ServerFirewallView,
+            PublicPortView,
+            MappingView,
             NodeFirewallView,
             SetNodeEnabled
         ))

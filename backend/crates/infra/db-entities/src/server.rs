@@ -73,6 +73,8 @@ pub struct Model {
     pub startup: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub egg_variables: Json,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub placement: Json,
 }
 
 /// A server points at its owner and node; the repository filters by the id

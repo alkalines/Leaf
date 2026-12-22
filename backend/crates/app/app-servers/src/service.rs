@@ -176,6 +176,10 @@ pub struct NewServer {
     pub egg_variables: std::collections::BTreeMap<String, String>,
     /// Feature quotas the server carries.
     pub feature_limits: domain_servers::FeatureLimits,
+    /// The Incus pool an administrator chose for the root disk, when any.
+    pub pool: Option<String>,
+    /// The storage location an administrator chose for game data, when any.
+    pub location: Option<String>,
 }
 
 /// What an administrator supplies to create a server from an exported
@@ -686,6 +690,14 @@ impl ServerService {
                 })?,
         };
 
+        let chosen_placement = Self::choose_placement(
+            &node,
+            new.kind,
+            &new.spec,
+            new.pool.as_deref(),
+            new.location.as_deref(),
+            actor.is_admin,
+        )?;
         let mut server = Server::new(
             ServerId::new(),
             owner,
@@ -694,6 +706,7 @@ impl ServerService {
             new.kind,
             new.spec,
         )?;
+        server.set_placement(chosen_placement);
         if let Some(hostname) = new.hostname {
             server.set_hostname(hostname)?;
         }
@@ -798,8 +811,89 @@ impl ServerService {
             startup: configuration.startup().map(ToOwned::to_owned),
             egg_variables: configuration.egg_variables().clone(),
             feature_limits: configuration.feature_limits(),
+            pool: None,
+            location: None,
         };
         self.create(actor, request).await
+    }
+
+    /// Choose the server's placement from the node's reported storage.
+    ///
+    /// An administrator's explicit choice wins after validating it exists for
+    /// the server's purpose. Otherwise the panel picks the location with the
+    /// most free space that fits the disk, skipping full ones. A node with no
+    /// reported location for the purpose records no placement.
+    fn choose_placement(
+        node: &domain_nodes::Node,
+        kind: ServerKind,
+        spec: &ServerSpec,
+        chosen_pool: Option<&str>,
+        chosen_location: Option<&str>,
+        is_admin: bool,
+    ) -> Result<domain_servers::ServerPlacement, DomainError> {
+        let purpose = if kind == ServerKind::Game {
+            domain_nodes::StorageLocationPurpose::GameData
+        } else {
+            domain_nodes::StorageLocationPurpose::InstanceDisks
+        };
+        let explicit = if kind == ServerKind::Game {
+            chosen_location
+        } else {
+            chosen_pool
+        };
+        if explicit.is_some() && !is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let field = if kind == ServerKind::Game {
+            "location"
+        } else {
+            "pool"
+        };
+        let chosen = if let Some(name) = explicit {
+            let exists = node
+                .storage_locations()
+                .iter()
+                .any(|location| location.name == name && location.purpose == purpose)
+                || node
+                    .location_inventory()
+                    .iter()
+                    .any(|location| location.name == name && location.purpose == purpose);
+            if !exists {
+                return Err(DomainError::validation(
+                    field,
+                    "not a storage location on the node for this server",
+                ));
+            }
+            Some(name.to_owned())
+        } else {
+            let required = spec.disk_gb().saturating_mul(1_073_741_824);
+            let candidates: Vec<&domain_nodes::LocationSnapshot> = node
+                .location_inventory()
+                .iter()
+                .filter(|location| location.purpose == purpose)
+                .collect();
+            if candidates.is_empty() {
+                None
+            } else {
+                let best = candidates
+                    .into_iter()
+                    .filter(|location| location.free_bytes.is_some_and(|free| free >= required))
+                    .max_by_key(|location| location.free_bytes);
+                match best {
+                    Some(location) => Some(location.name.clone()),
+                    None => {
+                        return Err(DomainError::conflict(
+                            "no storage location has enough free space",
+                        ));
+                    }
+                }
+            }
+        };
+        if kind == ServerKind::Game {
+            domain_servers::ServerPlacement::new(None, chosen)
+        } else {
+            domain_servers::ServerPlacement::new(chosen, None)
+        }
     }
 
     /// Create a server from a successful backup and queue its restore for after

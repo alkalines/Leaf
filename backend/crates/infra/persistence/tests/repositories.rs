@@ -161,6 +161,7 @@ async fn pg_node_repository_persists_reported_inventory_and_instances() {
             used_bytes: Some(100),
             free_bytes: Some(400),
         }],
+        firewall: domain_nodes::FirewallStatus::default(),
     });
 
     repository.create(&node).await.expect("the node is stored");

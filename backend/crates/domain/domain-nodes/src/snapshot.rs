@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::gateway::InstanceState;
+use crate::gateway::{FirewallRuleSpec, InstanceState};
 /// Whether a storage location is a directory or a block device-level source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +179,83 @@ pub struct LocationSnapshot {
     pub free_bytes: Option<u64>,
 }
 
+/// One public port an instance's allocation opens through the node firewall.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PublicPort {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// The public port.
+    pub port: u16,
+}
+
+/// A dynamic port mapping active in the node firewall.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicPortMapping {
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Port exposed on the public address.
+    pub public_port: u16,
+    /// Port on the instance's private address.
+    pub private_port: u16,
+    /// Human-readable description.
+    #[serde(default)]
+    pub description: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: u64,
+}
+
+/// The firewall state of one instance as the node reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceFirewallState {
+    /// The provider's instance id.
+    pub provider_id: String,
+    /// The instance kind (`vm`, `container`, or `game`).
+    pub kind: String,
+    /// The assigned public IPv4 address, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ip: Option<String>,
+    /// The assigned individual public IPv6 address, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ipv6: Option<String>,
+    /// The delegated public IPv6 router prefix, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ipv6_prefix: Option<String>,
+    /// The instance's private IPv4 subnet in CIDR form.
+    pub private_cidr: String,
+    /// The instance's private IPv4 address.
+    pub private_ip: String,
+    /// The instance's private IPv6 subnet in CIDR form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_cidr_v6: Option<String>,
+    /// The instance's private IPv6 address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_ip_v6: Option<String>,
+    /// Whether filtering is enforced; false means bypass mode.
+    pub enabled: bool,
+    /// The forwarded public ports.
+    #[serde(default)]
+    pub public_ports: Vec<PublicPort>,
+    /// The rules the node applied.
+    #[serde(default)]
+    pub rules: Vec<FirewallRuleSpec>,
+    /// Active dynamic mappings.
+    #[serde(default)]
+    pub mappings: Vec<DynamicPortMapping>,
+}
+
+/// The node firewall's state in a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FirewallStatus {
+    /// Whether the firewall is usable.
+    pub available: bool,
+    /// Why the firewall is unavailable, when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Each instance's firewall state, including its active mappings.
+    #[serde(default)]
+    pub instances: Vec<InstanceFirewallState>,
+}
+
 /// The full status snapshot the panel reads on its heartbeat.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -191,4 +268,7 @@ pub struct StatusSnapshot {
     pub pools: Vec<PoolSnapshot>,
     /// Every storage location on the node.
     pub locations: Vec<LocationSnapshot>,
+    /// The firewall state with active mappings.
+    #[serde(default)]
+    pub firewall: FirewallStatus,
 }

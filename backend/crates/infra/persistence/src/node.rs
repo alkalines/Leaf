@@ -75,6 +75,7 @@ impl NodeRepository for PgNodeRepository {
             storage_locations: Set(storage_locations_to_json(node)),
             data_endpoint: Set(data_endpoint_to_json(node)),
             incus_config: Set(incus_to_json(node)),
+            firewall_state: Set(firewall_state_to_json(node)),
         }
         .insert(&self.connection)
         .await
@@ -154,6 +155,7 @@ impl NodeRepository for PgNodeRepository {
         active.storage_locations = Set(storage_locations_to_json(node));
         active.data_endpoint = Set(data_endpoint_to_json(node));
         active.incus_config = Set(incus_to_json(node));
+        active.firewall_state = Set(firewall_state_to_json(node));
         active
             .update(&self.connection)
             .await
@@ -183,6 +185,10 @@ impl NodeRepository for PgNodeRepository {
 }
 
 /// Map a row onto the domain entity, validating the values it stores.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the row-to-entity mapping restores every node column in one place"
+)]
 fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     let port = u16::try_from(row.port)
         .map_err(|_| DomainError::validation("port", "outside 1..=65535"))?;
@@ -266,6 +272,7 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
         serde_json::from_value(row.pool_inventory).unwrap_or_default(),
         serde_json::from_value(row.location_inventory).unwrap_or_default(),
     );
+    node.restore_firewall_state(serde_json::from_value(row.firewall_state).unwrap_or_default());
     let parents =
         serde_json::from_value::<Vec<String>>(row.allowed_storage_parents).unwrap_or_default();
     if !parents.is_empty() {
@@ -361,4 +368,9 @@ fn data_endpoint_to_json(node: &Node) -> serde_json::Value {
 /// Encode the desired Incus resources as json.
 fn incus_to_json(node: &Node) -> serde_json::Value {
     serde_json::to_value(node.incus()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Encode the reported firewall state as json.
+fn firewall_state_to_json(node: &Node) -> serde_json::Value {
+    serde_json::to_value(node.firewall()).unwrap_or_else(|_| serde_json::json!({}))
 }

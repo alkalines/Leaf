@@ -1017,6 +1017,7 @@ async fn build_state(
             Arc::new(PgFirewallPlanRepository::new(connection.clone())),
             Arc::new(PgServerFirewallRepository::new(connection.clone())),
             servers.clone(),
+            nodes.clone(),
             gateway.clone(),
         )
         .with_addresses(networking.clone()),
@@ -1566,6 +1567,7 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
                 host: node.hostname().to_owned(),
                 port: node.port(),
                 server_name: node.name().to_owned(),
+                data_base_url: node.data_endpoint().public_base_url.clone(),
             }))
         })
     })

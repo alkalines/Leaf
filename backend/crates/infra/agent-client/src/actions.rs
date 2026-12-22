@@ -41,6 +41,8 @@ pub(crate) const INSTANCE_LIST_VNC_KEYMAPS: &str = "instance.list_vnc_keymaps";
 pub(crate) const INSTANCE_LIST_PASSTHROUGH: &str = "instance.list_passthrough_devices";
 pub(crate) const INSTANCE_ATTACH_PASSTHROUGH: &str = "instance.attach_passthrough_device";
 pub(crate) const INSTANCE_DETACH_PASSTHROUGH: &str = "instance.detach_passthrough_device";
+pub(crate) const INSTANCE_CONSOLE_TICKET: &str = "instance.console_ticket";
+pub(crate) const INSTANCE_FILE_TICKET: &str = "instance.file_ticket";
 
 pub(crate) const INSTANCE_LIST_FILES: &str = "instance.list_files";
 pub(crate) const INSTANCE_SEARCH_FILES: &str = "instance.search_files";
@@ -77,6 +79,10 @@ pub(crate) const MEDIA_CREATE_TEMPLATE: &str = "media.create_template";
 pub(crate) const MEDIA_ATTACH_ISO: &str = "media.attach_iso";
 pub(crate) const MEDIA_DETACH_ISO: &str = "media.detach_iso";
 
+pub(crate) const INCUS_POOL_CREATE: &str = "incus.pool_create";
+pub(crate) const INCUS_POOL_UPDATE: &str = "incus.pool_update";
+pub(crate) const INCUS_POOL_DELETE: &str = "incus.pool_delete";
+pub(crate) const INCUS_POOL_CONFIG: &str = "incus.pool_config";
 pub(crate) const STORAGE_LIST_POOLS: &str = "storage.list_pools";
 pub(crate) const STORAGE_CREATE_VOLUME: &str = "storage.create_volume";
 pub(crate) const STORAGE_DELETE_VOLUME: &str = "storage.delete_volume";

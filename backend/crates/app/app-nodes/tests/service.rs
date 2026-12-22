@@ -1074,6 +1074,7 @@ async fn a_heartbeat_records_the_status_snapshot_inventory_and_instances() {
             used_bytes: Some(100),
             free_bytes: Some(400),
         }],
+        firewall: domain_nodes::FirewallStatus::default(),
     });
 
     let reported = service.heartbeat(node.id()).await.expect("the node exists");
@@ -1497,4 +1498,61 @@ async fn a_taken_location_name_is_a_conflict() {
         .expect_err("the name is taken");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn node_relay_policy_choices_are_stored_and_pushed() {
+    use domain_nodes::{DataEndpoint, DataTlsMode, RelayPolicy};
+
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+    let (service, nodes) = service_with(
+        clock,
+        gateway.clone(),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_base_directory(node_id))
+        .await
+        .expect("stored");
+
+    for policy in [
+        RelayPolicy::Fallback,
+        RelayPolicy::Always,
+        RelayPolicy::Never,
+    ] {
+        let endpoint = DataEndpoint {
+            public_base_url: "https://node-a.example.com".to_owned(),
+            console_url: None,
+            files_url: None,
+            listen_address: "127.0.0.1:7172".to_owned(),
+            tls: DataTlsMode::External,
+            relay_policy: policy,
+        };
+        let outcome = service
+            .update(
+                context(),
+                node_id,
+                NodeChanges {
+                    data_endpoint: Some(endpoint),
+                    ..NodeChanges::default()
+                },
+            )
+            .await
+            .expect("updates");
+
+        assert_eq!(outcome.node.data_endpoint().relay_policy, policy);
+        let stored = nodes
+            .find_by_id(node_id)
+            .await
+            .expect("lookup")
+            .expect("present");
+        assert_eq!(stored.data_endpoint().relay_policy, policy);
+        let pushed = gateway.pushed_configs();
+        assert_eq!(
+            pushed.last().expect("pushed").data_endpoint.relay_policy,
+            policy
+        );
+    }
 }

@@ -653,6 +653,7 @@ impl Harness {
                 Arc::new(InMemoryFirewallPlanRepository::default()),
                 Arc::new(InMemoryServerFirewallRepository::default()),
                 servers.clone(),
+                nodes.clone(),
                 gateway.clone(),
             )
             .with_addresses(networking.clone()),

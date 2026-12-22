@@ -120,6 +120,9 @@ pub struct Node {
     /// Every instance the node last reported, managed or not.
     #[serde(default)]
     reported_instances: Vec<ReportedInstance>,
+    /// The firewall state the node last reported.
+    #[serde(default)]
+    firewall_state: crate::snapshot::FirewallStatus,
     /// The storage pool inventory the node last reported.
     #[serde(default)]
     pool_inventory: Vec<PoolSnapshot>,
@@ -205,6 +208,7 @@ impl Node {
             pool_inventory: Vec::new(),
             location_inventory: Vec::new(),
             allowed_storage_parents: Vec::new(),
+            firewall_state: crate::snapshot::FirewallStatus::default(),
             storage_locations: Vec::new(),
             data_endpoint,
             incus: IncusConfig::default(),
@@ -494,6 +498,7 @@ impl Node {
         self.pool_inventory = snapshot.pools;
         self.location_inventory = snapshot.locations;
         self.reported_instances = snapshot.instances;
+        self.firewall_state = snapshot.firewall;
     }
 
     /// Restore the reported inventories and instances read from storage.
@@ -512,6 +517,17 @@ impl Node {
     #[must_use]
     pub fn reported_instances(&self) -> &[ReportedInstance] {
         &self.reported_instances
+    }
+
+    /// The firewall state the node last reported.
+    #[must_use]
+    pub fn firewall(&self) -> &crate::snapshot::FirewallStatus {
+        &self.firewall_state
+    }
+
+    /// Restore the firewall state read from storage.
+    pub fn restore_firewall_state(&mut self, firewall: crate::snapshot::FirewallStatus) {
+        self.firewall_state = firewall;
     }
 
     /// The storage pool inventory the node last reported.

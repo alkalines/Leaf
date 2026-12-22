@@ -68,6 +68,8 @@ pub struct Model {
     pub data_endpoint: Json,
     /// Desired Incus resources, as jsonb.
     pub incus_config: Json,
+    /// Reported firewall state, as jsonb.
+    pub firewall_state: Json,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

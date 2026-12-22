@@ -45,7 +45,10 @@ fn instance_request(
     configuration: Option<&ServerConfiguration>,
     egg: Option<&domain_eggs::Egg>,
 ) -> InstanceRequest {
-    let extras = crate::configuration::instance_extras(server, configuration, egg);
+    let mut extras = crate::configuration::instance_extras(server, configuration, egg);
+    if let Some(location) = server.placement().location() {
+        extras.insert("location".to_owned(), location.to_owned());
+    }
     InstanceRequest {
         kind: server.kind().as_str().to_owned(),
         cores: server.spec().cores(),
@@ -56,6 +59,8 @@ fn instance_request(
         iso_id: server.iso_id().map(|id| id.to_string()),
         skip_install_scripts: server.skip_install_scripts(),
         extras,
+        pool: server.placement().pool().map(ToOwned::to_owned),
+        location: server.placement().location().map(ToOwned::to_owned),
     }
 }
 

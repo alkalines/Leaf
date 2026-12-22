@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::sftp::{SftpFailure, SftpRequest};
+use crate::sftp::{SftpPanelError, SftpRequest};
 use crate::{InstallScript, ServerState, Shim, TransferStatus, state_from_wings};
 
 pub(crate) fn router(shim: Shim) -> Router {
@@ -484,8 +484,6 @@ async fn reset(State(shim): State<Shim>, headers: HeaderMap) -> Result<StatusCod
 #[derive(Debug, Deserialize)]
 struct WingsActivity {
     #[serde(default)]
-    user: Option<String>,
-    #[serde(default)]
     server: String,
     #[serde(default)]
     event: String,
@@ -515,7 +513,6 @@ async fn post_activity(
         shim.record_activity(crate::ActivityEvent {
             event: item.event,
             server: item.server,
-            user: item.user.filter(|user| !user.is_empty()),
             ip: (!item.ip.is_empty()).then_some(item.ip),
             properties: if item.metadata.is_null() {
                 json!({})
@@ -534,13 +531,14 @@ async fn post_sftp_auth(
     headers: HeaderMap,
     Json(request): Json<SftpRequest>,
 ) -> Result<Json<Value>, Failure> {
-    let caller = authorize(&shim, &headers)?;
+    let _caller = authorize(&shim, &headers)?;
 
-    match shim.authenticate_sftp(&caller, &request) {
+    match shim.authenticate_sftp(&request).await {
         Ok(response) => Ok(Json(response)),
-        Err(SftpFailure::Throttled) => Err(Failure::TooManyRequests),
-        Err(SftpFailure::InvalidCredentials) => Err(Failure::Unauthorized),
-        Err(SftpFailure::Denied { .. }) => Err(Failure::Forbidden),
+        Err(SftpPanelError::Throttled) => Err(Failure::TooManyRequests),
+        Err(SftpPanelError::InvalidCredentials) => Err(Failure::Unauthorized),
+        Err(SftpPanelError::Denied) => Err(Failure::Forbidden),
+        Err(SftpPanelError::Unreachable(detail)) => Err(Failure::Upstream(detail)),
     }
 }
 

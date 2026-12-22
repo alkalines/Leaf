@@ -3,7 +3,7 @@
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_servers::{ConsoleSession, ServerKind, ServerStatus};
@@ -54,6 +54,27 @@ pub struct VncSessionView {
     pub keymap: String,
     /// The websocket path, when the node serves one.
     pub websocket_path: Option<String>,
+}
+
+/// The node's data URL and ticket for a console, VNC, or file action.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DataPortTicketView {
+    /// The browser-reachable node data URL with the ticket attached.
+    pub url: String,
+    /// The single-use ticket.
+    pub ticket: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: i64,
+}
+
+impl From<domain_nodes::DataPortTicket> for DataPortTicketView {
+    fn from(ticket: domain_nodes::DataPortTicket) -> Self {
+        Self {
+            url: ticket.url,
+            ticket: ticket.ticket,
+            expires_at_unix_ms: ticket.expires_at_unix_ms,
+        }
+    }
 }
 
 /// One recorded console session.
@@ -393,6 +414,14 @@ pub async fn vnc_proxy(
     }
     if server.status() != ServerStatus::Running {
         return Err(DomainError::conflict("the virtual machine is not running").into());
+    }
+    if let Some(ticket) = state
+        .servers
+        .console_ticket_handoff(&server, true)
+        .await
+        .map_err(ApiError::from)?
+    {
+        return Ok(Json(DataPortTicketView::from(ticket)).into_response());
     }
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 

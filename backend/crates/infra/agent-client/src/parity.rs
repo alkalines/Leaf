@@ -30,8 +30,8 @@ use domain_nodes::gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
     FileContent, FileEntry, FirewallRuleSpec, InstanceConfiguration, InstanceState, MediaEntry,
     MigrateDiskSpec, MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, OsImage,
-    PassthroughDeviceInfo, PoolInfo, ProgressObserver, RaidArrayInfo, SmartDiskInfo,
-    VncSessionInfo, VolumeInfo,
+    PassthroughDeviceInfo, PoolConfig, PoolInfo, PoolSource, ProgressObserver, RaidArrayInfo,
+    SmartDiskInfo, VncSessionInfo, VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -110,7 +110,7 @@ pub(crate) fn instance_state_from_api(state: agent_api::InstanceState) -> Instan
     }
 }
 
-fn file_entry_from_api(entry: ApiFileEntry) -> FileEntry {
+pub(crate) fn file_entry_from_api(entry: ApiFileEntry) -> FileEntry {
     FileEntry {
         path: entry.path,
         name: entry.name,
@@ -362,6 +362,107 @@ impl NodeGatewayParity for AgentPool {
                 used_bytes: pool.used_bytes,
             })
             .collect())
+    }
+
+    async fn create_pool(
+        &self,
+        node: NodeId,
+        spec: &domain_nodes::gateway::NewPoolSpec,
+    ) -> Result<PoolConfig, DomainError> {
+        let request = agent_api::storage::CreatePoolRequest {
+            name: spec.name.clone(),
+            driver: spec.driver.clone(),
+            source: pool_source_to_api(&spec.source),
+            configuration: spec.configuration.clone(),
+        };
+        let response: agent_api::storage::PoolConfig = decode(
+            actions::INCUS_POOL_CREATE,
+            self.action(node, actions::INCUS_POOL_CREATE, &request)
+                .await?,
+        )?;
+        Ok(pool_config_from_api(response))
+    }
+
+    async fn update_pool(
+        &self,
+        node: NodeId,
+        name: &str,
+        source: Option<&PoolSource>,
+        configuration: &std::collections::BTreeMap<String, String>,
+    ) -> Result<PoolConfig, DomainError> {
+        let request = agent_api::storage::UpdatePoolRequest {
+            name: name.to_owned(),
+            source: source.map(pool_source_to_api),
+            configuration: configuration.clone(),
+        };
+        let response: agent_api::storage::PoolConfig = decode(
+            actions::INCUS_POOL_UPDATE,
+            self.action(node, actions::INCUS_POOL_UPDATE, &request)
+                .await?,
+        )?;
+        Ok(pool_config_from_api(response))
+    }
+
+    async fn delete_pool(&self, node: NodeId, name: &str) -> Result<(), DomainError> {
+        let request = agent_api::storage::DeletePoolRequest {
+            name: name.to_owned(),
+        };
+        self.action(node, actions::INCUS_POOL_DELETE, &request)
+            .await
+            .map(|_| ())
+    }
+
+    async fn pool_config(&self, node: NodeId, name: &str) -> Result<PoolConfig, DomainError> {
+        let request = agent_api::storage::GetPoolConfigRequest {
+            name: name.to_owned(),
+        };
+        let response: agent_api::storage::PoolConfig = decode(
+            actions::INCUS_POOL_CONFIG,
+            self.action(node, actions::INCUS_POOL_CONFIG, &request)
+                .await?,
+        )?;
+        Ok(pool_config_from_api(response))
+    }
+
+    async fn console_ticket(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        vnc: bool,
+    ) -> Result<domain_nodes::DataPortTicket, DomainError> {
+        let request = agent_api::ConsoleTicketRequest {
+            provider_id: provider_id.to_owned(),
+            vnc,
+        };
+        let ticket: agent_api::DataPortTicket = decode(
+            actions::INSTANCE_CONSOLE_TICKET,
+            self.action(node, actions::INSTANCE_CONSOLE_TICKET, &request)
+                .await?,
+        )?;
+        Ok(data_port_ticket_from_api(ticket))
+    }
+
+    async fn file_ticket(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        action: domain_nodes::FileTicketAction,
+        path: &str,
+    ) -> Result<domain_nodes::DataPortTicket, DomainError> {
+        let request = agent_api::FileTicketRequest {
+            provider_id: provider_id.to_owned(),
+            action: match action {
+                domain_nodes::FileTicketAction::Download => agent_api::FileTicketAction::Download,
+                domain_nodes::FileTicketAction::Upload => agent_api::FileTicketAction::Upload,
+            },
+            path: path.to_owned(),
+        };
+        let ticket: agent_api::DataPortTicket = decode(
+            actions::INSTANCE_FILE_TICKET,
+            self.action(node, actions::INSTANCE_FILE_TICKET, &request)
+                .await?,
+        )?;
+        Ok(data_port_ticket_from_api(ticket))
     }
 
     async fn create_volume(
@@ -844,7 +945,14 @@ impl NodeGatewayParity for AgentPool {
             public_ip: target.public_ip.clone(),
             public_ipv6: target.public_ipv6.clone(),
             public_ipv6_prefix: target.public_ipv6_prefix.clone(),
-            public_ports: Vec::new(),
+            public_ports: target
+                .public_ports
+                .iter()
+                .map(|port| agent_api::PublicPort {
+                    protocol: port.protocol.clone(),
+                    port: port.port,
+                })
+                .collect(),
             rules: rules
                 .iter()
                 .map(|rule| ApiFirewallRule {
@@ -1400,6 +1508,25 @@ impl NodeGatewayParity for AgentPool {
         Ok(file_entry_from_api(response.entry))
     }
 
+    async fn relay_download_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        AgentPool::relay_download_file(self, node, provider_id, path).await
+    }
+
+    async fn relay_upload_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        AgentPool::relay_upload_file(self, node, provider_id, path, content).await
+    }
+
     async fn create_backup(
         &self,
         node: NodeId,
@@ -1526,5 +1653,48 @@ impl NodeGatewayParity for AgentPool {
                 .await?,
         )?;
         Ok(response.content)
+    }
+}
+
+fn pool_source_to_api(source: &PoolSource) -> agent_api::PoolSource {
+    match source {
+        PoolSource::Directory { path } => agent_api::PoolSource::Directory { path: path.clone() },
+        PoolSource::ZfsDataset { dataset } => agent_api::PoolSource::ZfsDataset {
+            dataset: dataset.clone(),
+        },
+        PoolSource::LvmVolumeGroup { volume_group } => agent_api::PoolSource::LvmVolumeGroup {
+            volume_group: volume_group.clone(),
+        },
+        PoolSource::CephPool { pool } => agent_api::PoolSource::CephPool { pool: pool.clone() },
+    }
+}
+
+fn pool_source_from_api(source: agent_api::PoolSource) -> PoolSource {
+    match source {
+        agent_api::PoolSource::Directory { path } => PoolSource::Directory { path },
+        agent_api::PoolSource::ZfsDataset { dataset } => PoolSource::ZfsDataset { dataset },
+        agent_api::PoolSource::LvmVolumeGroup { volume_group } => {
+            PoolSource::LvmVolumeGroup { volume_group }
+        }
+        agent_api::PoolSource::CephPool { pool } => PoolSource::CephPool { pool },
+    }
+}
+
+fn pool_config_from_api(config: agent_api::storage::PoolConfig) -> PoolConfig {
+    PoolConfig {
+        name: config.name,
+        driver: config.driver,
+        source: pool_source_from_api(config.source),
+        configuration: config.configuration,
+        total_bytes: config.total_bytes,
+        used_bytes: config.used_bytes,
+    }
+}
+
+fn data_port_ticket_from_api(ticket: agent_api::DataPortTicket) -> domain_nodes::DataPortTicket {
+    domain_nodes::DataPortTicket {
+        url: ticket.url,
+        ticket: ticket.ticket,
+        expires_at_unix_ms: ticket.expires_at_unix_ms,
     }
 }

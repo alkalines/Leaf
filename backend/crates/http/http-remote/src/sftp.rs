@@ -4,7 +4,9 @@ use app_access::{SftpLoginOutcome, SftpLoginRequest};
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
+use domain_audit::{ActivityDraft, AuditEvent, AuditOutcome};
 use http_core::{ApiError, AppState};
+use leaf_kernel::id::NodeId;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -44,10 +46,10 @@ pub(crate) async fn post_sftp_auth(
         .authenticate_sftp(
             node,
             &SftpLoginRequest {
-                kind: request.kind,
-                username: request.username,
-                password: request.password,
-                ip: request.ip,
+                kind: request.kind.clone(),
+                username: request.username.clone(),
+                password: request.password.clone(),
+                ip: request.ip.clone(),
             },
         )
         .await
@@ -62,10 +64,39 @@ pub(crate) async fn post_sftp_auth(
             "user": user,
             "permissions": permissions,
         }))),
-        SftpLoginOutcome::InvalidCredentials => Err(ApiError::unauthorized()),
+        SftpLoginOutcome::InvalidCredentials => {
+            record_refusal(&state, node, &request, "invalid credentials").await?;
+            Err(ApiError::unauthorized())
+        }
         SftpLoginOutcome::Denied => Err(ApiError::forbidden()),
-        SftpLoginOutcome::Throttled => Err(ApiError::from(
-            leaf_kernel::error::DomainError::rate_limited(60),
-        )),
+        SftpLoginOutcome::Throttled => {
+            record_refusal(&state, node, &request, "throttled").await?;
+            Err(ApiError::from(
+                leaf_kernel::error::DomainError::rate_limited(60),
+            ))
+        }
     }
+}
+
+/// Record a refusal the panel answered itself, with the node and login name.
+async fn record_refusal(
+    state: &AppState,
+    node: NodeId,
+    request: &SftpRequest,
+    reason: &str,
+) -> Result<(), ApiError> {
+    let draft = ActivityDraft::new(AuditEvent::ServerSftpDenied, None, state.clock.now())
+        .with_ip(request.ip.clone())
+        .with_node(node)
+        .with_outcome(AuditOutcome::Denied)
+        .with_properties(json!({
+            "username": request.username,
+            "reason": reason,
+        }));
+    state
+        .audit
+        .record_activity(&draft)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(())
 }

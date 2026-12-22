@@ -435,7 +435,7 @@ async fn creating_a_game_server_requires_and_stores_egg_variables() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(fixture.harness.jobs.enqueued().is_empty());
+    assert_eq!(fixture.harness.jobs.enqueued(), Vec::new());
 
     let provided = format!(
         r#"{{"node_id":"{}","name":"paper-2","kind":"game","cores":1,"memory_mb":512,"disk_gb":5,"image":"ghcr.io/example/java:21","egg_id":"{}","egg_variables":{{"USER_AGENT":"leaf/1.0"}}}}"#,
@@ -5230,4 +5230,322 @@ async fn structured_filters_narrow_servers_and_reject_unknown_fields() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn allocation_changes_reapply_the_firewall_with_public_ports() {
+    use domain_firewall::{FirewallRule, PortRange, Protocol, RuleAction};
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId as Id;
+
+    let mut fixture = fixture().await;
+    fixture.harness.state.features = http_core::ClientFeatures::new(true, true);
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(domain_servers::FeatureLimits::new(0, 2, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    fixture
+        .harness
+        .state
+        .firewall
+        .set_server_rules(
+            fixture.server,
+            vec![
+                FirewallRule::new(
+                    RuleAction::Allow,
+                    Protocol::Tcp,
+                    "0.0.0.0/0".to_owned(),
+                    "0.0.0.0/0".to_owned(),
+                    PortRange::single(25565).expect("a port"),
+                )
+                .expect("a valid rule"),
+            ],
+        )
+        .await
+        .expect("rules applied");
+    for port in [25565, 25566] {
+        let allocation = Allocation::new(
+            Id::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("ip"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
+    let app = app(&fixture.harness);
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let response = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+                .header("cookie", &fixture.owner)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let view = response_json(response).await;
+        ids.push(view["id"].as_str().expect("an id").to_owned());
+    }
+    let calls = fixture.harness.gateway.firewall_calls();
+    assert_eq!(
+        calls.len(),
+        3,
+        "one apply plus one reapply per added allocation"
+    );
+    assert_eq!(public_ports(&calls[2].1.public_ports), vec![25565, 25566]);
+
+    let released = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{}",
+                fixture.server, ids[0]
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(released.status(), StatusCode::NO_CONTENT);
+    let calls = fixture.harness.gateway.firewall_calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(public_ports(&calls[3].1.public_ports), vec![25566]);
+}
+
+fn public_ports(ports: &[domain_nodes::PublicPort]) -> Vec<u16> {
+    ports.iter().map(|port| port.port).collect()
+}
+
+#[tokio::test]
+async fn console_handoff_answers_the_node_url_and_ticket_without_relaying() {
+    let fixture = fixture().await;
+    let node_url = "https://node.example.com:7172/v1/console/fake-container?ticket=ticket-1";
+    fixture
+        .harness
+        .gateway
+        .set_console_ticket(Some(domain_nodes::DataPortTicket {
+            url: node_url.to_owned(),
+            ticket: "ticket-1".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response_json(response).await;
+    assert_eq!(body["url"], node_url);
+    assert_eq!(body["ticket"], "ticket-1");
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "console_ticket:fake-container:false"),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().all(|call| call != "console:fake-container"),
+        "no console payload or relay call crosses the panel: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn vnc_handoff_answers_the_node_url_and_ticket_without_relaying() {
+    let fixture = fixture().await;
+    let mut vm = Server::new(
+        ServerId::new(),
+        ServerOwner::User(fixture.owner_id),
+        fixture.node,
+        "vm".to_owned(),
+        ServerKind::Vm,
+        spec(),
+    )
+    .expect("a valid server");
+    vm.set_provider_id(Some("vm-1".to_owned()));
+    vm.mark_running().expect("running");
+    fixture.harness.servers.create(&vm).await.expect("stored");
+    let node_url = "https://node.example.com:7172/v1/vnc/vm-1?ticket=ticket-vnc";
+    fixture
+        .harness
+        .gateway
+        .set_console_ticket(Some(domain_nodes::DataPortTicket {
+            url: node_url.to_owned(),
+            ticket: "ticket-vnc".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/vnc", vm.id()))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response_json(response).await;
+    assert_eq!(body["url"], node_url);
+    assert_eq!(body["ticket"], "ticket-vnc");
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls.iter().any(|call| call == "console_ticket:vm-1:true"),
+        "{calls:?}"
+    );
+}
+
+async fn set_relay_policy(harness: &Harness, node: NodeId, policy: domain_nodes::RelayPolicy) {
+    let mut record = harness
+        .nodes
+        .find_by_id(node)
+        .await
+        .expect("reads")
+        .expect("node exists");
+    let mut endpoint = record.data_endpoint().clone();
+    endpoint.relay_policy = policy;
+    record.set_data_endpoint(endpoint).expect("valid endpoint");
+    harness.nodes.update(&record).await.expect("updated");
+}
+
+#[tokio::test]
+async fn console_falls_back_to_the_panel_relay_after_a_direct_failure() {
+    let fixture = fixture().await;
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    socket
+        .send(Message::Text("fallback".into()))
+        .await
+        .expect("the frame is sent");
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"fallback".to_vec().into()));
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "console_ticket:fake-container:false"),
+        "the panel tried the direct ticket first: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|call| call == "console:fake-container"),
+        "the panel relayed the console: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn relay_policy_always_skips_the_direct_ticket() {
+    let fixture = fixture().await;
+    set_relay_policy(
+        &fixture.harness,
+        fixture.node,
+        domain_nodes::RelayPolicy::Always,
+    )
+    .await;
+    fixture
+        .harness
+        .gateway
+        .set_console_ticket(Some(domain_nodes::DataPortTicket {
+            url: "https://node.example.com:7172/v1/console/fake-container?ticket=t1".to_owned(),
+            ticket: "t1".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    socket
+        .send(Message::Text("always".into()))
+        .await
+        .expect("the frame is sent");
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"always".to_vec().into()));
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .all(|call| !call.starts_with("console_ticket:")),
+        "an always-relay node offers no direct ticket: {calls:?}"
+    );
+    assert!(calls.iter().any(|call| call == "console:fake-container"));
+}
+
+#[tokio::test]
+async fn relay_policy_never_refuses_to_relay_a_failed_direct_ticket() {
+    let fixture = fixture().await;
+    set_relay_policy(
+        &fixture.harness,
+        fixture.node,
+        domain_nodes::RelayPolicy::Never,
+    )
+    .await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "console_ticket:fake-container:false"),
+        "the direct ticket was attempted: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|call| call != "console:fake-container"),
+        "a never-relay node does not relay: {calls:?}"
+    );
 }

@@ -15,6 +15,7 @@ domain-users.workspace = true
 domain-access.workspace = true
 app-servers.workspace = true
 domain-servers.workspace = true
+domain-nodes.workspace = true
 jiff.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true

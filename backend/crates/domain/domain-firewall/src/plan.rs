@@ -427,6 +427,8 @@ pub struct ServerFirewall {
     node_id: NodeId,
     plan_id: Option<FirewallPlanId>,
     rules: Vec<FirewallRule>,
+    #[serde(default)]
+    refusal: Option<String>,
 }
 
 impl ServerFirewall {
@@ -438,6 +440,7 @@ impl ServerFirewall {
             node_id,
             plan_id: None,
             rules: Vec::new(),
+            refusal: None,
         }
     }
 
@@ -465,6 +468,22 @@ impl ServerFirewall {
         &self.rules
     }
 
+    /// The node's last refusal of a rule set, when it rejected one.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
+
+    /// Record the node's refusal of a rule set.
+    pub fn record_refusal(&mut self, reason: String) {
+        self.refusal = Some(reason);
+    }
+
+    /// Clear the recorded refusal.
+    pub fn clear_refusal(&mut self) {
+        self.refusal = None;
+    }
+
     /// Apply a plan's rules, authorizing the actor first.
     ///
     /// # Errors
@@ -486,6 +505,7 @@ impl ServerFirewall {
     pub fn clear(&mut self) {
         self.plan_id = None;
         self.rules.clear();
+        self.refusal = None;
     }
 
     /// Replace the rules directly with administrator-managed rules.

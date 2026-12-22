@@ -290,6 +290,7 @@ async fn round_trips_snapshot_inventory(repository: &dyn NodeRepository) {
             used_bytes: Some(100),
             free_bytes: Some(400),
         }],
+        firewall: crate::snapshot::FirewallStatus::default(),
     });
     repository.create(&stored).await.expect("create succeeds");
 

@@ -130,6 +130,10 @@ pub struct InstanceRequest {
     /// Provider-specific settings the node's provider reads at creation, such
     /// as the game server's startup command and egg install script.
     pub extras: BTreeMap<String, String>,
+    /// The Incus pool that holds the instance root disk, when chosen.
+    pub pool: Option<String>,
+    /// The storage location of a game server's data directory, when chosen.
+    pub location: Option<String>,
 }
 /// One allocation as the panel sends it in an instance configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +420,79 @@ pub struct PoolInfo {
     pub used_bytes: Option<u64>,
 }
 
+/// Where an Incus storage pool keeps its data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PoolSource {
+    /// A directory inside one of the node's allowed parents.
+    Directory {
+        /// The host directory path.
+        path: String,
+    },
+    /// A ZFS dataset.
+    ZfsDataset {
+        /// The dataset name.
+        dataset: String,
+    },
+    /// An LVM volume group.
+    LvmVolumeGroup {
+        /// The volume group name.
+        volume_group: String,
+    },
+    /// A Ceph pool.
+    CephPool {
+        /// The Ceph pool name.
+        pool: String,
+    },
+}
+
+impl PoolSource {
+    /// The pool's source as text: a path, dataset, volume group, or Ceph pool.
+    #[must_use]
+    pub fn as_text(&self) -> &str {
+        match self {
+            Self::Directory { path } => path,
+            Self::ZfsDataset { dataset } => dataset,
+            Self::LvmVolumeGroup { volume_group } => volume_group,
+            Self::CephPool { pool } => pool,
+        }
+    }
+}
+
+/// One storage pool with its driver, source, and configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolConfig {
+    /// The pool name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// The pool's source.
+    pub source: PoolSource,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: BTreeMap<String, String>,
+    /// Total capacity in bytes, when measurable.
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    /// Used capacity in bytes, when measurable.
+    #[serde(default)]
+    pub used_bytes: Option<u64>,
+}
+
+/// What a caller supplies to create a pool on a node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPoolSpec {
+    /// The new pool's name.
+    pub name: String,
+    /// The pool driver.
+    pub driver: String,
+    /// The pool's source.
+    pub source: PoolSource,
+    /// Pool configuration keys and values.
+    #[serde(default)]
+    pub configuration: BTreeMap<String, String>,
+}
+
 /// A volume the node reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolumeInfo {
@@ -478,6 +555,30 @@ pub struct FirewallTargetSpec {
     pub public_ipv6: Option<String>,
     /// The delegated public IPv6 router prefix, when the instance has one.
     pub public_ipv6_prefix: Option<String>,
+    /// The instance's public ports (its allocations).
+    #[serde(default)]
+    pub public_ports: Vec<crate::snapshot::PublicPort>,
+}
+
+/// Which file transfer a file ticket authorizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileTicketAction {
+    /// Download one file.
+    Download,
+    /// Upload one file.
+    Upload,
+}
+
+/// The node's data URL and the ticket that opens one action on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataPortTicket {
+    /// The browser-reachable data URL for the action.
+    pub url: String,
+    /// The single-use ticket.
+    pub ticket: String,
+    /// Expiry in milliseconds since the Unix epoch.
+    pub expires_at_unix_ms: i64,
 }
 
 /// A firewall rule as the panel sends it.
@@ -705,6 +806,56 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("storage pools"))
     }
 
+    /// Create a storage pool on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn create_pool(
+        &self,
+        _node: NodeId,
+        _spec: &NewPoolSpec,
+    ) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool create"))
+    }
+
+    /// Update a storage pool's definition on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn update_pool(
+        &self,
+        _node: NodeId,
+        _name: &str,
+        _source: Option<&PoolSource>,
+        _configuration: &BTreeMap<String, String>,
+    ) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool update"))
+    }
+
+    /// Delete a storage pool on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn delete_pool(&self, _node: NodeId, _name: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("storage pool delete"))
+    }
+
+    /// Read one storage pool's configuration from a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve pool
+    /// management and propagates the node's refusal.
+    async fn pool_config(&self, _node: NodeId, _name: &str) -> Result<PoolConfig, DomainError> {
+        Err(DomainError::unsupported("storage pool config"))
+    }
+
     /// Create a volume.
     ///
     /// # Errors
@@ -914,6 +1065,37 @@ pub trait NodeGatewayParity: Send + Sync {
         _hostname: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("hostname"))
+    }
+
+    /// Ask the node for a console or VNC data-port ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not mint data
+    /// port tickets and propagates the node's refusal.
+    async fn console_ticket(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _vnc: bool,
+    ) -> Result<DataPortTicket, DomainError> {
+        Err(DomainError::unsupported("console ticket"))
+    }
+
+    /// Ask the node for a file transfer data-port ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not mint data
+    /// port tickets and propagates the node's refusal.
+    async fn file_ticket(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _action: FileTicketAction,
+        _path: &str,
+    ) -> Result<DataPortTicket, DomainError> {
+        Err(DomainError::unsupported("file ticket"))
     }
 
     /// Change the root password.
@@ -1419,6 +1601,39 @@ pub trait NodeGatewayParity: Send + Sync {
         _max_bytes: u64,
     ) -> Result<FileEntry, DomainError> {
         Err(DomainError::unsupported("file upload"))
+    }
+
+    /// Relay a file download over the node's data port with the panel
+    /// certificate, without a browser ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve the
+    /// data port and propagates the node's refusal.
+    async fn relay_download_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("file relay download"))
+    }
+
+    /// Relay a file upload over the node's data port with the panel
+    /// certificate, without a browser ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve the
+    /// data port and propagates the node's refusal.
+    async fn relay_upload_file(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _path: &str,
+        _content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        Err(DomainError::unsupported("file relay upload"))
     }
 
     /// Create a backup archive in the selected store.

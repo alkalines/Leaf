@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::{ServerPermission, ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
+use domain_nodes::NodeRepository as _;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -1864,4 +1865,179 @@ async fn a_file_write_with_an_api_key_records_the_access_token() {
         .activity_access_token("server:file.write")
         .await;
     assert_eq!(recorded, Some(key_id));
+}
+
+#[tokio::test]
+async fn signed_file_url_points_at_the_node_data_endpoint_when_direct() {
+    let fixture = fixture().await;
+    let server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    let node = domain_nodes::Node::new(
+        server.node_id(),
+        "node-a".to_owned(),
+        "node.example.com".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    domain_nodes::NodeRepository::create(&*fixture.harness.nodes, &node)
+        .await
+        .expect("node stored");
+    let node_url =
+        "https://node.example.com:7172/v1/files/fake-1/download?path=%2Fetc%2Fb.txt&ticket=t1";
+    fixture
+        .harness
+        .gateway
+        .set_file_ticket(Some(domain_nodes::DataPortTicket {
+            url: node_url.to_owned(),
+            ticket: "t1".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let app = app(&fixture.harness);
+
+    let minted = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{}/files/signed-url", fixture.server),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/b.txt", "action": "download" })),
+    )
+    .await;
+
+    assert_eq!(minted.status(), StatusCode::OK);
+    let minted = json(minted).await;
+    assert_eq!(minted["url"], node_url);
+    assert!(minted["expires_at"].is_string());
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .all(|call| !call.starts_with("download_file")),
+        "no file payload crosses the panel: {:?}",
+        fixture.harness.gateway.calls()
+    );
+}
+
+async fn store_node_with_policy(
+    harness: &Harness,
+    server_id: ServerId,
+    policy: domain_nodes::RelayPolicy,
+) {
+    let server = harness
+        .servers
+        .find_by_id(server_id)
+        .await
+        .expect("reads")
+        .expect("exists");
+    let mut node = domain_nodes::Node::new(
+        server.node_id(),
+        "node-a".to_owned(),
+        "node.example.com".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    let mut endpoint = node.data_endpoint().clone();
+    endpoint.relay_policy = policy;
+    node.set_data_endpoint(endpoint).expect("valid endpoint");
+    if harness
+        .nodes
+        .find_by_id(server.node_id())
+        .await
+        .expect("reads")
+        .is_some()
+    {
+        harness.nodes.update(&node).await.expect("updated");
+    } else {
+        domain_nodes::NodeRepository::create(&*harness.nodes, &node)
+            .await
+            .expect("stored");
+    }
+}
+
+#[tokio::test]
+async fn signed_file_url_follows_the_node_relay_policy() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    store_node_with_policy(
+        &fixture.harness,
+        fixture.server,
+        domain_nodes::RelayPolicy::Never,
+    )
+    .await;
+    let refused = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{}/files/signed-url", fixture.server),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/b.txt", "action": "download" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    store_node_with_policy(
+        &fixture.harness,
+        fixture.server,
+        domain_nodes::RelayPolicy::Always,
+    )
+    .await;
+    fixture
+        .harness
+        .gateway
+        .set_file_ticket(Some(domain_nodes::DataPortTicket {
+        url: "https://node.example.com:7172/v1/files/fake-1/download?path=%2Fetc%2Fb.txt&ticket=t1"
+            .to_owned(),
+        ticket: "t1".to_owned(),
+        expires_at_unix_ms: 1_800_000_000_000,
+    }));
+    let minted = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{}/files/signed-url", fixture.server),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/b.txt", "action": "download" })),
+    )
+    .await;
+    assert_eq!(minted.status(), StatusCode::OK);
+    let minted = json(minted).await;
+    let url = minted["url"].as_str().expect("a url").to_owned();
+    assert!(url.starts_with("/api/v1/signed/files/"), "{url}");
+
+    fixture
+        .harness
+        .gateway
+        .seed_file("fake-1", "/etc/b.txt", b"relayed", "644");
+    let downloaded = send(
+        &app,
+        Request::builder()
+            .uri(&url)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(downloaded.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(downloaded.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"relayed");
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("relay_download_file")),
+        "the panel relayed the download: {:?}",
+        fixture.harness.gateway.calls()
+    );
 }

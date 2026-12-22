@@ -95,7 +95,13 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     // The shim answers Wings' remote calls, so Wings must be pointed at it
     // (`remote: http://<host>:<port>` in `/etc/pelican/config.yml`). It runs in
     // this process: the agent is the panel's stand-in on the node.
-    let shim = wings_shim::Shim::new(credentials(config));
+    let mut shim = wings_shim::Shim::new(credentials(config));
+    if !config.panel_url.trim().is_empty() && !config.credential.trim().is_empty() {
+        shim = shim.with_panel_sftp(Arc::new(wings_shim::HttpPanelSftp::new(
+            &config.panel_url,
+            config.credential.clone(),
+        )));
+    }
     spawn_activity_reporter(config, &shim);
     let transport: Arc<dyn WingsTransport> = Arc::new(HttpTransport::new(config));
     let wings = Arc::new(provider_wings::WingsProvider::new(
@@ -162,7 +168,7 @@ fn spawn_activity_reporter(config: &AgentConfig, shim: &wings_shim::Shim) {
                     event: event.event.clone(),
                     server: event.server.clone(),
                     timestamp: None,
-                    actor_id: event.user.clone(),
+                    actor_id: None,
                     ip: event.ip.clone(),
                     description: None,
                     properties: event.properties.clone(),
