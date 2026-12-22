@@ -415,16 +415,31 @@ pub async fn vnc_proxy(
     if server.status() != ServerStatus::Running {
         return Err(DomainError::conflict("the virtual machine is not running").into());
     }
-    if let Some(ticket) = state
+    let Ok(upgrade) = upgrade else {
+        // A plain request asks for the direct ticket handoff.
+        if let Some(ticket) = state
+            .servers
+            .console_ticket_handoff(&server, true)
+            .await
+            .map_err(ApiError::from)?
+        {
+            return Ok(Json(DataPortTicketView::from(ticket)).into_response());
+        }
+        return Err(ApiError::bad_request("expected a websocket upgrade"));
+    };
+    // An upgrading browser chose the panel relay itself: the frontend only
+    // opens this socket after the direct data URL failed or was refused.
+    if state
         .servers
-        .console_ticket_handoff(&server, true)
+        .refuses_relay(&server)
         .await
         .map_err(ApiError::from)?
     {
-        return Ok(Json(DataPortTicketView::from(ticket)).into_response());
+        return Err(DomainError::unavailable(
+            "the node's relay policy never relays through the panel",
+        )
+        .into());
     }
-    let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
-
     Ok(upgrade.on_upgrade(move |socket| bridge_vnc(socket, state, server, actor)))
 }
 

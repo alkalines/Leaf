@@ -83,6 +83,10 @@ pub struct NodeAddress {
     pub server_name: String,
     /// The browser-facing data endpoint's public base URL.
     pub data_base_url: String,
+    /// The address the node's data listener binds, when configured.
+    pub data_listen_address: Option<String>,
+    /// How the node's data port presents TLS.
+    pub data_tls_mode: domain_nodes::DataTlsMode,
 }
 
 impl NodeAddress {
@@ -424,7 +428,7 @@ pub(crate) fn to_api_config(config: &NodeConfig) -> ApiNodeConfig {
         daemon_listen_port: config.daemon_listen_port,
         daemon_connect_port: config.daemon_connect_port,
         daemon_sftp_port: config.daemon_sftp_port,
-        sftp_alias: config.sftp_alias.clone().unwrap_or_default(),
+        sftp_alias: config.sftp_alias.clone(),
         base_directory: config.base_directory.clone(),
         data_roots: agent_api::DataRoots {
             volumes: config.data_roots.volumes.clone(),
@@ -480,7 +484,7 @@ pub(crate) fn to_api_config(config: &NodeConfig) -> ApiNodeConfig {
             .collect(),
         upload_size_bytes: config.upload_size_bytes,
         public: config.public,
-        description: config.description.clone().unwrap_or_default(),
+        description: config.description.clone(),
         tags: config.tags.clone(),
         incus: agent_api::IncusConfig {
             pools: config
@@ -894,5 +898,55 @@ fn firewall_from_api(status: agent_api::FirewallStatus) -> domain_nodes::Firewal
                     .collect(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_nodes::{Node, NodeConfig, NodeStatus};
+    use leaf_kernel::id::NodeId;
+
+    fn node() -> Node {
+        Node::new(
+            NodeId::new(),
+            "agent".to_owned(),
+            "agent".to_owned(),
+            7171,
+            "e2e".to_owned(),
+            NodeStatus::Offline,
+        )
+        .expect("a valid node")
+    }
+
+    fn round_trip(node: &Node) -> agent_api::NodeConfig {
+        let document = serde_json::to_value(to_api_config(&NodeConfig::from_node(node)))
+            .expect("the panel serializes its node config");
+        serde_json::from_value(document)
+            .expect("the agent decodes the panel's node config document")
+    }
+
+    #[test]
+    fn a_default_node_config_document_round_trips() {
+        let node = node();
+        let decoded = round_trip(&node);
+
+        assert_eq!(decoded.name, "agent");
+        assert_eq!(decoded.hostname, "agent");
+        assert_eq!(decoded.port, 7171);
+        assert_eq!(decoded.data_endpoint.listen_address, "127.0.0.1:7172");
+        assert!(decoded.sftp_alias.is_none());
+        assert!(decoded.description.is_none());
+    }
+
+    #[test]
+    fn a_populated_node_config_document_round_trips() {
+        let mut node = node();
+        node.set_sftp_alias(Some("sftp.example.com".to_owned()));
+        node.set_description(Some("edge node".to_owned()));
+        let decoded = round_trip(&node);
+
+        assert_eq!(decoded.sftp_alias.as_deref(), Some("sftp.example.com"));
+        assert_eq!(decoded.description.as_deref(), Some("edge node"));
     }
 }

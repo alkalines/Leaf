@@ -225,6 +225,19 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
                 "hostname": hostname,
                 "port": 7171,
                 "location": "e2e",
+                // The agent serves its data port with the node certificate, so
+                // the panel's console relay authenticates with its own
+                // certificate and no browser ticket is needed.
+                "data_endpoint": {
+                    "public_base_url": format!("https://{hostname}:7172"),
+                    "listen_address": "0.0.0.0:7172",
+                    "tls": {
+                        "mode": "certificate",
+                        "certificate_path": "/workspace/data/pki/agent.pem",
+                        "key_path": "/workspace/data/pki/agent-key.pem",
+                    },
+                    "relay_policy": "fallback",
+                },
             }),
         )
         .await;

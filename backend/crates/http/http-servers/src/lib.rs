@@ -1606,16 +1606,31 @@ pub async fn console(
             ServerPermission::ControlConsole,
         ])
         .map_err(ApiError::from)?;
-    if let Some(ticket) = state
+    let Ok(upgrade) = upgrade else {
+        // A plain request asks for the direct ticket handoff.
+        if let Some(ticket) = state
+            .servers
+            .console_ticket_handoff(&server, false)
+            .await
+            .map_err(ApiError::from)?
+        {
+            return Ok(Json(console::DataPortTicketView::from(ticket)).into_response());
+        }
+        return Err(ApiError::bad_request("expected a websocket upgrade"));
+    };
+    // An upgrading browser chose the panel relay itself: the frontend only
+    // opens this socket after the direct data URL failed or was refused.
+    if state
         .servers
-        .console_ticket_handoff(&server, false)
+        .refuses_relay(&server)
         .await
         .map_err(ApiError::from)?
     {
-        return Ok(Json(console::DataPortTicketView::from(ticket)).into_response());
+        return Err(DomainError::unavailable(
+            "the node's relay policy never relays through the panel",
+        )
+        .into());
     }
-    let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
-
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))
 }
 

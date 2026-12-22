@@ -89,4 +89,16 @@ impl ServerService {
             endpoint.relay_policy,
         )))
     }
+
+    /// Whether the node's relay policy forbids relaying through the panel.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn refuses_relay(&self, server: &Server) -> Result<bool, DomainError> {
+        let Some(node) = self.nodes.find_by_id(server.node_id()).await? else {
+            return Ok(false);
+        };
+        Ok(node.data_endpoint().relay_policy == RelayPolicy::Never)
+    }
 }

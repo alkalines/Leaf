@@ -84,6 +84,8 @@ impl Agent {
             port: self.port,
             server_name: "node-1".to_owned(),
             data_base_url: String::new(),
+            data_listen_address: None,
+            data_tls_mode: domain_nodes::DataTlsMode::External,
         }
     }
 }

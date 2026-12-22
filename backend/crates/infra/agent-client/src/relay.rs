@@ -203,13 +203,42 @@ impl AgentPool {
 }
 
 fn data_url(address: &NodeAddress) -> Result<Url, DomainError> {
-    let raw = address.data_base_url.trim();
-    if raw.is_empty() {
-        return Err(DomainError::unavailable(
-            "the node has no data endpoint configured",
-        ));
+    // The public base URL is what browsers use, possibly through a tunnel or
+    // terminator. The panel relay dials the node's data listener itself, so
+    // the listen address and its TLS mode decide the relay URL.
+    let listen = address
+        .data_listen_address
+        .as_deref()
+        .filter(|listen| !listen.trim().is_empty());
+    if let Some(listen) = listen {
+        let listen: std::net::SocketAddr =
+            listen.parse().map_err(|error: std::net::AddrParseError| {
+                DomainError::validation("data_endpoint", error.to_string())
+            })?;
+        return match address.data_tls_mode {
+            // The node's certificate is issued for the name the panel stores,
+            // so the dial goes to the node's hostname; the listener binds every
+            // interface.
+            domain_nodes::DataTlsMode::Certificate { .. } => {
+                Url::parse(&format!("https://{}:{}", address.host, listen.port()))
+            }
+            // A plaintext external-mode listener is only reachable where the
+            // panel shares the node's host, so the dial goes to the bound
+            // loopback.
+            domain_nodes::DataTlsMode::External => {
+                Url::parse(&format!("http://{}:{}", listen.ip(), listen.port()))
+            }
+        }
+        .map_err(|error| DomainError::validation("data_endpoint", error.to_string()));
     }
-    Url::parse(raw).map_err(|error| DomainError::validation("data_endpoint", error.to_string()))
+    let public = address.data_base_url.trim();
+    if !public.is_empty() {
+        return Url::parse(public)
+            .map_err(|error| DomainError::validation("data_endpoint", error.to_string()));
+    }
+    Err(DomainError::unavailable(
+        "the node has no data endpoint configured",
+    ))
 }
 
 async fn relay_console_socket<S>(
@@ -310,4 +339,67 @@ fn pem_blocks(pem: &str) -> Vec<(String, String)> {
 #[derive(serde::Deserialize)]
 struct Uploaded {
     entry: agent_api::FileEntry,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_nodes::DataTlsMode;
+
+    fn address(public: &str, listen: Option<&str>, tls: DataTlsMode) -> NodeAddress {
+        NodeAddress {
+            host: "10.0.0.5".to_owned(),
+            port: 7171,
+            server_name: "agent".to_owned(),
+            data_base_url: public.to_owned(),
+            data_listen_address: listen.map(str::to_owned),
+            data_tls_mode: tls,
+        }
+    }
+
+    #[test]
+    fn an_empty_public_url_dials_the_external_listener_over_plaintext() {
+        let url = data_url(&address("", Some("127.0.0.1:7172"), DataTlsMode::External))
+            .expect("a dialable data url");
+        assert_eq!(url.as_str(), "http://127.0.0.1:7172/");
+    }
+
+    #[test]
+    fn an_empty_public_url_dials_the_node_host_over_tls_in_certificate_mode() {
+        let tls = DataTlsMode::Certificate {
+            certificate_path: "/etc/leaf/pki/agent.pem".to_owned(),
+            key_path: "/etc/leaf/pki/agent-key.pem".to_owned(),
+        };
+        let url = data_url(&address("", Some("0.0.0.0:7172"), tls)).expect("a dialable data url");
+        assert_eq!(url.as_str(), "https://10.0.0.5:7172/");
+    }
+
+    #[test]
+    fn the_listener_wins_over_the_public_base_url() {
+        let url = data_url(&address(
+            "https://data.example.com:8443",
+            Some("127.0.0.1:7172"),
+            DataTlsMode::External,
+        ))
+        .expect("a dialable data url");
+        assert_eq!(url.as_str(), "http://127.0.0.1:7172/");
+    }
+
+    #[test]
+    fn the_public_base_url_is_the_fallback_without_a_listener() {
+        let url = data_url(&address(
+            "https://data.example.com:8443",
+            None,
+            DataTlsMode::External,
+        ))
+        .expect("a dialable data url");
+        assert_eq!(url.as_str(), "https://data.example.com:8443/");
+    }
+
+    #[test]
+    fn a_node_without_a_data_endpoint_is_unavailable() {
+        let error =
+            data_url(&address("", None, DataTlsMode::External)).expect_err("no data endpoint");
+        assert!(error.to_string().contains("no data endpoint"));
+    }
 }

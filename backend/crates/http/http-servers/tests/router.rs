@@ -5459,12 +5459,6 @@ async fn console_falls_back_to_the_panel_relay_after_a_direct_failure() {
     assert_eq!(frame, Message::Binary(b"fallback".to_vec().into()));
     let calls = fixture.harness.gateway.calls();
     assert!(
-        calls
-            .iter()
-            .any(|call| call == "console_ticket:fake-container:false"),
-        "the panel tried the direct ticket first: {calls:?}"
-    );
-    assert!(
         calls.iter().any(|call| call == "console:fake-container"),
         "the panel relayed the console: {calls:?}"
     );
@@ -5547,5 +5541,114 @@ async fn relay_policy_never_refuses_to_relay_a_failed_direct_ticket() {
     assert!(
         calls.iter().all(|call| call != "console:fake-container"),
         "a never-relay node does not relay: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_websocket_upgrade_relays_even_when_a_direct_ticket_is_available() {
+    let fixture = fixture().await;
+    fixture
+        .harness
+        .gateway
+        .set_console_ticket(Some(domain_nodes::DataPortTicket {
+            url: "https://node.example.com:7172/v1/console/fake-container?ticket=ticket-1"
+                .to_owned(),
+            ticket: "ticket-1".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    socket
+        .send(Message::Text("relay".into()))
+        .await
+        .expect("the frame is sent");
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+    assert_eq!(frame, Message::Binary(b"relay".to_vec().into()));
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls.iter().any(|call| call == "console:fake-container"),
+        "an upgrading browser is relayed, not handed a ticket: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn relay_policy_never_refuses_a_websocket_relay() {
+    let fixture = fixture().await;
+    set_relay_policy(
+        &fixture.harness,
+        fixture.node,
+        domain_nodes::RelayPolicy::Never,
+    )
+    .await;
+    let address = serve(&fixture.harness).await;
+
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!(
+            "ws://{address}/api/v1/servers/{}/console",
+            fixture.server
+        ))
+        .expect("a websocket request");
+    request.headers_mut().insert(
+        "cookie",
+        fixture.owner.parse().expect("a valid cookie header"),
+    );
+    let response = tokio_tungstenite::connect_async(request)
+        .await
+        .expect_err("a never node refuses the relay upgrade");
+    let status = match response {
+        tokio_tungstenite::tungstenite::Error::Http(response) => response.status(),
+        other => panic!("expected an http refusal, got {other:?}"),
+    };
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn a_vnc_websocket_upgrade_relays_even_when_a_direct_ticket_is_available() {
+    let fixture = fixture().await;
+    let mut vm = Server::new(
+        ServerId::new(),
+        ServerOwner::User(fixture.owner_id),
+        fixture.node,
+        "vm".to_owned(),
+        ServerKind::Vm,
+        spec(),
+    )
+    .expect("a valid server");
+    vm.set_provider_id(Some("vm-1".to_owned()));
+    vm.mark_running().expect("running");
+    fixture.harness.servers.create(&vm).await.expect("stored");
+    fixture
+        .harness
+        .gateway
+        .set_console_ticket(Some(domain_nodes::DataPortTicket {
+            url: "https://node.example.com:7172/v1/vnc/vm-1?ticket=ticket-vnc".to_owned(),
+            ticket: "ticket-vnc".to_owned(),
+            expires_at_unix_ms: 1_800_000_000_000,
+        }));
+    let address = serve(&fixture.harness).await;
+
+    let socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/vnc", vm.id()),
+        &fixture.owner,
+    )
+    .await;
+    drop(socket);
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .all(|call| !call.starts_with("console_ticket:")),
+        "an upgrading browser is relayed, not handed a ticket: {calls:?}"
     );
 }

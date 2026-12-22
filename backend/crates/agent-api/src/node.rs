@@ -357,7 +357,7 @@ pub struct NodeConfig {
     pub daemon_sftp_port: u16,
     /// The SFTP alias shown to users.
     #[serde(default)]
-    pub sftp_alias: String,
+    pub sftp_alias: Option<String>,
     /// The absolute host base directory the data roots live under.
     pub base_directory: String,
     /// The data roots derived under the base directory.
@@ -378,7 +378,7 @@ pub struct NodeConfig {
     pub public: bool,
     /// A free-form description.
     #[serde(default)]
-    pub description: String,
+    pub description: Option<String>,
     /// Free-form tags.
     #[serde(default)]
     pub tags: Vec<String>,
@@ -541,7 +541,7 @@ mod tests {
             daemon_listen_port: 8080,
             daemon_connect_port: 8080,
             daemon_sftp_port: 2022,
-            sftp_alias: "node1.example.com".to_owned(),
+            sftp_alias: Some("node1.example.com".to_owned()),
             base_directory: "/data".to_owned(),
             data_roots: DataRoots {
                 volumes: "/data/volumes".to_owned(),
@@ -564,7 +564,7 @@ mod tests {
             storage_locations: Vec::new(),
             upload_size_bytes: 1024,
             public: true,
-            description: "primary".to_owned(),
+            description: Some("primary".to_owned()),
             tags: vec!["ssd".to_owned()],
             incus: IncusConfig {
                 pools: vec![IncusPoolConfig {
