@@ -707,6 +707,11 @@ describe("the server detail", () => {
     expect(main.firstElementChild).toHaveClass("max-w-none")
     const name = within(main).getByText("Name").parentElement
     expect(name).toHaveTextContent("e2e-server")
+    expect(within(main).getAllByText("e2e-server")).toHaveLength(1)
+    expect(within(main).getAllByText("stopped")).toHaveLength(1)
+    for (const label of ["CPU", "Memory", "Disk"]) {
+      expect(within(main).queryByText(label)).not.toBeInTheDocument()
+    }
     const start = within(main).getByRole("button", { name: "Start" })
     expect(start.querySelector("svg")).toHaveClass("lucide-play")
     expect(start).toHaveAttribute("data-variant", "outline")

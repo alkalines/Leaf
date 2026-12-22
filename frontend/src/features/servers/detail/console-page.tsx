@@ -74,13 +74,11 @@ export function ConsolePage({ serverId }: { serverId: string }) {
   const current = monitoring.data?.current
   const addressValue =
     detail.kind === "vm" ? (current?.guestIp ?? null) : address
-  const disk = !running
-    ? "Offline"
-    : monitoring.data
-      ? `${(monitoring.data.diskUsedBytes / 1024 ** 3).toFixed(2)} GiB / ${
-          detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
-        }`
-      : "—"
+  const disk = monitoring.data
+    ? `${(monitoring.data.diskUsedBytes / 1024 ** 3).toFixed(2)} GiB / ${
+        detail.disk_gb > 0 ? `${detail.disk_gb} GiB` : "∞"
+      }`
+    : "—"
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -88,7 +86,7 @@ export function ConsolePage({ serverId }: { serverId: string }) {
         title="Console"
         actions={<ServerPowerActions server={detail} />}
       />
-      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <dl className="flex flex-wrap gap-x-10 gap-y-3 rounded-md border bg-background px-4 py-3">
         <ConsoleDetail label="Name">{detail.name}</ConsoleDetail>
         <ConsoleDetail label="Status">
           <StatusBadge tone={serverStatusTone(detail.status)}>
@@ -103,26 +101,21 @@ export function ConsolePage({ serverId }: { serverId: string }) {
           ) : null}
         </ConsoleDetail>
         <ConsoleDetail label="Address">{addressValue ?? "—"}</ConsoleDetail>
-        <ConsoleDetail label="CPU">
-          {!running
-            ? "Offline"
-            : current
-              ? `${formatPercent(current.cpu)}%`
-              : "—"}
-        </ConsoleDetail>
-        <ConsoleDetail label="Memory">
-          {!running
-            ? "Offline"
-            : current
-              ? `${formatPercent(current.memory)}%`
-              : "—"}
-        </ConsoleDetail>
-        <ConsoleDetail label="Disk">{disk}</ConsoleDetail>
+        {running ? (
+          <>
+            <ConsoleDetail label="CPU">
+              {current ? `${formatPercent(current.cpu)}%` : "—"}
+            </ConsoleDetail>
+            <ConsoleDetail label="Memory">
+              {current ? `${formatPercent(current.memory)}%` : "—"}
+            </ConsoleDetail>
+            <ConsoleDetail label="Disk">{disk}</ConsoleDetail>
+          </>
+        ) : null}
       </dl>
       <Console
         serverId={serverId}
         name={detail.name}
-        status={detail.status}
         kind={detail.kind}
         running={running}
       />
@@ -138,9 +131,9 @@ function ConsoleDetail({
   children: ReactNode
 }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-2 rounded-md border bg-background px-3 py-2">
-      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
+    <div className="flex min-w-0 flex-col gap-1">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="flex min-h-5 min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
         {children}
       </dd>
     </div>
