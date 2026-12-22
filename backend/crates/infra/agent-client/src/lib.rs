@@ -1,35 +1,46 @@
-//! `AgentPool`: the panel's `NodeGateway` over tonic clients, one per node.
+//! `AgentPool`: the panel's `NodeGateway` over the node agent's action
+//! endpoint, one pooled HTTPS client per node.
 //!
-//! The panel never holds a long-lived channel to a node. A channel is built on
-//! the first call for that node, reused while it works, and rebuilt when the
-//! agent goes away, so a node restart is invisible to the service layer.
+//! The panel never holds a long-lived connection to a node. A client is built
+//! on the first call for that node, reused while it works, and rebuilt when the
+//! agent goes away, so a node restart is invisible to the service layer. The
+//! control endpoint stays mutual-TLS only: the pool loads the panel's client
+//! certificate and the CA, and verifies the node certificate against the node's
+//! name.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
+use agent_api::{
+    ActionError, ActionRequest, ActionResponse, CreateInstanceRequest, DeleteInstanceRequest,
+    DrainActivityResponse, InstanceKind, InstanceSpec, NodeConfig as ApiNodeConfig, Operation,
+    OperationHandle, OperationOutcome, PowerAction as ApiPowerAction, PowerInstanceRequest,
+    WingsConfig,
+};
 use async_trait::async_trait;
 use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
     ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
-    NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
+    NodeStats, NodeSystemInfo, PowerAction, ProgressObserver, StoragePoolReading,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
-use leaf_proto::agent::v1;
-use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
-mod parity;
-use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 
-/// Where the panel's client certificate and the CA live.
+mod actions;
+mod parity;
+
+/// The panel's certificate material, PEM encoded.
 #[derive(Debug, Clone)]
 pub struct PkiMaterial {
-    /// The CA certificate, PEM encoded.
-    pub ca: Certificate,
-    /// The panel's client certificate and key, PEM encoded.
-    pub identity: Identity,
+    ca_pem: Vec<u8>,
+    identity_pem: Vec<u8>,
 }
 
 impl PkiMaterial {
@@ -40,13 +51,17 @@ impl PkiMaterial {
     /// Returns [`DomainError::Unavailable`] naming the file when the material is
     /// missing, so the panel never dials a node without a certificate.
     pub fn load(dir: &Path) -> Result<Self, DomainError> {
-        let ca = read(&dir.join("ca.pem"))?;
-        let cert = read(&dir.join("panel.pem"))?;
-        let key = read(&dir.join("panel-key.pem"))?;
+        let ca_pem = read(&dir.join("ca.pem"))?;
+        let cert_pem = read(&dir.join("panel.pem"))?;
+        let key_pem = read(&dir.join("panel-key.pem"))?;
+
+        let mut identity_pem = cert_pem;
+        identity_pem.push(b'\n');
+        identity_pem.extend_from_slice(&key_pem);
 
         Ok(Self {
-            ca: Certificate::from_pem(ca),
-            identity: Identity::from_pem(cert, key),
+            ca_pem,
+            identity_pem,
         })
     }
 }
@@ -61,23 +76,25 @@ fn read(path: &Path) -> Result<Vec<u8>, DomainError> {
 pub struct NodeAddress {
     /// Host or IP the agent listens on.
     pub host: String,
-    /// The agent's gRPC port.
+    /// The agent's control port.
     pub port: u16,
     /// The name the node's certificate was issued for.
     pub server_name: String,
 }
 
 impl NodeAddress {
-    /// The URI tonic dials.
+    /// The URI the control endpoint lives at.
     #[must_use]
     pub fn uri(&self) -> String {
-        format!("https://{}:{}", self.host, self.port)
+        format!("https://{}:{}", self.server_name, self.port)
     }
 }
 
-/// A connected client, kept until a call fails.
+/// A connected client and the endpoint it posts to, kept until a call fails.
+#[derive(Clone)]
 struct Cached {
-    client: NodeAgentClient<Channel>,
+    client: reqwest::Client,
+    url: String,
 }
 
 /// The panel's pooled connection to every node agent.
@@ -88,12 +105,12 @@ pub struct AgentPool {
     material: PkiMaterial,
     lookup: Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync>,
     connections: Mutex<HashMap<NodeId, Cached>>,
+    poll_interval: Duration,
 }
 
 /// The address of a node, or why it could not be read.
-pub type NodeLookup = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Option<NodeAddress>, DomainError>> + Send>,
->;
+pub type NodeLookup =
+    std::pin::Pin<Box<dyn Future<Output = Result<Option<NodeAddress>, DomainError>> + Send>>;
 
 impl AgentPool {
     /// Build a pool over the panel's certificate material.
@@ -106,7 +123,18 @@ impl AgentPool {
             material,
             lookup,
             connections: Mutex::new(HashMap::new()),
+            poll_interval: Duration::from_millis(25),
         }
+    }
+
+    /// Set how long the pool waits between reads of a running operation.
+    ///
+    /// Tests use a short interval so an operation is observed without a real
+    /// delay; production keeps the default.
+    #[must_use]
+    pub fn with_poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval;
+        self
     }
 
     async fn address(&self, node: NodeId) -> Result<NodeAddress, DomainError> {
@@ -116,27 +144,18 @@ impl AgentPool {
     }
 
     /// The cached client for a node, dialling on first use.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Unavailable`] when the agent cannot be reached.
-    pub async fn client(&self, node: NodeId) -> Result<NodeAgentClient<Channel>, DomainError> {
+    async fn connection(&self, node: NodeId) -> Result<Cached, DomainError> {
         let mut connections = self.connections.lock().await;
 
         if let Some(cached) = connections.get(&node) {
-            return Ok(cached.client.clone());
+            return Ok(cached.clone());
         }
 
         let address = self.address(node).await?;
-        let client = self.connect(&address).await?;
-        connections.insert(
-            node,
-            Cached {
-                client: client.clone(),
-            },
-        );
+        let cached = self.connect(&address).await?;
+        connections.insert(node, cached.clone());
 
-        Ok(client)
+        Ok(cached)
     }
 
     /// Forget a node's connection, so the next call dials again.
@@ -149,153 +168,403 @@ impl AgentPool {
         self.connections.lock().await.len()
     }
 
-    async fn connect(
-        &self,
-        address: &NodeAddress,
-    ) -> Result<NodeAgentClient<Channel>, DomainError> {
-        let tls = ClientTlsConfig::new()
-            .ca_certificate(self.material.ca.clone())
-            .identity(self.material.identity.clone())
-            .domain_name(address.server_name.clone());
+    async fn connect(&self, address: &NodeAddress) -> Result<Cached, DomainError> {
+        let addrs: Vec<std::net::SocketAddr> =
+            tokio::net::lookup_host((address.host.as_str(), address.port))
+                .await
+                .map_err(|error| {
+                    DomainError::unavailable(format!("resolving node `{}`: {error}", address.host))
+                })?
+                .collect();
+        if addrs.is_empty() {
+            return Err(DomainError::unavailable(format!(
+                "resolving node `{}`: no address",
+                address.host
+            )));
+        }
 
-        let channel = Channel::from_shared(address.uri())
-            .map_err(|error| DomainError::unavailable(format!("node address: {error}")))?
-            .tls_config(tls)
-            .map_err(|error| DomainError::unavailable(format!("node TLS: {error}")))?
-            .connect()
-            .await
-            .map_err(|error| DomainError::unavailable(format!("node agent: {error}")))?;
+        let ca = reqwest::Certificate::from_pem(&self.material.ca_pem)
+            .map_err(|error| DomainError::unavailable(format!("node CA certificate: {error}")))?;
+        let identity = reqwest::Identity::from_pem(&self.material.identity_pem)
+            .map_err(|error| DomainError::unavailable(format!("panel certificate: {error}")))?;
 
-        Ok(NodeAgentClient::new(channel))
+        // The node certificate names the node, while the record dials the
+        // hostname or IP: resolve the certificate name to the dialed address
+        // so hostname verification stays on.
+        let client = reqwest::Client::builder()
+            .add_root_certificate(ca)
+            .identity(identity)
+            .resolve_to_addrs(&address.server_name, &addrs)
+            .build()
+            .map_err(|error| DomainError::unavailable(format!("node client: {error}")))?;
+
+        Ok(Cached {
+            client,
+            url: format!("{}/v1/actions", address.uri()),
+        })
     }
 
-    /// Run a call, retrying once on a fresh connection.
-    ///
-    /// A failure on the wire is the only signal the pool gets that the agent
-    /// restarted, so it drops the cached channel and tries once more before
-    /// reporting the node unavailable.
-    pub(crate) async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
-    where
-        F: Fn(NodeAgentClient<Channel>) -> Fut,
-        Fut: Future<Output = Result<T, tonic::Status>>,
-    {
-        self.call_mapped(node, call, unavailable).await
-    }
-
-    /// Run a call like [`call`](Self::call), mapping a non-retryable status
-    /// through `map` so a caller keeps the agent's error kind.
-    pub(crate) async fn call_mapped<T, F, Fut>(
+    /// Post one action, retrying once on a fresh connection when the agent
+    /// restarted, and decode the answer's payload.
+    pub(crate) async fn action<T: Serialize>(
         &self,
         node: NodeId,
-        call: F,
-        map: impl Fn(NodeId, &tonic::Status) -> DomainError,
-    ) -> Result<T, DomainError>
-    where
-        F: Fn(NodeAgentClient<Channel>) -> Fut,
-        Fut: Future<Output = Result<T, tonic::Status>>,
-    {
-        let client = self.client(node).await?;
+        action: &str,
+        data: &T,
+    ) -> Result<Value, DomainError> {
+        let payload = ActionRequest::new(
+            action,
+            serde_json::to_value(data)
+                .map_err(|error| DomainError::validation("action", error.to_string()))?,
+        );
+        let body = serde_json::to_vec(&payload)
+            .map_err(|error| DomainError::validation("action", error.to_string()))?;
 
-        match call(client).await {
-            Ok(value) => Ok(value),
-            Err(status) if retryable(&status) => {
+        let bytes = match self.post_once(node, &body).await? {
+            Ok(bytes) => bytes,
+            Err(_error) => {
                 self.forget(node).await;
-                let client = self.client(node).await?;
-                call(client).await.map_err(|error| map(node, &error))
+                match self.post_once(node, &body).await? {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        return Err(DomainError::unavailable(format!("node agent: {error}")));
+                    }
+                }
             }
-            Err(status) => Err(map(node, &status)),
+        };
+
+        decode_answer(action, &bytes)
+    }
+
+    /// Post one action and return the response body, or the transport error.
+    async fn post_once(
+        &self,
+        node: NodeId,
+        body: &[u8],
+    ) -> Result<Result<Vec<u8>, reqwest::Error>, DomainError> {
+        let cached = self.connection(node).await?;
+        let response = cached
+            .client
+            .post(&cached.url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec())
+            .send()
+            .await;
+        match response {
+            Ok(response) => {
+                let bytes = response.bytes().await.map_err(|error| {
+                    DomainError::unavailable(format!("reading the node answer: {error}"))
+                })?;
+                Ok(Ok(bytes.to_vec()))
+            }
+            Err(error) => Ok(Err(error)),
         }
+    }
+
+    /// Start one long-running action and return its operation id.
+    pub(crate) async fn start_operation<T: Serialize>(
+        &self,
+        node: NodeId,
+        action: &str,
+        data: &T,
+    ) -> Result<String, DomainError> {
+        let value = self.action(node, action, data).await?;
+        let handle: OperationHandle = decode(action, value)?;
+        Ok(handle.operation_id)
+    }
+
+    /// Read an operation until it finishes, forwarding each new step once.
+    pub(crate) async fn await_operation(
+        &self,
+        node: NodeId,
+        operation_id: &str,
+        progress: Option<&dyn ProgressObserver>,
+    ) -> Result<Value, DomainError> {
+        let mut seen = 0usize;
+        loop {
+            let value = self
+                .action(
+                    node,
+                    actions::NODE_OPERATION,
+                    &json!({ "operation_id": operation_id }),
+                )
+                .await?;
+            let operation: Operation = decode(actions::NODE_OPERATION, value)?;
+
+            if let Some(observer) = progress {
+                for step in operation.steps.iter().skip(seen) {
+                    observer.step(&step.message, step.percent);
+                }
+            }
+            seen = seen.max(operation.steps.len());
+
+            if let Some(outcome) = operation.outcome {
+                return match outcome {
+                    OperationOutcome::Succeeded { data } => Ok(data),
+                    OperationOutcome::Failed { error } => Err(action_error_to_domain(&error)),
+                };
+            }
+
+            tokio::time::sleep(self.poll_interval).await;
+        }
+    }
+
+    /// Run one long-running action to completion.
+    pub(crate) async fn run_operation<T: Serialize>(
+        &self,
+        node: NodeId,
+        action: &str,
+        data: &T,
+        progress: Option<&dyn ProgressObserver>,
+    ) -> Result<Value, DomainError> {
+        let operation_id = self.start_operation(node, action, data).await?;
+        self.await_operation(node, &operation_id, progress).await
+    }
+
+    /// Run one long-running action whose answer carries no data.
+    pub(crate) async fn run_operation_unit<T: Serialize>(
+        &self,
+        node: NodeId,
+        action: &str,
+        data: &T,
+        progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.run_operation(node, action, data, progress)
+            .await
+            .map(|_| ())
+    }
+
+    /// Run one long-running action that answers a provider id.
+    pub(crate) async fn run_operation_for_id<T: Serialize>(
+        &self,
+        node: NodeId,
+        action: &str,
+        data: &T,
+        progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
+        let value = self.run_operation(node, action, data, progress).await?;
+        let provider_id: ProviderId = decode(action, value)?;
+        Ok(provider_id.provider_id)
     }
 }
 
-/// Whether a failed call is worth a fresh connection.
-fn retryable(status: &tonic::Status) -> bool {
-    matches!(
-        status.code(),
-        tonic::Code::Unavailable | tonic::Code::Unknown | tonic::Code::Cancelled
-    )
+#[derive(serde::Deserialize)]
+struct ProviderId {
+    provider_id: String,
 }
 
-pub(crate) fn unavailable(_node: NodeId, status: &tonic::Status) -> DomainError {
-    DomainError::unavailable(status.message().to_owned())
-}
-
-/// The failure an instance call reported, as the domain error its status code
-/// names: a missing instance stays not found instead of becoming unavailable.
-pub(crate) fn instance_error(node: NodeId, status: &tonic::Status) -> DomainError {
-    match status.code() {
-        tonic::Code::NotFound => DomainError::not_found("instance"),
-        tonic::Code::InvalidArgument => {
-            DomainError::validation("request", status.message().to_owned())
-        }
-        tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition => {
-            DomainError::conflict(status.message().to_owned())
-        }
-        tonic::Code::PermissionDenied => DomainError::Forbidden,
-        tonic::Code::Unimplemented => DomainError::unsupported(status.message().to_owned()),
-        tonic::Code::ResourceExhausted => DomainError::TooManyRequests(status.message().to_owned()),
-        _ => unavailable(node, status),
+fn decode_answer(action: &str, bytes: &[u8]) -> Result<Value, DomainError> {
+    let response = ActionResponse::from_json(bytes).map_err(|error| {
+        DomainError::unavailable(format!(
+            "the node answered `{action}` with an invalid envelope: {error}"
+        ))
+    })?;
+    match response {
+        ActionResponse::Success(data) => Ok(data),
+        ActionResponse::Failure(error) => Err(action_error_to_domain(&error)),
     }
 }
 
-/// The failure a node reported, as the domain error the panel records: the
-/// node's own message is the reason, without the node id (the server record
-/// already names its node).
-pub(crate) fn reported_failure(reason: String) -> DomainError {
-    DomainError::unavailable(reason)
+/// Decode one action's payload, reporting a malformed answer as unavailable.
+pub(crate) fn decode<T: DeserializeOwned>(action: &str, data: Value) -> Result<T, DomainError> {
+    serde_json::from_value(data).map_err(|error| {
+        DomainError::unavailable(format!(
+            "the node answered `{action}` with an invalid payload: {error}"
+        ))
+    })
+}
+
+/// Map the node's machine-readable error back into the domain's vocabulary.
+pub(crate) fn action_error_to_domain(error: &ActionError) -> DomainError {
+    error.code().to_domain(error.message())
+}
+
+/// The protocol kind a panel kind name maps to.
+pub(crate) fn kind_from_name(name: &str) -> Result<InstanceKind, DomainError> {
+    name.parse()
+}
+
+/// The protocol form of a power action.
+fn power_to_api(action: PowerAction) -> ApiPowerAction {
+    match action {
+        PowerAction::Start => ApiPowerAction::Start,
+        PowerAction::Stop => ApiPowerAction::Stop,
+        PowerAction::Restart => ApiPowerAction::Restart,
+        PowerAction::Kill => ApiPowerAction::ForceStop,
+    }
+}
+
+/// Convert the panel's desired node configuration into the action contract.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the mapping mirrors the action contract's node configuration fields one to one"
+)]
+pub(crate) fn to_api_config(config: &NodeConfig) -> ApiNodeConfig {
+    let (tls, certificate_path, key_path) = match &config.data_endpoint.tls {
+        domain_nodes::DataTlsMode::Certificate {
+            certificate_path,
+            key_path,
+        } => (
+            agent_api::DataTlsMode::Certificate,
+            Some(certificate_path.clone()),
+            Some(key_path.clone()),
+        ),
+        domain_nodes::DataTlsMode::External => (agent_api::DataTlsMode::External, None, None),
+    };
+    ApiNodeConfig {
+        node_id: config.node_id.to_string(),
+        name: config.name.clone(),
+        hostname: config.hostname.clone(),
+        port: config.port,
+        scheme: config.scheme.as_str().to_owned(),
+        behind_proxy: config.behind_proxy,
+        daemon_listen_port: config.daemon_listen_port,
+        daemon_connect_port: config.daemon_connect_port,
+        daemon_sftp_port: config.daemon_sftp_port,
+        sftp_alias: config.sftp_alias.clone().unwrap_or_default(),
+        base_directory: config.base_directory.clone(),
+        data_roots: agent_api::DataRoots {
+            volumes: config.data_roots.volumes.clone(),
+            backups: config.data_roots.backups.clone(),
+            archives: config.data_roots.archives.clone(),
+            temp: config.data_roots.temp.clone(),
+            media: config.data_roots.media.clone(),
+        },
+        data_endpoint: agent_api::DataEndpoint {
+            public_base_url: config.data_endpoint.public_base_url.clone(),
+            console_url: config.data_endpoint.console_url.clone(),
+            files_url: config.data_endpoint.files_url.clone(),
+            listen_address: config.data_endpoint.listen_address.clone(),
+            tls,
+            certificate_path,
+            key_path,
+            relay_policy: match config.data_endpoint.relay_policy {
+                domain_nodes::RelayPolicy::Fallback => agent_api::RelayPolicy::Fallback,
+                domain_nodes::RelayPolicy::Always => agent_api::RelayPolicy::Always,
+                domain_nodes::RelayPolicy::Never => agent_api::RelayPolicy::Never,
+            },
+        },
+        allowed_storage_parents: config.allowed_storage_parents.clone(),
+        storage_locations: config
+            .storage_locations
+            .iter()
+            .map(|location| agent_api::StorageLocation {
+                name: location.name.clone(),
+                kind: match location.kind {
+                    domain_nodes::StorageLocationKind::Directory => {
+                        agent_api::LocationKind::Directory
+                    }
+                    domain_nodes::StorageLocationKind::Block => agent_api::LocationKind::Block,
+                },
+                path: location.path.clone(),
+                source: location.source.clone(),
+                purpose: match location.purpose {
+                    domain_nodes::StorageLocationPurpose::InstanceDisks => {
+                        agent_api::LocationPurpose::InstanceDisks
+                    }
+                    domain_nodes::StorageLocationPurpose::GameData => {
+                        agent_api::LocationPurpose::GameData
+                    }
+                    domain_nodes::StorageLocationPurpose::Backups => {
+                        agent_api::LocationPurpose::Backups
+                    }
+                    domain_nodes::StorageLocationPurpose::Archives => {
+                        agent_api::LocationPurpose::Archives
+                    }
+                },
+                pool_driver: location.pool_driver.clone(),
+            })
+            .collect(),
+        upload_size_bytes: config.upload_size_bytes,
+        public: config.public,
+        description: config.description.clone().unwrap_or_default(),
+        tags: config.tags.clone(),
+        incus: agent_api::IncusConfig {
+            pools: config
+                .incus
+                .pools
+                .iter()
+                .map(|pool| agent_api::IncusPoolConfig {
+                    name: pool.name.clone(),
+                    driver: pool.driver.clone(),
+                    source: pool.source.clone(),
+                    configuration: pool.configuration.clone(),
+                })
+                .collect(),
+            networks: config
+                .incus
+                .networks
+                .iter()
+                .map(|network| agent_api::IncusNetworkConfig {
+                    name: network.name.clone(),
+                    configuration: network.configuration.clone(),
+                })
+                .collect(),
+            profiles: config
+                .incus
+                .profiles
+                .iter()
+                .map(|profile| agent_api::IncusProfileConfig {
+                    name: profile.name.clone(),
+                    config: profile.config.clone(),
+                    devices: profile.devices.clone(),
+                })
+                .collect(),
+        },
+        wings: WingsConfig::default(),
+    }
+}
+
+/// The contract carries a percentage; the port's field is hundredths.
+pub(crate) fn percent_to_centi(percent: f64) -> u32 {
+    let scaled = (percent * 100.0).clamp(0.0, f64::from(u32::MAX));
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the scaled percentage is clamped to the u32 range first"
+    )]
+    {
+        scaled.round() as u32
+    }
 }
 
 #[async_trait]
 impl NodeGateway for AgentPool {
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
-        self.call(node, |mut client| async move {
-            client
-                .get_node_info(v1::NodeInfoRequest {})
-                .await
-                .map(tonic::Response::into_inner)
-        })
-        .await
-        .map(|info| {
-            let software_versions: std::collections::BTreeMap<String, String> =
-                info.software_versions.into_iter().collect();
-            NodeInfo {
-                version: software_versions.get("agent").cloned().unwrap_or_default(),
-                supported_kinds: info
-                    .kinds
-                    .iter()
-                    .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
-                    .map(kind_name)
-                    .collect(),
-                software_versions,
-            }
+        let info: agent_api::NodeInfo = decode(
+            actions::NODE_INFO,
+            self.action(node, actions::NODE_INFO, &json!({})).await?,
+        )?;
+        Ok(NodeInfo {
+            version: info
+                .software_versions
+                .get("agent")
+                .cloned()
+                .unwrap_or_default(),
+            supported_kinds: info
+                .kinds
+                .into_iter()
+                .map(|kind| kind.as_str().to_owned())
+                .collect(),
+            software_versions: info.software_versions,
         })
     }
 
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError> {
-        let mut stream = self
-            .call(node, |mut client| async move {
-                client
-                    .stream_node_stats(v1::NodeStatsRequest {})
-                    .await
-                    .map(tonic::Response::into_inner)
-            })
-            .await?;
-
-        let reading = stream
-            .message()
-            .await
-            .map_err(|status| unavailable(node, &status))?
-            .ok_or_else(|| DomainError::unavailable("no reading".to_owned()))?;
-
+        let stats: agent_api::NodeStats = decode(
+            actions::NODE_STATS,
+            self.action(node, actions::NODE_STATS, &json!({})).await?,
+        )?;
         Ok(NodeStats {
-            load_centi: percent_to_centi(reading.cpu_percent),
-            memory_used_mb: reading.memory_used_mb,
-            memory_total_mb: reading.memory_total_mb,
-            disk_used_gb: reading.disk_used_gb,
-            disk_total_gb: reading.disk_total_gb,
-            rx_bytes: reading.rx_bytes,
-            tx_bytes: reading.tx_bytes,
-            storage_pools: reading
+            load_centi: percent_to_centi(stats.cpu_percent),
+            memory_used_mb: stats.memory_used_mb,
+            memory_total_mb: stats.memory_total_mb,
+            disk_used_gb: stats.disk_used_gb,
+            disk_total_gb: stats.disk_total_gb,
+            rx_bytes: stats.rx_bytes,
+            tx_bytes: stats.tx_bytes,
+            storage_pools: stats
                 .storage_pools
                 .into_iter()
                 .map(|pool| StoragePoolReading {
@@ -307,16 +576,91 @@ impl NodeGateway for AgentPool {
         })
     }
 
-    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
-        let info = self
-            .call(node, |mut client| async move {
-                client
-                    .get_node_system_info(v1::NodeSystemInfoRequest {})
-                    .await
-                    .map(tonic::Response::into_inner)
-            })
-            .await?;
+    async fn status(
+        &self,
+        node: NodeId,
+    ) -> Result<domain_nodes::snapshot::StatusSnapshot, DomainError> {
+        let snapshot: agent_api::StatusSnapshot = decode(
+            actions::NODE_STATUS,
+            self.action(node, actions::NODE_STATUS, &json!({})).await?,
+        )?;
+        Ok(domain_nodes::snapshot::StatusSnapshot {
+            readings: domain_nodes::snapshot::SnapshotReadings {
+                cpu_percent: snapshot.readings.cpu_percent,
+                memory_used_mb: snapshot.readings.memory_used_mb,
+                memory_total_mb: snapshot.readings.memory_total_mb,
+                disk_used_gb: snapshot.readings.disk_used_gb,
+                disk_total_gb: snapshot.readings.disk_total_gb,
+                rx_bytes: snapshot.readings.rx_bytes,
+                tx_bytes: snapshot.readings.tx_bytes,
+            },
+            instances: snapshot
+                .instances
+                .into_iter()
+                .map(|instance| domain_nodes::snapshot::ReportedInstance {
+                    provider_id: instance.provider_id,
+                    kind: instance.kind.as_str().to_owned(),
+                    state: parity::instance_state_from_api(instance.state),
+                    uptime_seconds: instance.uptime_seconds,
+                    rx_bytes: instance.rx_bytes,
+                    tx_bytes: instance.tx_bytes,
+                })
+                .collect(),
+            pools: snapshot
+                .pools
+                .into_iter()
+                .map(|pool| domain_nodes::snapshot::PoolSnapshot {
+                    name: pool.name,
+                    driver: pool.driver,
+                    source: pool.source,
+                    total_bytes: pool.total_bytes,
+                    used_bytes: pool.used_bytes,
+                    free_bytes: pool.free_bytes,
+                    configuration: pool.configuration,
+                })
+                .collect(),
+            locations: snapshot
+                .locations
+                .into_iter()
+                .map(|location| domain_nodes::snapshot::LocationSnapshot {
+                    name: location.name,
+                    kind: match location.kind {
+                        agent_api::LocationKind::Directory => {
+                            domain_nodes::StorageLocationKind::Directory
+                        }
+                        agent_api::LocationKind::Block => domain_nodes::StorageLocationKind::Block,
+                    },
+                    path: location.path,
+                    source: location.source,
+                    purpose: match location.purpose {
+                        agent_api::LocationPurpose::InstanceDisks => {
+                            domain_nodes::StorageLocationPurpose::InstanceDisks
+                        }
+                        agent_api::LocationPurpose::GameData => {
+                            domain_nodes::StorageLocationPurpose::GameData
+                        }
+                        agent_api::LocationPurpose::Backups => {
+                            domain_nodes::StorageLocationPurpose::Backups
+                        }
+                        agent_api::LocationPurpose::Archives => {
+                            domain_nodes::StorageLocationPurpose::Archives
+                        }
+                    },
+                    pool_driver: location.pool_driver,
+                    total_bytes: location.total_bytes,
+                    used_bytes: location.used_bytes,
+                    free_bytes: location.free_bytes,
+                })
+                .collect(),
+        })
+    }
 
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
+        let info: agent_api::NodeSystemInfo = decode(
+            actions::NODE_SYSTEM_INFO,
+            self.action(node, actions::NODE_SYSTEM_INFO, &json!({}))
+                .await?,
+        )?;
         Ok(NodeSystemInfo {
             hostname: info.hostname,
             os: info.os,
@@ -330,62 +674,31 @@ impl NodeGateway for AgentPool {
     }
 
     async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError> {
-        self.call(node, |mut client| async move {
-            client
-                .list_addresses(v1::ListAddressesRequest {})
-                .await
-                .map(tonic::Response::into_inner)
-        })
-        .await
-        .map(|response| response.ip_addresses)
+        let list: agent_api::AddressList = decode(
+            actions::NODE_ADDRESSES,
+            self.action(node, actions::NODE_ADDRESSES, &json!({}))
+                .await?,
+        )?;
+        Ok(list.ip_addresses)
     }
 
     async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError> {
-        let response = self
-            .call(node, |mut client| async move {
-                client
-                    .collect_diagnostics(v1::CollectDiagnosticsRequest {})
-                    .await
-                    .map(tonic::Response::into_inner)
-            })
-            .await?;
-
+        let diagnostics: agent_api::NodeDiagnostics = decode(
+            actions::NODE_DIAGNOSTICS,
+            self.action(node, actions::NODE_DIAGNOSTICS, &json!({}))
+                .await?,
+        )?;
         Ok(NodeDiagnostics {
-            log_lines: response.log_lines,
-            endpoints: response.endpoints.into_iter().collect(),
+            log_lines: diagnostics.log_lines,
+            endpoints: diagnostics.endpoints,
         })
     }
 
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
-        let request = v1::UpdateNodeConfigRequest {
-            node_id: config.node_id.to_string(),
-            name: config.name.clone(),
-            hostname: config.hostname.clone(),
-            port: i32::from(config.port),
-            scheme: config.scheme.as_str().to_owned(),
-            behind_proxy: config.behind_proxy,
-            daemon_listen_port: i32::from(config.daemon_listen_port),
-            daemon_connect_port: i32::from(config.daemon_connect_port),
-            daemon_sftp_port: i32::from(config.daemon_sftp_port),
-            sftp_alias: config.sftp_alias.clone().unwrap_or_default(),
-            base_directory: config.base_directory.clone(),
-            upload_size_bytes: i64::try_from(config.upload_size_bytes).unwrap_or(i64::MAX),
-            public: config.public,
-            description: config.description.clone().unwrap_or_default(),
-            tags: config.tags.clone(),
-        };
-
-        self.call(node, |mut client| {
-            let request = request.clone();
-            async move {
-                client
-                    .update_node_config(request)
-                    .await
-                    .map(tonic::Response::into_inner)
-            }
-        })
-        .await
-        .map(|_response| ())
+        let request = to_api_config(config);
+        self.action(node, actions::NODE_CONFIGURE, &request)
+            .await
+            .map(|_| ())
     }
 
     async fn create_instance(
@@ -393,63 +706,37 @@ impl NodeGateway for AgentPool {
         node: NodeId,
         request: &InstanceRequest,
     ) -> Result<String, DomainError> {
+        self.create_instance_with_progress(node, request, None)
+            .await
+    }
+
+    async fn create_instance_with_progress(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+        progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
         let kind = kind_from_name(&request.kind)?;
-        let mut extras = std::collections::HashMap::new();
+        let mut extras = request.extras.clone();
         if request.skip_install_scripts {
             extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
         }
-        extras.extend(request.extras.clone());
-        let spec = v1::InstanceSpec {
-            kind: kind as i32,
-            cores: request.cores,
-            memory_mb: request.memory_mb,
-            disk_gb: request.disk_gb,
-            image: request.image.clone(),
-            extras,
-            template_id: request.template_id.clone().unwrap_or_default(),
-            iso_id: request.iso_id.clone().unwrap_or_default(),
+        let body = CreateInstanceRequest {
+            server_id: String::new(),
+            spec: InstanceSpec {
+                kind,
+                cores: request.cores,
+                memory_mb: request.memory_mb,
+                disk_gb: request.disk_gb,
+                image: request.image.clone(),
+                extras,
+                template_id: request.template_id.clone(),
+                iso_id: request.iso_id.clone(),
+                pool: None,
+            },
         };
-
-        let mut stream = self
-            .call_mapped(
-                node,
-                |mut client| {
-                    let spec = spec.clone();
-
-                    async move {
-                        client
-                            .create_instance(v1::CreateInstanceRequest {
-                                server_id: String::new(),
-                                spec: Some(spec),
-                            })
-                            .await
-                            .map(tonic::Response::into_inner)
-                    }
-                },
-                instance_error,
-            )
-            .await?;
-
-        let mut provider_id = None;
-        while let Some(message) = stream
-            .message()
+        self.run_operation_for_id(node, actions::INSTANCE_CREATE, &body, progress)
             .await
-            .map_err(|status| instance_error(node, &status))?
-        {
-            match message.event {
-                Some(v1::provision_progress::Event::Success(success)) => {
-                    provider_id = Some(success.provider_id);
-                }
-                Some(v1::provision_progress::Event::Failure(failure)) => {
-                    return Err(reported_failure(failure.error));
-                }
-                Some(v1::provision_progress::Event::Step(_)) | None => {}
-            }
-        }
-
-        provider_id.ok_or_else(|| {
-            DomainError::unavailable("the progress stream ended without success".to_owned())
-        })
     }
 
     async fn delete_instance(
@@ -458,26 +745,18 @@ impl NodeGateway for AgentPool {
         provider_id: &str,
         kind: &str,
     ) -> Result<(), DomainError> {
-        let provider_id = provider_id.to_owned();
-        let kind = kind.to_owned();
-
-        self.call_mapped(
-            node,
-            |mut client| {
-                let provider_id = provider_id.clone();
-                let kind = kind.clone();
-
-                async move {
-                    client
-                        .delete_instance(v1::DeleteInstanceRequest { provider_id, kind })
-                        .await
-                        .map(tonic::Response::into_inner)
-                }
-            },
-            instance_error,
-        )
-        .await
-        .map(|_response| ())
+        let kind = if kind.trim().is_empty() {
+            None
+        } else {
+            Some(kind_from_name(kind)?)
+        };
+        let body = DeleteInstanceRequest {
+            provider_id: provider_id.to_owned(),
+            kind,
+        };
+        self.action(node, actions::INSTANCE_DELETE, &body)
+            .await
+            .map(|_| ())
     }
 
     async fn power_instance(
@@ -486,28 +765,13 @@ impl NodeGateway for AgentPool {
         provider_id: &str,
         action: PowerAction,
     ) -> Result<(), DomainError> {
-        let provider_id = provider_id.to_owned();
-        let action = power_to_proto(action) as i32;
-
-        self.call_mapped(
-            node,
-            |mut client| {
-                let provider_id = provider_id.clone();
-
-                async move {
-                    client
-                        .power_instance(v1::PowerInstanceRequest {
-                            provider_id,
-                            action,
-                        })
-                        .await
-                        .map(tonic::Response::into_inner)
-                }
-            },
-            instance_error,
-        )
-        .await
-        .map(|_response| ())
+        let body = PowerInstanceRequest {
+            provider_id: provider_id.to_owned(),
+            action: power_to_api(action),
+        };
+        self.action(node, actions::INSTANCE_POWER, &body)
+            .await
+            .map(|_| ())
     }
 
     async fn instance_stats(
@@ -515,198 +779,60 @@ impl NodeGateway for AgentPool {
         node: NodeId,
         provider_id: &str,
     ) -> Result<InstanceStats, DomainError> {
-        self.read_instance_stats(node, provider_id).await
+        let stats: agent_api::InstanceStats = decode(
+            actions::INSTANCE_STATS,
+            self.action(
+                node,
+                actions::INSTANCE_STATS,
+                &json!({ "provider_id": provider_id }),
+            )
+            .await?,
+        )?;
+        Ok(InstanceStats {
+            cpu_centi: percent_to_centi(stats.cpu_percent),
+            memory_used_mb: stats.memory_used_mb,
+            memory_limit_mb: stats.memory_limit_mb,
+            disk_used_bytes: stats.disk_used_bytes,
+            rx_bytes: stats.rx_bytes,
+            tx_bytes: stats.tx_bytes,
+            guest_ip: stats.guest_ip,
+        })
     }
 
-    /// Bridge the panel's frame channels onto the agent's console stream.
-    ///
-    /// One task feeds the outbound half while this call drains the inbound one.
-    /// The call returns when either side ends, and the dropped channel closes
-    /// the other.
+    /// Console bytes travel on the node's data port, not on the action
+    /// endpoint; the panel relay reaches that port directly.
     async fn open_console(
         &self,
-        node: NodeId,
-        provider_id: &str,
-        mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
-        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
+        _node: NodeId,
+        _provider_id: &str,
+        _input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        _output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError> {
-        let open = v1::ConsoleInput {
-            payload: Some(v1::console_input::Payload::Open(v1::ConsoleOpen {
-                provider_id: provider_id.to_owned(),
-            })),
-        };
-
-        let (outbound, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<v1::ConsoleInput>();
-        outbound
-            .send(open)
-            .map_err(|_| DomainError::unavailable("console closed before it opened"))?;
-
-        let feeder = tokio::spawn(async move {
-            while let Some(frame) = input.recv().await {
-                let payload = match frame {
-                    ConsoleFrame::Input(bytes) => v1::console_input::Payload::Data(bytes),
-                    ConsoleFrame::Resize { columns, rows } => {
-                        v1::console_input::Payload::Resize(v1::ConsoleSize { columns, rows })
-                    }
-                    // Output frames only travel towards the browser.
-                    ConsoleFrame::Output(_) => continue,
-                };
-
-                if outbound
-                    .send(v1::ConsoleInput {
-                        payload: Some(payload),
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-
-        // The console request carries a stream, so it cannot be replayed the way
-        // `call` replays a unary request; it dials and opens once.
-        let request = tokio_stream::wrappers::UnboundedReceiverStream::new(outbound_rx);
-        let mut client = self.client(node).await?;
-        let mut stream = client
-            .console(request)
-            .await
-            .map_err(|status| {
-                feeder.abort();
-                instance_error(node, &status)
-            })?
-            .into_inner();
-
-        loop {
-            match stream.message().await {
-                Ok(Some(message)) => {
-                    if output.send(ConsoleFrame::Output(message.data)).is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                Err(status) => {
-                    feeder.abort();
-                    return Err(instance_error(node, &status));
-                }
-            }
-        }
-
-        feeder.abort();
-
-        Ok(())
+        Err(DomainError::unsupported(
+            "console relay over the action endpoint; console bytes travel on the node data port",
+        ))
     }
 
     async fn drain_activity(
         &self,
         node: NodeId,
     ) -> Result<Vec<domain_nodes::NodeActivityRecord>, DomainError> {
-        let response = self
-            .call(node, |mut client| async move {
-                client
-                    .drain_activity(v1::DrainActivityRequest {})
-                    .await
-                    .map(tonic::Response::into_inner)
-            })
-            .await?;
+        let response: DrainActivityResponse = decode(
+            actions::NODE_DRAIN_ACTIVITY,
+            self.action(node, actions::NODE_DRAIN_ACTIVITY, &json!({}))
+                .await?,
+        )?;
         Ok(response
             .records
             .into_iter()
             .map(|record| domain_nodes::NodeActivityRecord {
-                user: (!record.user.is_empty()).then_some(record.user),
-                server: (!record.server.is_empty()).then_some(record.server),
+                user: record.user,
+                server: record.server,
                 event: record.event,
                 metadata_json: record.metadata_json,
-                ip: (!record.ip.is_empty()).then_some(record.ip),
-                timestamp: (!record.timestamp.is_empty()).then_some(record.timestamp),
+                ip: record.ip,
+                timestamp: record.timestamp,
             })
             .collect())
-    }
-}
-
-impl AgentPool {
-    /// Open one instance's stats stream and read its first frame.
-    async fn read_instance_stats(
-        &self,
-        node: NodeId,
-        provider_id: &str,
-    ) -> Result<InstanceStats, DomainError> {
-        let request = v1::InstanceStatsRequest {
-            provider_id: provider_id.to_owned(),
-        };
-
-        let mut stream = self
-            .call_mapped(
-                node,
-                |mut client| {
-                    let request = request.clone();
-
-                    async move {
-                        client
-                            .stream_instance_stats(request)
-                            .await
-                            .map(tonic::Response::into_inner)
-                    }
-                },
-                instance_error,
-            )
-            .await?;
-
-        let reading = stream
-            .message()
-            .await
-            .map_err(|status| instance_error(node, &status))?
-            .ok_or_else(|| DomainError::unavailable("no reading".to_owned()))?;
-
-        Ok(InstanceStats {
-            cpu_centi: percent_to_centi(reading.cpu_percent),
-            memory_used_mb: reading.memory_used_mb,
-            memory_limit_mb: reading.memory_limit_mb,
-            disk_used_bytes: reading.disk_used_bytes,
-            rx_bytes: reading.rx_bytes,
-            tx_bytes: reading.tx_bytes,
-            guest_ip: (!reading.guest_ip.is_empty()).then_some(reading.guest_ip),
-        })
-    }
-}
-
-/// The protocol kind a panel kind name maps to.
-fn kind_from_name(name: &str) -> Result<v1::InstanceKind, DomainError> {
-    match name {
-        "vm" => Ok(v1::InstanceKind::Vm),
-        "container" => Ok(v1::InstanceKind::Container),
-        "game" => Ok(v1::InstanceKind::Game),
-        other => Err(DomainError::validation(
-            "kind",
-            format!("the agent does not host `{other}` instances"),
-        )),
-    }
-}
-
-/// The protocol form of a power action.
-fn power_to_proto(action: PowerAction) -> v1::PowerAction {
-    match action {
-        PowerAction::Start => v1::PowerAction::Start,
-        PowerAction::Stop => v1::PowerAction::Stop,
-        PowerAction::Restart => v1::PowerAction::Restart,
-        PowerAction::Kill => v1::PowerAction::ForceStop,
-    }
-}
-fn kind_name(kind: v1::InstanceKind) -> String {
-    match kind {
-        v1::InstanceKind::Vm => "vm",
-        v1::InstanceKind::Container => "container",
-        v1::InstanceKind::Game => "game",
-        v1::InstanceKind::Unspecified => "unspecified",
-    }
-    .to_owned()
-}
-
-/// The protocol carries a percentage; the port's field is hundredths.
-fn percent_to_centi(percent: f64) -> u32 {
-    let scaled = (percent * 100.0).clamp(0.0, f64::from(u32::MAX));
-
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
-        scaled.round() as u32
     }
 }

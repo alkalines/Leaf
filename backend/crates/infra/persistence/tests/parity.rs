@@ -117,6 +117,7 @@ async fn pg_media_repositories_honour_the_contract() {
         Arc::new(PgMediaGroupRepository::new(connection))
             as Arc<dyn domain_media::MediaGroupRepository>
     })
+    .await;
 }
 
 #[tokio::test]

@@ -5,7 +5,13 @@ use std::sync::Arc;
 use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeDeploymentPorts, NodeService};
 use domain_audit::{AuditContext, AuditSink};
 use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
-use domain_nodes::{Node, NodeCertificateAuthority, NodeRepository, NodeScheme, NodeStatus};
+use domain_nodes::snapshot::{
+    LocationSnapshot, PoolSnapshot, ReportedInstance, SnapshotReadings, StatusSnapshot,
+    StorageLocationKind, StorageLocationPurpose,
+};
+use domain_nodes::{
+    InstanceState, Node, NodeCertificateAuthority, NodeRepository, NodeScheme, NodeStatus,
+};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
 use leaf_kernel::clock::Clock;
@@ -92,6 +98,10 @@ fn new_node(name: &str) -> NewNode {
         public: None,
         description: None,
         tags: Vec::new(),
+        data_endpoint: None,
+        allowed_storage_parents: None,
+        storage_locations: None,
+        incus: None,
     }
 }
 
@@ -123,7 +133,8 @@ async fn registering_a_node_lists_it_with_the_registered_fields() {
     let registered = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     let listed = service.list().await.expect("lists");
 
     assert_eq!(listed.len(), 1);
@@ -175,7 +186,8 @@ async fn updating_a_node_changes_only_what_was_given() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let updated = service
         .update(
@@ -203,7 +215,8 @@ async fn removing_a_node_that_hosts_a_server_is_a_conflict() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     servers
         .create(&server_on(node.id()))
         .await
@@ -225,7 +238,8 @@ async fn removing_an_empty_node_deletes_it() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     service
         .remove(context(), node.id())
@@ -369,7 +383,8 @@ async fn probing_a_node_asks_its_agent() {
     let node = service_for_registration
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
     let service = NodeService::new(
@@ -424,7 +439,8 @@ async fn a_fresh_node_never_reported_stays_offline() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let read = service.get(node.id()).await.expect("the node exists");
 
@@ -439,7 +455,8 @@ async fn the_node_repository_keeps_what_the_service_wrote() {
     let registered = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let stored = nodes
         .find_by_id(registered.id())
@@ -466,7 +483,11 @@ async fn registering_a_node_stores_connection_and_service_fields() {
     new.description = Some("EU node".to_owned());
     new.tags = vec!["eu".to_owned(), "web".to_owned()];
 
-    let registered = service.register(context(), new).await.expect("registers");
+    let registered = service
+        .register(context(), new)
+        .await
+        .expect("registers")
+        .node;
 
     assert_eq!(registered.scheme(), NodeScheme::Http);
     assert!(registered.is_behind_proxy());
@@ -507,7 +528,8 @@ async fn updating_a_node_behind_proxy_aligns_listen_and_connect_ports() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let updated = service
         .update(
@@ -765,7 +787,8 @@ async fn configuration_redacts_credentials_without_update_permission() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     let enrollment = service
         .issue_enrollment_token(node.id())
         .await
@@ -809,7 +832,8 @@ async fn deployment_command_carries_panel_url_node_id_and_node_read_credential()
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
 
     let deployment = service.deployment(node.id()).await.expect("deployed");
 
@@ -835,7 +859,8 @@ async fn rotation_invalidates_the_previous_credential() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     let previous = service
         .configuration(node.id(), true)
         .await
@@ -876,7 +901,8 @@ async fn an_expired_credential_is_rejected() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     let credential = service
         .configuration(node.id(), true)
         .await
@@ -909,7 +935,8 @@ async fn enrollment_token_is_one_time_and_signs_a_csr() {
     let node = service
         .register(context(), new_node("node-a"))
         .await
-        .expect("registers");
+        .expect("registers")
+        .node;
     let token = service
         .issue_enrollment_token(node.id())
         .await
@@ -1003,4 +1030,471 @@ async fn push_failure_still_saves_the_node_update() {
         .expect("lookup")
         .expect("the node is present");
     assert_eq!(saved.base_directory(), "/srv/updated");
+}
+
+#[tokio::test]
+async fn a_heartbeat_records_the_status_snapshot_inventory_and_instances() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, gateway, node) = service_with_node_at("node-a", clock).await;
+    gateway.set_status_snapshot(StatusSnapshot {
+        readings: SnapshotReadings {
+            cpu_percent: 25.0,
+            memory_used_mb: 600,
+            memory_total_mb: 8_192,
+            disk_used_gb: 30,
+            disk_total_gb: 200,
+            rx_bytes: 111,
+            tx_bytes: 222,
+        },
+        instances: vec![ReportedInstance {
+            provider_id: "leaf-1".to_owned(),
+            kind: "container".to_owned(),
+            state: InstanceState::Running,
+            uptime_seconds: 3_600,
+            rx_bytes: 10,
+            tx_bytes: 20,
+        }],
+        pools: vec![PoolSnapshot {
+            name: "fast".to_owned(),
+            driver: "zfs".to_owned(),
+            source: Some("tank/leaf".to_owned()),
+            total_bytes: Some(1_000),
+            used_bytes: Some(400),
+            free_bytes: Some(600),
+            configuration: std::collections::BTreeMap::new(),
+        }],
+        locations: vec![LocationSnapshot {
+            name: "data".to_owned(),
+            kind: StorageLocationKind::Directory,
+            path: Some("/data".to_owned()),
+            source: None,
+            purpose: StorageLocationPurpose::GameData,
+            pool_driver: None,
+            total_bytes: Some(500),
+            used_bytes: Some(100),
+            free_bytes: Some(400),
+        }],
+    });
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.readings().load_centi, 2_500);
+    assert_eq!(reported.readings().memory_used_mb, 600);
+    assert_eq!(reported.readings().disk_used_gb, 30);
+    assert_eq!(reported.readings().rx_bytes, 111);
+    assert_eq!(reported.readings().tx_bytes, 222);
+    assert_eq!(reported.readings().storage_pools[0].name, "fast");
+    assert_eq!(reported.pool_inventory().len(), 1);
+    assert_eq!(reported.pool_inventory()[0].driver, "zfs");
+    assert_eq!(reported.pool_inventory()[0].free_bytes, Some(600));
+    assert_eq!(reported.location_inventory().len(), 1);
+    assert_eq!(reported.location_inventory()[0].name, "data");
+    assert_eq!(reported.location_inventory()[0].used_bytes, Some(100));
+    assert_eq!(reported.reported_instances().len(), 1);
+    assert_eq!(reported.reported_instances()[0].uptime_seconds, 3_600);
+    assert_eq!(reported.reported_instances()[0].rx_bytes, 10);
+    assert_eq!(reported.reported_instances()[0].tx_bytes, 20);
+}
+
+#[tokio::test]
+async fn a_starting_instance_is_recorded_with_its_reported_state() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, gateway, node) = service_with_node_at("node-a", clock).await;
+    gateway.set_status_snapshot(StatusSnapshot {
+        instances: vec![ReportedInstance {
+            provider_id: "leaf-1".to_owned(),
+            kind: "vm".to_owned(),
+            state: InstanceState::Starting,
+            uptime_seconds: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+        }],
+        ..StatusSnapshot::default()
+    });
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.reported_instances().len(), 1);
+    assert_eq!(
+        reported.reported_instances()[0].state,
+        InstanceState::Starting
+    );
+}
+
+#[tokio::test]
+async fn an_instance_the_panel_does_not_own_is_recorded_as_unmanaged() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let node = Node::new(
+        NodeId::new(),
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    nodes.create(&node).await.expect("stored");
+    let mut owned = server_on(node.id());
+    owned.set_provider_id(Some("leaf-1".to_owned()));
+    servers.create(&owned).await.expect("stored");
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
+    gateway.set_status_snapshot(StatusSnapshot {
+        instances: vec![
+            ReportedInstance {
+                provider_id: "leaf-1".to_owned(),
+                kind: "container".to_owned(),
+                state: InstanceState::Running,
+                uptime_seconds: 100,
+                rx_bytes: 1,
+                tx_bytes: 2,
+            },
+            ReportedInstance {
+                provider_id: "leaf-2".to_owned(),
+                kind: "container".to_owned(),
+                state: InstanceState::Stopped,
+                uptime_seconds: 0,
+                rx_bytes: 3,
+                tx_bytes: 4,
+            },
+        ],
+        ..StatusSnapshot::default()
+    });
+    let service = NodeService::new(
+        nodes,
+        servers,
+        gateway,
+        clock,
+        deployment_ports(),
+        audit_sink(),
+    );
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    let instances = reported.reported_instances();
+    assert_eq!(instances.len(), 2);
+    let unmanaged = instances
+        .iter()
+        .find(|instance| instance.provider_id == "leaf-2")
+        .expect("the unmanaged instance is reported");
+    assert_eq!(unmanaged.state, InstanceState::Stopped);
+    assert_eq!(unmanaged.rx_bytes, 3);
+    assert_eq!(unmanaged.tx_bytes, 4);
+}
+
+#[tokio::test]
+async fn a_silent_node_goes_offline_when_the_status_read_fails() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, gateway, node) = service_with_node_at("node-a", clock).await;
+    service.heartbeat(node.id()).await.expect("the node exists");
+    gateway.set_unreachable("connection refused");
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.status(), NodeStatus::Offline);
+}
+
+#[tokio::test]
+async fn node_creation_pushes_the_desired_configuration() {
+    use domain_nodes::{
+        DataEndpoint, DataTlsMode, IncusConfig, IncusNetworkConfig, IncusProfileConfig,
+        RelayPolicy, StorageLocation,
+    };
+
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let gateway = Arc::new(FakeNodeGateway::answering_for(NodeId::new()));
+    gateway.answer_for_every_node();
+    let service = NodeService::new(
+        nodes,
+        servers,
+        gateway.clone(),
+        clock,
+        deployment_ports(),
+        audit_sink(),
+    );
+    let mut new = new_node("node-a");
+    new.base_directory = Some("/srv/leaf".to_owned());
+    new.allowed_storage_parents = Some(vec!["/data".to_owned()]);
+    new.storage_locations = Some(vec![StorageLocation {
+        name: "data".to_owned(),
+        kind: StorageLocationKind::Directory,
+        path: Some("/data/servers".to_owned()),
+        source: None,
+        purpose: StorageLocationPurpose::GameData,
+        pool_driver: None,
+    }]);
+    new.data_endpoint = Some(DataEndpoint {
+        public_base_url: "https://node-a.example.com".to_owned(),
+        console_url: Some("https://console-node-a.example.com".to_owned()),
+        files_url: None,
+        listen_address: "0.0.0.0:7172".to_owned(),
+        tls: DataTlsMode::Certificate {
+            certificate_path: "/etc/leaf/data.pem".to_owned(),
+            key_path: "/etc/leaf/data-key.pem".to_owned(),
+        },
+        relay_policy: RelayPolicy::Always,
+    });
+    new.incus = Some(IncusConfig {
+        pools: Vec::new(),
+        networks: vec![IncusNetworkConfig {
+            name: "leaf-net".to_owned(),
+            configuration: std::collections::BTreeMap::from([(
+                "ipv4.nat".to_owned(),
+                "false".to_owned(),
+            )]),
+        }],
+        profiles: vec![IncusProfileConfig {
+            name: "leaf".to_owned(),
+            config: std::collections::BTreeMap::new(),
+            devices: std::collections::BTreeMap::new(),
+        }],
+    });
+
+    let outcome = service.register(context(), new).await.expect("registers");
+
+    assert!(outcome.push_error.is_none());
+    let pushed = gateway.pushed_configs();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0].data_roots.volumes, "/srv/leaf/volumes");
+    assert_eq!(pushed[0].data_roots.backups, "/srv/leaf/backups");
+    assert_eq!(
+        pushed[0].data_endpoint.public_base_url,
+        "https://node-a.example.com"
+    );
+    assert_eq!(
+        pushed[0].data_endpoint.console_url.as_deref(),
+        Some("https://console-node-a.example.com")
+    );
+    assert_eq!(pushed[0].allowed_storage_parents, ["/data"]);
+    assert_eq!(pushed[0].storage_locations[0].name, "data");
+    assert_eq!(pushed[0].incus.networks[0].name, "leaf-net");
+    assert_eq!(pushed[0].incus.profiles[0].name, "leaf");
+}
+
+#[tokio::test]
+async fn node_creation_reports_a_push_failure_while_keeping_the_node() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, nodes) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let mut new = new_node("node-a");
+    new.base_directory = Some("/srv/leaf".to_owned());
+
+    let outcome = service
+        .register(context(), new)
+        .await
+        .expect("the node is saved");
+
+    let error = outcome.push_error.expect("the push failure is reported");
+    assert!(error.contains("not found"), "{error}");
+    let saved = nodes
+        .find_by_id(outcome.node.id())
+        .await
+        .expect("lookup")
+        .expect("the node is present");
+    assert_eq!(saved.base_directory(), "/srv/leaf");
+}
+
+#[tokio::test]
+async fn node_update_pushes_the_desired_configuration() {
+    use domain_nodes::{
+        DataEndpoint, DataTlsMode, IncusConfig, IncusNetworkConfig, RelayPolicy, StorageLocation,
+    };
+
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+    let (service, nodes) = service_with(
+        clock,
+        gateway.clone(),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_base_directory(node_id))
+        .await
+        .expect("stored");
+
+    let outcome = service
+        .update(
+            context(),
+            node_id,
+            NodeChanges {
+                allowed_storage_parents: Some(vec!["/data".to_owned()]),
+                storage_locations: Some(vec![StorageLocation {
+                    name: "data".to_owned(),
+                    kind: StorageLocationKind::Directory,
+                    path: Some("/data/servers".to_owned()),
+                    source: None,
+                    purpose: StorageLocationPurpose::GameData,
+                    pool_driver: None,
+                }]),
+                data_endpoint: Some(DataEndpoint {
+                    public_base_url: "https://node-a.example.com".to_owned(),
+                    console_url: None,
+                    files_url: None,
+                    listen_address: "127.0.0.1:7172".to_owned(),
+                    tls: DataTlsMode::External,
+                    relay_policy: RelayPolicy::Fallback,
+                }),
+                incus: Some(IncusConfig {
+                    pools: Vec::new(),
+                    networks: vec![IncusNetworkConfig {
+                        name: "leaf-net".to_owned(),
+                        configuration: std::collections::BTreeMap::new(),
+                    }],
+                    profiles: Vec::new(),
+                }),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("updates");
+
+    assert!(outcome.push_error.is_none());
+    let pushed = gateway.pushed_configs();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0].allowed_storage_parents, ["/data"]);
+    assert_eq!(pushed[0].storage_locations[0].name, "data");
+    assert_eq!(
+        pushed[0].data_endpoint.public_base_url,
+        "https://node-a.example.com"
+    );
+    assert_eq!(pushed[0].incus.networks[0].name, "leaf-net");
+}
+
+fn node_with_parent(id: NodeId) -> Node {
+    let mut node = node_with_base_directory(id);
+    node.set_allowed_storage_parents(vec!["/data".to_owned()])
+        .expect("valid parents");
+    node
+}
+
+fn data_location() -> domain_nodes::StorageLocation {
+    domain_nodes::StorageLocation {
+        name: "data".to_owned(),
+        kind: StorageLocationKind::Directory,
+        path: Some("/data/servers".to_owned()),
+        source: None,
+        purpose: StorageLocationPurpose::GameData,
+        pool_driver: None,
+    }
+}
+
+#[tokio::test]
+async fn locations_are_added_updated_removed_and_pushed() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+    let (service, nodes) = service_with(
+        clock,
+        gateway.clone(),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_parent(node_id))
+        .await
+        .expect("stored");
+
+    let added = service
+        .add_location(context(), node_id, data_location())
+        .await
+        .expect("the location is added");
+    assert!(added.push_error.is_none());
+    assert_eq!(service.locations(node_id).await.expect("lists").len(), 1);
+    assert_eq!(
+        gateway
+            .pushed_configs()
+            .last()
+            .expect("pushed")
+            .storage_locations[0]
+            .name,
+        "data"
+    );
+
+    let mut replacement = data_location();
+    replacement.purpose = StorageLocationPurpose::Archives;
+    let updated = service
+        .update_location(context(), node_id, "data", replacement)
+        .await
+        .expect("the location is updated");
+    assert!(updated.push_error.is_none());
+    assert_eq!(
+        service.locations(node_id).await.expect("lists")[0].purpose,
+        StorageLocationPurpose::Archives
+    );
+
+    let removed = service
+        .remove_location(context(), node_id, "data")
+        .await
+        .expect("the location is removed");
+    assert!(removed.push_error.is_none());
+    assert_eq!(service.locations(node_id).await.expect("lists").len(), 0);
+    assert_eq!(
+        gateway
+            .pushed_configs()
+            .last()
+            .expect("pushed")
+            .storage_locations
+            .len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_location_outside_every_parent_is_rejected() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let (service, nodes) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(node_id)),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_parent(node_id))
+        .await
+        .expect("stored");
+    let mut outside = data_location();
+    outside.path = Some("/etc/leaf".to_owned());
+
+    let error = service
+        .add_location(context(), node_id, outside)
+        .await
+        .expect_err("outside every allowed parent");
+
+    assert!(
+        matches!(error, DomainError::Validation { field, .. } if field == "path"),
+        "{error}"
+    );
+    assert_eq!(service.locations(node_id).await.expect("lists").len(), 0);
+}
+
+#[tokio::test]
+async fn a_taken_location_name_is_a_conflict() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let (service, nodes) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(node_id)),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_parent(node_id))
+        .await
+        .expect("stored");
+    service
+        .add_location(context(), node_id, data_location())
+        .await
+        .expect("the first location is added");
+
+    let error = service
+        .add_location(context(), node_id, data_location())
+        .await
+        .expect_err("the name is taken");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 }

@@ -10,7 +10,10 @@ use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_nodes::{NodeScheme, NodeStatus};
+use domain_nodes::{
+    DataEndpoint, DataRoots, IncusConfig, LocationSnapshot, NodeScheme, NodeStatus, PoolSnapshot,
+    ReportedInstance, StorageLocation,
+};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{
@@ -66,6 +69,21 @@ pub struct RegisterNode {
     /// Tags used to match deployment requests.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The browser-facing data endpoint; omitted keeps the default.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub data_endpoint: Option<DataEndpoint>,
+    /// The host directories the node allows locations inside.
+    #[serde(default)]
+    pub allowed_storage_parents: Option<Vec<String>>,
+    /// The storage locations defined on the node.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub storage_locations: Option<Vec<StorageLocation>>,
+    /// The Incus resources the node should hold.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub incus: Option<IncusConfig>,
 }
 
 /// One node as the API renders it.
@@ -121,6 +139,29 @@ pub struct NodeView {
     pub sftp_alias: Option<String>,
     /// Directory holding server volumes.
     pub base_directory: String,
+    /// The data roots derived under the base directory.
+    #[schema(value_type = Object)]
+    pub data_roots: DataRoots,
+    /// The browser-facing data endpoint.
+    #[schema(value_type = Object)]
+    pub data_endpoint: DataEndpoint,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Vec<String>,
+    /// The storage locations defined on the node.
+    #[schema(value_type = Object)]
+    pub storage_locations: Vec<StorageLocation>,
+    /// The Incus resources the node should hold.
+    #[schema(value_type = Object)]
+    pub incus: IncusConfig,
+    /// Every instance the node last reported, managed or not.
+    #[schema(value_type = Object)]
+    pub reported_instances: Vec<ReportedInstance>,
+    /// The storage pool inventory the node last reported.
+    #[schema(value_type = Object)]
+    pub pool_inventory: Vec<PoolSnapshot>,
+    /// The storage location inventory the node last reported.
+    #[schema(value_type = Object)]
+    pub location_inventory: Vec<LocationSnapshot>,
     /// Upload size limit in bytes; zero uses the node default.
     pub upload_size_bytes: u64,
     /// Whether the node is offered for automatic deployment.
@@ -141,6 +182,52 @@ pub struct NodePushView {
     pub pushed: bool,
     /// Why the push failed, when it did.
     pub error: Option<String>,
+}
+
+/// One storage location as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LocationView {
+    /// The location name.
+    pub name: String,
+    /// Whether it is a directory or a block source.
+    pub kind: String,
+    /// The host directory path for a directory location.
+    pub path: Option<String>,
+    /// The device-level source for a block location.
+    pub source: Option<String>,
+    /// What the location is used for.
+    pub purpose: String,
+    /// The Incus pool driver, for an instance location.
+    pub pool_driver: Option<String>,
+    /// Reported total capacity in bytes, when measurable.
+    pub total_bytes: Option<u64>,
+    /// Reported used capacity in bytes, when measurable.
+    pub used_bytes: Option<u64>,
+    /// Reported free capacity in bytes, when measurable.
+    pub free_bytes: Option<u64>,
+    /// The result of pushing the change to the agent, on mutation responses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<NodePushView>,
+}
+
+/// What an administrator posts to add or replace a storage location.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct WriteLocation {
+    /// The location name.
+    pub name: String,
+    /// `directory` or `block`.
+    pub kind: String,
+    /// The host directory path for a directory location.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The device-level source for a block location.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `instance_disks`, `game_data`, `backups`, or `archives`.
+    pub purpose: String,
+    /// The Incus pool driver, for an instance location.
+    #[serde(default)]
+    pub pool_driver: Option<String>,
 }
 
 /// A node's configuration document.
@@ -176,6 +263,20 @@ pub struct NodeConfigurationView {
     pub description: Option<String>,
     /// Tags used to match deployment requests.
     pub tags: Vec<String>,
+    /// The data roots derived under the base directory.
+    #[schema(value_type = Object)]
+    pub data_roots: DataRoots,
+    /// The browser-facing data endpoint.
+    #[schema(value_type = Object)]
+    pub data_endpoint: DataEndpoint,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Vec<String>,
+    /// The storage locations defined on the node.
+    #[schema(value_type = Object)]
+    pub storage_locations: Vec<StorageLocation>,
+    /// The Incus resources the node should hold.
+    #[schema(value_type = Object)]
+    pub incus: IncusConfig,
     /// The panel's public base URL.
     pub panel_url: String,
     /// The node credential, or its redaction marker.
@@ -300,6 +401,17 @@ pub struct UpdateNode {
     pub description: Option<String>,
     /// A new tag set.
     pub tags: Option<Vec<String>>,
+    /// The browser-facing data endpoint.
+    #[schema(value_type = Object)]
+    pub data_endpoint: Option<DataEndpoint>,
+    /// The host directories the node allows locations inside.
+    pub allowed_storage_parents: Option<Vec<String>>,
+    /// The storage locations defined on the node.
+    #[schema(value_type = Object)]
+    pub storage_locations: Option<Vec<StorageLocation>>,
+    /// The Incus resources the node should hold.
+    #[schema(value_type = Object)]
+    pub incus: Option<IncusConfig>,
 }
 
 /// A port allocation on a node.
@@ -546,7 +658,7 @@ pub async fn register(
         Some(text) => Some(text.parse::<NodeScheme>().map_err(ApiError::from)?),
         None => None,
     };
-    let node = state
+    let outcome = state
         .nodes
         .register(
             actor.audit(),
@@ -566,15 +678,22 @@ pub async fn register(
                 public: request.public,
                 description: request.description,
                 tags: request.tags,
+                data_endpoint: request.data_endpoint,
+                allowed_storage_parents: request.allowed_storage_parents,
+                storage_locations: request.storage_locations,
+                incus: request.incus,
             },
         )
         .await
         .map_err(ApiError::from)?;
+    let node = outcome.node;
+    let mut rendered = view_with_details(&state, &node).await?;
+    rendered.push = Some(NodePushView {
+        pushed: outcome.push_error.is_none(),
+        error: outcome.push_error,
+    });
 
-    Ok((
-        StatusCode::CREATED,
-        Json(view_with_details(&state, &node).await?),
-    ))
+    Ok((StatusCode::CREATED, Json(rendered)))
 }
 
 /// `GET /nodes/{id}`: one node.
@@ -666,6 +785,10 @@ pub async fn update(
                 public: changes.public,
                 description: changes.description,
                 tags: changes.tags,
+                data_endpoint: changes.data_endpoint,
+                allowed_storage_parents: changes.allowed_storage_parents,
+                storage_locations: changes.storage_locations,
+                incus: changes.incus,
             },
         )
         .await
@@ -678,6 +801,159 @@ pub async fn update(
         error: outcome.push_error,
     });
     Ok(Json(rendered))
+}
+
+/// `GET /nodes/{id}/locations`: the node's storage locations.
+///
+/// # Errors
+///
+/// Returns `403` without node view and `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/locations",
+    operation_id = "listNodeLocations",
+    params(("id" = String, description = "The node id"), SearchPageQuery),
+    responses((status = 200, body = http_core::PageOf<LocationView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn list_locations(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    query: Query<SearchPageQuery>,
+) -> Result<Json<Page<LocationView>>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let node = state.nodes.get(id).await.map_err(ApiError::from)?;
+    let views: Vec<LocationView> = node
+        .storage_locations()
+        .iter()
+        .map(|location| location_view(location, &node))
+        .collect();
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.name, view.path.clone().unwrap_or_default())
+    })))
+}
+
+/// `POST /nodes/{id}/locations`: add a storage location.
+///
+/// # Errors
+///
+/// Returns `403` without node update, `404` for an unknown node, `409` for a
+/// taken name, and `422` when the location is invalid or outside every allowed
+/// parent.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/locations",
+    operation_id = "createNodeLocation",
+    request_body = WriteLocation,
+    params(("id" = String, description = "The node id")),
+    responses((status = 201, body = LocationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn create_location(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<WriteLocation>,
+) -> Result<(StatusCode, Json<LocationView>), ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let location = location_from_request(request)?;
+    let location_name = location.name.clone();
+    let outcome = state
+        .nodes
+        .add_location(actor.audit(), id, location)
+        .await
+        .map_err(ApiError::from)?;
+    let created = outcome
+        .node
+        .storage_locations()
+        .iter()
+        .find(|existing| existing.name == location_name)
+        .cloned()
+        .ok_or_else(|| ApiError::from(DomainError::not_found("location")))?;
+    let mut view = location_view(&created, &outcome.node);
+    view.push = Some(NodePushView {
+        pushed: outcome.push_error.is_none(),
+        error: outcome.push_error,
+    });
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// `PATCH /nodes/{id}/locations/{name}`: replace a storage location.
+///
+/// # Errors
+///
+/// Returns `403` without node update, `404` for an unknown node or location,
+/// `409` for a taken name, and `422` when the location is invalid or outside
+/// every allowed parent.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/nodes/{id}/locations/{name}",
+    operation_id = "updateNodeLocation",
+    request_body = WriteLocation,
+    params(("id" = String, description = "The node id"), ("name" = String, description = "The location name")),
+    responses((status = 200, body = LocationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn update_location(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+    Json(request): Json<WriteLocation>,
+) -> Result<Json<LocationView>, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let replacement = location_from_request(request)?;
+    let replacement_name = replacement.name.clone();
+    let outcome = state
+        .nodes
+        .update_location(actor.audit(), id, &name, replacement)
+        .await
+        .map_err(ApiError::from)?;
+    let updated = outcome
+        .node
+        .storage_locations()
+        .iter()
+        .find(|existing| existing.name == replacement_name)
+        .cloned()
+        .ok_or_else(|| ApiError::from(DomainError::not_found("location")))?;
+    let mut view = location_view(&updated, &outcome.node);
+    view.push = Some(NodePushView {
+        pushed: outcome.push_error.is_none(),
+        error: outcome.push_error,
+    });
+    Ok(Json(view))
+}
+
+/// `DELETE /nodes/{id}/locations/{name}`: remove a storage location.
+///
+/// # Errors
+///
+/// Returns `403` without node update and `404` for an unknown node or
+/// location.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/nodes/{id}/locations/{name}",
+    operation_id = "deleteNodeLocation",
+    params(("id" = String, description = "The node id"), ("name" = String, description = "The location name")),
+    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn remove_location(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    state
+        .nodes
+        .remove_location(actor.audit(), id, &name)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /nodes/{id}/configuration`: the node's configuration document.
@@ -1671,6 +1947,14 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         daemon_sftp_port: node.daemon_sftp_port(),
         sftp_alias: node.sftp_alias().map(str::to_owned),
         base_directory: node.base_directory().to_owned(),
+        data_roots: node.data_roots(),
+        data_endpoint: node.data_endpoint().clone(),
+        allowed_storage_parents: node.allowed_storage_parents().to_vec(),
+        storage_locations: node.storage_locations().to_vec(),
+        incus: node.incus().clone(),
+        reported_instances: node.reported_instances().to_vec(),
+        pool_inventory: node.pool_inventory().to_vec(),
+        location_inventory: node.location_inventory().to_vec(),
         upload_size_bytes: node.upload_size_bytes(),
         public: node.is_public(),
         description: node.description().map(str::to_owned),
@@ -1715,6 +1999,11 @@ fn configuration_view(document: app_nodes::NodeConfigDocument) -> NodeConfigurat
         daemon_sftp_port: document.daemon_sftp_port,
         sftp_alias: document.sftp_alias,
         base_directory: document.base_directory,
+        data_roots: document.data_roots,
+        data_endpoint: document.data_endpoint,
+        allowed_storage_parents: document.allowed_storage_parents,
+        storage_locations: document.storage_locations,
+        incus: document.incus,
         upload_size_bytes: document.upload_size_bytes,
         public: document.public,
         description: document.description,
@@ -2571,6 +2860,14 @@ pub fn router() -> Router<AppState> {
             route_get(list_allocations).post(create_allocation),
         )
         .route(
+            "/api/v1/nodes/{id}/locations",
+            route_get(list_locations).post(create_location),
+        )
+        .route(
+            "/api/v1/nodes/{id}/locations/{name}",
+            axum::routing::patch(update_location).delete(remove_location),
+        )
+        .route(
             "/api/v1/nodes/{id}/allocations/bulk",
             axum::routing::post(create_bulk_allocations),
         )
@@ -2618,7 +2915,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
             issue_enrollment_token,
             enroll,
             stats_stream,
-            terminal_socket
+            terminal_socket,
+            list_locations,
+            create_location,
+            update_location,
+            remove_location,
         ),
         components(schemas(
             NodeView,
@@ -2633,6 +2934,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             BulkPowerOutcome,
             NodePushView,
             NodeConfigurationView,
+            LocationView,
+            WriteLocation,
             OpenNodeTerminal,
             NodeTerminalSessionView,
             RebuildDhcpRequest,
@@ -2652,4 +2955,34 @@ pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
 
     Document::openapi()
+}
+
+fn location_from_request(request: WriteLocation) -> Result<StorageLocation, ApiError> {
+    Ok(StorageLocation {
+        name: request.name,
+        kind: request.kind.parse().map_err(ApiError::from)?,
+        path: request.path,
+        source: request.source,
+        purpose: request.purpose.parse().map_err(ApiError::from)?,
+        pool_driver: request.pool_driver,
+    })
+}
+
+fn location_view(location: &StorageLocation, node: &domain_nodes::Node) -> LocationView {
+    let reported = node
+        .location_inventory()
+        .iter()
+        .find(|reported| reported.name == location.name);
+    LocationView {
+        name: location.name.clone(),
+        kind: location.kind.as_str().to_owned(),
+        path: location.path.clone(),
+        source: location.source.clone(),
+        purpose: location.purpose.as_str().to_owned(),
+        pool_driver: location.pool_driver.clone(),
+        total_bytes: reported.and_then(|reported| reported.total_bytes),
+        used_bytes: reported.and_then(|reported| reported.used_bytes),
+        free_bytes: reported.and_then(|reported| reported.free_bytes),
+        push: None,
+    }
 }

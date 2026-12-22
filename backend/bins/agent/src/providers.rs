@@ -7,11 +7,49 @@
 use std::sync::Arc;
 
 use agent_core::ProviderRegistry;
+use agent_core::provider::ExternalId;
+use agent_core::reconcile::ConfigReconciler;
+use agent_core::status::StatusProvider;
+use agent_http::GamePortOwnership;
 use anyhow::Context;
 use futures::{SinkExt, StreamExt};
 use leaf_config::AgentConfig;
+use leaf_kernel::error::DomainError;
 use provider_wings::{WingsError, WingsSink, WingsSocket, WingsStream, WingsTransport};
 use tokio_tungstenite::tungstenite::Message;
+
+/// The real providers an agent serves, with the status and configuration
+/// adapters the action server needs.
+pub struct RealProviders {
+    /// The registry the action server dispatches through.
+    pub registry: ProviderRegistry,
+    /// The providers that report status snapshots.
+    pub status_providers: Vec<Arc<dyn StatusProvider>>,
+    /// The Incus configuration reconciler.
+    pub reconciler: Option<Arc<dyn ConfigReconciler>>,
+    /// The game-container port ownership adapter.
+    pub game_ports: Option<Arc<dyn GamePortOwnership>>,
+}
+
+/// Adapts the Wings provider's firewall recreation to the action server port.
+struct WingsPortOwnership {
+    provider: Arc<provider_wings::WingsProvider>,
+}
+
+#[async_trait::async_trait]
+impl GamePortOwnership for WingsPortOwnership {
+    async fn needs_recreate(&self, provider_id: &str) -> Result<bool, DomainError> {
+        self.provider
+            .needs_firewall_recreate(&ExternalId::new(provider_id))
+            .await
+    }
+
+    async fn recreate(&self, provider_id: &str) -> Result<(), DomainError> {
+        self.provider
+            .recreate_for_firewall(&ExternalId::new(provider_id))
+            .await
+    }
+}
 
 /// The credentials Wings uses to reach the shim, from the dev node config.
 ///
@@ -21,14 +59,16 @@ fn credentials(config: &AgentConfig) -> wings_shim::Credentials {
     wings_shim::Credentials::new(config.wings_token_id.clone(), config.wings_token.clone())
 }
 
-/// Build the registry the real providers serve.
+/// Build the real providers the agent serves.
 ///
 /// # Errors
 ///
 /// Returns an error when a provider cannot be built: the Incus socket is not
 /// reachable, or the shim cannot bind.
-pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
+pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     let mut registry = ProviderRegistry::new();
+    let mut status_providers: Vec<Arc<dyn StatusProvider>> = Vec::new();
+    let reconciler: Option<Arc<dyn ConfigReconciler>>;
 
     #[cfg(unix)]
     {
@@ -40,11 +80,16 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
         // the node's reachable address here.
         let vnc_host = std::env::var("INCUS_VNC_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
 
+        let incus = Arc::new(provider_incus::IncusProvider::new(api).with_vnc_host(vnc_host));
         registry
-            .register_with_capabilities(Arc::new(
-                provider_incus::IncusProvider::new(api).with_vnc_host(vnc_host),
-            ))
+            .register_with_capabilities(Arc::clone(&incus))
             .context("registering the incus provider")?;
+        status_providers.push(incus.clone());
+        reconciler = Some(incus);
+    }
+    #[cfg(not(unix))]
+    {
+        reconciler = None;
     }
 
     // The shim answers Wings' remote calls, so Wings must be pointed at it
@@ -53,12 +98,17 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     let shim = wings_shim::Shim::new(credentials(config));
     spawn_activity_reporter(config, &shim);
     let transport: Arc<dyn WingsTransport> = Arc::new(HttpTransport::new(config));
+    let wings = Arc::new(provider_wings::WingsProvider::new(
+        provider_wings::WingsClient::new(transport),
+        shim.clone(),
+    ));
     registry
-        .register_with_capabilities(Arc::new(provider_wings::WingsProvider::new(
-            provider_wings::WingsClient::new(transport),
-            shim.clone(),
-        )))
+        .register_with_capabilities(Arc::clone(&wings))
         .context("registering the wings provider")?;
+    let game_ports: Arc<dyn GamePortOwnership> = Arc::new(WingsPortOwnership {
+        provider: Arc::clone(&wings),
+    });
+    status_providers.push(wings);
 
     // The shim's listener is spawned once, so a node with real providers serves
     // Wings' remote contract for as long as the agent runs.
@@ -79,7 +129,12 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
         }
     });
 
-    Ok(registry)
+    Ok(RealProviders {
+        registry,
+        status_providers,
+        reconciler,
+        game_ports: Some(game_ports),
+    })
 }
 
 /// Forward the shim's activity records to the panel when a credential is set.

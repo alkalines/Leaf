@@ -82,6 +82,7 @@ pub struct WingsProvider {
     backup_stores: BackupStores,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
     networks: Arc<dyn crate::network::ContainerNetworkProvisioner>,
+    ports: Arc<dyn crate::network::ContainerPortInspector>,
     disk_usage: Arc<Mutex<BTreeMap<String, DiskUsageSample>>>,
 }
 
@@ -113,6 +114,7 @@ impl WingsProvider {
             backup_stores: BackupStores::new(),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
             networks: Arc::new(crate::network::DockerCliNetworkProvisioner),
+            ports: Arc::new(crate::network::DockerCliContainerPortInspector),
             disk_usage: Arc::new(Mutex::new(BTreeMap::new())),
         };
         provider.load_state();
@@ -127,6 +129,72 @@ impl WingsProvider {
     ) -> Self {
         self.networks = networks;
         self
+    }
+
+    /// Replace the Docker host port binding inspector.
+    #[must_use]
+    pub fn with_port_inspector(
+        mut self,
+        ports: Arc<dyn crate::network::ContainerPortInspector>,
+    ) -> Self {
+        self.ports = ports;
+        self
+    }
+
+    /// Whether an existing game container still publishes Docker host ports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when Docker cannot be inspected.
+    pub async fn needs_firewall_recreate(&self, id: &ExternalId) -> Result<bool, DomainError> {
+        self.ports.host_port_bindings(id.as_str()).await
+    }
+
+    /// Recreate a game container through Wings so its Docker host port
+    /// bindings are dropped and it moves to its private bridge.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server and
+    /// [`DomainError::Unavailable`] when Wings refuses or the container still
+    /// publishes host ports afterwards.
+    pub async fn recreate_for_firewall(&self, id: &ExternalId) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        if !self.servers().contains_key(uuid) {
+            return Err(DomainError::not_found("instance"));
+        }
+        self.update_settings(uuid, |settings| {
+            if let Some(allocations) = settings
+                .get_mut("allocations")
+                .and_then(Value::as_object_mut)
+            {
+                allocations.insert("firewall_owned_ports".to_owned(), Value::Bool(true));
+            }
+        });
+        self.client
+            .sync(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let server = self
+            .client
+            .server(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let signal = if state_of(&server.state) == InstanceState::Running {
+            "restart"
+        } else {
+            "start"
+        };
+        self.client
+            .power(uuid, signal)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if self.ports.host_port_bindings(uuid).await? {
+            return Err(DomainError::unavailable(
+                "the container still publishes Docker host ports after recreation",
+            ));
+        }
+        Ok(())
     }
 
     /// Use `directory` as the parent of every server's base directory.
@@ -1869,6 +1937,7 @@ impl PassthroughProvider for WingsProvider {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
     use crate::{WingsSink, WingsSocket, WingsStream, WingsTransport};
@@ -1890,6 +1959,7 @@ mod tests {
     struct FakeFork {
         state: Arc<Mutex<ForkState>>,
         shim: Option<Shim>,
+        port_bindings: Arc<AtomicBool>,
     }
 
     impl FakeFork {
@@ -1897,7 +1967,13 @@ mod tests {
             Self {
                 state: Arc::new(Mutex::new(ForkState::default())),
                 shim: Some(shim),
+                port_bindings: Arc::new(AtomicBool::new(false)),
             }
+        }
+
+        fn with_port_bindings(mut self, bindings: Arc<AtomicBool>) -> Self {
+            self.port_bindings = bindings;
+            self
         }
 
         fn lock(&self) -> std::sync::MutexGuard<'_, ForkState> {
@@ -2055,7 +2131,10 @@ mod tests {
                         });
                     };
                     *current = match action {
-                        "start" | "restart" => "running".to_owned(),
+                        "start" | "restart" => {
+                            self.port_bindings.store(false, Ordering::SeqCst);
+                            "running".to_owned()
+                        }
                         _ => "offline".to_owned(),
                     };
                     Ok("{}".to_owned())
@@ -3383,5 +3462,110 @@ mod tests {
         assert!(agent_core::status::StatusProvider::supports_status(
             &provider
         ));
+    }
+
+    struct FakePortInspector {
+        bindings: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl crate::network::ContainerPortInspector for FakePortInspector {
+        async fn host_port_bindings(&self, _uuid: &str) -> Result<bool, DomainError> {
+            Ok(self.bindings.load(Ordering::SeqCst))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_game_container_with_host_port_bindings_needs_a_recreate() {
+        let bindings = Arc::new(AtomicBool::new(true));
+        let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
+        let provider = WingsProvider::new(
+            WingsClient::new(transport),
+            Shim::new(wings_shim::Credentials::new("id", "token")),
+        )
+        .with_port_inspector(Arc::new(FakePortInspector {
+            bindings: Arc::clone(&bindings),
+        }));
+        let id = ExternalId::new("game-1");
+
+        assert!(
+            provider
+                .needs_firewall_recreate(&id)
+                .await
+                .expect("the inspection")
+        );
+        bindings.store(false, Ordering::SeqCst);
+        assert!(
+            !provider
+                .needs_firewall_recreate(&id)
+                .await
+                .expect("the inspection")
+        );
+    }
+
+    #[tokio::test]
+    async fn recreating_a_game_container_drops_the_host_port_bindings() {
+        let bindings = Arc::new(AtomicBool::new(true));
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let fake = FakeFork::default().with_port_bindings(Arc::clone(&bindings));
+        let state = Arc::clone(&fake.state);
+        let transport: Arc<dyn WingsTransport> = Arc::new(fake);
+        let directory = temp_directory("recreate");
+        let provider = WingsProvider::new(WingsClient::new(transport), shim.clone())
+            .with_data_directory(directory.clone())
+            .with_network_provisioner(Arc::new(FakeNetworks::default()))
+            .with_port_inspector(Arc::new(FakePortInspector {
+                bindings: Arc::clone(&bindings),
+            }));
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::from([
+                ("uuid".to_owned(), "game-1".to_owned()),
+                ("ip".to_owned(), "10.0.0.20".to_owned()),
+                ("port".to_owned(), "25565".to_owned()),
+            ]),
+        )
+        .expect("a valid spec");
+        let id = provider
+            .create(spec, Box::new(RecordingSink::default()))
+            .await
+            .expect("the server is created");
+
+        assert!(
+            provider
+                .needs_firewall_recreate(&id)
+                .await
+                .expect("inspect")
+        );
+        provider
+            .recreate_for_firewall(&id)
+            .await
+            .expect("the container is recreated");
+
+        assert!(!bindings.load(Ordering::SeqCst));
+        assert!(
+            !provider
+                .needs_firewall_recreate(&id)
+                .await
+                .expect("inspect")
+        );
+        let record = shim.state_of(id.as_str()).expect("the shim record");
+        assert_eq!(record, InstanceState::Stopped);
+        let published = provider
+            .servers()
+            .get(id.as_str())
+            .expect("state")
+            .record
+            .clone();
+        assert_eq!(
+            published.settings()["allocations"]["firewall_owned_ports"],
+            true
+        );
+        assert!(state.lock().expect("not poisoned").syncs >= 1);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

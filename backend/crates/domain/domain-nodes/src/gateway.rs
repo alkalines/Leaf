@@ -199,16 +199,19 @@ pub enum PowerAction {
 pub enum InstanceState {
     /// The instance is being created.
     Provisioning,
+    /// The instance is starting.
+    Starting,
     /// The instance is powered on.
     Running,
-    /// The instance is powered off or stopping.
+    /// The instance is stopping.
+    Stopping,
+    /// The instance is powered off.
     Stopped,
     /// The node reported an error.
     Error,
     /// The instance is being removed.
     Deleting,
 }
-
 /// Resource usage the agent reports for one instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStats {
@@ -244,6 +247,16 @@ pub enum ConsoleFrame {
     },
 }
 
+/// Receives the progress steps of a long-running node operation.
+///
+/// The adapter reports each step once, in order, while it reads the operation;
+/// a caller that only needs the outcome passes `None`.
+pub trait ProgressObserver: Send + Sync {
+    /// One step of the operation. `percent` is absent while the node cannot
+    /// estimate the progress.
+    fn step(&self, message: &str, percent: Option<u32>);
+}
+
 /// Calls the panel makes to a node's agent.
 #[async_trait]
 pub trait NodeGateway: NodeGatewayParity + Send + Sync {
@@ -256,14 +269,33 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     /// Push the node's configuration to its agent.
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
 
+    /// Read the node's full status snapshot.
+    async fn status(&self, node: NodeId) -> Result<crate::snapshot::StatusSnapshot, DomainError>;
+
     /// Read the host's system information.
     async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError>;
-
     /// Read the host's IP addresses.
     async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError>;
 
     /// Collect recent log lines and endpoint information from the node.
     async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError>;
+
+    /// Create an instance while forwarding the operation's progress steps.
+    ///
+    /// A gateway that does not report steps keeps the plain behaviour.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`create_instance`](Self::create_instance)
+    /// reports.
+    async fn create_instance_with_progress(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
+        self.create_instance(node, request).await
+    }
 
     /// Create the instance a server describes, returning the provider's id.
     async fn create_instance(
@@ -1483,6 +1515,152 @@ pub trait NodeGatewayParity: Send + Sync {
         _store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
         Err(DomainError::unsupported("backup download"))
+    }
+
+    /// Download media while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`download_media`](Self::download_media) reports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the gateway mirrors the node protocol's download request fields one to one"
+    )]
+    async fn download_media_with_progress(
+        &self,
+        node: NodeId,
+        kind: &str,
+        id: &str,
+        name: &str,
+        source: &str,
+        source_kind: &str,
+        image_kind: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.download_media(node, kind, id, name, source, source_kind, image_kind)
+            .await
+    }
+
+    /// Snapshot an instance into a template while forwarding progress.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`create_template`](Self::create_template) reports.
+    async fn create_template_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        name: &str,
+        description: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.create_template(node, provider_id, name, description)
+            .await
+    }
+
+    /// Rebuild an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`rebuild`](Self::rebuild) reports.
+    async fn rebuild_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        template: &str,
+        root_password: &str,
+        hostname: Option<&str>,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.rebuild(node, provider_id, template, root_password, hostname)
+            .await
+    }
+
+    /// Clone an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`clone`](Self::clone) reports.
+    async fn clone_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &CloneSpec,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<String, DomainError> {
+        self.clone(node, provider_id, spec).await
+    }
+
+    /// Resize an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`resize`](Self::resize) reports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the gateway mirrors the node protocol's resize request fields one to one"
+    )]
+    async fn resize_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+        live: bool,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.resize(node, provider_id, cores, memory_mb, disk_gb, live)
+            .await
+    }
+
+    /// Migrate an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`migrate`](Self::migrate) reports.
+    async fn migrate_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &MigrateSpec,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.migrate(node, provider_id, spec).await
+    }
+
+    /// Run an install script while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`run_install_script`](Self::run_install_script)
+    /// reports.
+    async fn run_install_script_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.run_install_script(node, provider_id).await
+    }
+
+    /// Transfer an instance while forwarding the operation's progress steps.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure [`transfer_instance`](Self::transfer_instance)
+    /// reports.
+    async fn transfer_instance_with_progress(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        target_node: NodeId,
+        allocations: &[String],
+        credential: &str,
+        _progress: Option<&dyn ProgressObserver>,
+    ) -> Result<(), DomainError> {
+        self.transfer_instance(node, provider_id, target_node, allocations, credential)
+            .await
     }
 }
 

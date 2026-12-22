@@ -4,7 +4,6 @@ members = [
     "crates/shared/kernel",
     "crates/shared/config",
     "crates/shared/telemetry",
-    "crates/proto",
     "crates/agent-api",
     "crates/domain/domain-access",
     "crates/domain/domain-extensions",
@@ -43,7 +42,7 @@ members = [
     "crates/http/http-remote",
     "crates/http/http-servers",
     "crates/node/agent-core",
-    "crates/node/agent-grpc",
+    "crates/node/agent-http",
     "crates/node/provider-incus",
     "crates/node/provider-wings",
     "crates/node/wings-shim",
@@ -131,7 +130,6 @@ unused_workspace_dependencies = "allow"
 leaf-kernel = { path = "crates/shared/kernel" }
 leaf-config = { path = "crates/shared/config" }
 leaf-telemetry = { path = "crates/shared/telemetry" }
-leaf-proto = { path = "crates/proto" }
 agent-api = { path = "crates/agent-api" }
 domain-users = { path = "crates/domain/domain-users" }
 domain-nodes = { path = "crates/domain/domain-nodes" }
@@ -224,7 +222,7 @@ http-nodes = { path = "crates/http/http-nodes" }
 http-remote = { path = "crates/http/http-remote" }
 http-servers = { path = "crates/http/http-servers" }
 agent-core = { path = "crates/node/agent-core" }
-agent-grpc = { path = "crates/node/agent-grpc" }
+agent-http = { path = "crates/node/agent-http" }
 provider-incus = { path = "crates/node/provider-incus" }
 provider-wings = { path = "crates/node/provider-wings" }
 wings-shim = { path = "crates/node/wings-shim" }
@@ -293,6 +291,8 @@ openidconnect = { version = "4.1.0", default-features = false, features = ["reqw
 tower-sessions-sqlx-store = { version = "0.16.0", features = ["postgres"] }
 webauthn-rs = "0.6.3"
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = "0.26"
 sysinfo = "0.40.5"
 instant-acme = "0.8.6"
 time = "0.3.44"

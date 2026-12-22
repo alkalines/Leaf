@@ -3123,3 +3123,355 @@ async fn the_openapi_document_declares_the_node_list_filters_and_sort() {
         );
     }
 }
+
+#[tokio::test]
+async fn node_create_saves_the_desired_configuration_and_reports_a_push_failure() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "node-a",
+                    "hostname": "10.0.0.5",
+                    "port": 7171,
+                    "location": "rack-a",
+                    "base_directory": "/srv/leaf",
+                    "allowed_storage_parents": ["/data"],
+                    "storage_locations": [{
+                        "name": "data",
+                        "kind": "directory",
+                        "path": "/data/servers",
+                        "purpose": "game_data"
+                    }],
+                    "data_endpoint": {
+                        "public_base_url": "https://node-a.example.com",
+                        "listen_address": "127.0.0.1:7172",
+                        "tls": { "mode": "external" },
+                        "relay_policy": "fallback"
+                    },
+                    "incus": {
+                        "networks": [{ "name": "leaf-net", "configuration": {} }],
+                        "profiles": [{ "name": "leaf", "config": {}, "devices": {} }]
+                    }
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let node = node_json(created).await;
+    assert_eq!(node["push"]["pushed"], false);
+    assert!(node["push"]["error"].as_str().is_some());
+    assert_eq!(node["data_roots"]["volumes"], "/srv/leaf/volumes");
+    assert_eq!(
+        node["allowed_storage_parents"],
+        serde_json::json!(["/data"])
+    );
+    assert_eq!(node["storage_locations"][0]["name"], "data");
+    assert_eq!(
+        node["data_endpoint"]["public_base_url"],
+        "https://node-a.example.com"
+    );
+    assert_eq!(node["incus"]["networks"][0]["name"], "leaf-net");
+
+    let node_id = node["id"].as_str().expect("an id");
+    let saved = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let saved = node_json(saved).await;
+    assert_eq!(saved["storage_locations"][0]["path"], "/data/servers");
+    assert_eq!(saved["incus"]["profiles"][0]["name"], "leaf");
+}
+
+#[tokio::test]
+async fn node_update_rejects_a_location_outside_every_parent_with_422() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "node-a",
+                    "hostname": "10.0.0.5",
+                    "port": 7171,
+                    "location": "rack-a",
+                    "allowed_storage_parents": ["/data"]
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let rejected = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "storage_locations": [{
+                        "name": "escape",
+                        "kind": "directory",
+                        "path": "/etc/leaf",
+                        "purpose": "game_data"
+                    }]
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let accepted = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "storage_locations": [{
+                        "name": "data",
+                        "kind": "directory",
+                        "path": "/data/servers",
+                        "purpose": "game_data"
+                    }]
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let node = node_json(accepted).await;
+    assert_eq!(node["storage_locations"][0]["name"], "data");
+    assert_eq!(node["push"]["pushed"], false);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test walks the full location lifecycle through the HTTP routes"
+)]
+async fn node_locations_are_listed_added_updated_removed_and_validated() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "node-a",
+                    "hostname": "10.0.0.5",
+                    "port": 7171,
+                    "location": "rack-a",
+                    "allowed_storage_parents": ["/data"]
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(node_json(listed).await["data"], serde_json::json!([]));
+
+    let outside = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "escape",
+                    "kind": "directory",
+                    "path": "/etc/leaf",
+                    "purpose": "game_data"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(outside.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let added = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "data",
+                    "kind": "directory",
+                    "path": "/data/servers",
+                    "purpose": "game_data"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added = node_json(added).await;
+    assert_eq!(added["name"], "data");
+    assert_eq!(added["kind"], "directory");
+    assert_eq!(added["path"], "/data/servers");
+    assert_eq!(added["purpose"], "game_data");
+    assert_eq!(added["push"]["pushed"], false);
+
+    let duplicate = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "data",
+                    "kind": "directory",
+                    "path": "/data/other",
+                    "purpose": "game_data"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+
+    let block = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "fast",
+                    "kind": "block",
+                    "source": "tank/leaf",
+                    "purpose": "instance_disks",
+                    "pool_driver": "zfs"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(block.status(), StatusCode::CREATED);
+    assert_eq!(node_json(block).await["source"], "tank/leaf");
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}/locations/data"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "data",
+                    "kind": "directory",
+                    "path": "/data/archives",
+                    "purpose": "archives"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(node_json(updated).await["purpose"], "archives");
+
+    let removed = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/nodes/{node_id}/locations/fast"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/locations"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let listed = node_json(listed).await;
+    let data = listed["data"].as_array().expect("a page of locations");
+    assert_eq!(data.len(), 1);
+    assert_eq!(data[0]["name"], "data");
+
+    let document = http_nodes::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    assert!(
+        document["paths"]
+            .get("/api/v1/nodes/{id}/locations")
+            .is_some()
+    );
+    assert!(
+        document["paths"]
+            .get("/api/v1/nodes/{id}/locations/{name}")
+            .is_some()
+    );
+}

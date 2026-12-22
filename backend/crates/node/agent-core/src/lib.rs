@@ -1,8 +1,8 @@
 //! `InstanceProvider` port, capability traits, `ProviderRegistry` and
 //! `MockProvider` (`mock` feature).
 //!
-//! Transport-free on purpose: everything here is unit-tested without gRPC, and
-//! `agent-grpc` is the only crate that turns these calls into the protocol.
+//! Transport-free on purpose: everything here is unit-tested without the wire,
+//! and `agent-http` is the only crate that turns these calls into actions.
 
 pub mod activity;
 pub mod backup_store;

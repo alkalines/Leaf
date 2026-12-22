@@ -7,20 +7,21 @@ publish.workspace = true
 
 [dependencies]
 domain-nodes.workspace = true
-leaf-proto.workspace = true
-pki.workspace = true
+agent-api.workspace = true
 leaf-kernel.workspace = true
-tonic.workspace = true
 tokio.workspace = true
-tokio-stream.workspace = true
 serde.workspace = true
-thiserror.workspace = true
+serde_json.workspace = true
+base64.workspace = true
 async-trait.workspace = true
-uuid.workspace = true
+reqwest.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
-tempfile = "3.20.0"
+pki.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

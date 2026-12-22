@@ -10,8 +10,10 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::config::{DataEndpoint, DataRoots, IncusConfig, StorageLocation};
 use crate::gateway::StoragePoolReading;
 use crate::scheme::NodeScheme;
+use crate::snapshot::{LocationSnapshot, PoolSnapshot, ReportedInstance, StatusSnapshot};
 use crate::status::NodeStatus;
 
 /// The resource readings a node reported in its latest heartbeat.
@@ -115,6 +117,27 @@ pub struct Node {
     /// The latest resource readings reported by the node.
     #[serde(default)]
     readings: NodeReadings,
+    /// Every instance the node last reported, managed or not.
+    #[serde(default)]
+    reported_instances: Vec<ReportedInstance>,
+    /// The storage pool inventory the node last reported.
+    #[serde(default)]
+    pool_inventory: Vec<PoolSnapshot>,
+    /// The storage location inventory the node last reported.
+    #[serde(default)]
+    location_inventory: Vec<LocationSnapshot>,
+    /// The host directories the node allows locations inside.
+    #[serde(default)]
+    allowed_storage_parents: Vec<String>,
+    /// The storage locations defined on the node.
+    #[serde(default)]
+    storage_locations: Vec<StorageLocation>,
+    /// The browser-facing data endpoint.
+    #[serde(default)]
+    data_endpoint: DataEndpoint,
+    /// The Incus resources the node should hold.
+    #[serde(default)]
+    incus: IncusConfig,
 }
 
 impl Node {
@@ -145,6 +168,7 @@ impl Node {
             ));
         }
 
+        let data_endpoint = DataEndpoint::for_host(&hostname);
         Ok(Self {
             id,
             name,
@@ -177,6 +201,13 @@ impl Node {
             description: None,
             tags: BTreeSet::new(),
             readings: NodeReadings::default(),
+            reported_instances: Vec::new(),
+            pool_inventory: Vec::new(),
+            location_inventory: Vec::new(),
+            allowed_storage_parents: Vec::new(),
+            storage_locations: Vec::new(),
+            data_endpoint,
+            incus: IncusConfig::default(),
         })
     }
 
@@ -432,6 +463,67 @@ impl Node {
     /// Replace the node's resource readings.
     pub fn record_readings(&mut self, readings: NodeReadings) {
         self.readings = readings;
+    }
+
+    /// Record a full status snapshot: readings, storage inventory, and every
+    /// reported instance.
+    pub fn record_snapshot(&mut self, snapshot: StatusSnapshot) {
+        let storage_pools = snapshot
+            .pools
+            .iter()
+            .map(|pool| StoragePoolReading {
+                name: pool.name.clone(),
+                total_bytes: pool.total_bytes.unwrap_or(0),
+                used_bytes: pool.used_bytes.unwrap_or(0),
+            })
+            .collect();
+        self.readings = NodeReadings {
+            load_centi: percent_to_centi(snapshot.readings.cpu_percent),
+            memory_used_mb: snapshot.readings.memory_used_mb,
+            disk_used_gb: snapshot.readings.disk_used_gb,
+            storage_pools,
+            rx_bytes: snapshot.readings.rx_bytes,
+            tx_bytes: snapshot.readings.tx_bytes,
+        };
+        if snapshot.readings.memory_total_mb > 0 {
+            self.memory_total_mb = snapshot.readings.memory_total_mb;
+        }
+        if snapshot.readings.disk_total_gb > 0 {
+            self.disk_total_gb = snapshot.readings.disk_total_gb;
+        }
+        self.pool_inventory = snapshot.pools;
+        self.location_inventory = snapshot.locations;
+        self.reported_instances = snapshot.instances;
+    }
+
+    /// Restore the reported inventories and instances read from storage.
+    pub fn restore_snapshot_inventory(
+        &mut self,
+        reported_instances: Vec<ReportedInstance>,
+        pool_inventory: Vec<PoolSnapshot>,
+        location_inventory: Vec<LocationSnapshot>,
+    ) {
+        self.reported_instances = reported_instances;
+        self.pool_inventory = pool_inventory;
+        self.location_inventory = location_inventory;
+    }
+
+    /// Every instance the node last reported, including unmanaged ones.
+    #[must_use]
+    pub fn reported_instances(&self) -> &[ReportedInstance] {
+        &self.reported_instances
+    }
+
+    /// The storage pool inventory the node last reported.
+    #[must_use]
+    pub fn pool_inventory(&self) -> &[PoolSnapshot] {
+        &self.pool_inventory
+    }
+
+    /// The storage location inventory the node last reported.
+    #[must_use]
+    pub fn location_inventory(&self) -> &[LocationSnapshot] {
+        &self.location_inventory
     }
 
     /// Record the fingerprint of the certificate the node presented.
@@ -712,6 +804,118 @@ impl Node {
         Ok(())
     }
 
+    /// The data roots derived under the base directory.
+    #[must_use]
+    pub fn data_roots(&self) -> DataRoots {
+        DataRoots::derive_checked(&self.base_directory)
+    }
+
+    /// The browser-facing data endpoint.
+    #[must_use]
+    pub fn data_endpoint(&self) -> &DataEndpoint {
+        &self.data_endpoint
+    }
+
+    /// Replace the browser-facing data endpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the endpoint fails validation.
+    pub fn set_data_endpoint(&mut self, endpoint: DataEndpoint) -> Result<(), DomainError> {
+        endpoint.validate()?;
+        self.data_endpoint = endpoint;
+        Ok(())
+    }
+
+    /// The host directories the node allows storage locations inside.
+    #[must_use]
+    pub fn allowed_storage_parents(&self) -> &[String] {
+        &self.allowed_storage_parents
+    }
+
+    /// Replace the allowed storage parents.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a parent is blank or relative,
+    /// or when an existing location falls outside the new parents.
+    pub fn set_allowed_storage_parents(&mut self, parents: Vec<String>) -> Result<(), DomainError> {
+        let mut normalized = Vec::new();
+        for parent in parents {
+            let trimmed = parent.trim();
+            if trimmed.is_empty() {
+                return Err(DomainError::validation("allowed_storage_parents", "blank"));
+            }
+            if !trimmed.starts_with('/') {
+                return Err(DomainError::validation(
+                    "allowed_storage_parents",
+                    "must be absolute paths",
+                ));
+            }
+            let canonical = if trimmed == "/" {
+                "/".to_owned()
+            } else {
+                trimmed.trim_end_matches('/').to_owned()
+            };
+            if !normalized.contains(&canonical) {
+                normalized.push(canonical);
+            }
+        }
+        for location in &self.storage_locations {
+            location.validate(&normalized)?;
+        }
+        self.allowed_storage_parents = normalized;
+        Ok(())
+    }
+
+    /// The storage locations defined on the node.
+    #[must_use]
+    pub fn storage_locations(&self) -> &[StorageLocation] {
+        &self.storage_locations
+    }
+
+    /// Replace the storage locations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a location is invalid or falls
+    /// outside every allowed parent, or when two locations share a name.
+    pub fn set_storage_locations(
+        &mut self,
+        locations: Vec<StorageLocation>,
+    ) -> Result<(), DomainError> {
+        let mut names = std::collections::BTreeSet::new();
+        for location in &locations {
+            location.validate(&self.allowed_storage_parents)?;
+            if !names.insert(location.name.trim().to_owned()) {
+                return Err(DomainError::validation(
+                    "storage_locations",
+                    format!("duplicate location name `{}`", location.name),
+                ));
+            }
+        }
+        self.storage_locations = locations;
+        Ok(())
+    }
+
+    /// The Incus resources the node should hold.
+    #[must_use]
+    pub fn incus(&self) -> &IncusConfig {
+        &self.incus
+    }
+
+    /// Replace the desired Incus resources.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a resource name or driver is
+    /// blank.
+    pub fn set_incus(&mut self, incus: IncusConfig) -> Result<(), DomainError> {
+        incus.validate()?;
+        self.incus = incus;
+        Ok(())
+    }
+
     /// Upload size limit in bytes; zero uses the node default.
     #[must_use]
     pub fn upload_size_bytes(&self) -> u64 {
@@ -924,6 +1128,20 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
         let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     })
+}
+
+/// Convert a CPU percentage to the hundredths the readings store.
+fn percent_to_centi(percent: f64) -> u32 {
+    let scaled = (percent * 100.0).clamp(0.0, f64::from(u32::MAX));
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the scaled percentage is clamped to the u32 range first"
+    )]
+    {
+        scaled.round() as u32
+    }
 }
 
 #[cfg(test)]

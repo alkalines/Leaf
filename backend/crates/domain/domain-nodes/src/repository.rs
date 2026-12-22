@@ -50,8 +50,10 @@ where
     reports_a_missing_node_as_absent(build().await.as_ref()).await;
     round_trips_kinds_and_capacity(build().await.as_ref()).await;
     round_trips_readings(build().await.as_ref()).await;
-    round_trips_credentials(build().await.as_ref()).await;
     round_trips_connection_and_service_fields(build().await.as_ref()).await;
+    round_trips_snapshot_inventory(build().await.as_ref()).await;
+    round_trips_credentials(build().await.as_ref()).await;
+    round_trips_desired_configuration(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -230,6 +232,100 @@ async fn round_trips_connection_and_service_fields(repository: &dyn NodeReposito
     assert_eq!(updated.daemon_listen_port(), 9555);
 }
 
+async fn round_trips_snapshot_inventory(repository: &dyn NodeRepository) {
+    use crate::snapshot::{
+        LocationSnapshot, PoolSnapshot, ReportedInstance, SnapshotReadings, StatusSnapshot,
+        StorageLocationKind, StorageLocationPurpose,
+    };
+
+    let mut stored = node("snapshot");
+    stored.record_snapshot(StatusSnapshot {
+        readings: SnapshotReadings {
+            cpu_percent: 12.5,
+            memory_used_mb: 1_024,
+            memory_total_mb: 4_096,
+            disk_used_gb: 10,
+            disk_total_gb: 100,
+            rx_bytes: 10,
+            tx_bytes: 20,
+        },
+        instances: vec![
+            ReportedInstance {
+                provider_id: "leaf-1".to_owned(),
+                kind: "container".to_owned(),
+                state: crate::gateway::InstanceState::Starting,
+                uptime_seconds: 0,
+                rx_bytes: 1,
+                tx_bytes: 2,
+            },
+            ReportedInstance {
+                provider_id: "leaf-2".to_owned(),
+                kind: "vm".to_owned(),
+                state: crate::gateway::InstanceState::Running,
+                uptime_seconds: 3_600,
+                rx_bytes: 30,
+                tx_bytes: 40,
+            },
+        ],
+        pools: vec![PoolSnapshot {
+            name: "fast".to_owned(),
+            driver: "zfs".to_owned(),
+            source: Some("tank/leaf".to_owned()),
+            total_bytes: Some(1_000),
+            used_bytes: Some(400),
+            free_bytes: Some(600),
+            configuration: std::collections::BTreeMap::from([(
+                "size".to_owned(),
+                "100GiB".to_owned(),
+            )]),
+        }],
+        locations: vec![LocationSnapshot {
+            name: "data".to_owned(),
+            kind: StorageLocationKind::Directory,
+            path: Some("/data".to_owned()),
+            source: None,
+            purpose: StorageLocationPurpose::GameData,
+            pool_driver: None,
+            total_bytes: Some(500),
+            used_bytes: Some(100),
+            free_bytes: Some(400),
+        }],
+    });
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found.reported_instances(), stored.reported_instances());
+    assert_eq!(found.pool_inventory(), stored.pool_inventory());
+    assert_eq!(found.location_inventory(), stored.location_inventory());
+
+    let mut updated = stored.clone();
+    updated.restore_snapshot_inventory(
+        vec![ReportedInstance {
+            provider_id: "leaf-3".to_owned(),
+            kind: "game".to_owned(),
+            state: crate::gateway::InstanceState::Stopped,
+            uptime_seconds: 0,
+            rx_bytes: 5,
+            tx_bytes: 6,
+        }],
+        Vec::new(),
+        Vec::new(),
+    );
+    repository.update(&updated).await.expect("update succeeds");
+    let reread = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(reread.reported_instances(), updated.reported_instances());
+    assert_eq!(reread.pool_inventory(), updated.pool_inventory());
+    assert_eq!(reread.location_inventory(), updated.location_inventory());
+}
+
 async fn round_trips_credentials(repository: &dyn NodeRepository) {
     let mut stored = node("credentials");
     let expires = "2026-12-16T10:00:00Z"
@@ -300,6 +396,86 @@ async fn reports_a_missing_node_as_absent(repository: &dyn NodeRepository) {
             .expect("lookup succeeds"),
         None
     );
+}
+
+async fn round_trips_desired_configuration(repository: &dyn NodeRepository) {
+    use crate::config::{
+        DataEndpoint, DataTlsMode, IncusConfig, IncusNetworkConfig, IncusProfileConfig,
+        RelayPolicy, StorageLocation,
+    };
+    use crate::snapshot::{StorageLocationKind, StorageLocationPurpose};
+
+    let mut stored = node("desired");
+    stored
+        .set_allowed_storage_parents(vec!["/data".to_owned()])
+        .expect("valid parents");
+    stored
+        .set_storage_locations(vec![StorageLocation {
+            name: "data".to_owned(),
+            kind: StorageLocationKind::Directory,
+            path: Some("/data/servers".to_owned()),
+            source: None,
+            purpose: StorageLocationPurpose::GameData,
+            pool_driver: None,
+        }])
+        .expect("a valid location");
+    stored
+        .set_data_endpoint(DataEndpoint {
+            public_base_url: "https://node-a.example.com".to_owned(),
+            console_url: Some("https://console-node-a.example.com".to_owned()),
+            files_url: None,
+            listen_address: "0.0.0.0:7172".to_owned(),
+            tls: DataTlsMode::Certificate {
+                certificate_path: "/etc/leaf/data.pem".to_owned(),
+                key_path: "/etc/leaf/data-key.pem".to_owned(),
+            },
+            relay_policy: RelayPolicy::Always,
+        })
+        .expect("a valid endpoint");
+    stored
+        .set_incus(IncusConfig {
+            pools: Vec::new(),
+            networks: vec![IncusNetworkConfig {
+                name: "leaf-net".to_owned(),
+                configuration: std::collections::BTreeMap::from([(
+                    "ipv4.nat".to_owned(),
+                    "false".to_owned(),
+                )]),
+            }],
+            profiles: vec![IncusProfileConfig {
+                name: "leaf".to_owned(),
+                config: std::collections::BTreeMap::new(),
+                devices: std::collections::BTreeMap::new(),
+            }],
+        })
+        .expect("valid incus resources");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(
+        found.allowed_storage_parents(),
+        stored.allowed_storage_parents()
+    );
+    assert_eq!(found.storage_locations(), stored.storage_locations());
+    assert_eq!(found.data_endpoint(), stored.data_endpoint());
+    assert_eq!(found.incus(), stored.incus());
+
+    let mut updated = stored.clone();
+    updated
+        .set_storage_locations(Vec::new())
+        .expect("locations can be cleared");
+    repository.update(&updated).await.expect("update succeeds");
+    let reread = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(reread.storage_locations().len(), 0);
+    assert_eq!(reread.data_endpoint(), updated.data_endpoint());
 }
 
 #[cfg(feature = "fakes")]
