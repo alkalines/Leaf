@@ -238,12 +238,17 @@ For game instances, the agent SHALL manage servers through the Wings fork, and t
 
 ### Requirement: Instance firewall protocol
 
-The control endpoint SHALL carry instance firewall operations. Applying SHALL carry the provider id, kind, public addresses and rules, removing SHALL enter bypass, and reading SHALL return public and private addresses, enabled state, rules and mappings. Invalid input SHALL answer a validation code, an unavailable firewall an unavailable code, and an unsupported operation an unsupported code.
+The control endpoint SHALL carry instance firewall operations. Applying SHALL carry the provider id, kind, public addresses, the instance's public ports (its allocations, protocol and port), and rules, removing SHALL enter bypass, and reading SHALL return public and private addresses, forwarded public ports, enabled state, rules and mappings. Invalid input SHALL answer a validation code, an unavailable firewall an unavailable code, and an unsupported operation an unsupported code.
 
 #### Scenario: Apply firewall with public address
 
 - **WHEN** the panel posts the firewall apply action with a provider id, kind, public address, and rules
 - **THEN** the agent applies the rules to the node nftables table and answers success
+
+#### Scenario: Apply firewall with public ports
+
+- **WHEN** the panel posts the firewall apply action with a provider id, kind, public address, public ports, and rules
+- **THEN** the agent forwards those public ports to the instance's private address, applies the rules, and answers success
 
 #### Scenario: Remove firewall enters bypass mode
 
@@ -253,7 +258,7 @@ The control endpoint SHALL carry instance firewall operations. Applying SHALL ca
 #### Scenario: Read firewall state
 
 - **WHEN** the panel posts the firewall read action for an instance
-- **THEN** the agent returns its public address, private subnet, private address, enabled state, rules, and active dynamic mappings
+- **THEN** the agent returns its public address, private subnet, private address, forwarded public ports, enabled state, rules, and active dynamic mappings
 
 #### Scenario: Invalid rules rejected
 

@@ -54,10 +54,13 @@
 - [ ] 7.2 Serve the `incus.pool_*` actions from the action server; add red tests for list, create, update, delete, configuration read, and refusal; verify `cargo test -p agent-http` passes.
 - [ ] 7.3 Add panel pool management through the node: create, update, and delete refuse a pool holding volumes with 409 and report an unreachable node without creating anything; add red `app-storage` and `http-storage` tests and document the routes in `docs/agents/rest-api.md`; verify `cargo test -p app-storage -p http-storage` passes.
 
-## 8. Firewall state reporting
+## 8. Firewall ownership and state reporting
 
-- [ ] 8.1 Report each instance's firewall state, public addresses, applied rules, and active dynamic mappings in the snapshot, dropping an expired mapping and reporting an unavailable firewall with its reason; add red `agent-http` and `nft-firewall` tests; verify `cargo test -p agent-http -p nft-firewall` passes.
+- [ ] 8.1 Report each instance's firewall state, public addresses, forwarded public ports, applied rules, and active dynamic mappings in the snapshot, dropping an expired mapping and reporting an unavailable firewall with its reason; add red `agent-http` and `nft-firewall` tests; verify `cargo test -p agent-http -p nft-firewall` passes.
 - [ ] 8.2 Make the panel show the firewall state the node reports instead of the rules it last sent, and record the refusal when the node rejects a rule set; add red `app-firewall` and `http-firewall` tests; verify `cargo test -p app-firewall -p http-firewall` passes.
+- [ ] 8.3 Add the instance's public ports (allocations, protocol and port) to the firewall target and entry in `agent-core` and `nft-firewall`: render DNAT from the public port to the private address and a forward allow, remove the forwarding when the allocation is removed, keep default-deny for unlisted ports, and report the forwarded ports in the state; add red tests for an allocation forwarded, an unlisted port denied, an allocation removed, and egress source NAT to the public address; verify `cargo test -p agent-core -p nft-firewall` passes.
+- [ ] 8.4 Make the Wings fork skip Docker host port bindings when the node firewall owns ports (a flag in the server's allocation settings), keep the container on its private bridge without Docker's `host_ipv4` source NAT, and carry the flag in the shim record; add red Go tests in `node/wings` and red `provider-wings`/`wings-shim` tests for the flag and the absent host port binding; verify the Go tests pass and `cargo test -p provider-wings -p wings-shim` passes. This is a separate commit in the `node/wings` submodule.
+- [ ] 8.5 Send the server's allocations as public ports with the firewall apply from the panel, re-apply when an allocation is added or released, and report the forwarded ports and the node's firewall state; add red `app-firewall`, `app-servers`, and `http-servers` tests; verify `cargo test -p app-firewall -p app-servers -p http-servers` passes.
 
 ## 9. Client data out of the node
 
