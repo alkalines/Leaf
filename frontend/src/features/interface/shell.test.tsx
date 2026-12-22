@@ -252,6 +252,9 @@ describe("the normal application shell", () => {
     expect(screen.getByText("Servers up")).toBeInTheDocument()
     expect(screen.getByText("Errors")).toBeInTheDocument()
     expect(screen.getByText("Notifications")).toBeInTheDocument()
+    expect(screen.queryByText("Servers reporting errors")).toBeNull()
+    expect(screen.queryByText("Servers powered off")).toBeNull()
+    expect(await screen.findByText("2 total")).toBeInTheDocument()
   })
 
   it("shows an active notice and hides it after dismissal", async () => {
@@ -387,6 +390,22 @@ describe("the normal application shell", () => {
 })
 
 describe("the administration shell", () => {
+  it("starts the administration content with the page header, without a top bar", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const heading = await screen.findByRole(
+      "heading",
+      { name: "Nodes", level: 1 },
+      { timeout: 30_000 },
+    )
+    expect(screen.queryByText("Administration")).not.toBeInTheDocument()
+    const main = screen.getByRole("main")
+    expect(main.querySelector("header")).toBe(heading.closest("header"))
+  })
+
   it("replaces the normal sidebar and organization switcher with admin categories", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes", () => json(page([node])))
@@ -722,6 +741,11 @@ describe("the administration shell", () => {
       expect(await screen.findByText(label)).toBeInTheDocument()
     }
     expect(screen.queryByRole("link", { name: "Nodes Open" })).toBeNull()
+    expect(screen.queryByText("Servers reporting errors")).toBeNull()
+    const notifications = screen
+      .getByText("Notifications")
+      .closest('[data-slot="stat-card"]')
+    expect(notifications?.querySelector(".text-primary")).toBeNull()
   })
 
   it("filters admin categories by the caller's permissions", async () => {

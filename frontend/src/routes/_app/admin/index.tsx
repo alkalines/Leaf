@@ -91,7 +91,6 @@ function AdminOverview() {
             <StatCard
               label="Errors"
               value={serverErrors}
-              hint="Servers reporting errors"
               icon={TriangleAlert}
               tone="destructive"
             />
@@ -120,7 +119,7 @@ function AdminOverview() {
           value={activeNotices}
           hint={`${noticeList.length} total`}
           icon={Bell}
-          tone="accent"
+          tone="neutral"
         />
       </div>
     </div>

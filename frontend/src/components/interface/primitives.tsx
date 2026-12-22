@@ -351,14 +351,10 @@ export function StatCard({
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           {Icon ? (
-            <span
-              className={cn(
-                "flex size-7 shrink-0 items-center justify-center rounded-sm bg-muted [&_svg]:size-4",
-                statIconTone[tone],
-              )}
-            >
-              <Icon />
-            </span>
+            <Icon
+              aria-hidden
+              className={cn("size-4 shrink-0", statIconTone[tone])}
+            />
           ) : null}
           <p className="truncate text-sm font-medium text-muted-foreground">
             {label}

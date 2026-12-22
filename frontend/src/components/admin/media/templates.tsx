@@ -317,7 +317,6 @@ export function AdminMediaLocalTemplatesSection({
     <>
       <ResourceTable
         title="Local templates"
-        description="Local templates used to create and rebuild servers."
         columns={columns}
         getRowId={(template) => template.id}
         getRowLabel={(template) => template.name}

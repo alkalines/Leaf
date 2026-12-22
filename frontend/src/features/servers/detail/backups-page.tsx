@@ -130,7 +130,6 @@ export function BackupsPage({ serverId }: { serverId: string }) {
       <ErrorAlert error={restore.error} />
       <ResourceTable
         title="Backups"
-        description="Backups recorded for this server."
         columns={columns}
         getRowId={(backup) => backup.id}
         getRowLabel={(backup) => backup.id}

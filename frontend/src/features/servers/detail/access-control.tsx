@@ -237,6 +237,7 @@ export function AccessControlPanel({ server }: { server: ServerView }) {
       ) : null}
       <ResourceTable
         title="Accounts"
+        hideTitle
         columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.label}

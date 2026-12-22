@@ -178,7 +178,7 @@ export function AdminAccessScreen() {
 
       <ResourceTable
         title="Roles"
-        description="Assign roles to accounts from the Users screen."
+        hideTitle
         columns={roleColumns}
         getRowId={(role) => role.id}
         getRowLabel={(role) => role.name}

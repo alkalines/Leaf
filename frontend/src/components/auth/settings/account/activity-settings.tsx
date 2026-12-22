@@ -12,11 +12,7 @@ export type ActivitySettingsProps = {
 export function ActivitySettings({ className }: ActivitySettingsProps) {
   return (
     <div className={cn("flex w-full flex-col gap-4 md:gap-6", className)}>
-      <AuditLogView
-        scope={ACCOUNT_SCOPE}
-        title="Activity"
-        description="Your own actions recorded by the panel."
-      />
+      <AuditLogView scope={ACCOUNT_SCOPE} title="Activity" />
     </div>
   )
 }

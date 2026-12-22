@@ -458,7 +458,6 @@ function BackupsScreen() {
 
       <ResourceTable
         title="Server backups"
-        description="Backup hosts, destinations, history, and orphaned backups."
         columns={columns}
         getRowId={(row) => row.id}
         getRowLabel={(row) => row.name}
@@ -487,7 +486,6 @@ function BackupsScreen() {
 
       <ResourceTable
         title="Backend DB backups"
-        description="Panel database backup archives."
         columns={panelColumns}
         getRowId={(backup) =>
           `${backup.created_at}-${backup.location}-${backup.size_bytes}`

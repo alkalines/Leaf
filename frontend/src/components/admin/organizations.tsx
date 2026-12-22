@@ -305,7 +305,7 @@ export function AdminOrganizationsScreen() {
 
       <ResourceTable
         title="Organization directory"
-        description="Every organization in the installation."
+        hideTitle
         columns={organizationColumns}
         getRowId={(organization) => organization.id}
         getRowLabel={(organization) => organization.name}
@@ -393,7 +393,6 @@ export function AdminOrganizationsScreen() {
 
               <ResourceTable
                 title="Members"
-                description="Accounts with access to this organization."
                 columns={memberColumns}
                 getRowId={(member) => member.user_id}
                 getRowLabel={(member) => member.user_id}
@@ -451,7 +450,6 @@ export function AdminOrganizationsScreen() {
 
               <ResourceTable
                 title="Pending invitations"
-                description="Invitations waiting to be accepted."
                 columns={invitationColumns}
                 getRowId={(invitation) => invitation.id}
                 queryKey={adminKeys.organizationInvitations(selected.id)}

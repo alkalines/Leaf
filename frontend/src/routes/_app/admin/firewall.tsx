@@ -66,7 +66,7 @@ function FirewallScreen() {
       />
       <ResourceTable
         title="Node firewalls"
-        description="Control each node's host firewall."
+        hideTitle
         placeholder={
           <EmptyState
             icon={Construction}

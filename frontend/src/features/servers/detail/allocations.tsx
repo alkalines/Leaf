@@ -19,13 +19,11 @@ import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useServerAccess } from "@/features/servers/access"
 import { allocationAddressLabel } from "@/lib/allocation"
-import { useServer } from "./server"
 
 /// The network allocations bound to one server.
 export function AllocationsSection({ serverId }: { serverId: string }) {
   const access = useServerAccess()
   const queryClient = useQueryClient()
-  const server = useServer(serverId)
   const [releasing, setReleasing] = useState<AllocationView | null>(null)
   const [editing, setEditing] = useState<AllocationView | null>(null)
   const [alias, setAlias] = useState("")
@@ -110,13 +108,6 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
     [],
   )
 
-  const limit = server.data?.allocation_limit ?? 0
-  const description = server.data
-    ? limit === 0
-      ? "No allocations allowed."
-      : `Addresses bound to this server (${limit} allowed).`
-    : "Addresses bound to this server."
-
   return (
     <div className="flex flex-col gap-4">
       <ErrorAlert
@@ -126,7 +117,6 @@ export function AllocationsSection({ serverId }: { serverId: string }) {
       />
       <ResourceTable
         title="Allocations"
-        description={description}
         columns={columns}
         getRowId={(allocation) => allocation.id}
         getRowLabel={allocationAddressLabel}

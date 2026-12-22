@@ -183,7 +183,6 @@ export function AdminAuthenticationScreen() {
       {canSsoList ? (
         <ResourceTable
           title="Social providers"
-          description="Providers offered on the sign-in view."
           columns={columns}
           getRowId={(provider) => provider.id}
           getRowLabel={(provider) => `${provider.provider_id} ${provider.kind}`}

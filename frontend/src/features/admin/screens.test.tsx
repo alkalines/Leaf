@@ -1704,8 +1704,10 @@ describe("the admin eggs screen", () => {
       expect(saved.url).toBe("https://github.com/pelican-eggs/generic")
     })
     expect(
-      await screen.findByText(/https:\/\/github\.com\/pelican-eggs\/generic/),
-    ).toBeInTheDocument()
+      await screen.findByRole("link", {
+        name: "github.com/pelican-eggs/generic",
+      }),
+    ).toHaveAttribute("href", "https://github.com/pelican-eggs/generic")
   })
 })
 

@@ -125,7 +125,6 @@ export function AdminMediaIsosSections({
     <>
       <ResourceTable
         title="ISOs"
-        description="Installable ISO images available to virtual machines."
         columns={columns}
         getRowId={(iso) => iso.id}
         getRowLabel={(iso) => iso.name}

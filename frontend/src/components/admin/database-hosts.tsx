@@ -173,6 +173,7 @@ export function DatabaseHostsScreen() {
 
       <ResourceTable
         title="Databases"
+        hideTitle
         columns={columns}
         getRowId={(host) => host.id}
         getRowLabel={(host) => host.name}

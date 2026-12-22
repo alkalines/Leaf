@@ -593,7 +593,6 @@ function NodeAllocations({
       <ErrorAlert error={remove.error} />
       <ResourceTable
         title="Allocations"
-        description="Addresses that servers on this node can bind."
         columns={columns}
         getRowId={(allocation) => allocation.id}
         getRowLabel={(allocation) => `${allocation.ip}:${allocation.port}`}
@@ -826,7 +825,6 @@ function NodeServers({ node }: { node: NodeView }) {
       <ErrorAlert error={bulk.error ?? transfer.error ?? targets.error} />
       <ResourceTable
         title="Servers"
-        description="Select servers to apply a power action or move them to another node."
         columns={columns}
         getRowId={(server) => server.id}
         getRowLabel={(server) => server.name}
@@ -997,7 +995,6 @@ function NodeTransferBatches({
       <ErrorAlert error={cancel.error} />
       <ResourceTable
         title="Transfer batches"
-        description="Batch transfers that use this node as source or target."
         columns={columns}
         getRowId={(batch) => batch.id}
         getRowLabel={(batch) => batch.id}

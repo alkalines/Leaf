@@ -199,7 +199,7 @@ export function AdminUsersScreen() {
 
       <ResourceTable
         title="Accounts"
-        description="Every account in the installation."
+        hideTitle
         columns={columns}
         getRowId={userId}
         getRowLabel={(user) => user.email}

@@ -464,7 +464,6 @@ export function FirewallPanel({ server }: { server: ServerView }) {
       ) : rows === null ? null : mode === "simple" ? (
         <ResourceTable
           title="Firewall"
-          description="Ports opened by the firewall."
           headerActions={headerActions}
           columns={simpleColumns}
           getRowId={(row) => row.id}
@@ -495,11 +494,6 @@ export function FirewallPanel({ server }: { server: ServerView }) {
       ) : (
         <ResourceTable
           title="Firewall"
-          description={
-            editing
-              ? "Edit rules directly in the table, then save."
-              : "Rules applied to this server."
-          }
           headerActions={headerActions}
           columns={advancedColumns}
           getRowId={(row) => row.id}

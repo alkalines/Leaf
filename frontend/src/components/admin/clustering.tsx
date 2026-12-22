@@ -415,7 +415,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Node groups"
-        description="Groups of nodes that schedule together."
         columns={nodeGroupColumns}
         getRowId={(group) => group.id}
         getRowLabel={(group) => group.name}
@@ -460,7 +459,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Server groups"
-        description="Groups of servers managed as a unit."
         columns={serverGroupColumns}
         getRowId={(group) => group.id}
         getRowLabel={(group) => group.name}
@@ -505,7 +503,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Import sources"
-        description="Platforms the panel can discover instances from."
         columns={importColumns}
         getRowId={(source) => source.id}
         queryKey={["clustering", "imports"]}
@@ -534,7 +531,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Baremetal"
-        description="Physical servers managed through the panel."
         columns={baremetalColumns}
         getRowId={(server) => server.id}
         queryKey={["clustering", "baremetal"]}
@@ -555,7 +551,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Load balancers"
-        description="Balanced listeners and their members."
         columns={balancerColumns}
         getRowId={(balancer) => balancer.id}
         queryKey={["clustering", "load-balancers"]}
@@ -576,7 +571,6 @@ export function AdminClusteringSections() {
 
       <ResourceTable
         title="Passthrough devices"
-        description="Devices reported by nodes for VM passthrough."
         columns={passthroughColumns}
         getRowId={(device) => device.id}
         queryKey={["clustering", "passthrough"]}

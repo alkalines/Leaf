@@ -139,7 +139,7 @@ export function DatabasesPage({ serverId }: { serverId: string }) {
       <ErrorAlert error={create.error ?? remove.error ?? rotate.error} />
       <ResourceTable
         title="Databases"
-        description="Databases provisioned for this server."
+        hideTitle
         columns={columns}
         getRowId={(database) => database.id}
         getRowLabel={(database) => database.name}

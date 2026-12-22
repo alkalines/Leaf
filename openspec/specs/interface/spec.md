@@ -172,7 +172,7 @@ The interface SHALL use a flat, neutral visual language: surfaces share neutral 
 
 #### Scenario: Restrained motion
 - **WHEN** a menu, dialog, or screen updates
-- **THEN** motion is limited to brief color or opacity feedback, and no slide, zoom, scale, or transform transition runs
+- **THEN** motion is limited to brief color or opacity feedback, and no slide, zoom, scale, or transform transition runs, except the sidebar category disclosure
 
 ### Requirement: Concise interface copy
 Interface text SHALL be concise and direct: titles and labels name the thing or action in sentence case, descriptions state what a control does or when to use it in one sentence, and screens SHALL NOT contain marketing prose, filler, or repeated labels.
@@ -484,3 +484,21 @@ The server-scoped sidebar SHALL show the server's recorded failure reason as des
 #### Scenario: No failure reason shown when absent
 - **WHEN** a user opens a server that carries no failure reason
 - **THEN** the sidebar shows no failure-reason text
+
+### Requirement: Sidebar category disclosure motion
+A sidebar category SHALL reveal and hide its links with a height and opacity transition of at most 200ms, and its chevron SHALL rotate with the same timing. When the user prefers reduced motion, the category SHALL change state without the transition.
+
+#### Scenario: Expanding a category animates
+- **WHEN** an administrator expands the Monitoring category
+- **THEN** its links grow into place and fade in within 200ms while the chevron rotates to point up
+
+#### Scenario: Reduced motion is instant
+- **WHEN** a user who prefers reduced motion expands a category
+- **THEN** its links appear at once without a height, opacity, or rotation transition
+
+### Requirement: Sidebar navigation preloads on intent
+Sidebar and in-app links SHALL start loading their destination route when the pointer rests on the link or the link receives focus, so the first click on a screen does not wait for the route's code.
+
+#### Scenario: Hover preloads the route
+- **WHEN** an administrator rests the pointer on the Storage link and then clicks it
+- **THEN** the Storage route's code was already requested before the click

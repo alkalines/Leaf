@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Link2,
   Lock,
+  MoreHorizontal,
   Pencil,
   Search,
   Settings2,
@@ -39,12 +40,16 @@ import {
   EmptyState,
   ErrorAlert,
   PageHeader,
-  SettingsGroup,
-  SettingsRow,
   Surface,
 } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
 import { tableColumns } from "@/features/admin/columns"
 import { FormSheet } from "@/features/admin/form-sheet"
@@ -108,8 +113,10 @@ const TOOL_COPY: Record<
 }
 
 /// File search, directory creation, copy, archive, remote pull, and signed
-/// transfer URLs for one server.
-export function ServerFileTools({
+/// transfer URLs for one server: `menu` is the More dropdown for the files
+/// table toolbar, and `panels` holds the search results, the signed URL, and
+/// the tool form sheet rendered below the table.
+function useServerFileTools({
   server,
   onChanged,
 }: {
@@ -318,151 +325,89 @@ export function ServerFileTools({
 
   const copyText = tool ? TOOL_COPY[tool] : TOOL_COPY.search
 
-  return (
-    <div className="flex flex-col gap-4">
+  const clearResults = () => {
+    setResults([])
+    setSignedUrl("")
+  }
+
+  const tools: { kind: ToolKind; label: string; icon: typeof Search }[] = [
+    { kind: "search", label: "Search files", icon: Search },
+    ...(access.can("file.create")
+      ? [
+          {
+            kind: "directory" as const,
+            label: "Create directory",
+            icon: FolderPlus,
+          },
+          { kind: "copy" as const, label: "Copy", icon: Copy },
+          { kind: "pull" as const, label: "Pull URL", icon: Download },
+        ]
+      : []),
+    ...(access.can("file.archive")
+      ? [
+          { kind: "compress" as const, label: "Compress", icon: FileArchive },
+          {
+            kind: "decompress" as const,
+            label: "Decompress",
+            icon: FileArchive,
+          },
+        ]
+      : []),
+    { kind: "signed", label: "Create signed URL", icon: Link2 },
+  ]
+
+  const menu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" aria-label="More file tools">
+          <MoreHorizontal className="size-3.5" />
+          More
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-48">
+        {tools.map((entry) => {
+          const Icon = entry.icon
+          return (
+            <DropdownMenuItem
+              key={entry.kind}
+              onClick={() => setTool(entry.kind)}
+            >
+              <Icon className="text-muted-foreground" />
+              {entry.label}
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+
+  const panels = (
+    <>
       <ErrorAlert error={failure} />
-      <SettingsGroup
-        title="File tools"
-        description="Search, directories, archives, and transfers."
-      >
-        <SettingsRow
-          title="Search files"
-          description="Find entries under a root by pattern."
-        >
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setTool("search")}
-          >
-            <Search className="size-3.5" />
-            Search files
-          </Button>
-        </SettingsRow>
-        {access.can("file.create") ? (
-          <>
-            <SettingsRow
-              title="Create directory"
-              description="Create one directory inside the server root."
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setTool("directory")}
-              >
-                <FolderPlus className="size-3.5" />
-                Create directory
-              </Button>
-            </SettingsRow>
-            <SettingsRow
-              title="Copy file"
-              description="Copy one path to another inside the server root."
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setTool("copy")}
-              >
-                <Copy className="size-3.5" />
-                Copy
-              </Button>
-            </SettingsRow>
-            <SettingsRow
-              title="Pull URL"
-              description="Download a remote URL into the server."
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setTool("pull")}
-              >
-                <Download className="size-3.5" />
-                Pull URL
-              </Button>
-            </SettingsRow>
-          </>
-        ) : null}
-        {access.can("file.archive") ? (
-          <>
-            <SettingsRow
-              title="Compress files"
-              description="Archive one or more paths into a new archive."
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setTool("compress")}
-              >
-                <FileArchive className="size-3.5" />
-                Compress
-              </Button>
-            </SettingsRow>
-            <SettingsRow
-              title="Decompress archive"
-              description="Extract an archive into a destination directory."
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setTool("decompress")}
-              >
-                <FileArchive className="size-3.5" />
-                Decompress
-              </Button>
-            </SettingsRow>
-          </>
-        ) : null}
-        <SettingsRow
-          title="Signed URL"
-          description="Mint a download or upload URL for one path."
-        >
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setTool("signed")}
-          >
-            <Link2 className="size-3.5" />
-            Create signed URL
-          </Button>
-        </SettingsRow>
-        <SettingsRow
-          title="Clear results"
-          description="Hide search results and the signed URL."
-        >
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setResults([])
-              setSignedUrl("")
-            }}
-          >
-            <X className="size-3.5" />
-            Clear results
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
 
       {signedUrl ? (
-        <Surface className="p-3">
+        <Surface className="flex items-start justify-between gap-3 p-3">
           {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- status live region rendered as a paragraph; output would change its layout. */}
           <p role="status" className="text-xs break-all text-muted-foreground">
             {signedUrl}
           </p>
+          {results.length === 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearResults}
+            >
+              <X className="size-3.5" />
+              Clear results
+            </Button>
+          ) : null}
         </Surface>
       ) : null}
 
       {results.length > 0 ? (
         <ResourceTable
           title="Search results"
-          description="Files matching the search pattern."
           columns={resultColumns}
           getRowId={(entry) => entry.path}
           getRowLabel={(entry) => entry.path}
@@ -486,6 +431,7 @@ export function ServerFileTools({
             { key: "size_bytes", label: "Size", type: "number" },
           ]}
           showRowActions={false}
+          actions={[{ label: "Clear results", icon: X, onClick: clearResults }]}
         />
       ) : null}
 
@@ -644,8 +590,10 @@ export function ServerFileTools({
           </>
         ) : null}
       </FormSheet>
-    </div>
+    </>
   )
+
+  return { menu, panels }
 }
 
 /// The server Files page: a file browser with upload, download, rename,
@@ -671,6 +619,10 @@ export function FilesPage({ serverId }: { serverId: string }) {
       queryKey: ["server", serverId, "files"],
     })
   }
+  const tools = useServerFileTools({
+    server: { id: serverId },
+    onChanged: invalidate,
+  })
 
   const upload = useMutation({
     mutationFn: async () => {
@@ -849,7 +801,8 @@ export function FilesPage({ serverId }: { serverId: string }) {
       />
       <ResourceTable
         title="Files"
-        description="Files and directories inside the server root."
+        hideTitle
+        headerActions={tools.menu}
         columns={columns}
         getRowId={(entry) => entry.path}
         getRowLabel={(entry) => entry.path}
@@ -910,7 +863,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
         </Surface>
       ) : null}
 
-      <ServerFileTools server={{ id: serverId }} onChanged={invalidate} />
+      {tools.panels}
 
       <FormSheet
         open={uploading}

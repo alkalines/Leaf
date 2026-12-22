@@ -116,7 +116,6 @@ export function OperationsSection() {
 
       <ResourceTable
         title="Tasks"
-        description="Active queued and running tasks. Completed tasks are in Audit Logs."
         columns={taskColumns}
         getRowId={(task) => task.id}
         getRowLabel={(task) => task.task_type}

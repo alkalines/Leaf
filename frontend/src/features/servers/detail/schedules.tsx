@@ -356,6 +356,7 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
       <ErrorAlert error={failure} />
       <ResourceTable
         title="Schedules"
+        hideTitle
         columns={scheduleColumns}
         getRowId={(schedule) => schedule.id}
         getRowLabel={(schedule) => schedule.name}
@@ -428,7 +429,6 @@ export function SchedulesPage({ serverId }: { serverId: string }) {
       {selected ? (
         <ResourceTable
           title={`Tasks for ${selected.name}`}
-          description="Tasks run in sequence when the schedule fires."
           columns={taskColumns}
           getRowId={(task) => task.id}
           getRowLabel={(task) => `${task.action} ${task.sequence}`}

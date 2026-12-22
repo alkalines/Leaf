@@ -482,7 +482,6 @@ function StorageScreen() {
       {canStorage || canVolumes ? (
         <ResourceTable
           title="Storages"
-          description="Storage pools, storage servers, volumes, and orphaned disks."
           columns={columns}
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.name}

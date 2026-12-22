@@ -189,7 +189,7 @@ export function AdminNodesScreen() {
 
       <ResourceTable
         title="Node inventory"
-        description="Every agent registered with the panel."
+        hideTitle
         columns={columns}
         getRowId={(node) => node.id}
         getRowLabel={(node) => node.name}

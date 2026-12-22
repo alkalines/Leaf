@@ -51,7 +51,7 @@ export function ApiCredentialsSettings() {
   return (
     <ResourceTable
       title="API credentials"
-      description="Credential pairs used to call the panel API."
+      hideTitle
       placeholder={
         <EmptyState
           icon={Construction}
