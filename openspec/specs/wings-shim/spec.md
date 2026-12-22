@@ -18,17 +18,21 @@ Every daemon-facing endpoint SHALL require the calling node's credential, scoped
 - **THEN** the response is 403
 
 ### Requirement: Server listing and configuration
-The shim SHALL list the calling node's servers with their configuration, paginated, and SHALL return one server's configuration and process configuration (startup detection, stop, and resolved config files). Both the server being transferred's old node and its new node SHALL be allowed to read its details during an active transfer.
+
+The shim SHALL list the calling node's instances with their runtime configuration, from the records the agent holds and applies through the control endpoint, paginated, and SHALL return one instance's configuration and process configuration (startup detection, stop, and resolved config files). Both the instance being transferred's old node and its new node SHALL be allowed to read its details during an active transfer.
 
 #### Scenario: Node lists its servers
+
 - **WHEN** a node requests the server list
 - **THEN** only servers assigned to that node appear with their configuration
 
 #### Scenario: Server details include process configuration
+
 - **WHEN** a node requests one of its servers
 - **THEN** the response contains the server settings and the resolved process configuration
 
 #### Scenario: Old node reads during transfer
+
 - **WHEN** the old node requests details for a server being transferred
 - **THEN** the response is allowed
 
@@ -46,25 +50,6 @@ When a node restarts it SHALL report its state reset, and the panel SHALL clear 
 #### Scenario: Interrupted transfer failed
 - **WHEN** a node reports a state reset while a transfer involves it
 - **THEN** the transfer is marked failed
-
-### Requirement: SFTP authentication
-The shim SHALL authenticate an SFTP connection from the node for a username of the form `user.server`, matching the user's username and the server's full or short identifier on the calling node, by password or registered SSH key. The user must be the owner, an administrator, or a subuser with file SFTP; otherwise the request is refused with 403 and a denial activity event recorded. Success returns the user, server, and effective permissions. Repeated failures are rate limited.
-
-#### Scenario: Owner authenticates over SFTP
-- **WHEN** a server owner authenticates with the correct password and `owner.server-short-id`
-- **THEN** the response returns the user, the server, and the effective permissions
-
-#### Scenario: SSH key authenticates over SFTP
-- **WHEN** a user authenticates with a registered SSH public key
-- **THEN** the response is accepted
-
-#### Scenario: Subuser without SFTP permission refused
-- **WHEN** a subuser without file SFTP tries to authenticate
-- **THEN** the response is 403 and a denial activity record exists
-
-#### Scenario: SFTP login throttled
-- **WHEN** a user fails SFTP authentication repeatedly
-- **THEN** further attempts receive 429
 
 ### Requirement: Install script and completion report
 The shim SHALL return a server's install script container, entry point, and script to its node, and SHALL accept the node's install completion report. On success the server leaves the installing state and records its install time; on failure it becomes `install_failed`, or `reinstall_failed` when the report marks a reinstall. A suspended server SHALL stay suspended. A server created from a backup SHALL start its recorded restore once the install completes.
@@ -140,3 +125,22 @@ The shim SHALL accept the node's backup completion report: success records size,
 #### Scenario: Restore report completes restore
 - **WHEN** the node reports a restore succeeded
 - **THEN** the server leaves the restoring state and the restore is recorded as complete
+
+### Requirement: Node holds no client data
+
+The node's instance records, shim, and providers SHALL carry only what an instance needs to run — provider id, kind, resources, image, network addresses, and game runtime spec — and SHALL NOT carry the owner, user accounts, passwords, SSH keys, billing data, or display labels.
+
+#### Scenario: No user accounts on the node
+
+- **WHEN** a server with an owner, subusers, and SFTP users exists
+- **THEN** none of those accounts appear in any node-side record
+
+#### Scenario: SFTP login answered by the panel
+
+- **WHEN** Wings posts an SFTP login to the shim
+- **THEN** the shim forwards it to the panel with the node's credential and returns the panel's answer
+
+#### Scenario: Refusal recorded by the panel
+
+- **WHEN** the panel refuses an SFTP login
+- **THEN** the panel records the refusal as an activity event
