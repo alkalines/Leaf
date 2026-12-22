@@ -4,22 +4,46 @@ Three things live outside the panel: the **toolchain** that compiles, lints and 
 
 ## Toolchain (Docker)
 
-The backend builds inside `docker/backend.Dockerfile`: the nightly pinned in `backend/rust-toolchain.toml` with `rustc-codegen-cranelift`, mold, clang, protoc, `cargo-nextest` and `cargo-hakari`. Nothing else is required on the host — no Rust, Go, mold or protoc.
+The backend builds inside `docker/backend.Dockerfile`: the nightly pinned in `backend/rust-toolchain.toml` with `rustc-codegen-cranelift`, mold, clang, protoc, `cargo-nextest`, `cargo-hakari` and sccache 0.19.0. Nothing else is required on the host — no Rust, Go, mold or protoc.
 
 ```console
 $ just build-toolchain
 $ just test
 ```
 
-`just build-toolchain` builds the image with the host uid/gid, so files written into the checkout by `cargo fmt`, `cargo hakari generate` or `just gen-api` belong to you. The repository is bind-mounted at `/workspace`; `CARGO_HOME` and the target directory live in the `cargo-cache` volume at `/cargo`, which is what makes a second `just test` reuse the dependency build instead of compiling it again.
+`just build-toolchain` builds the image with the host uid/gid, so files written into the checkout by `cargo fmt`, `cargo hakari generate` or `just gen-api` belong to you. The repository is bind-mounted at `/workspace`; `CARGO_HOME` and the target directory live in the `cargo-cache` volume at `/cargo`. The shared sccache cache lives on the host at `~/.cache/leaf-sccache` and is bind-mounted at the same absolute path in the container, so host-native Cargo builds and the toolchain container share one cache and one sccache server. The cache is capped at 10 GiB and incremental compilation is disabled, so Cargo does not create `target/*/incremental` directories.
 
 The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `query_file!` macros at compile time and ships a `.sqlx` cache; without the flag the macros want a live Postgres, so a clean checkout cannot compile at all. Queries the panel runs are unaffected.
 
 Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate` and `just pki-init`. The runtime images are built separately by `just build-images`.
 
+## Build caches
+
+Cargo target directories and the sccache cache are bounded build storage. The toolchain container keeps `/cargo/target` under 15 GiB and prunes artifacts older than 14 days before a `just` cargo command runs (at most once per hour). The release image build uses a scratch target directory removed before the build layer finishes and a 4 GiB sccache cache mount, so the Docker builder does not keep an unbounded target tree. Host-native Cargo builds go through `backend/.cargo/sccache-wrapper.sh` and need sccache 0.19.0 to share the server with the container; if sccache is not installed or `SCCACHE_DISABLE=1` is set, the wrapper runs rustc directly.
+
+```console
+$ just cache-inspect          # host, container, sccache and Docker builder cache sizes
+$ just cache-prune            # prune obsolete artifacts in host and container target dirs
+$ just cache-clean            # remove target dirs and the shared sccache cache
+$ just cache-clean-builder    # prune the Docker builder cache for every project on the host
+```
+
+`just cache-clean` keeps the `cargo-cache` volume, `/cargo/registry`, `/cargo/git` and all application data. `just cache-clean-builder` affects every Docker project on the host and never removes volumes or application data. Set `LEAF_SCCACHE_DIR` to an absolute path to move the shared cache directory; the compose mount and host wrapper both read it. With `LEAF_DOCKER='sudo docker'`, compose resolves the default cache path under the invoking user's home rather than `/root`, so the container's dev user can write it.
+
+### Migrating the existing cache
+
+The first checkout after this change still has the old unbounded artifacts: the `cargo-cache` volume's `target/debug/incremental` and `target/debug/build` directories, plus any host `backend/target`. The `cargo-cache` volume itself is preserved so the Cargo registry does not need to be downloaded again.
+
+1. Stop the dev stack and make sure no `just` build is running.
+2. Rebuild the toolchain image with the sccache install: `just build-toolchain`.
+3. Remove the old artifacts while keeping the volume and registry: `just cache-clean`. This runs `cargo clean` inside the toolchain container (clearing `/cargo/target` and keeping `/cargo/registry`), removes `backend/target`, and removes `~/.cache/leaf-sccache`. To clear only the container target tree, run `docker compose run --rm -T --no-deps backend cargo clean`.
+4. Optionally inspect and prune the Docker builder cache with `just cache-inspect` and `just cache-clean-builder`.
+5. Optionally remove the legacy host cache at `~/.cache/sccache` if no other project uses it: stop its server with `SCCACHE_DIR="$HOME/.cache/sccache" sccache --stop-server`, then remove the directory. Leaf does not use it.
+6. Run `just test` once to repopulate the bounded caches, then run `just cache-inspect` to confirm the sizes. The existing `alkalines-leaf_cargo-cache` Docker volume is not deleted by any recipe; remove it manually only if you also want to discard `/cargo/registry` and `/cargo/git`.
+
 ## Dev stack
 
-The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The Rust build stage keeps the Cargo registry and target directory in BuildKit cache mounts, so rebuilding after a backend source edit reuses the downloaded crates and compiled dependencies and recompiles only changed crates. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
+The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The Rust build stage keeps the Cargo registry and sccache cache in BuildKit cache mounts, so rebuilding after a backend source edit reuses downloaded crates and cached library compilations and recompiles only changed or uncached crates. The target directory is scratch and removed before the build layer finishes. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
 
 - `just dev-up` starts the mock stack with three containers: Postgres, the panel (API and worker), and the mock `agent` at `agent:7171`.
 - `just dev-real` starts the real-node stack with three containers: Postgres, the panel (API and worker), and the `node` container running the real-provider agent, which supervises Wings. The panel maps `node-1` to the host gateway so it reaches the node's agent port over mTLS.
@@ -35,7 +59,7 @@ Incus runs on the host, not inside the node container, so the virtualization sta
 $ sudo bash scripts/setup-host.sh   # or: just node-init
 ```
 
-`just node-up` checks for `/var/lib/incus/unix.socket` and `/var/run/docker.sock` before starting the container and prints the host setup command when a socket is missing. Docker must be running on the host for Wings.
+`just node-up` checks for `/var/lib/incus/unix.socket`, `/var/run/docker.sock` and the `node-1` certificate material under `data/pki` before starting the container, and prints the command to run when a socket or certificate is missing. `just dev-real` issues the development certificates before it calls `node-up`. Docker must be running on the host for Wings.
 
 ## Node (Docker)
 

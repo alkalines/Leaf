@@ -26,9 +26,20 @@ services:
       dockerfile: docker/backend.Dockerfile
     environment:
       DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      # The sccache cache is bind-mounted at the same absolute path on the host
+      # and in the container, so both sides share one cache and one Unix socket.
+      # With `LEAF_DOCKER='sudo docker'` sudo sets HOME=/root, so resolve the
+      # cache under the invoking user's home instead of the root home.
+      LEAF_SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+      LEAF_SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
+      SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+      SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
+      SCCACHE_CLIENT_SIDE: "1"
+      SCCACHE_SERVER_UDS: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}/sccache.sock
     volumes:
       - .:/workspace
       - cargo-cache:/cargo
+      - ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}:${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
     depends_on:
       postgres:
         condition: service_healthy

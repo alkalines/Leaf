@@ -1,9 +1,16 @@
+# Route rustc through sccache so host and container builds share one bounded
+# cache. The wrapper falls back to direct rustc when sccache is unavailable.
+[build]
+rustc-wrapper = ".cargo/sccache-wrapper.sh"
+
 [unstable]
 codegen-backend = true
 
 [profile.dev]
 codegen-backend = "cranelift"
 debug = "line-tables-only"
+# Incremental artifacts are large and prevent sccache hits.
+incremental = false
 
 # External dependencies: LLVM with light optimization.
 [profile.dev.package."*"]
