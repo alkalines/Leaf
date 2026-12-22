@@ -20,7 +20,6 @@ export function ApiKeys({ className }: ApiKeysProps) {
             className="border-0"
             icon={Construction}
             title="To be constructed"
-            description="API key management is being built."
           />
         </CardContent>
       </Card>

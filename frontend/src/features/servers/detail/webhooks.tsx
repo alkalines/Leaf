@@ -170,7 +170,6 @@ export function ServerWebhooksCard({
         open={creating}
         onOpenChange={setCreating}
         title="Create webhook"
-        description="Deliver events from this server to an endpoint."
         submitLabel="Create webhook"
         pending={create.isPending}
         error={create.error}

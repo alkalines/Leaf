@@ -25,10 +25,7 @@ export function NetworkPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Network"
-        description="Firewall rules and network allocations for this server."
-      />
+      <PageHeader title="Network" />
       {access.fullAccess ? <FirewallPanel server={server.data} /> : null}
       {access.can("allocation.read") ? (
         <AllocationsSection serverId={serverId} />

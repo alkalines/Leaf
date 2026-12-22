@@ -80,15 +80,9 @@ export function OperatingSystemPanel({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Operating system"
-        description="Reinstall the operating system or change the root password."
-      />
+      <PageHeader title="Operating system" />
 
-      <SettingsGroup
-        title="Current operating system"
-        description="The template the server was created from."
-      >
+      <SettingsGroup title="Current operating system">
         <SettingsRow title="Operating system">
           <span className="text-sm font-medium">{currentLabel}</span>
         </SettingsRow>
@@ -104,7 +98,6 @@ export function OperatingSystemPanel({ server }: { server: ServerView }) {
 
       <SettingsGroup
         title="Reinstall OS"
-        description="Replaces the disk with a fresh install of the chosen OS."
         error={reinstall.error}
         surfaceClassName="flex flex-col gap-4 p-4"
       >
@@ -157,7 +150,6 @@ export function OperatingSystemPanel({ server }: { server: ServerView }) {
       {access.fullAccess ? (
         <SettingsGroup
           title="Root password"
-          description="Change the root password of the running server."
           error={changePassword.error}
           surfaceClassName="flex flex-col gap-4 p-4"
         >

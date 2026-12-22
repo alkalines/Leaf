@@ -173,7 +173,6 @@ export function BackupsPage({ serverId }: { serverId: string }) {
         open={creating}
         onOpenChange={setCreating}
         title="Create backup"
-        description="Back up this server to a configured destination."
         submitLabel="Create"
         pending={create.isPending}
         error={create.error ?? destinations.error}

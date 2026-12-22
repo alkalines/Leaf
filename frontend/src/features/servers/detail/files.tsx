@@ -71,43 +71,33 @@ type ToolKind =
   | "pull"
   | "signed"
 
-const TOOL_COPY: Record<
-  ToolKind,
-  { title: string; description: string; submit: string }
-> = {
+const TOOL_COPY: Record<ToolKind, { title: string; submit: string }> = {
   search: {
     title: "Search files",
-    description: "Find entries under a root by pattern.",
     submit: "Search files",
   },
   directory: {
     title: "Create directory",
-    description: "Create one directory inside the server root.",
     submit: "Create directory",
   },
   copy: {
     title: "Copy file",
-    description: "Copy one path to another inside the server root.",
     submit: "Copy",
   },
   compress: {
     title: "Compress files",
-    description: "Archive one or more paths into a new archive.",
     submit: "Compress",
   },
   decompress: {
     title: "Decompress archive",
-    description: "Extract an archive into a destination directory.",
     submit: "Decompress",
   },
   pull: {
     title: "Pull URL",
-    description: "Download a remote URL into the server.",
     submit: "Pull URL",
   },
   signed: {
     title: "Create signed URL",
-    description: "Mint a temporary URL to download or upload one path.",
     submit: "Create signed URL",
   },
 }
@@ -443,7 +433,6 @@ function useServerFileTools({
           }
         }}
         title={copyText.title}
-        description={copyText.description}
         submitLabel={copyText.submit}
         pending={pending}
         error={failure}
@@ -737,10 +726,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
   if (!access.can("file.read")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          title="Files"
-          description="Browse and manage files on this server."
-        />
+        <PageHeader title="Files" />
         <EmptyState
           icon={Lock}
           title="File access required"
@@ -786,10 +772,7 @@ export function FilesPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Files"
-        description="Browse and manage files on this server."
-      />
+      <PageHeader title="Files" />
       <ErrorAlert
         error={
           upload.error ??
@@ -869,7 +852,6 @@ export function FilesPage({ serverId }: { serverId: string }) {
         open={uploading}
         onOpenChange={setUploading}
         title="Upload file"
-        description="Write a file inside the server root."
         submitLabel="Upload"
         pending={upload.isPending}
         error={upload.error}
@@ -902,7 +884,6 @@ export function FilesPage({ serverId }: { serverId: string }) {
         open={renaming}
         onOpenChange={setRenaming}
         title="Rename"
-        description="Rename or move one path inside the server root."
         submitLabel="Rename"
         pending={rename.isPending}
         error={rename.error}
@@ -928,7 +909,6 @@ export function FilesPage({ serverId }: { serverId: string }) {
         open={chmoding}
         onOpenChange={setChmoding}
         title="Change permissions"
-        description="Set the permission bits for one path."
         submitLabel="Change permissions"
         pending={chmod.isPending}
         error={chmod.error}

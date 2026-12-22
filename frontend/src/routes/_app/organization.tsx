@@ -8,10 +8,7 @@ export const Route = createFileRoute("/_app/organization")({
 function OrganizationLayout() {
   return (
     <div className="flex w-full max-w-4xl flex-col gap-6">
-      <PageHeader
-        title="Organization"
-        description="Manage organization settings, people, and roles."
-      />
+      <PageHeader title="Organization" />
       <Outlet />
     </div>
   )
