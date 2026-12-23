@@ -4,11 +4,9 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   ClipboardList,
-  KeyRound,
   Plus,
   RefreshCw,
   RotateCw,
-  Terminal,
   Trash2,
   XCircle,
   Zap,
@@ -27,7 +25,6 @@ import {
   getNodeDeployment,
   getNodeFirewall,
   getNodeOverview,
-  issueNodeEnrollmentToken,
   type NodeView,
   probeNode,
   removeAllocation,
@@ -613,7 +610,6 @@ function NodeConfiguration({
   node: NodeView
   canUpdate: boolean
 }) {
-  const [deployment, setDeployment] = useState("")
   const [rotating, setRotating] = useState(false)
   const configuration = useRead(
     ["nodes", node.id, "configuration"],
@@ -627,67 +623,48 @@ function NodeConfiguration({
     },
     true,
   )
-  const invalidate = [["nodes", node.id, "configuration"]]
-  const showDeployment = useAction(async () => {
-    const { data } = await getNodeDeployment({
-      path: { id: node.id },
-      throwOnError: true,
-    })
-    setDeployment(data.command)
-  }, invalidate)
+  const deployment = useRead(
+    ["nodes", node.id, "deployment"],
+    async () => {
+      const { data } = await getNodeDeployment({
+        path: { id: node.id },
+        throwOnError: true,
+      })
+
+      return data
+    },
+    canUpdate,
+  )
+  const invalidate = [
+    ["nodes", node.id, "configuration"],
+    ["nodes", node.id, "deployment"],
+  ]
   const rotate = useAction(async () => {
-    const { data } = await rotateNodeCredential({
+    await rotateNodeCredential({
       path: { id: node.id },
       throwOnError: true,
     })
-    setDeployment(`Credential ${data.credential} (scope ${data.scope})`)
-  }, invalidate)
-  const enrollment = useAction(async () => {
-    const { data } = await issueNodeEnrollmentToken({
-      path: { id: node.id },
-      throwOnError: true,
-    })
-    setDeployment(`Enrollment token ${data.token} (expires ${data.expires_at})`)
   }, invalidate)
 
   const document = configuration.data
+  const configYml = canUpdate ? deployment.data?.command : undefined
 
   return (
     <div className="flex flex-col gap-4">
       <SettingsGroup
         title="Configuration"
-        description="The agent configuration document and its deployment command."
+        description="The node's generated config.yml and node token. Save the file on the node and start the agent."
         actions={
           canUpdate ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={showDeployment.isPending}
-                onClick={() => showDeployment.mutate(undefined)}
-              >
-                <Terminal className="size-4" />
-                Deployment command
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={enrollment.isPending}
-                onClick={() => enrollment.mutate(undefined)}
-              >
-                <KeyRound className="size-4" />
-                Enrollment token
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={rotate.isPending}
-                onClick={() => setRotating(true)}
-              >
-                <RotateCw className="size-4" />
-                Rotate credential
-              </Button>
-            </>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={rotate.isPending}
+              onClick={() => setRotating(true)}
+            >
+              <RotateCw className="size-4" />
+              Rotate token
+            </Button>
           ) : null
         }
       >
@@ -710,26 +687,21 @@ function NodeConfiguration({
         <SettingsRow title="Behind proxy">
           {document ? (document.behind_proxy ? "yes" : "no") : "—"}
         </SettingsRow>
-        <SettingsRow title="Credential">
+        <SettingsRow title="Token">
           {document ? (document.credential ?? "redacted") : "—"}
         </SettingsRow>
       </SettingsGroup>
       <ErrorAlert
-        error={
-          configuration.error ??
-          showDeployment.error ??
-          rotate.error ??
-          enrollment.error
-        }
+        error={configuration.error ?? deployment.error ?? rotate.error}
       />
-      {deployment === "" ? null : (
+      {configYml === undefined ? null : (
         <Surface className="p-4">
-          {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- status live region rendered as preformatted text; output would lose its formatting. */}
+          {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- config.yml is shown as preformatted text; a code element would lose the status live region. */}
           <pre
             role="status"
             className="overflow-auto rounded-lg border bg-muted p-3 text-xs break-all whitespace-pre-wrap"
           >
-            {deployment}
+            {configYml}
           </pre>
           {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
         </Surface>
@@ -737,14 +709,14 @@ function NodeConfiguration({
       <ConfirmDialog
         open={rotating}
         onOpenChange={setRotating}
-        title="Rotate node credential"
+        title="Rotate node token"
         description={
           <>
-            Rotate the credential for {node.name}? The node must be updated with
-            the new credential.
+            Rotate the token for {node.name}? Save the new config.yml on the
+            node and restart the agent.
           </>
         }
-        confirmLabel="Rotate credential"
+        confirmLabel="Rotate token"
         pending={rotate.isPending}
         onConfirm={() =>
           rotate.mutate(undefined, {

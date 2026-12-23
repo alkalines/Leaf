@@ -1,6 +1,7 @@
 //! `NodeService`: node administration, liveness, configuration, and deployment.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -10,8 +11,7 @@ use domain_audit::{
 };
 use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemInfo};
 use domain_nodes::{
-    DataEndpoint, DataRoots, ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, IncusConfig,
-    NODE_CREDENTIAL_PREFIX, NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node,
+    DataEndpoint, DataRoots, IncusConfig, NODE_SCOPE, NODE_TOKEN_PREFIX, Node,
     NodeCertificateAuthority, NodeConfig, NodeCredentialGrant, NodeRepository, NodeScheme,
     NodeStatus, REDACTED_VALUE, StorageLocation,
 };
@@ -139,7 +139,7 @@ pub struct NodeDeploymentPorts {
     pub authority: Arc<dyn NodeCertificateAuthority>,
     /// Encrypts credentials stored on the node record.
     pub cipher: Arc<dyn SecretCipher>,
-    /// The panel's public base URL, embedded in deployment commands.
+    /// The panel's public base URL, embedded in the generated node config.
     pub panel_url: String,
 }
 
@@ -188,59 +188,51 @@ pub struct NodeConfigDocument {
     pub tags: Vec<String>,
     /// The panel's public base URL.
     pub panel_url: String,
-    /// The node credential, or its redaction marker.
+    /// The node token secret, or its redaction marker.
     pub credential: Option<String>,
-    /// The credential scope.
+    /// The token scope.
     pub credential_scope: Option<String>,
-    /// When the credential expires.
+    /// When the token expires; always absent for a long-lived node token.
     pub credential_expires_at: Option<Timestamp>,
-    /// The one-time enrollment token, or its redaction marker.
+    /// Kept for the existing API shape; node enrollment uses the node token.
     pub enrollment_token: Option<String>,
-    /// When the enrollment token expires.
+    /// Kept for the existing API shape; node enrollment uses the node token.
     pub enrollment_token_expires_at: Option<Timestamp>,
     /// The CA certificate nodes trust.
     pub ca_certificate: String,
 }
 
-/// A copyable deployment command and the credentials it carries.
+/// A node's generated `config.yml` and the token it carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeDeployment {
-    /// The shell command an operator runs on the node.
-    pub command: String,
+    /// The rendered `config.yml`.
+    pub config_yml: String,
     /// The panel's public base URL.
     pub panel_url: String,
     /// The node id.
     pub node_id: NodeId,
-    /// The node credential.
+    /// The node token secret.
     pub credential: String,
     /// The credential scope.
     pub credential_scope: String,
-    /// When the credential expires.
-    pub credential_expires_at: Timestamp,
-    /// The one-time enrollment token.
-    pub enrollment_token: String,
-    /// When the enrollment token expires.
-    pub enrollment_expires_at: Timestamp,
 }
 
-/// A freshly issued node credential.
+/// A freshly issued node token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeCredential {
-    /// The credential secret.
+    /// The token secret.
     pub token: String,
     /// The credential scope.
     pub scope: String,
-    /// When the credential expires.
-    pub expires_at: Timestamp,
+    /// When the token expires; `None` means it stays valid until rotated.
+    pub expires_at: Option<Timestamp>,
 }
 
-/// A freshly issued one-time enrollment token.
+/// A node token returned for enrollment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnrollmentToken {
-    /// The enrollment token.
+    /// The node token secret.
     pub token: String,
-    /// When the token expires.
-    pub expires_at: Timestamp,
 }
 
 /// The certificate material returned after signing a node's CSR.
@@ -402,7 +394,7 @@ impl NodeService {
         }
         node.set_tags(new.tags)?;
 
-        self.issue_credential(&mut node)?;
+        self.issue_token(&mut node)?;
 
         self.nodes.create(&node).await?;
         let draft = node_audit_draft(
@@ -419,14 +411,10 @@ impl NodeService {
         }));
         self.audit.append(&draft).await?;
 
-        let config = NodeConfig::from_node(&node);
-        let push_error = self
-            .gateway
-            .update_config(node.id(), &config)
-            .await
-            .err()
-            .map(|error| error.to_string());
-        Ok(NodeUpdateOutcome { node, push_error })
+        Ok(NodeUpdateOutcome {
+            node,
+            push_error: None,
+        })
     }
 
     /// Every node.
@@ -1055,29 +1043,10 @@ impl NodeService {
         include_credentials: bool,
     ) -> Result<NodeConfigDocument, DomainError> {
         let node = self.get(id).await?;
-        let now = self.clock.now();
-
-        let credential_active = node.has_credential()
-            && node
-                .credential_expires_at()
-                .is_some_and(|expires_at| expires_at > now);
-        let credential = if credential_active {
+        let token_active = node.has_token();
+        let credential = if token_active {
             if include_credentials {
-                self.decrypt(node.credential_ciphertext())?
-            } else {
-                Some(REDACTED_VALUE.to_owned())
-            }
-        } else {
-            None
-        };
-
-        let enrollment_active = node.has_enrollment_token()
-            && node
-                .enrollment_token_expires_at()
-                .is_some_and(|expires_at| expires_at > now);
-        let enrollment_token = if enrollment_active {
-            if include_credentials {
-                self.decrypt(node.enrollment_token_ciphertext())?
+                self.decrypt(node.token_ciphertext())?
             } else {
                 Some(REDACTED_VALUE.to_owned())
             }
@@ -1108,26 +1077,19 @@ impl NodeService {
             tags: node.tags().iter().cloned().collect(),
             panel_url: self.deployment_ports()?.panel_url.clone(),
             credential,
-            credential_scope: credential_active.then(|| NODE_READ_SCOPE.to_owned()),
-            credential_expires_at: if credential_active {
-                node.credential_expires_at()
-            } else {
-                None
-            },
-            enrollment_token,
-            enrollment_token_expires_at: if enrollment_active {
-                node.enrollment_token_expires_at()
-            } else {
-                None
-            },
+            credential_scope: token_active.then(|| NODE_SCOPE.to_owned()),
+            credential_expires_at: None,
+            enrollment_token: None,
+            enrollment_token_expires_at: None,
             ca_certificate: self.deployment_ports()?.authority.ca_pem(),
         })
     }
 
-    /// Build the copyable deployment command for a node.
+    /// Build the node's generated `config.yml`.
     ///
-    /// The command carries the panel URL, the node id, a node-read credential,
-    /// and a freshly issued one-time enrollment token.
+    /// The file carries the node identity, its long-lived token, the panel URL,
+    /// the panel CA certificate, the control bind address, and the PKI
+    /// directory. The operator copies it to the node and starts the agent.
     ///
     /// # Errors
     ///
@@ -1139,45 +1101,34 @@ impl NodeService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let now = self.clock.now();
-
-        let credential = match (node.credential_ciphertext(), node.credential_expires_at()) {
-            (Some(ciphertext), Some(expires_at)) if expires_at > now => {
-                self.deployment_ports()?.cipher.decrypt(ciphertext)?
-            }
-            _ => self.issue_credential(&mut node)?.token,
-        };
-        let enrollment = self.issue_enrollment(&mut node)?;
-        self.nodes.update(&node).await?;
+        let (credential, changed) =
+            if let Some(ciphertext) = node.token_ciphertext().map(str::to_owned) {
+                (self.deployment_ports()?.cipher.decrypt(&ciphertext)?, false)
+            } else {
+                (self.issue_token(&mut node)?.token, true)
+            };
+        if changed {
+            self.nodes.update(&node).await?;
+        }
 
         let panel_url = self
             .deployment_ports()?
             .panel_url
             .trim_end_matches('/')
             .to_owned();
-        let command = format!(
-            "leaf-agent enroll --panel-url {panel_url} --node-id {} --credential {credential} \
-             --credential-scope {NODE_READ_SCOPE} --enrollment-token {}",
-            node.id(),
-            enrollment.token
-        );
-        let credential_expires_at = node
-            .credential_expires_at()
-            .ok_or_else(|| DomainError::unavailable("node credential expiry"))?;
+        let ca_certificate = self.deployment_ports()?.authority.ca_pem();
+        let config_yml = render_config_yml(&node, &credential, &panel_url, &ca_certificate);
 
         Ok(NodeDeployment {
-            command,
+            config_yml,
             panel_url,
             node_id: node.id(),
             credential,
-            credential_scope: NODE_READ_SCOPE.to_owned(),
-            credential_expires_at,
-            enrollment_token: enrollment.token,
-            enrollment_expires_at: enrollment.expires_at,
+            credential_scope: NODE_SCOPE.to_owned(),
         })
     }
 
-    /// Rotate a node's credential, invalidating the previous one.
+    /// Rotate a node's token, invalidating the previous one.
     ///
     /// # Errors
     ///
@@ -1189,13 +1140,13 @@ impl NodeService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let credential = self.issue_credential(&mut node)?;
+        let credential = self.issue_token(&mut node)?;
         self.nodes.update(&node).await?;
 
         Ok(credential)
     }
 
-    /// Issue a fresh one-time enrollment token for a node.
+    /// Return the node's token for enrollment.
     ///
     /// # Errors
     ///
@@ -1207,20 +1158,28 @@ impl NodeService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let token = self.issue_enrollment(&mut node)?;
-        self.nodes.update(&node).await?;
+        let token = if let Some(ciphertext) = node.token_ciphertext().map(str::to_owned) {
+            self.deployment_ports()?.cipher.decrypt(&ciphertext)?
+        } else {
+            let issued = self.issue_token(&mut node)?;
+            self.nodes.update(&node).await?;
+            issued.token
+        };
 
-        Ok(token)
+        Ok(EnrollmentToken { token })
     }
 
-    /// Verify a node credential against the node's stored credential.
+    /// Verify a node token against the node's stored token.
+    ///
+    /// Accepts `Bearer <token_id>.<token>` and a bare token secret. When a
+    /// token id is present it must name this node.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node,
-    /// [`DomainError::Forbidden`] for a malformed, mismatched, or expired
-    /// credential, and propagates cipher failures.
-    pub async fn verify_credential(
+    /// [`DomainError::Forbidden`] for a malformed or mismatched token, and
+    /// propagates cipher failures.
+    pub async fn verify_token(
         &self,
         id: NodeId,
         token: &str,
@@ -1230,75 +1189,38 @@ impl NodeService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let now = self.clock.now();
+        self.verify_token_for_node(&node, token)?;
 
-        if !token.starts_with(NODE_CREDENTIAL_PREFIX) {
-            return Err(DomainError::Forbidden);
-        }
-        let Some(ciphertext) = node.credential_ciphertext() else {
-            return Err(DomainError::Forbidden);
-        };
-        let Some(expires_at) = node.credential_expires_at() else {
-            return Err(DomainError::Forbidden);
-        };
-        if expires_at <= now {
-            return Err(DomainError::Forbidden);
-        }
-        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
-        if !constant_time_eq(token, &stored) {
-            return Err(DomainError::Forbidden);
-        }
-
-        Ok(NodeCredentialGrant::new(id, NODE_READ_SCOPE))
+        Ok(NodeCredentialGrant::new(id, NODE_SCOPE))
     }
 
-    /// Sign a node's CSR after verifying its one-time enrollment token.
+    /// Sign a node's CSR when the request carries the node's valid token.
     ///
-    /// A successful enrollment consumes the token; a failed signature leaves it
-    /// usable.
+    /// Enrollment is repeatable while the token remains valid.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node,
-    /// [`DomainError::Forbidden`] for a malformed, mismatched, expired, or
-    /// already-used token, and propagates CA, cipher, and storage failures.
+    /// [`DomainError::Forbidden`] for a malformed or mismatched token, and
+    /// propagates CA, cipher, and storage failures.
     pub async fn enroll(
         &self,
         id: NodeId,
         token: &str,
         csr_pem: &str,
     ) -> Result<EnrollmentResult, DomainError> {
-        let mut node = self
+        let node = self
             .nodes
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let now = self.clock.now();
-
-        if !token.starts_with(ENROLLMENT_TOKEN_PREFIX) {
-            return Err(DomainError::Forbidden);
-        }
-        let Some(ciphertext) = node.enrollment_token_ciphertext() else {
-            return Err(DomainError::Forbidden);
-        };
-        let Some(expires_at) = node.enrollment_token_expires_at() else {
-            return Err(DomainError::Forbidden);
-        };
-        if expires_at <= now {
-            return Err(DomainError::Forbidden);
-        }
-        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
-        if !constant_time_eq(token, &stored) {
-            return Err(DomainError::Forbidden);
-        }
+        self.verify_token_for_node(&node, token)?;
 
         let certificate_pem = self
             .deployment_ports()?
             .authority
             .sign_node_csr(node.name(), csr_pem)
             .await?;
-        node.clear_enrollment_token();
-        self.nodes.update(&node).await?;
 
         Ok(EnrollmentResult {
             certificate_pem,
@@ -1306,28 +1228,40 @@ impl NodeService {
         })
     }
 
-    /// Issue and store a new credential for `node`.
-    fn issue_credential(&self, node: &mut Node) -> Result<NodeCredential, DomainError> {
-        let token = random_token(NODE_CREDENTIAL_PREFIX);
-        let expires_at = expiry_after(self.clock.now(), NODE_CREDENTIAL_TTL_SECONDS)?;
+    fn verify_token_for_node(&self, node: &Node, token: &str) -> Result<(), DomainError> {
+        let secret = match token.split_once('.') {
+            Some((token_id, secret)) => {
+                if token_id != node.id().to_string() && token_id != node.name() {
+                    return Err(DomainError::Forbidden);
+                }
+                secret
+            }
+            None => token,
+        };
+        if !secret.starts_with(NODE_TOKEN_PREFIX) {
+            return Err(DomainError::Forbidden);
+        }
+        let Some(ciphertext) = node.token_ciphertext() else {
+            return Err(DomainError::Forbidden);
+        };
+        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
+        if !constant_time_eq(secret, &stored) {
+            return Err(DomainError::Forbidden);
+        }
+        Ok(())
+    }
+
+    /// Issue and store a new token for `node`.
+    fn issue_token(&self, node: &mut Node) -> Result<NodeCredential, DomainError> {
+        let token = random_token(NODE_TOKEN_PREFIX);
         let ciphertext = self.deployment_ports()?.cipher.encrypt(&token)?;
-        node.set_credential(ciphertext, expires_at)?;
+        node.set_token(ciphertext)?;
 
         Ok(NodeCredential {
             token,
-            scope: NODE_READ_SCOPE.to_owned(),
-            expires_at,
+            scope: NODE_SCOPE.to_owned(),
+            expires_at: None,
         })
-    }
-
-    /// Issue and store a new one-time enrollment token for `node`.
-    fn issue_enrollment(&self, node: &mut Node) -> Result<EnrollmentToken, DomainError> {
-        let token = random_token(ENROLLMENT_TOKEN_PREFIX);
-        let expires_at = expiry_after(self.clock.now(), ENROLLMENT_TOKEN_TTL_SECONDS)?;
-        let ciphertext = self.deployment_ports()?.cipher.encrypt(&token)?;
-        node.set_enrollment_token(ciphertext, expires_at)?;
-
-        Ok(EnrollmentToken { token, expires_at })
     }
 
     /// Decrypt a stored secret, when present.
@@ -1361,10 +1295,20 @@ fn random_token(prefix: &str) -> String {
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// An instant `seconds` after `now`.
-fn expiry_after(now: Timestamp, seconds: i64) -> Result<Timestamp, DomainError> {
-    Timestamp::from_second(now.as_second() + seconds)
-        .map_err(|_| DomainError::unavailable("node credential expiry"))
+/// Render the node's `config.yml` from its record and token.
+fn render_config_yml(node: &Node, token: &str, panel_url: &str, ca_certificate: &str) -> String {
+    let mut yaml = String::new();
+    let _ = writeln!(yaml, "uuid: {}", node.id());
+    let _ = writeln!(yaml, "token_id: {}", node.id());
+    let _ = writeln!(yaml, "token: {token}");
+    let _ = writeln!(yaml, "remote: {panel_url}");
+    yaml.push_str("ca_certificate: |\n");
+    for line in ca_certificate.lines() {
+        let _ = writeln!(yaml, "  {line}");
+    }
+    let _ = writeln!(yaml, "api:\n  bind: 0.0.0.0:{}", node.port());
+    yaml.push_str("system:\n  pki_dir: /etc/leaf/pki\n");
+    yaml
 }
 
 /// Compare two secrets without short-circuiting on the first difference.

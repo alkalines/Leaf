@@ -19,6 +19,19 @@ use crate::error::action_error;
 use crate::server::ActionServer;
 
 impl ActionServer {
+    /// Apply a desired node configuration fetched from the panel.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal with its reason when a root, location, or Incus
+    /// resource cannot be applied.
+    pub async fn apply_node_config(
+        &self,
+        config: api::NodeConfig,
+    ) -> Result<api::ActionResponse, api::ActionError> {
+        self.configure_node(config).await
+    }
+
     /// Apply the desired node configuration document.
     ///
     /// # Errors

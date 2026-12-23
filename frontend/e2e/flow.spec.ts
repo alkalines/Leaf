@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test"
+import { writeFileSync } from "node:fs"
+import { resolve } from "node:path"
 
 // The flow waits on the worker heartbeat and provisioning, which can take
 // longer than Playwright's default test budget on a busy machine.
@@ -51,14 +53,9 @@ test("an administrator brings a node online and a user runs a server on it", asy
   await nodeSheet.locator("#create-node-location").fill("e2e")
   await nodeSheet.getByRole("button", { name: "Register" }).click()
 
-  // The status comes from the API, so this waits on the worker, not the page.
-  await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
-    timeout: 60_000,
-  })
-
-  // The default base directory is not writable by the unprivileged agent in
-  // the toolchain container, so give the node a writable base directory and a
-  // game-data location named like the mock provider's reported one.
+  // The panel creates the node without a push; the administrator saves the
+  // generated config.yml to the shared path the e2e watcher watches, which
+  // starts the mock agent from that file.
   const nodes = await page.request.get("/api/v1/nodes", {
     params: { search: "agent", per_page: 10 },
   })
@@ -71,6 +68,32 @@ test("an administrator brings a node online and a user runs a server on it", asy
   if (!node) {
     throw new Error("the registered node agent is listed")
   }
+  const deployment = await page.request.get(
+    `/api/v1/nodes/${node.id}/deployment`,
+  )
+  expect(deployment.ok()).toBeTruthy()
+  const deploymentBody: unknown = await deployment.json()
+  if (
+    typeof deploymentBody !== "object" ||
+    deploymentBody === null ||
+    !("command" in deploymentBody) ||
+    typeof deploymentBody.command !== "string"
+  ) {
+    throw new Error("the node deployment response carries a config.yml")
+  }
+  writeFileSync(
+    resolve(process.cwd(), "..", "data", "e2e-agent-config.yml"),
+    deploymentBody.command,
+  )
+
+  // The status comes from the API, so this waits on the worker, not the page.
+  await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
+    timeout: 60_000,
+  })
+
+  // The default base directory is not writable by the unprivileged agent in
+  // the toolchain container, so give the node a writable base directory and a
+  // game-data location named like the mock provider's reported one.
   const configured = await page.request.patch(`/api/v1/nodes/${node.id}`, {
     data: {
       base_directory: "/tmp/leaf-e2e/volumes",

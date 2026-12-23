@@ -293,10 +293,10 @@ pub struct NodeConfigurationView {
     pub ca_certificate: String,
 }
 
-/// A copyable deployment command and the credentials it carries.
+/// The node's generated `config.yml` and the token it carries.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct NodeDeploymentView {
-    /// The shell command an operator runs on the node.
+    /// The generated `config.yml` the operator saves on the node.
     pub command: String,
     /// The panel's public base URL.
     pub panel_url: String,
@@ -687,11 +687,7 @@ pub async fn register(
         .await
         .map_err(ApiError::from)?;
     let node = outcome.node;
-    let mut rendered = view_with_details(&state, &node).await?;
-    rendered.push = Some(NodePushView {
-        pushed: outcome.push_error.is_none(),
-        error: outcome.push_error,
-    });
+    let rendered = view_with_details(&state, &node).await?;
 
     Ok((StatusCode::CREATED, Json(rendered)))
 }
@@ -989,7 +985,7 @@ pub async fn configuration(
 }
 
 /// `GET /node-agent/nodes/{id}/configuration`: a node reads its configuration
-/// with its node-read credential.
+/// with its node token.
 ///
 /// # Errors
 ///
@@ -1012,7 +1008,7 @@ pub async fn agent_configuration(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or_else(ApiError::unauthorized)?;
-    match state.nodes.verify_credential(id, token).await {
+    match state.nodes.verify_token(id, token).await {
         Ok(_grant) => {}
         Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
         Err(error) => return Err(ApiError::from(error)),
@@ -1050,7 +1046,7 @@ pub async fn agent_reset(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or_else(ApiError::unauthorized)?;
-    match state.nodes.verify_credential(id, token).await {
+    match state.nodes.verify_token(id, token).await {
         Ok(_grant) => {}
         Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
         Err(error) => return Err(ApiError::from(error)),
@@ -1088,14 +1084,14 @@ pub async fn deployment(
     let deployment = state.nodes.deployment(id).await.map_err(ApiError::from)?;
 
     Ok(Json(NodeDeploymentView {
-        command: deployment.command,
+        command: deployment.config_yml,
         panel_url: deployment.panel_url,
         node_id: deployment.node_id.to_string(),
         credential: deployment.credential,
         credential_scope: deployment.credential_scope,
-        credential_expires_at: deployment.credential_expires_at.to_string(),
-        enrollment_token: deployment.enrollment_token,
-        enrollment_expires_at: deployment.enrollment_expires_at.to_string(),
+        credential_expires_at: "never".to_owned(),
+        enrollment_token: String::new(),
+        enrollment_expires_at: "never".to_owned(),
     }))
 }
 
@@ -1129,7 +1125,9 @@ pub async fn rotate_credential(
     Ok(Json(NodeCredentialView {
         credential: credential.token,
         scope: credential.scope,
-        expires_at: credential.expires_at.to_string(),
+        expires_at: credential
+            .expires_at
+            .map_or_else(|| "never".to_owned(), |at| at.to_string()),
     }))
 }
 
@@ -1162,7 +1160,7 @@ pub async fn issue_enrollment_token(
 
     Ok(Json(EnrollmentTokenView {
         token: token.token,
-        expires_at: token.expires_at.to_string(),
+        expires_at: "never".to_owned(),
     }))
 }
 

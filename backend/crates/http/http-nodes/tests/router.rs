@@ -1796,9 +1796,10 @@ async fn configuration_document_contains_address_ports_and_base_directory() {
     assert!(
         document["credential"]
             .as_str()
-            .expect("a credential")
-            .starts_with("leafnode_read_")
+            .expect("a token")
+            .starts_with("leafnode_")
     );
+    assert!(document["enrollment_token"].is_null());
 }
 
 #[tokio::test]
@@ -1859,11 +1860,11 @@ async fn configuration_redacts_credentials_without_update_permission() {
     let redacted = node_json(redacted).await;
     assert_eq!(redacted["credential"], "[redacted]");
     assert_ne!(redacted["credential"], credential);
-    assert_eq!(redacted["credential_scope"], "node-read");
+    assert_eq!(redacted["credential_scope"], "node");
 }
 
 #[tokio::test]
-async fn deployment_command_includes_panel_url_node_id_and_node_read_credential() {
+async fn deployment_returns_config_yml_with_panel_url_node_id_and_node_token() {
     let harness = Harness::new(NodeId::new());
     let (app, cookie) = admin_cookie(&harness).await;
     let created = send(
@@ -1895,20 +1896,20 @@ async fn deployment_command_includes_panel_url_node_id_and_node_read_credential(
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let deployment = node_json(response).await;
-    let command = deployment["command"].as_str().expect("a command");
-    let credential = deployment["credential"].as_str().expect("a credential");
-    assert!(command.contains("https://panel.example.com"), "{command}");
-    assert!(command.contains(&node_id), "{command}");
-    assert!(command.contains(credential), "{command}");
-    assert!(command.contains("node-read"), "{command}");
-    assert!(credential.starts_with("leafnode_read_"));
-    assert_eq!(deployment["credential_scope"], "node-read");
+    let config_yml = deployment["command"].as_str().expect("a config.yml");
+    let credential = deployment["credential"].as_str().expect("a token");
     assert!(
-        deployment["enrollment_token"]
-            .as_str()
-            .expect("a token")
-            .starts_with("leafenroll_")
+        config_yml.contains("https://panel.example.com"),
+        "{config_yml}"
     );
+    assert!(config_yml.contains(&node_id), "{config_yml}");
+    assert!(config_yml.contains(credential), "{config_yml}");
+    assert!(config_yml.contains("token_id:"), "{config_yml}");
+    assert!(config_yml.contains("ca_certificate:"), "{config_yml}");
+    assert!(credential.starts_with("leafnode_"));
+    assert_eq!(deployment["credential_scope"], "node");
+    assert_eq!(deployment["credential_expires_at"], "never");
+    assert_eq!(deployment["enrollment_token"], "");
 }
 
 #[tokio::test]
@@ -1943,14 +1944,15 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
     .await;
     let old = node_json(configuration).await["credential"]
         .as_str()
-        .expect("a credential")
+        .expect("a token")
         .to_owned();
+    let old_pair = format!("{node_id}.{old}");
 
     let accepted = send(
         &app,
         Request::builder()
             .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {old}"))
+            .header("authorization", format!("Bearer {old_pair}"))
             .body(Body::empty())
             .expect("a valid request"),
     )
@@ -1969,15 +1971,16 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
     .await;
     assert_eq!(rotated.status(), StatusCode::OK);
     let rotated = node_json(rotated).await;
-    let new = rotated["credential"].as_str().expect("a credential");
+    let new = rotated["credential"].as_str().expect("a token");
     assert_ne!(new, old);
-    assert_eq!(rotated["scope"], "node-read");
+    assert_eq!(rotated["scope"], "node");
+    assert_eq!(rotated["expires_at"], "never");
 
     let rejected = send(
         &app,
         Request::builder()
             .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {old}"))
+            .header("authorization", format!("Bearer {old_pair}"))
             .body(Body::empty())
             .expect("a valid request"),
     )
@@ -1988,7 +1991,7 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
         &app,
         Request::builder()
             .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {new}"))
+            .header("authorization", format!("Bearer {node_id}.{new}"))
             .body(Body::empty())
             .expect("a valid request"),
     )
@@ -2028,7 +2031,7 @@ async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_re
     .await;
     let credential = node_json(configuration).await["credential"]
         .as_str()
-        .expect("a credential")
+        .expect("a token")
         .to_owned();
 
     let anonymous = send(
@@ -2047,7 +2050,7 @@ async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_re
         Request::builder()
             .method("POST")
             .uri(format!("/api/v1/node-agent/nodes/{node_id}/reset"))
-            .header("authorization", format!("Bearer {credential}"))
+            .header("authorization", format!("Bearer {node_id}.{credential}"))
             .body(Body::empty())
             .expect("a valid request"),
     )
@@ -2063,7 +2066,7 @@ async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_re
 }
 
 #[tokio::test]
-async fn enrollment_token_is_one_time_and_csr_is_signed() {
+async fn node_token_enrolls_a_csr_and_can_enroll_again() {
     let harness = Harness::new(NodeId::new());
     let (app, cookie) = admin_cookie(&harness).await;
     let created = send(
@@ -2083,21 +2086,20 @@ async fn enrollment_token_is_one_time_and_csr_is_signed() {
         .as_str()
         .expect("an id")
         .to_owned();
-    let token_response = send(
+    let configuration = send(
         &app,
         Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/nodes/{node_id}/enrollment-token"))
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(token_response.status(), StatusCode::OK);
-    let token = node_json(token_response).await["token"]
+    let token = node_json(configuration).await["credential"]
         .as_str()
         .expect("a token")
         .to_owned();
+    let pair = format!("{node_id}.{token}");
 
     let bad_csr = send(
         &app,
@@ -2106,7 +2108,7 @@ async fn enrollment_token_is_one_time_and_csr_is_signed() {
             .uri(format!("/api/v1/nodes/{node_id}/enroll"))
             .header("content-type", "application/json")
             .body(Body::from(
-                serde_json::json!({"token": token, "csr_pem": ""}).to_string(),
+                serde_json::json!({"token": pair, "csr_pem": ""}).to_string(),
             ))
             .expect("a valid request"),
     )
@@ -2121,7 +2123,7 @@ async fn enrollment_token_is_one_time_and_csr_is_signed() {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::json!({
-                    "token": token,
+                    "token": pair,
                     "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----"
                 })
                 .to_string(),
@@ -2144,19 +2146,34 @@ async fn enrollment_token_is_one_time_and_csr_is_signed() {
             .contains("fake-ca")
     );
 
-    let reused = send(
+    let again = send(
         &app,
         Request::builder()
             .method("POST")
             .uri(format!("/api/v1/nodes/{node_id}/enroll"))
             .header("content-type", "application/json")
             .body(Body::from(
-                serde_json::json!({"token": token, "csr_pem": "another-csr"}).to_string(),
+                serde_json::json!({"token": pair, "csr_pem": "another-csr"}).to_string(),
             ))
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(reused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(again.status(), StatusCode::OK);
+
+    let wrong = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"token": "leafnode_wrong", "csr_pem": "another-csr"})
+                    .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

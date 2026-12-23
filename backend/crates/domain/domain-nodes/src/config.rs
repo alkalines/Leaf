@@ -15,20 +15,11 @@ use crate::node::Node;
 use crate::scheme::NodeScheme;
 use crate::snapshot::{StorageLocationKind, StorageLocationPurpose};
 
-/// The scope a node credential carries: reading its configuration.
-pub const NODE_READ_SCOPE: &str = "node-read";
+/// The scope a node token carries.
+pub const NODE_SCOPE: &str = "node";
 
-/// The prefix that marks a node credential and binds it to the node-read scope.
-pub const NODE_CREDENTIAL_PREFIX: &str = "leafnode_read_";
-
-/// The prefix that marks a one-time enrollment token.
-pub const ENROLLMENT_TOKEN_PREFIX: &str = "leafenroll_";
-
-/// How long a node credential stays valid (24 hours).
-pub const NODE_CREDENTIAL_TTL_SECONDS: i64 = 24 * 60 * 60;
-
-/// How long a one-time enrollment token stays valid (one hour).
-pub const ENROLLMENT_TOKEN_TTL_SECONDS: i64 = 60 * 60;
+/// The prefix that marks a node token secret.
+pub const NODE_TOKEN_PREFIX: &str = "leafnode_";
 
 /// What a configuration document shows where a caller may not read a secret.
 pub const REDACTED_VALUE: &str = "[redacted]";

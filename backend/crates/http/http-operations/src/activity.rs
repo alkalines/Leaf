@@ -274,7 +274,7 @@ pub async fn ingest_node_activity(
     let token = bearer_token(&headers).ok_or_else(ApiError::forbidden)?;
     state
         .nodes
-        .verify_credential(node, token)
+        .verify_token(node, token)
         .await
         .map_err(|_| ApiError::forbidden())?;
     let servers = state

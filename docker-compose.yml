@@ -56,9 +56,9 @@ services:
       target: panel
     profiles: ["dev"]
     environment:
-      DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
       API_BIND: 0.0.0.0:8080
-      API_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      API_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
       API_PKI_DIR: /data/pki
       # Logs, backups, extensions, and the installer state live under
       # API_DATA_DIR; the mount keeps them on the host under ./data.
@@ -69,7 +69,8 @@ services:
       API_INSTALLER_EGG_CATALOG_FILE: /data/egg-catalog.json
       API_SESSION_COOKIE_SECURE: "false"
       API_STATS_INTERVAL_MS: "200"
-      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      API_MAIL__PUBLIC_URL: http://127.0.0.1:8080
+      WORKER_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
       WORKER_PKI_DIR: /data/pki
       WORKER_DATA_DIR: /data
       WORKER_LOG_DIR: /data/logs
@@ -78,26 +79,28 @@ services:
       - "127.0.0.1:8080:8080"
     extra_hosts:
       - "node-1:host-gateway"
+      - "agent:host-gateway"
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
     depends_on:
       postgres:
         condition: service_healthy
 
-  # The mock agent the mock stack provisions on. It shares the panel image and
-  # the PKI directory; the panel reaches it at `agent:7171` on the compose
-  # network.
+  # The mock agent the mock stack provisions on. It reads the node config the
+  # administrator saves to data/agent-config.yml and runs with host networking
+  # so it reaches the panel on 127.0.0.1:8080.
   agent:
     image: leaf-panel:dev
     profiles: ["dev"]
-    command: ["/usr/local/bin/leaf-agent"]
+    network_mode: host
+    command: ["/usr/local/bin/leaf-agent", "--mock"]
     environment:
-      AGENT_BIND: 0.0.0.0:7171
-      AGENT_NODE_ID: agent
-      AGENT_PKI_DIR: /data/pki
+      AGENT_CONFIG_PATH: /data/agent-config.yml
+      AGENT_PKI_DIR: /data/agent-pki
       AGENT_PROVIDER: mock
     volumes:
-      - ./data/pki:/data/pki
+      - ./data:/data
 
   # The node runtime: the agent starts and supervises Wings, rendering the
   # Wings configuration itself. Incus and Docker live on the host; the
@@ -119,9 +122,8 @@ services:
       - NET_RAW
     environment:
       AGENT_PROVIDER: real
-      AGENT_BIND: 0.0.0.0:7171
-      AGENT_NODE_ID: node-1
-      AGENT_PKI_DIR: /data/pki
+      AGENT_CONFIG_PATH: /data/node-config.yml
+      AGENT_PKI_DIR: /data/node-pki
       AGENT_WINGS_URL: http://127.0.0.1:8082
       AGENT_FIREWALL_UPLINK: ${LEAF_FIREWALL_UPLINK:-eth0}
       AGENT_FIREWALL_STATE_PATH: /data/firewall-state.json

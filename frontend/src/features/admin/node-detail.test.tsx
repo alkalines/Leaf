@@ -186,6 +186,18 @@ beforeEach(() => {
       credential: null,
     }),
   )
+  panel.on(`GET /api/v1/nodes/${node.id}/deployment`, () =>
+    json({
+      command: `uuid: ${node.id}\ntoken_id: ${node.id}\ntoken: leafnode_secret\nremote: https://panel.example.com\n`,
+      panel_url: "https://panel.example.com",
+      node_id: node.id,
+      credential: "leafnode_secret",
+      credential_scope: "node",
+      credential_expires_at: "never",
+      enrollment_token: "",
+      enrollment_expires_at: "never",
+    }),
+  )
   panel.on(`GET /api/v1/nodes/${node.id}/allocations`, () =>
     json(
       page([
@@ -251,7 +263,10 @@ describe("the node detail screen", () => {
       expect(await screen.findByText("1.4.0")).toBeInTheDocument()
       expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
       expect(
-        await screen.findByRole("button", { name: "Rotate credential" }),
+        await screen.findByRole("button", { name: "Rotate token" }),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByText(/token: leafnode_secret/),
       ).toBeInTheDocument()
       expect(
         screen.getByRole("button", { name: "Add allocation" }),
@@ -288,9 +303,7 @@ describe("the node detail screen", () => {
       expect(await screen.findByText("203.0.113.10:27015")).toBeInTheDocument()
       expect(await screen.findByText("redacted")).toBeInTheDocument()
       for (const name of [
-        "Rotate credential",
-        "Enrollment token",
-        "Deployment command",
+        "Rotate token",
         "Add allocation",
         "Add block",
         "Remove",

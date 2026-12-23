@@ -283,13 +283,18 @@ async fn node_credentials_are_required_and_scoped_to_the_calling_node() {
 }
 
 #[tokio::test]
-async fn an_expired_node_credential_is_refused_with_403() {
+async fn a_rotated_node_token_is_refused_with_403() {
     let known = NodeId::new();
     let harness = Harness::new(known);
     let (node, token) = add_node(&harness, known, "node-a").await;
     let app = app(&harness);
-    harness.fixed_clock.advance(24 * 60 * 60 + 1);
-    let response = call(
+    let rotated = harness
+        .state
+        .nodes
+        .rotate_credential(node)
+        .await
+        .expect("a new token");
+    let old = call(
         &app,
         "GET",
         "/api/remote/servers?page=0&per_page=50",
@@ -297,7 +302,16 @@ async fn an_expired_node_credential_is_refused_with_403() {
         None,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(old.status(), StatusCode::FORBIDDEN);
+    let new = call(
+        &app,
+        "GET",
+        "/api/remote/servers?page=0&per_page=50",
+        Some(&bearer(node, &rotated.token)),
+        None,
+    )
+    .await;
+    assert_eq!(new.status(), StatusCode::OK);
 }
 
 #[tokio::test]

@@ -229,16 +229,16 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
                 // toolchain container, so the node's data roots live under a
                 // directory it can create.
                 "base_directory": "/tmp/leaf-e2e/volumes",
-                // The agent serves its data port with the node certificate, so
-                // the panel's console relay authenticates with its own
-                // certificate and no browser ticket is needed.
+                // The agent serves its data port with the node certificate it
+                // enrolls, so the panel's console relay authenticates with its
+                // own certificate and no browser ticket is needed.
                 "data_endpoint": {
                     "public_base_url": format!("https://{hostname}:7172"),
                     "listen_address": "0.0.0.0:7172",
                     "tls": {
                         "mode": "certificate",
-                        "certificate_path": "/workspace/data/pki/agent.pem",
-                        "key_path": "/workspace/data/pki/agent-key.pem",
+                        "certificate_path": "/workspace/data/e2e-agent-pki/node.pem",
+                        "key_path": "/workspace/data/e2e-agent-pki/node-key.pem",
                     },
                     "relay_policy": "fallback",
                 },
@@ -247,12 +247,23 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
         .await;
     assert_eq!(node.status(), StatusCode::CREATED, "the node is registered");
     let node: Value = node.json().await.expect("a node document");
-    assert_eq!(
-        node["push"]["pushed"], true,
-        "the node configuration push applies: {}",
-        node["push"]["error"]
+    assert!(
+        node.get("push").is_none(),
+        "registration does not push before the node enrolls"
     );
     let node_id = node["id"].as_str().expect("a node id").to_owned();
+
+    // The administrator copies the node's generated config.yml to the node;
+    // the e2e watcher starts the mock agent from this file.
+    let deployment = panel
+        .get_json(&format!("/api/v1/nodes/{node_id}/deployment"))
+        .await;
+    let config_yml = deployment["command"].as_str().expect("a config.yml");
+    assert!(config_yml.contains("token_id:"), "{config_yml}");
+    assert!(config_yml.contains("ca_certificate:"), "{config_yml}");
+    let config_path = std::env::var("E2E_AGENT_CONFIG")
+        .unwrap_or_else(|_| "/workspace/data/e2e-agent-config.yml".to_owned());
+    std::fs::write(&config_path, config_yml).expect("the node config.yml is written");
 
     wait_for("the node to come online", || {
         let panel = &panel;

@@ -51,12 +51,9 @@ impl GamePortOwnership for WingsPortOwnership {
     }
 }
 
-/// The credentials Wings uses to reach the shim, from the dev node config.
-///
-/// A node's own configuration names its token; the dev default matches
-/// `/etc/pelican/config.yml` written by `docker/node-init.sh`.
+/// The credentials Wings uses to reach the shim, from the node's `config.yml`.
 fn credentials(config: &AgentConfig) -> wings_shim::Credentials {
-    wings_shim::Credentials::new(config.wings_token_id.clone(), config.wings_token.clone())
+    wings_shim::Credentials::new(config.token_id.clone(), config.token.clone())
 }
 
 /// Build the real providers the agent serves.
@@ -96,10 +93,10 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     // (`remote: http://<host>:<port>` in `/etc/pelican/config.yml`). It runs in
     // this process: the agent is the panel's stand-in on the node.
     let mut shim = wings_shim::Shim::new(credentials(config));
-    if !config.panel_url.trim().is_empty() && !config.credential.trim().is_empty() {
+    if !config.panel_url.trim().is_empty() && !config.token.trim().is_empty() {
         shim = shim.with_panel_sftp(Arc::new(wings_shim::HttpPanelSftp::new(
             &config.panel_url,
-            config.credential.clone(),
+            config.bearer(),
         )));
     }
     spawn_activity_reporter(config, &shim);
@@ -143,15 +140,15 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     })
 }
 
-/// Forward the shim's activity records to the panel when a credential is set.
+/// Forward the shim's activity records to the panel when a node token is set.
 fn spawn_activity_reporter(config: &AgentConfig, shim: &wings_shim::Shim) {
-    if config.panel_url.trim().is_empty() || config.credential.trim().is_empty() {
+    if config.panel_url.trim().is_empty() || config.token.trim().is_empty() {
         return;
     }
     let client = agent_core::ActivityClient::new(
         config.panel_url.clone(),
         config.node_id.clone(),
-        config.credential.clone(),
+        config.bearer(),
     );
     let shim = shim.clone();
     tokio::spawn(async move {
@@ -196,7 +193,7 @@ impl HttpTransport {
         Self {
             base: config.wings_url.trim_end_matches('/').to_owned(),
             client: reqwest::Client::new(),
-            token: config.wings_token.clone(),
+            token: config.token.clone(),
             // Wings only upgrades a console socket whose Origin matches the
             // panel location it was configured with, which is the shim here.
             origin: format!("http://{}", config.shim_bind),

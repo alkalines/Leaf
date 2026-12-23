@@ -1,9 +1,9 @@
 //! Composition root for the HTTP panel: config, services, adapters and axum.
 //!
 //! `leaf-api openapi` prints the `OpenAPI` document on stdout, which is what
-//! `just gen-api` feeds to the frontend generator. `pki init` and `pki
-//! issue-node` create the development certificates, so an operator never
-//! hand-edits a key.
+//! `just gen-api` feeds to the frontend generator. `pki init` creates the
+//! deployment CA and panel client certificate, so an operator never hand-edits
+//! a key; nodes enroll their own certificates from the generated config.yml.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -177,7 +177,7 @@ pub fn service_document() -> utoipa::openapi::OpenApi {
     Document::openapi()
 }
 
-/// `leaf-api pki init|issue-node <name>`.
+/// `leaf-api pki init`.
 fn pki_command() -> anyhow::Result<()> {
     let config = ApiConfig::load().context("loading the API config")?;
 
@@ -191,20 +191,7 @@ fn pki_command() -> anyhow::Result<()> {
             println!("certificate authority ready in {}", config.pki_dir);
             Ok(())
         }
-        Some("issue-node") => {
-            let name = std::env::args()
-                .nth(3)
-                .context("`pki issue-node` needs the node's name")?;
-            let ca = CertificateAuthority::load(&config.pki_dir)
-                .with_context(|| format!("loading the CA from {}", config.pki_dir))?;
-            let issued = ca
-                .issue_node_cert(&name)
-                .with_context(|| format!("issuing the certificate for `{name}`"))?;
-
-            println!("{}", issued.cert_path.display());
-            Ok(())
-        }
-        _ => bail!("expected `pki init` or `pki issue-node <name>`"),
+        _ => bail!("expected `pki init`"),
     }
 }
 

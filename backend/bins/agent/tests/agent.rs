@@ -25,6 +25,16 @@ impl TestAgent {
         let ca = CertificateAuthority::init(dir.path()).expect("the test CA");
         ca.issue_panel_client_cert("panel").expect("the panel cert");
         ca.issue_node_cert("localhost").expect("the node cert");
+        std::fs::rename(
+            dir.path().join("localhost.pem"),
+            dir.path().join("node.pem"),
+        )
+        .expect("the node certificate is named for the agent");
+        std::fs::rename(
+            dir.path().join("localhost-key.pem"),
+            dir.path().join("node-key.pem"),
+        )
+        .expect("the node key is named for the agent");
         let ca_pem = ca.ca_pem().to_owned();
         let panel_identity = format!(
             "{}{}",

@@ -24,7 +24,7 @@ $ git clone --recurse-submodules <this repository>
 $ just dev               # build every image, start the real-node stack, and start Vite
 ```
 
-`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the real-node dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs three containers: Postgres, the panel container running both the API and the job worker, and the node container running the real-provider agent, Wings and the node firewall. The node is seeded as `node-1` at `node-1:7171` with free allocations so a VM creates a real Incus instance. `just dev-up` starts the mock stack with Postgres, the panel, and the mock agent; `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
+`just dev` builds every Docker image, starts Postgres and the panel container running both the API and the job worker, and starts the Vite dev server on `http://localhost:5173`. The panel starts with no nodes, IP groups, storage pools, or allocations. Sign in, create a node in **Admin -> Nodes**, open its configuration section, and save the generated `config.yml` to `data/node-config.yml`; then run `just node-up` to start the node container with the real-provider agent, Wings, and the node firewall. `just dev-up` starts the mock stack (Postgres and the panel); save the mock node's `config.yml` to `data/agent-config.yml` and run `just agent-up`. `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
 The node container can also be managed directly: `just node-up` checks the host sockets and starts the node container (agent, Wings, nftables firewall), the same command on Linux and WSL2.
 
@@ -39,9 +39,9 @@ $ just dev-real
 $ just web
 ```
 
-`just dev-real` builds the images, starts Postgres, the panel (API and worker) and the node container, issues the development certificates when missing, applies migrations, seeds `node-1` at `node-1:7171` with free allocations, and waits for the worker heartbeat to bring the node online. `just dev-up` is the mock stack and does not create real Incus instances.
+`just dev-real` builds the panel image, starts Postgres and the panel (API and worker), issues the panel's development CA and client certificate when missing, and applies migrations. It leaves the panel unconfigured. Create a node in the panel (use hostname `host.docker.internal` and port `7171` when the node container runs on the same host), save its generated `config.yml` to `data/node-config.yml`, then run `just node-up`. `just dev-up` is the mock stack and does not create real Incus instances.
 
-Open `http://localhost:5173`, sign in, and go to **Virtual machines -> New server**. Use node `node-1`, image `images:alpine/3.22`, 2 cores, 2048 MB of memory, and 10 GB of disk, leaving Template, ISO and Plan empty. The panel records the server as `provisioning`, the worker asks the node agent to create the Incus instance, and the server turns `running` after the VM boots.
+Open `http://localhost:5173`, sign in, create the node and save its `config.yml`, start the node, then go to **Virtual machines -> New server**. Use that node, image `images:alpine/3.22`, 2 cores, 2048 MB of memory, and 10 GB of disk, leaving Template, ISO and Plan empty. The panel records the server as `provisioning`, the worker asks the node agent to create the Incus instance, and the server turns `running` after the VM boots.
 
 The same VM through the API (the examples use `curl` and `jq`):
 
@@ -90,14 +90,7 @@ If the console does not attach, check the node logs with `just dev-logs`, confir
 
 ### Troubleshooting VMs
 
-- **Node exits with `reading /data/pki/node-1.pem`:** on a fresh checkout the node can start before `just dev-real` issues its certificate. Build the panel image, issue the certificate, then start the stack:
-
-```console
-$ just build-panel
-$ [ -f data/pki/ca.pem ] || docker compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
-$ [ -f data/pki/node-1.pem ] || docker compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node node-1
-$ just dev-real
-```
+- **Node exits with a missing node configuration:** the node agent reads its identity and token from `data/node-config.yml`. Create a node in the panel, save its generated configuration file to `data/node-config.yml`, then run `just node-up` (or `just agent-up` for the mock stack).
 
 - **`just node-up` reports a missing socket:** run `sudo bash scripts/setup-host.sh` on the host for Incus and start Docker on the host for `/var/run/docker.sock`.
 - **`virtual machines UNAVAILABLE` or VM creation fails:** confirm `/dev/kvm` exists on the host and is usable. Containers and game servers keep working without KVM.
@@ -130,7 +123,7 @@ Report at the end: the exact commands you ran, their outputs, a PASS/FAIL line f
 $ just verify            # everything CI runs
 $ just test              # the fast in-memory suite
 $ just test-db           # the database-backed suite
-$ just e2e               # a clean database, the stack, the API suite, the browser suite
+$ just e2e               # a clean leaf_e2e database, the stack, the API suite, the browser suite
 $ just screenshots       # ten PNGs of the panel in frontend/screenshots/
 ```
 

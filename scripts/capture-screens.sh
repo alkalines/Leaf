@@ -15,6 +15,10 @@ cd "$(dirname "$0")/.."
 # for a user outside the docker group (LEAF_DOCKER, see environment.md).
 read -r -a docker_cmd <<< "${LEAF_DOCKER:-docker}"
 
+# Capture runs against its own database so the dev stack's `leaf` database is
+# never dropped or filled with screenshot fixtures.
+export LEAF_PANEL_DATABASE_URL="postgres://leaf:leaf@postgres:5432/leaf_capture"
+
 shots="frontend/screenshots"
 "${docker_cmd[@]}" compose --profile dev stop panel agent >/dev/null 2>&1 || true
 
@@ -23,17 +27,19 @@ shots="frontend/screenshots"
 
 "${docker_cmd[@]}" compose exec -T postgres psql -U leaf -d postgres \
     -v ON_ERROR_STOP=1 \
-    -c "drop database if exists leaf with (force);" \
-    -c "create database leaf;"
+    -c "drop database if exists leaf_capture with (force);" \
+    -c "create database leaf_capture;"
 
-# The stack runs prebuilt binaries: issue the certificates when missing, apply
-# the migrations, then start the panel (API and worker) and mock agent. The mock
-# node record is seeded below, the way `just dev-up` does.
+# The stack runs prebuilt binaries: create the panel's CA and client
+# certificate when missing, apply the migrations, then start the panel (API and
+# worker). The screenshots spec creates a node and saves its config.yml to
+# data/agent-config.yml; the watcher below starts the mock agent from it.
 mkdir -p data/pki
 [ -f data/pki/ca.pem ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
-[ -f data/pki/agent.pem ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node agent
 "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
-"${docker_cmd[@]}" compose --profile dev up -d panel agent
+rm -f data/agent-config.yml
+rm -rf data/agent-pki
+"${docker_cmd[@]}" compose --profile dev up -d panel
 for _ in $(seq 1 120); do
     if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then
         break
@@ -42,11 +48,32 @@ for _ in $(seq 1 120); do
 done
 curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health
 
+config_file="data/agent-config.yml"
+watch_agent() {
+    local last=""
+    while true; do
+        if [ -f "$config_file" ]; then
+            local sum
+            sum="$(cksum "$config_file" | cut -d' ' -f1)"
+            if [ "$sum" != "$last" ]; then
+                last="$sum"
+                rm -rf data/agent-pki
+                "${docker_cmd[@]}" compose --profile dev rm -s -f agent >/dev/null 2>&1 || true
+                "${docker_cmd[@]}" compose --profile dev up -d agent >/dev/null 2>&1 || true
+            fi
+        fi
+        sleep 0.5
+    done
+}
+watch_agent &
+watcher=$!
+
 vite=
 stop() {
     if [ -n "$vite" ]; then
         kill "$vite" 2>/dev/null || true
     fi
+    kill "$watcher" 2>/dev/null || true
     "${docker_cmd[@]}" compose --profile dev stop panel agent >/dev/null 2>&1 || true
 }
 trap stop EXIT

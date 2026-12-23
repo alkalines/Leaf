@@ -15,6 +15,12 @@ UPnP IGD (0.0.0.0:1900 SSDP, 0.0.0.0:8089 HTTP) ──▶ nft firewall
 
 The node container runs only the agent; the agent renders `/etc/pelican/config.yml` from the node configuration the panel pushes and starts and supervises Wings as a child process, so both log to Docker. It mounts the host root once at `/host` with recursive slave propagation and reaches the host Incus and Docker sockets through it; it does not run an Incus daemon, QEMU, systemd, or a nested Docker daemon. The container drops every capability and adds back only `NET_ADMIN` and `NET_RAW`. See [`environment.md`](environment.md) for the host setup and container mounts.
 
+## Node onboarding
+
+A node starts from the `config.yml` the panel generates when an administrator creates the node. The file carries `uuid`, `token_id`, `token`, `remote`, `ca_certificate`, `api.bind`, and `system.pki_dir`; the agent reads it from `/etc/leaf/config.yml`, or `AGENT_CONFIG_PATH` / `--config` (the dev containers mount it at `/data/node-config.yml` or `/data/agent-config.yml`). The agent has no identity until that file exists.
+
+On startup, the agent generates a key pair and CSR when it has no certificate, posts the CSR to the panel's enrollment route with `Authorization: Bearer <token_id>.<token>`, checks that the returned CA matches `ca_certificate`, writes `node.pem`, `node-key.pem`, and `ca.pem` under `system.pki_dir`, and serves its control endpoint over mTLS. It then fetches its desired node configuration with the same token and applies it; the panel still pushes `node.configure` on later node updates. Wings, the shim, activity reporting, and SFTP forwarding use the same token pair. Rotating the token invalidates the old one and requires saving the new `config.yml` on the node.
+
 ## Action endpoint
 
 `agent-api` is the shared contract crate. A call posts `{"action": "<namespace>.<operation>", "data": {...}}` and receives `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code": "...", "message": "..."}}`; the error codes map to domain errors in `agent-client`. Namespaces are `node.*`, `instance.*`, `wings.*`, `incus.*`, `storage.*`, `firewall.*`, and `media.*`. Long-running actions (create, download, rebuild, clone, resize, migrate, transfer, install) answer an operation id at once and `node.operation` reads steps, progress, and the outcome, driving the streaming ports internally. `GET /readyz` is the readiness probe. The old gRPC service, streams, reflection, and health checking are gone.
@@ -48,7 +54,7 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just dev-up`); `just dev` and `just dev-real` use the real-provider agent in the node container, which the panel reaches as `node-1:7171` through the host gateway.
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just agent-up` after saving `data/agent-config.yml`); `just dev` and `just dev-real` use the real-provider agent in the node container, which the panel reaches through the host gateway after the administrator creates the node and saves `data/node-config.yml`.
 
 ## Private networks and the node firewall
 
@@ -87,4 +93,4 @@ Incus instances carry the `leaf-` prefix, so a node's own instances are never mi
 
 ### The integration run
 
-`just dev-real` starts the node container with the agent (which supervises Wings), issues the `node-1` certificate, seeds `node-1` and its allocations, and starts the panel. The log lines to look for in `docker compose logs node` are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`. For a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server.
+`just dev-real` starts Postgres and the panel unconfigured. Create a node in the panel, save its `config.yml` to `data/node-config.yml`, then run `just node-up`; the node container's agent enrolls, fetches its configuration, and supervises Wings. The log lines to look for in `docker compose logs node` are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`. For a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server.

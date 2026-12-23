@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test"
+import { writeFileSync } from "node:fs"
+import { resolve } from "node:path"
 
 /// Captures the panel's screens for a review, one screenshot per screen, in the
 /// state a person would find them: a fresh panel, one node online, two servers,
@@ -32,10 +34,38 @@ test("capture the panel", async ({ page }) => {
   await page.getByRole("button", { name: "Add node" }).click()
   const nodeSheet = page.getByRole("dialog")
   await nodeSheet.locator("#create-node-name").fill("agent")
-  await nodeSheet.locator("#create-node-hostname").fill("127.0.0.1")
+  await nodeSheet.locator("#create-node-hostname").fill("agent")
   await nodeSheet.locator("#create-node-port").fill("7171")
   await nodeSheet.locator("#create-node-location").fill("rack-a")
   await nodeSheet.getByRole("button", { name: "Register" }).click()
+
+  const listed = await page.request.get("/api/v1/nodes", {
+    params: { search: "agent", per_page: 10 },
+  })
+  expect(listed.ok()).toBeTruthy()
+  const nodes = (await listed.json()).data as { id: string; name: string }[]
+  const node = nodes.find((candidate) => candidate.name === "agent")
+  if (!node) {
+    throw new Error("the registered node agent is listed")
+  }
+  const deployment = await page.request.get(
+    `/api/v1/nodes/${node.id}/deployment`,
+  )
+  expect(deployment.ok()).toBeTruthy()
+  const deploymentBody: unknown = await deployment.json()
+  if (
+    typeof deploymentBody !== "object" ||
+    deploymentBody === null ||
+    !("command" in deploymentBody) ||
+    typeof deploymentBody.command !== "string"
+  ) {
+    throw new Error("the node deployment response carries a config.yml")
+  }
+  writeFileSync(
+    resolve(process.cwd(), "..", "data", "agent-config.yml"),
+    deploymentBody.command,
+  )
+
   await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
     timeout: 60_000,
   })

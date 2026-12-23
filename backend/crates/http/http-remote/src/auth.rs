@@ -1,20 +1,20 @@
 //! Node credential authentication for the daemon-facing routes.
 
 use axum::http::HeaderMap;
-use domain_nodes::NODE_READ_SCOPE;
+use domain_nodes::NODE_SCOPE;
 use http_core::{ApiError, AppState};
 use leaf_kernel::id::NodeId;
 
-/// Resolve the calling node from the bearer credential.
+/// Resolve the calling node from the bearer token pair.
 ///
-/// Wings sends `Bearer <token_id>.<credential>`, where the token id names the
-/// node by id or name. A bare node credential is also accepted, matched against
-/// each node. Any missing, malformed, mismatched, or expired credential is a
-/// `403`, which Wings does not retry.
+/// Wings sends `Bearer <token_id>.<token>`, where the token id names the node
+/// by id or name. A bare node token is also accepted, matched against each
+/// node. Any missing, malformed, or mismatched token is a `403`, which Wings
+/// does not retry.
 ///
 /// # Errors
 ///
-/// Returns `403` for every credential failure and propagates storage failures.
+/// Returns `403` for every token failure and propagates storage failures.
 pub(crate) async fn authenticate(
     state: &AppState,
     headers: &HeaderMap,
@@ -43,18 +43,18 @@ pub(crate) async fn authenticate(
         .ok_or_else(ApiError::forbidden)?;
         let grant = state
             .nodes
-            .verify_credential(node.id(), secret)
+            .verify_token(node.id(), secret)
             .await
             .map_err(|_| ApiError::forbidden())?;
-        if !grant.allows(NODE_READ_SCOPE) {
+        if !grant.allows(NODE_SCOPE) {
             return Err(ApiError::forbidden());
         }
         return Ok(node.id());
     }
 
     for node in state.nodes.list().await.map_err(ApiError::from)? {
-        if let Ok(grant) = state.nodes.verify_credential(node.id(), token).await
-            && grant.allows(NODE_READ_SCOPE)
+        if let Ok(grant) = state.nodes.verify_token(node.id(), token).await
+            && grant.allows(NODE_SCOPE)
         {
             return Ok(node.id());
         }

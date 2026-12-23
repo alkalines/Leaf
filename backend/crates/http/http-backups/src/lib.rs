@@ -21,7 +21,7 @@ use domain_backups::{
     BackupSettings, BackupStatus, BackupThrottle, BackupType, ConnectivityResult,
     PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreStatus,
 };
-use domain_nodes::{NODE_CREDENTIAL_PREFIX, NODE_READ_SCOPE};
+use domain_nodes::{NODE_SCOPE, NODE_TOKEN_PREFIX};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_actor,
@@ -1144,7 +1144,7 @@ impl FromRequestParts<AppState> for BackupCaller {
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "))
-            && token.starts_with(NODE_CREDENTIAL_PREFIX)
+            && (token.contains('.') || token.starts_with(NODE_TOKEN_PREFIX))
         {
             return Ok(Self::NodeCredential(token.to_owned()));
         }
@@ -1174,13 +1174,13 @@ async fn authorize_backup_report(
                 .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
             let grant = state
                 .nodes
-                .verify_credential(server.node_id(), token)
+                .verify_token(server.node_id(), token)
                 .await
                 .map_err(|error| match error {
                     DomainError::Forbidden => ApiError::unauthorized(),
                     other => ApiError::from(other),
                 })?;
-            if !grant.allows(NODE_READ_SCOPE) {
+            if !grant.allows(NODE_SCOPE) {
                 return Err(ApiError::unauthorized());
             }
             Ok(())

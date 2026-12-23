@@ -12,9 +12,8 @@ pub mod status;
 pub mod fakes;
 
 pub use config::{
-    DataEndpoint, DataRoots, DataTlsMode, ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS,
-    IncusConfig, IncusNetworkConfig, IncusPoolConfig, IncusProfileConfig, NODE_CREDENTIAL_PREFIX,
-    NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, NodeCertificateAuthority, NodeConfig,
+    DataEndpoint, DataRoots, DataTlsMode, IncusConfig, IncusNetworkConfig, IncusPoolConfig,
+    IncusProfileConfig, NODE_SCOPE, NODE_TOKEN_PREFIX, NodeCertificateAuthority, NodeConfig,
     NodeCredentialGrant, REDACTED_VALUE, RelayPolicy, StorageLocation,
 };
 pub use gateway::{

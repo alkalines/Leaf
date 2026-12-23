@@ -49,6 +49,33 @@ pub struct Issued {
     pub key_path: PathBuf,
 }
 
+/// A freshly generated node key pair and its certificate signing request.
+#[derive(Debug, Clone)]
+pub struct GeneratedCsr {
+    /// The certificate signing request, PEM encoded.
+    pub csr_pem: String,
+    /// The private key, PEM encoded.
+    pub key_pem: String,
+}
+
+/// Generate a key pair and CSR for a node to enroll with the panel.
+///
+/// # Errors
+///
+/// Returns [`PkiError`] when the key pair or CSR cannot be built.
+pub fn generate_csr(common_name: &str) -> Result<GeneratedCsr, PkiError> {
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::default();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, common_name);
+    let csr = params.serialize_request(&key)?;
+    Ok(GeneratedCsr {
+        csr_pem: csr.pem()?,
+        key_pem: key.serialize_pem(),
+    })
+}
+
 /// The deployment's certificate authority.
 #[derive(Debug)]
 pub struct CertificateAuthority {
@@ -156,6 +183,9 @@ impl CertificateAuthority {
     }
 
     /// Sign a node's certificate signing request under the given name.
+    ///
+    /// The node uses [`generate_csr`] to produce the request and keeps its
+    /// private key local; the panel never sees the private key.
     ///
     /// The CSR's requested subject and extensions are replaced with the node's
     /// name and server-auth usage, so a request cannot obtain another identity

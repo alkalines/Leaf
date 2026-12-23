@@ -789,10 +789,6 @@ async fn configuration_redacts_credentials_without_update_permission() {
         .await
         .expect("registers")
         .node;
-    let enrollment = service
-        .issue_enrollment_token(node.id())
-        .await
-        .expect("issued");
 
     let full = service
         .configuration(node.id(), true)
@@ -803,29 +799,23 @@ async fn configuration_redacts_credentials_without_update_permission() {
         .await
         .expect("the redacted document");
 
-    let credential = full.credential.clone().expect("a credential");
-    assert!(credential.starts_with("leafnode_read_"));
-    assert_eq!(
-        full.enrollment_token.as_deref(),
-        Some(enrollment.token.as_str())
-    );
+    let credential = full.credential.clone().expect("a token");
+    assert!(credential.starts_with("leafnode_"));
+    assert!(full.enrollment_token.is_none());
     assert_eq!(
         redacted.credential.as_deref(),
         Some(domain_nodes::REDACTED_VALUE)
     );
-    assert_eq!(
-        redacted.enrollment_token.as_deref(),
-        Some(domain_nodes::REDACTED_VALUE)
-    );
+    assert!(redacted.enrollment_token.is_none());
     assert_ne!(redacted.credential.as_deref(), Some(credential.as_str()));
-    assert_eq!(redacted.credential_scope.as_deref(), Some("node-read"));
+    assert_eq!(redacted.credential_scope.as_deref(), Some("node"));
 }
 
 #[tokio::test]
-async fn deployment_command_carries_panel_url_node_id_and_node_read_credential() {
+async fn deployment_renders_config_yml_with_node_token_and_panel_ca() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _) = service_with(
-        clock.clone(),
+        clock,
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
@@ -836,20 +826,24 @@ async fn deployment_command_carries_panel_url_node_id_and_node_read_credential()
         .node;
 
     let deployment = service.deployment(node.id()).await.expect("deployed");
-
-    assert!(deployment.command.contains("https://panel.example.com"));
-    assert!(deployment.command.contains(&node.id().to_string()));
-    assert!(deployment.command.contains(&deployment.credential));
-    assert!(deployment.command.contains("node-read"));
-    assert!(deployment.credential.starts_with("leafnode_read_"));
-    assert!(deployment.enrollment_token.starts_with("leafenroll_"));
-    assert_eq!(deployment.credential_scope, "node-read");
-    assert!(deployment.credential_expires_at > clock.now());
-    assert!(deployment.enrollment_expires_at > clock.now());
+    let yaml = &deployment.config_yml;
+    assert!(yaml.contains(&format!("uuid: {}", node.id())), "{yaml}");
+    assert!(yaml.contains(&format!("token_id: {}", node.id())), "{yaml}");
+    assert!(
+        yaml.contains(&format!("token: {}", deployment.credential)),
+        "{yaml}"
+    );
+    assert!(yaml.contains("remote: https://panel.example.com"), "{yaml}");
+    assert!(yaml.contains("ca_certificate: |"), "{yaml}");
+    assert!(yaml.contains("fake-ca"), "{yaml}");
+    assert!(yaml.contains("api:\n  bind: 0.0.0.0:7171"), "{yaml}");
+    assert!(yaml.contains("system:\n  pki_dir: /etc/leaf/pki"), "{yaml}");
+    assert!(deployment.credential.starts_with("leafnode_"));
+    assert_eq!(deployment.credential_scope, "node");
 }
 
 #[tokio::test]
-async fn rotation_invalidates_the_previous_credential() {
+async fn rotation_invalidates_the_previous_token() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _) = service_with(
         clock,
@@ -866,35 +860,31 @@ async fn rotation_invalidates_the_previous_credential() {
         .await
         .expect("the document")
         .credential
-        .expect("a credential");
-    assert!(
-        service
-            .verify_credential(node.id(), &previous)
-            .await
-            .is_ok()
-    );
+        .expect("a token");
+    assert!(service.verify_token(node.id(), &previous).await.is_ok());
 
     let rotated = service.rotate_credential(node.id()).await.expect("rotated");
 
-    assert_eq!(rotated.scope, "node-read");
+    assert_eq!(rotated.scope, "node");
     assert_ne!(rotated.token, previous);
+    assert!(rotated.expires_at.is_none());
     assert!(matches!(
-        service.verify_credential(node.id(), &previous).await,
+        service.verify_token(node.id(), &previous).await,
         Err(DomainError::Forbidden)
     ));
     let grant = service
-        .verify_credential(node.id(), &rotated.token)
+        .verify_token(node.id(), &rotated.token)
         .await
-        .expect("the new credential is accepted");
+        .expect("the new token is accepted");
     assert_eq!(grant.node_id(), node.id());
-    assert!(grant.allows("node-read"));
+    assert!(grant.allows("node"));
 }
 
 #[tokio::test]
-async fn an_expired_credential_is_rejected() {
+async fn a_token_pair_must_name_the_node_it_authenticates() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _) = service_with(
-        clock.clone(),
+        clock,
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
@@ -903,28 +893,24 @@ async fn an_expired_credential_is_rejected() {
         .await
         .expect("registers")
         .node;
-    let credential = service
+    let token = service
         .configuration(node.id(), true)
         .await
         .expect("the document")
         .credential
-        .expect("a credential");
+        .expect("a token");
 
-    clock.advance(domain_nodes::NODE_CREDENTIAL_TTL_SECONDS + 1);
-
+    let pair = format!("{}.{token}", node.id());
+    assert!(service.verify_token(node.id(), &pair).await.is_ok());
+    let foreign = format!("{}.{token}", NodeId::new());
     assert!(matches!(
-        service.verify_credential(node.id(), &credential).await,
+        service.verify_token(node.id(), &foreign).await,
         Err(DomainError::Forbidden)
     ));
-    let document = service
-        .configuration(node.id(), true)
-        .await
-        .expect("the document");
-    assert!(document.credential.is_none());
 }
 
 #[tokio::test]
-async fn enrollment_token_is_one_time_and_signs_a_csr() {
+async fn node_token_signs_a_csr_and_can_enroll_again() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let authority = Arc::new(FakeNodeCertificateAuthority::new());
     let (service, _) = service_with(
@@ -938,14 +924,16 @@ async fn enrollment_token_is_one_time_and_signs_a_csr() {
         .expect("registers")
         .node;
     let token = service
-        .issue_enrollment_token(node.id())
+        .configuration(node.id(), true)
         .await
-        .expect("issued");
+        .expect("the document")
+        .credential
+        .expect("a token");
 
     let result = service
         .enroll(
             node.id(),
-            &token.token,
+            &format!("{}.{token}", node.id()),
             "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----",
         )
         .await
@@ -957,8 +945,15 @@ async fn enrollment_token_is_one_time_and_signs_a_csr() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "node-a");
 
-    let reused = service.enroll(node.id(), &token.token, "another-csr").await;
-    assert!(matches!(reused, Err(DomainError::Forbidden)));
+    let again = service
+        .enroll(node.id(), &token, "another-csr")
+        .await
+        .expect("enrollment is repeatable while the token is valid");
+    assert!(again.certificate_pem.contains("node-a"));
+    let wrong = service
+        .enroll(node.id(), "leafnode_wrong", "another-csr")
+        .await;
+    assert!(matches!(wrong, Err(DomainError::Forbidden)));
 }
 
 #[tokio::test]
@@ -1197,7 +1192,7 @@ async fn a_silent_node_goes_offline_when_the_status_read_fails() {
 }
 
 #[tokio::test]
-async fn node_creation_pushes_the_desired_configuration() {
+async fn node_creation_stores_configuration_without_pushing_before_enrollment() {
     use domain_nodes::{
         DataEndpoint, DataTlsMode, IncusConfig, IncusNetworkConfig, IncusProfileConfig,
         RelayPolicy, StorageLocation,
@@ -1257,30 +1252,32 @@ async fn node_creation_pushes_the_desired_configuration() {
     let outcome = service.register(context(), new).await.expect("registers");
 
     assert!(outcome.push_error.is_none());
-    let pushed = gateway.pushed_configs();
-    assert_eq!(pushed.len(), 1);
-    assert_eq!(pushed[0].data_roots.volumes, "/srv/leaf/volumes");
-    assert_eq!(pushed[0].data_roots.backups, "/srv/leaf/backups");
+    assert!(gateway.pushed_configs().is_empty());
+    assert_eq!(outcome.node.data_roots().volumes, "/srv/leaf/volumes");
+    assert_eq!(outcome.node.data_roots().backups, "/srv/leaf/backups");
     assert_eq!(
-        pushed[0].data_endpoint.public_base_url,
+        outcome.node.data_endpoint().public_base_url,
         "https://node-a.example.com"
     );
     assert_eq!(
-        pushed[0].data_endpoint.console_url.as_deref(),
+        outcome.node.data_endpoint().console_url.as_deref(),
         Some("https://console-node-a.example.com")
     );
-    assert_eq!(pushed[0].allowed_storage_parents, ["/data"]);
-    assert_eq!(pushed[0].storage_locations[0].name, "data");
-    assert_eq!(pushed[0].incus.networks[0].name, "leaf-net");
-    assert_eq!(pushed[0].incus.profiles[0].name, "leaf");
+    assert_eq!(outcome.node.allowed_storage_parents(), ["/data"]);
+    assert_eq!(outcome.node.storage_locations()[0].name, "data");
+    assert_eq!(outcome.node.incus().networks[0].name, "leaf-net");
+    assert_eq!(outcome.node.incus().profiles[0].name, "leaf");
 }
 
 #[tokio::test]
-async fn node_creation_reports_a_push_failure_while_keeping_the_node() {
+async fn node_creation_does_not_report_a_push_failure_before_enrollment() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, nodes) = service_with(
         clock,
-        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeGateway::refusing(
+            NodeId::new(),
+            "agent unreachable",
+        )),
         Arc::new(FakeNodeCertificateAuthority::new()),
     );
     let mut new = new_node("node-a");
@@ -1291,8 +1288,7 @@ async fn node_creation_reports_a_push_failure_while_keeping_the_node() {
         .await
         .expect("the node is saved");
 
-    let error = outcome.push_error.expect("the push failure is reported");
-    assert!(error.contains("not found"), "{error}");
+    assert!(outcome.push_error.is_none());
     let saved = nodes
         .find_by_id(outcome.node.id())
         .await

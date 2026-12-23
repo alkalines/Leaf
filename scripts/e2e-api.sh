@@ -19,6 +19,10 @@ pids=()
 cleanup() {
     local status=$?
 
+    if [ -f "$tmp/agent.pid" ]; then
+        kill "$(cat "$tmp/agent.pid")" 2>/dev/null || true
+    fi
+
     for pid in "${pids[@]}"; do
         if kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
@@ -49,23 +53,54 @@ log() {
 # `DATABASE_URL` is invisible to the config loader.
 export E2E_API_URL="${E2E_API_URL:-http://127.0.0.1:8080}"
 export RUST_LOG="${RUST_LOG:-warn,leaf=info,sqlx=warn,sea_orm=warn}"
-database_url="postgres://leaf:leaf@postgres:5432/leaf"
+database_url="postgres://leaf:leaf@postgres:5432/leaf_e2e"
 pki_dir="/workspace/data/pki"
 
-# The node the suite registers, the certificate that node is issued, and the
-# identity the agent answers with are the same name: TLS verifies the server's
-# certificate against the name the panel stores.
-node_name="agent"
+# The suite registers a node, fetches its generated config.yml, and writes it
+# here. The watcher starts or restarts the mock agent whenever the file
+# changes, so the agent always enrolls with the node the panel last created.
+config_file="/workspace/data/e2e-agent-config.yml"
+agent_pki_dir="/workspace/data/e2e-agent-pki"
+agent_pid_file="$tmp/agent.pid"
+rm -f "$config_file"
+rm -rf "$agent_pki_dir"
 
-log "starting the mock agent"
-# The toolchain container runs as the unprivileged dev user, so the agent's
-# default /etc/pelican/config.yml is not writable: the node configuration
-# push renders the Wings config there. Keep it under the temp directory.
-AGENT_NODE_ID="$node_name" \
-    AGENT_BIND="0.0.0.0:7171" \
-    AGENT_PKI_DIR="$pki_dir" \
-    AGENT_WINGS_CONFIG_PATH="$tmp/wings-config.yml" \
-    cargo run -q -p leaf-agent -- --mock >"$tmp/agent.log" 2>&1 &
+log "building the mock agent"
+cargo build -q -p leaf-agent
+agent_bin="${CARGO_TARGET_DIR:-/workspace/backend/target}/debug/leaf-agent"
+
+watch_agent() {
+    local last=""
+    while true; do
+        if [ -f "$config_file" ]; then
+            local sum
+            sum="$(cksum "$config_file" | cut -d' ' -f1)"
+            if [ "$sum" != "$last" ]; then
+                last="$sum"
+                if [ -f "$agent_pid_file" ]; then
+                    local old
+                    old="$(cat "$agent_pid_file" 2>/dev/null || true)"
+                    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+                        kill "$old" 2>/dev/null || true
+                        wait "$old" 2>/dev/null || true
+                    fi
+                fi
+                rm -rf "$agent_pki_dir"
+                mkdir -p "$agent_pki_dir"
+                AGENT_CONFIG_PATH="$config_file" \
+                    AGENT_PKI_DIR="$agent_pki_dir" \
+                    AGENT_PROVIDER=mock \
+                    AGENT_WINGS_CONFIG_PATH="$tmp/wings-config.yml" \
+                    "$agent_bin" --mock >>"$tmp/agent.log" 2>&1 &
+                echo $! > "$agent_pid_file"
+            fi
+        fi
+        sleep 0.5
+    done
+}
+
+log "starting the mock agent watcher"
+watch_agent &
 pids+=($!)
 
 log "starting the API"
@@ -77,6 +112,7 @@ API_BIND="${E2E_API_BIND:-127.0.0.1:8080}" \
     API_PKI_DIR="$pki_dir" \
     API_SESSION_COOKIE_SECURE=false \
     API_STATS_INTERVAL_MS=200 \
+    API_MAIL__PUBLIC_URL="http://127.0.0.1:8080" \
     SESSION_SECRET="e2e-session-secret" \
     cargo run -q -p leaf-api >"$tmp/api.log" 2>&1 &
 pids+=($!)

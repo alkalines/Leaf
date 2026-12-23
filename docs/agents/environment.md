@@ -45,11 +45,12 @@ The first checkout after this change still has the old unbounded artifacts: the 
 
 The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The Rust build stage keeps the Cargo registry and sccache cache in BuildKit cache mounts, so rebuilding after a backend source edit reuses downloaded crates and cached library compilations and recompiles only changed or uncached crates. The target directory is scratch and removed before the build layer finishes. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
 
-- `just dev-up` starts the mock stack with three containers: Postgres, the panel (API and worker), and the mock `agent` at `agent:7171`.
-- `just dev-real` starts the real-node stack with three containers: Postgres, the panel (API and worker), and the `node` container running the real-provider agent, which supervises Wings. The panel maps `node-1` to the host gateway so it reaches the node's agent port over mTLS.
+- `just dev-up` starts Postgres and the panel (API and worker) with no nodes, IP groups, storage pools, or allocations configured.
+- `just dev-real` starts Postgres and the panel (API and worker) unconfigured; the node container starts only after its `config.yml` exists.
 - `just dev` runs `dev-real` and then starts the Vite dev server with `just web`.
+- `just agent-up` starts the mock agent after `data/agent-config.yml` exists; `just node-up` starts the real-provider node after `data/node-config.yml` exists.
 
-`just dev-up` issues the development certificates when missing, applies migrations, reconciles the mock node `agent` at `agent:7171` and seeds free allocations before starting the services. `just dev-real` does the same for `node-1` at `node-1:7171`, stops the mock agent, and waits for the worker heartbeat to bring the real node online. `just dev-logs` follows the stack and `just dev-down` stops it.
+`just dev-up` and `just dev-real` issue the panel's development CA and client certificate when missing and apply migrations, but they seed nothing. The administrator registers a node in the panel, saves its generated `config.yml` to `data/agent-config.yml` (mock) or `data/node-config.yml` (real), and starts the node. The panel maps `agent`, `node-1`, and `host.docker.internal` to the host gateway so host-network node agents are reachable. `just dev-logs` follows the stack and `just dev-down` stops it.
 
 `just user create|edit|delete|admin …` runs `leaf-api user …` inside the running `panel` container against the dev database. It does not invoke Cargo; rebuild the panel image with `just build-panel` (or restart the dev stack) after changing the backend CLI.
 
@@ -61,7 +62,7 @@ Incus runs on the host, not inside the node container, so the virtualization sta
 $ sudo bash scripts/setup-host.sh   # or: just node-init
 ```
 
-`just node-up` checks for `/var/lib/incus/unix.socket`, `/var/run/docker.sock` and the `node-1` certificate material under `data/pki` before starting the container, and prints the command to run when a socket or certificate is missing. `just dev-real` issues the development certificates before it calls `node-up`. Docker must be running on the host for Wings.
+`just node-up` checks for `/var/lib/incus/unix.socket`, `/var/run/docker.sock` and `data/node-config.yml` before starting the container, and prints the command to run when a socket or configuration file is missing. Docker must be running on the host for Wings.
 
 ## Node (Docker)
 

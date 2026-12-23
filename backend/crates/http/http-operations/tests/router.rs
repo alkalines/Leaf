@@ -1083,7 +1083,7 @@ async fn daemon_ingestion_requires_the_node_credential() {
     let wrong_credential = post_node_activity(
         &app,
         fixture.node,
-        Some("Bearer leafnode_read_wrong"),
+        Some("Bearer leafnode_wrong"),
         batch.clone(),
     )
     .await;
