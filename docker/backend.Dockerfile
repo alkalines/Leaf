@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # Backend toolchain image: pinned nightly with the Cranelift codegen backend,
-# mold, protoc and the pinned cargo tools. Source is bind-mounted at run time,
-# so editing code never rebuilds the image. Runbook: docs/agents/environment.md
+# mold, protoc and the pinned cargo tools, including cargo-watch for the
+# live-reload dev stack. Source is bind-mounted at run time, so editing code
+# never rebuilds the image. Runbook: docs/agents/environment.md
 
 FROM rust:1-slim-bookworm
 
@@ -10,6 +11,7 @@ ARG DEV_UID=1000
 ARG DEV_GID=1000
 ARG NEXT_VERSION=0.9.154
 ARG HAKARI_VERSION=0.9.39
+ARG CARGO_WATCH_VERSION=8.5.3
 ARG SCCACHE_VERSION=0.19.0
 ARG TARGETARCH
 
@@ -45,7 +47,8 @@ RUN case "${TARGETARCH:-amd64}" in \
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo install --locked cargo-nextest --version "${NEXT_VERSION}" \
-    && cargo install --locked cargo-hakari --version "${HAKARI_VERSION}"
+    && cargo install --locked cargo-hakari --version "${HAKARI_VERSION}" \
+    && cargo install --locked cargo-watch --version "${CARGO_WATCH_VERSION}"
 
 # The channel and its components are pinned once, in backend/rust-toolchain.toml.
 # `rustup default` makes the pinned nightly the fallback toolchain; at run time

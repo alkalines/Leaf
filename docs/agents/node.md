@@ -72,7 +72,7 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just agent-up` after saving `data/agent-config.yml`); `just dev` and `just dev-real` use the real-provider agent in the node container, which the panel reaches through the host gateway after the administrator creates the node and saves `data/node-config.yml`.
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the mock dev stack's agent runs (`just agent-up` after saving `data/agent-config.yml`); `just dev` and `just node-up` use the real-provider agent in the node container, which the panel reaches through the host gateway after the administrator creates the node and saves `data/node-config.yml`.
 
 ## Private networks and the node firewall
 
@@ -111,4 +111,4 @@ Incus instances carry the `leaf-` prefix, so a node's own instances are never mi
 
 ### The integration run
 
-`just dev-real` starts Postgres and the panel unconfigured. Create a node in the panel, save its `config.yml` to `data/node-config.yml`, then run `just node-up`; the node container's agent enrolls, fetches its configuration, and supervises Wings. `just dev` runs `node-up` automatically when `data/node-config.yml` exists and otherwise skips the node while still starting the panel and frontend. The log lines to look for in `docker compose logs node` are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`. For a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server.
+`just dev` starts the panel, worker, and Vite stack unconfigured. Create a node in the panel, save its `config.yml` to `data/node-config.yml`, then run `just node-up`; the node container's agent enrolls, fetches its configuration, and supervises Wings. `just dev` includes the node container automatically when `data/node-config.yml` and the host Incus and Docker sockets exist, and otherwise starts the panel, worker, and web server without the node while printing how to create the file. The log lines to look for in `docker compose logs node` are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`. For a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server.

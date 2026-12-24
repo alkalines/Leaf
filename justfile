@@ -27,13 +27,13 @@ node-compose-files := if env_var_or_default('LEAF_NODE_DIRECT', '') == '1' { "-f
 
 # Compile, lint and test: no services needed, so compose starts none. The
 # wrapper prunes obsolete target artifacts (throttled) before running cargo.
-cargo-run := docker-cmd + " compose run --rm -T --no-deps backend bash /workspace/scripts/cargo-run.sh cargo"
+cargo-run := docker-cmd + " compose --profile tools run --rm -T --no-deps backend bash /workspace/scripts/cargo-run.sh cargo"
 # Commands that talk to Postgres: let compose bring the database up.
-cargo-run-db := docker-cmd + " compose run --rm -T backend bash /workspace/scripts/cargo-run.sh cargo"
+cargo-run-db := docker-cmd + " compose --profile tools run --rm -T backend bash /workspace/scripts/cargo-run.sh cargo"
 # The same container, for a command that is not cargo.
-run-db := docker-cmd + " compose run --rm -T backend"
+run-db := docker-cmd + " compose --profile tools run --rm -T backend"
 # The same, with the PKI directory pinned for the pki subcommands.
-run-db-pki := docker-cmd + " compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend bash /workspace/scripts/cargo-run.sh"
+run-db-pki := docker-cmd + " compose --profile tools run --rm -T -e API_PKI_DIR=/workspace/data/pki backend bash /workspace/scripts/cargo-run.sh"
 
 # Create the host directory the toolchain container bind-mounts for sccache.
 # Resolve the same path as docker-compose.yml, including under `sudo just`.
@@ -48,20 +48,20 @@ cache-inspect: cache-init
 # 15 GiB. Leaves the cargo-cache volume, Cargo registry and application data.
 cache-prune: cache-init
     bash scripts/cache-prune.sh --target-dir {{backend}}/target --max-size 15G
-    {{docker-cmd}} compose run --rm -T --no-deps backend bash /workspace/scripts/cache-prune.sh --target-dir /cargo/target --max-size 15G
+    {{docker-cmd}} compose --profile tools run --rm -T --no-deps backend bash /workspace/scripts/cache-prune.sh --target-dir /cargo/target --max-size 15G
 
 # Delete Cargo target artifacts and the shared sccache cache. Keeps the
 # cargo-cache volume, /cargo/registry, /cargo/git and application data.
 cache-clean: cache-init
     # Stop the shared sccache server before removing its cache directory.
-    -{{docker-cmd}} compose run --rm -T --no-deps backend sccache --stop-server
+    -{{docker-cmd}} compose --profile tools run --rm -T --no-deps backend sccache --stop-server
     @cache_dir="${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}"; \
         if command -v sccache >/dev/null 2>&1; then \
             SCCACHE_DIR="$cache_dir" SCCACHE_SERVER_UDS="$cache_dir/sccache.sock" sccache --stop-server >/dev/null 2>&1 || true; \
         fi
     rm -rf {{backend}}/target
     rm -rf "${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}"
-    {{docker-cmd}} compose run --rm -T --no-deps backend cargo clean
+    {{docker-cmd}} compose --profile tools run --rm -T --no-deps backend cargo clean
 
 # Prune the Docker builder cache. This affects every Docker project on the
 # host and never removes volumes or application data.
@@ -74,7 +74,7 @@ default:
 
 # Build the backend toolchain image for the current host uid/gid.
 build-toolchain: cache-init
-    {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
+    {{docker-cmd}} compose --profile tools build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
 
 # Build the panel runtime image (leaf-api, leaf-agent, leaf-worker,
 # db-migration) from docker/images.Dockerfile.
@@ -85,25 +85,31 @@ build-panel:
 # the node runtime image. The panel image builds first so the node build reuses
 # the cached rust-build stage.
 build-images: build-panel
-    {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
+    {{docker-cmd}} compose --profile tools build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
     {{docker-cmd}} compose --profile node build node
 
-# Build every Docker image, start the real-node dev stack, and start the
-# frontend dev server. The node container starts only when its configuration
-# file exists; a missing file never blocks the panel or frontend.
-dev: build-images dev-real dev-node
-    just web
-
-# Start the node container when its configuration exists, or explain how to
-# create it without stopping the rest of `just dev`.
-dev-node:
-    @if [ ! -f data/node-config.yml ]; then \
-        echo "dev: skipping the node container; data/node-config.yml is missing."; \
-        echo "dev: create a node in the panel, save its configuration file to data/node-config.yml, then run just node-up."; \
-    elif just node-up; then \
-        :; \
+# Build the toolchain image when missing, then start the live-reload stack:
+# Postgres, migrations and certificates, the API, the worker, and Vite. Compose
+# prefixes every service's logs and stops the stack on Ctrl-C. The node
+# container joins only when its configuration file and host sockets exist; a
+# missing node never blocks the panel, worker, or frontend.
+dev: cache-init
+    @if ! {{docker-cmd}} image inspect leaf-backend:dev >/dev/null 2>&1; then \
+        echo "dev: building the backend toolchain image"; \
+        {{docker-cmd}} compose --profile tools build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend; \
+    fi
+    @mkdir -p data
+    @if [ -f data/node-config.yml ] && [ -S /var/lib/incus/unix.socket ] && [ -S /var/run/docker.sock ]; then \
+        LEAF_DEV_UID=$(id -u) LEAF_DEV_GID=$(id -g) {{docker-cmd}} compose --profile watch --profile node up; \
     else \
-        echo "dev: the node container did not start; the panel and frontend can still run. Fix the error above and run just node-up." >&2; \
+        if [ ! -f data/node-config.yml ]; then \
+            echo "dev: starting without the node; data/node-config.yml is missing."; \
+            echo "dev: create a node in the panel, save its configuration file to data/node-config.yml, then run just node-up."; \
+        else \
+            echo "dev: starting without the node; host Incus or Docker sockets are unavailable."; \
+            echo "dev: run sudo bash scripts/setup-host.sh, then just node-up."; \
+        fi; \
+        LEAF_DEV_UID=$(id -u) LEAF_DEV_GID=$(id -g) {{docker-cmd}} compose --profile watch up; \
     fi
 
 # Start Postgres for local development.
@@ -114,15 +120,20 @@ dev-db:
 migrate: cache-init
     {{cargo-run-db}} run -p db-migration
 
-# Create, edit, delete, or grant Root Admin to a panel account. Runs inside the
-# running panel container against the dev database, without invoking Cargo.
+# Create, edit, delete, or grant Root Admin to a panel account. Runs against
+# the dev database inside the running live-reload API container, or the mock
+# stack's panel container when only that stack is up, without invoking Cargo.
 user *args:
     # Usage:
     #   just user create <email> <password> [--username <name>] [--display-name <name>] [--admin]
     #   just user edit <identifier> [--email <email>] [--username <name>] [--display-name <name>] [--password <password>] [--admin|--no-admin]
     #   just user delete <identifier>
     #   just user admin <identifier>
-    {{docker-cmd}} compose --profile dev exec -T panel /usr/local/bin/leaf-api user "$@"
+    @if {{docker-cmd}} compose --profile watch ps --status running --services 2>/dev/null | grep -qx api; then \
+        {{docker-cmd}} compose --profile watch exec -T api /cargo/target/debug/leaf-api user "$@"; \
+    else \
+        {{docker-cmd}} compose --profile dev exec -T panel /usr/local/bin/leaf-api user "$@"; \
+    fi
 
 # --- The backend dev stack --------------------------------------------------
 
@@ -157,37 +168,13 @@ agent-up:
     {{docker-cmd}} compose --profile dev up -d agent
     echo "agent-up: the mock agent is starting; follow it with just dev-logs"
 
-# Build the panel image and start the real-node dev stack: Postgres,
-# development certificates, migrations, and the panel container running the API
-# and job worker. The panel starts with no nodes or allocations. Create a node
-# in the panel, save its configuration file to data/node-config.yml, then run
-# `just node-up`.
-dev-real: build-panel
-    mkdir -p data/pki data/logs
-    # `pki init` creates missing files without replacing an existing CA.
-    [ -f data/pki/ca.pem ] && [ -f data/pki/panel-identity.json ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
-    {{docker-cmd}} compose up -d --wait postgres
-    {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
-    {{docker-cmd}} compose --profile dev up -d panel
-    @ok=0; for _ in $(seq 1 120); do \
-        if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
-            ok=1; break; \
-        fi; \
-        sleep 1; \
-    done; \
-    if [ "$ok" -ne 1 ]; then \
-        echo "dev-real: the API never answered; run just dev-logs" >&2; exit 1; \
-    fi; \
-    echo "dev-real: the panel is up with no nodes configured; follow it with just dev-logs"
-    echo "dev-real: create a node in the panel, save its configuration file to data/node-config.yml, then run just node-up"
-
-# Follow the stack's logs: panel, mock agent and node.
+# Follow every dev stack log stream: live-reload, mock stack, and node.
 dev-logs:
-    {{docker-cmd}} compose --profile dev --profile node logs -f panel agent node
+    {{docker-cmd}} compose --profile watch --profile dev --profile node logs -f
 
 # Stop the stack. The database, certificates and images survive.
 dev-down:
-    {{docker-cmd}} compose --profile dev --profile node stop panel agent node
+    {{docker-cmd}} compose --profile watch --profile dev --profile node stop
 
 # Create the development certificate authority, panel client certificate, and panel identity.
 pki-init: cache-init
@@ -325,8 +312,8 @@ test-db: cache-init
     {{docker-cmd}} compose up -d --wait postgres
     @{{docker-cmd}} compose exec -T postgres psql -U leaf -d postgres -tAc "select 1 from pg_database where datname = 'leaf_test'" | grep -q 1 \
         || {{docker-cmd}} compose exec -T postgres psql -U leaf -d postgres -v ON_ERROR_STOP=1 -c "create database leaf_test"
-    {{docker-cmd}} compose run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend bash /workspace/scripts/cargo-run.sh cargo run -q -p db-migration
-    {{docker-cmd}} compose run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend bash /workspace/scripts/cargo-run.sh cargo nextest run -p persistence -p jobs --features db-tests --no-tests=pass
+    {{docker-cmd}} compose --profile tools run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend bash /workspace/scripts/cargo-run.sh cargo run -q -p db-migration
+    {{docker-cmd}} compose --profile tools run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_test backend bash /workspace/scripts/cargo-run.sh cargo nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
 # Run end-to-end tests: a dedicated clean database, migrations, the panel
 # certificates, the API, the worker, the mock agent started from the node's
@@ -344,7 +331,7 @@ e2e: dev-db cache-init
         -v ON_ERROR_STOP=1 \
         -c "drop database if exists leaf_e2e with (force);" \
         -c "create database leaf_e2e;"
-    {{docker-cmd}} compose run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_e2e backend bash /workspace/scripts/cargo-run.sh cargo run -q -p db-migration
+    {{docker-cmd}} compose --profile tools run --rm -T -e DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf_e2e backend bash /workspace/scripts/cargo-run.sh cargo run -q -p db-migration
     # The panel's CA and client certificate; nodes enroll their own certificates
     # from the generated config.yml.
     rm -rf data/pki backend/data/pki

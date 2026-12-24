@@ -4,7 +4,7 @@ Three things live outside the panel: the **toolchain** that compiles, lints and 
 
 ## Toolchain (Docker)
 
-The backend builds inside `docker/backend.Dockerfile`: the nightly pinned in `backend/rust-toolchain.toml` with `rustc-codegen-cranelift`, mold, clang, protoc, `cargo-nextest`, `cargo-hakari` and sccache 0.19.0. Nothing else is required on the host — no Rust, Go, mold or protoc.
+The backend builds inside `docker/backend.Dockerfile`: the nightly pinned in `backend/rust-toolchain.toml` with `rustc-codegen-cranelift`, mold, clang, protoc, `cargo-nextest`, `cargo-hakari`, `cargo-watch` and sccache 0.19.0. Nothing else is required on the host — no Rust, Go, mold or protoc.
 
 ```console
 $ just build-toolchain
@@ -15,7 +15,7 @@ $ just test
 
 The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `query_file!` macros at compile time and ships a `.sqlx` cache; without the flag the macros want a live Postgres, so a clean checkout cannot compile at all. Queries the panel runs are unaffected.
 
-Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate` and `just pki-init`. The runtime images are built separately by `just build-images`.
+Every recipe that runs cargo does it through `docker compose --profile tools run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate` and `just pki-init`. The toolchain service lives behind the `tools` profile so `docker compose --profile watch up` starts only the dev services. The runtime images are built separately by `just build-images`.
 
 ## Build caches
 
@@ -36,21 +36,24 @@ The first checkout after this change still has the old unbounded artifacts: the 
 
 1. Stop the dev stack and make sure no `just` build is running.
 2. Rebuild the toolchain image with the sccache install: `just build-toolchain`.
-3. Remove the old artifacts while keeping the volume and registry: `just cache-clean`. This runs `cargo clean` inside the toolchain container (clearing `/cargo/target` and keeping `/cargo/registry`), removes `backend/target`, and removes `~/.cache/leaf-sccache`. To clear only the container target tree, run `docker compose run --rm -T --no-deps backend cargo clean`.
+3. Remove the old artifacts while keeping the volume and registry: `just cache-clean`. This runs `cargo clean` inside the toolchain container (clearing `/cargo/target` and keeping `/cargo/registry`), removes `backend/target`, and removes `~/.cache/leaf-sccache`. To clear only the container target tree, run `docker compose --profile tools run --rm -T --no-deps backend cargo clean`.
 4. Optionally inspect and prune the Docker builder cache with `just cache-inspect` and `just cache-clean-builder`.
 5. Optionally remove the legacy host cache at `~/.cache/sccache` if no other project uses it: stop its server with `SCCACHE_DIR="$HOME/.cache/sccache" sccache --stop-server`, then remove the directory. Leaf does not use it.
 6. Run `just test` once to repopulate the bounded caches, then run `just cache-inspect` to confirm the sizes. The existing `alkalines-leaf_cargo-cache` Docker volume is not deleted by any recipe; remove it manually only if you also want to discard `/cargo/registry` and `/cargo/git`.
 
 ## Dev stack
 
-The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`) carries `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` compiled during the Docker build, plus BusyBox for its entrypoint. The Rust build stage keeps the Cargo registry and sccache cache in BuildKit cache mounts, so rebuilding after a backend source edit reuses downloaded crates and cached library compilations and recompiles only changed or uncached crates. The target directory is scratch and removed before the build layer finishes. The default entrypoint runs `leaf-worker` and `leaf-api` together so both log streams appear in `docker compose logs panel`; passing a command to `docker compose run panel …` runs that command instead.
+`just dev` starts one attached Docker Compose stack with the `watch` profile: Postgres, the one-shot `prep` service (migrations and `pki init`), the live-reloading `api` and `worker` services, and the Vite `web` service. Compose prefixes every service's log stream with its service name, and Ctrl-C stops the stack. The API and worker run from the bind-mounted working tree inside the `backend` toolchain image under `cargo watch`, reusing the `cargo-cache` target volume and the shared sccache cache; editing backend source recompiles only the changed crates and restarts the affected service without rebuilding a Docker image. The `web` service runs Bun/Vite in a container, publishes `127.0.0.1:5173`, and proxies `/api` to the `api` service through `VITE_API_PROXY_TARGET`. `just dev` builds `leaf-backend:dev` only when the image is missing.
 
-- `just dev-up` starts Postgres and the panel (API and worker) with no nodes, IP groups, storage pools, or allocations configured.
-- `just dev-real` starts Postgres and the panel (API and worker) unconfigured; the node container starts only after its `config.yml` exists.
-- `just dev` runs `dev-real`, starts the node when `data/node-config.yml` exists, and then starts the Vite dev server with `just web`.
-- `just agent-up` starts the mock agent after `data/agent-config.yml` exists; `just node-up` starts the real-provider node after `data/node-config.yml` exists. `just dev` also calls `node-up` when `data/node-config.yml` is present, and skips it with instructions when the file is missing.
+The node container is optional in `just dev`: it joins the stack only when `data/node-config.yml` and the host Incus and Docker sockets exist. On a first boot without `data/node-config.yml`, `just dev` starts Postgres, `prep`, `api`, `worker`, and `web`, and prints how to create the node and save the file; when a host socket is missing it prints the host setup command. The rest of the stack keeps running in both cases.
 
-`just dev-up` and `just dev-real` issue the panel's development CA, client certificate, and `panel-identity.json` when missing and apply migrations, but they seed nothing. The administrator registers a node in the panel, opens the node's detail screen, and uses **Copy config** or **Download config** in the **Node configuration file** card: save it to `data/agent-config.yml` for the mock agent or `data/node-config.yml` for the real node, then run `just agent-up` or `just node-up`. The panel maps `node`, `node-1`, `agent`, and `host.docker.internal` to the host gateway so host-network node agents are reachable. `just dev-logs` follows the stack and `just dev-down` stops it.
+- `just dev` starts the live-reload stack (Postgres, migrations/certificates, API, worker, web) and includes the node when its configuration and host sockets exist.
+- `just node-up` builds the node image and starts the real-provider node after `data/node-config.yml` exists; it reports a missing file or host socket and fails fast.
+- `just dev-up` starts the mock stack from the prebuilt `panel` image (profile `dev`): Postgres and the panel running both API and worker, with no nodes, IP groups, storage pools, or allocations configured.
+- `just agent-up` starts the mock agent after `data/agent-config.yml` exists.
+- `just dev-logs` follows every enabled profile's logs; `just dev-down` stops every enabled service and leaves the database, certificates, and images in place.
+
+`just dev` and `just dev-up` issue the panel's development CA, client certificate, and `panel-identity.json` when missing and apply migrations, but they seed nothing. The administrator registers a node in the panel, opens the node's detail screen, and uses **Copy config** or **Download config** in the **Node configuration file** card: save it to `data/agent-config.yml` for the mock agent or `data/node-config.yml` for the real node, then run `just agent-up` or `just node-up`. The panel maps `node`, `node-1`, `agent`, and `host.docker.internal` to the host gateway so host-network node agents are reachable.
 
 ### Key storage and rollout
 
@@ -58,7 +61,7 @@ The panel runtime image (profile `dev`, built by `docker/images.Dockerfile` targ
 - Each node identity is `system.pki_dir/identity.json` (`0600`) with its panel-signed `node-binding.json`, TLS keypair, and CA under the same directory. Back up the node identity with its certificate; deleting it forces re-enrollment with the current node token.
 - Roll out in order: upgrade the panel API and worker together so both load the panel identity, run migrations, re-enroll each node (the agent replaces a missing binding on startup), then upgrade agents. Nodes without an active registered identity are refused on node-facing routes until enrollment completes. Rotating the panel identity invalidates every pinned fingerprint and requires re-enrolling every node.
 
-`just user create|edit|delete|admin …` runs `leaf-api user …` inside the running `panel` container against the dev database. It does not invoke Cargo; rebuild the panel image with `just build-panel` (or restart the dev stack) after changing the backend CLI.
+`just user create|edit|delete|admin …` runs `leaf-api user …` against the dev database: inside the running `api` container when the live-reload stack is up, or inside the running `panel` container when the mock stack is up. It does not invoke Cargo; rebuild the panel image with `just build-panel` after changing the backend CLI for the mock stack, and let `just dev`'s watcher rebuild the debug binary for the live-reload stack.
 
 ## Host services (Incus and Docker)
 
@@ -95,7 +98,7 @@ The node image has no `/dev/kvm` dependency: VMs run in the host Incus daemon an
 
 | Piece | Where | Notes |
 |---|---|---|
-| Panel API, worker, agent binary | Docker (`panel` image) | compiled in `docker/images.Dockerfile`; `just dev-up` runs them |
+| Panel API, worker, agent binary | Docker | `just dev` runs live-reload debug binaries in the toolchain image; `just dev-up` runs the prebuilt `panel` image |
 | Incus daemon | Host | containers and VMs, host KVM, per-instance bridges |
 | Docker daemon | Host | Wings containers, per-container bridges |
 | Wings fork | Docker (`node` service) | runs as root, talks to the host Docker socket |

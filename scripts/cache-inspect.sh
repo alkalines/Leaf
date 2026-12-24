@@ -30,7 +30,7 @@ fi
 
 echo "== Container and Docker caches =="
 if "$docker_cmd" info >/dev/null 2>&1; then
-    "$docker_cmd" compose run --rm -T --no-deps backend bash -c '
+    "$docker_cmd" compose --profile tools run --rm -T --no-deps backend bash -c '
         du -sh /cargo /cargo/target /cargo/registry 2>/dev/null || true
         sccache --show-stats 2>/dev/null | grep -E "Cache location|Max cache size|Compile requests|Cache hits|Cache misses|Cache hits rate" || true
     ' || true

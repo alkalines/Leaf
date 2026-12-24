@@ -21,10 +21,10 @@ Nothing else goes on the host except Incus and Docker for the node. Rust, nightl
 
 ```console
 $ git clone --recurse-submodules <this repository>
-$ just dev               # build every image, start the real-node stack, and start Vite
+$ just dev               # start the live-reload panel, worker, and Vite stack
 ```
 
-`just dev` builds every Docker image, starts Postgres and the panel container running both the API and the job worker, and starts the Vite dev server on `http://localhost:5173`. If `data/node-config.yml` exists, it also starts the node container; if the file is missing, it prints how to create it and continues without the node. The panel starts with no nodes, IP groups, storage pools, or allocations. Sign in, create a node in **Admin -> Nodes**, open its detail screen, and use the **Node configuration file** card (**Copy config** or **Download config**). Save the file to `data/node-config.yml` and run `just node-up` to start the node container with the real-provider agent, Wings, and the node firewall. `just dev-up` starts the mock stack (Postgres and the panel); save the mock node's configuration to `data/agent-config.yml` and run `just agent-up`. `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
+`just dev` starts one attached Docker Compose stack with Postgres, a one-shot preparation service that applies migrations and issues the development certificates when missing, the API, the job worker, and the Vite dev server on `http://localhost:5173`. Compose prefixes every service's logs with its service name, and Ctrl-C stops the stack. The API and worker run from the bind-mounted working tree under `cargo watch`, so editing backend source recompiles the changed crates and restarts the affected service without rebuilding a Docker image. If `data/node-config.yml` and the host Incus and Docker sockets exist, the node container joins the same stack; if the file is missing, `just dev` starts the panel, worker, and web server and prints how to create the node and start it later with `just node-up`. The panel starts with no nodes, IP groups, storage pools, or allocations. Sign in, create a node in **Admin -> Nodes**, open its detail screen, and use the **Node configuration file** card (**Copy config** or **Download config**). Save the file to `data/node-config.yml` and run `just node-up` to start the node container with the real-provider agent, Wings, and the node firewall. `just dev-up` starts the mock stack from the prebuilt panel image; save the mock node's configuration to `data/agent-config.yml` and run `just agent-up`. `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
 The node container can also be managed directly: `just node-up` checks the host sockets and starts the node container (agent, Wings, nftables firewall), the same command on Linux and WSL2.
 
@@ -43,14 +43,13 @@ On first start the agent generates its private identity and TLS key under `syste
 
 Virtual machines run in the host Incus daemon, not inside the node container. The host must expose `/dev/kvm` and have Incus configured by `sudo bash scripts/setup-host.sh` once. Without `/dev/kvm`, containers and game servers still work, but creating a VM fails in Incus.
 
-Start the real-node stack and the interface:
+Start the stack and the interface:
 
 ```console
-$ just dev-real
-$ just web
+$ just dev
 ```
 
-`just dev-real` builds the panel image, starts Postgres and the panel (API and worker), issues the panel's development CA, client certificate, and `panel-identity.json` when missing, and applies migrations. It leaves the panel unconfigured. Create a node in the panel (use hostname `host.docker.internal` and port `7171` when the node container runs on the same host), copy or download its configuration from the **Node configuration file** card, save it to `data/node-config.yml`, then run `just node-up`. `just dev-up` is the mock stack and does not create real Incus instances.
+`just dev` starts Postgres, applies migrations, issues the panel's development CA, client certificate, and `panel-identity.json` when missing, runs the API and worker with live reload, and serves Vite on `http://localhost:5173`. It leaves the panel unconfigured. Create a node in the panel (use hostname `host.docker.internal` and port `7171` when the node container runs on the same host), copy or download its configuration from the **Node configuration file** card, save it to `data/node-config.yml`, then run `just node-up` (or restart `just dev`, which includes the node when the file and host sockets exist). `just dev-up` is the mock stack and does not create real Incus instances.
 
 Open `http://localhost:5173`, sign in, create the node and save its `config.yml`, start the node, then go to **Virtual machines -> New server**. Use that node, image `images:alpine/3.22`, 2 cores, 2048 MB of memory, and 10 GB of disk, leaving Template, ISO and Plan empty. The panel records the server as `provisioning`, the worker asks the node agent to create the Incus instance, and the server turns `running` after the VM boots.
 
@@ -114,7 +113,7 @@ Copy this prompt into an agent session started at the repository root to create 
 ```text
 Create and verify one virtual machine named vm-1 on node-1 using the "Virtual machines" section of README.md. Work only against the running panel API or the panel interface; leave tracked repository files unchanged, do not commit or push, and report code defects instead of patching them.
 
-Probe first: GET http://127.0.0.1:8080/api/v1/health, docker compose --profile dev --profile node ps, the node status in GET /api/v1/nodes, and incus list on the host. Do not assume the stack, the node, or /dev/kvm exists.
+Probe first: GET http://127.0.0.1:8080/api/v1/health, docker compose --profile watch --profile dev --profile node ps, the node status in GET /api/v1/nodes, and incus list on the host. Do not assume the stack, the node, or /dev/kvm exists.
 
 Guardrails: do not run sudo yourself; when a command needs root, print it for the user and stop. Do not delete existing VMs or volumes. Use the credentials or session cookie the user provides; when none is available, stop and print the exact values for the user to enter in the panel.
 
@@ -144,9 +143,9 @@ capture runs from its own Playwright config, because the flow suite has already
 created the panel's first account.
 
 `just e2e` builds its own stack in a throwaway container against a clean
-database, so it never touches a `just dev-up` stack you have running. The
-browser suite runs on the host against that stack, which is why it publishes
-the same API port.
+database, so it never touches a `just dev` or `just dev-up` stack you have
+running. The browser suite runs on the host against that stack, which is why it
+publishes the same API port.
 
 ## How the pieces fit
 

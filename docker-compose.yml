@@ -1,3 +1,53 @@
+x-sccache-env: &sccache-env
+  # The sccache cache is bind-mounted at the same absolute path on the host and
+  # in the container, so both sides share one cache and one Unix socket. With
+  # `LEAF_DOCKER='sudo docker'` sudo sets HOME=/root, so resolve the cache under
+  # the invoking user's home instead of the root home.
+  LEAF_SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+  LEAF_SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
+  SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+  SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
+  SCCACHE_CLIENT_SIDE: "1"
+  SCCACHE_SERVER_UDS: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}/sccache.sock
+
+x-toolchain-volumes: &toolchain-volumes
+  - .:/workspace
+  - cargo-cache:/cargo
+  - ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}:${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+
+x-dev-volumes: &dev-volumes
+  - .:/workspace
+  - cargo-cache:/cargo
+  - ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}:${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+  - ./data:/data
+
+x-panel-env: &panel-env
+  DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
+  API_BIND: 0.0.0.0:8080
+  API_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
+  API_PKI_DIR: /data/pki
+  # Logs, backups, extensions, and the installer state live under
+  # API_DATA_DIR; the mount keeps them on the host under ./data.
+  API_DATA_DIR: /data
+  API_LOG_DIR: /data/logs
+  API_INSTALLER_MARKER_PATH: /data/installed
+  API_INSTALLER_ENVIRONMENT_FILE: /data/.env
+  API_INSTALLER_EGG_CATALOG_FILE: /data/egg-catalog.json
+  API_SESSION_COOKIE_SECURE: "false"
+  API_STATS_INTERVAL_MS: "200"
+  API_MAIL__PUBLIC_URL: http://127.0.0.1:8080
+  WORKER_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
+  WORKER_PKI_DIR: /data/pki
+  WORKER_DATA_DIR: /data
+  WORKER_LOG_DIR: /data/logs
+  WORKER_HEARTBEAT_SECONDS: "5"
+
+x-panel-extra-hosts: &panel-extra-hosts
+  - "node:host-gateway"
+  - "node-1:host-gateway"
+  - "agent:host-gateway"
+  - "host.docker.internal:host-gateway"
+
 services:
   postgres:
     image: postgres:17
@@ -16,36 +66,102 @@ services:
       retries: 10
 
   # Backend toolchain: pinned nightly with Cranelift, mold, protoc,
-  # cargo-nextest and cargo-hakari. The repository is bind-mounted, so every
-  # cargo command runs against the working tree; the cargo-cache volume keeps
-  # CARGO_HOME and CARGO_TARGET_DIR between runs. Build it with `just
+  # cargo-nextest, cargo-hakari and cargo-watch. The repository is bind-mounted,
+  # so every cargo command runs against the working tree; the cargo-cache
+  # volume keeps CARGO_HOME and CARGO_TARGET_DIR between runs. Profile `tools`
+  # keeps it out of `docker compose --profile watch up`; build it with `just
   # build-toolchain` so the dev user matches the host uid/gid.
   backend:
+    image: leaf-backend:dev
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    profiles: ["tools"]
     environment:
+      <<: *sccache-env
       DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
-      # The sccache cache is bind-mounted at the same absolute path on the host
-      # and in the container, so both sides share one cache and one Unix socket.
-      # With `LEAF_DOCKER='sudo docker'` sudo sets HOME=/root, so resolve the
-      # cache under the invoking user's home instead of the root home.
-      LEAF_SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
-      LEAF_SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
-      SCCACHE_DIR: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
-      SCCACHE_CACHE_SIZE: ${LEAF_SCCACHE_CACHE_SIZE:-10G}
-      SCCACHE_CLIENT_SIDE: "1"
-      SCCACHE_SERVER_UDS: ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}/sccache.sock
-    volumes:
-      - .:/workspace
-      - cargo-cache:/cargo
-      - ${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}:${LEAF_SCCACHE_DIR:-/home/${SUDO_USER:-${USER}}/.cache/leaf-sccache}
+    volumes: *toolchain-volumes
     depends_on:
       postgres:
         condition: service_healthy
 
+  # One-shot preparation for the live-reload stack: apply migrations and issue
+  # the panel's development certificates when missing before API and worker
+  # start. `pki init` preserves an existing CA, so it is safe on every start.
+  prep:
+    image: leaf-backend:dev
+    profiles: ["watch"]
+    working_dir: /workspace/backend
+    command:
+      - bash
+      - -c
+      - bash /workspace/scripts/cargo-run.sh cargo run -q -p db-migration && bash /workspace/scripts/cargo-run.sh cargo run -q -p leaf-api -- pki init
+    environment:
+      <<: [*sccache-env, *panel-env]
+    volumes: *dev-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The live-reload API: Cargo watches the bind-mounted working tree and
+  # restarts the debug binary on changes. The target volume and sccache cache
+  # are shared with the worker and the other toolchain commands.
+  api:
+    image: leaf-backend:dev
+    profiles: ["watch"]
+    working_dir: /workspace/backend
+    command: ["cargo", "watch", "-w", "crates", "-w", "bins", "-w", "Cargo.toml", "-x", "run -p leaf-api"]
+    environment:
+      <<: [*sccache-env, *panel-env]
+    ports:
+      - "127.0.0.1:8080:8080"
+    extra_hosts: *panel-extra-hosts
+    volumes: *dev-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prep:
+        condition: service_completed_successfully
+
+  # The live-reload job worker; Cargo's target lock serializes it with the API
+  # when both watch the same shared crate change.
+  worker:
+    image: leaf-backend:dev
+    profiles: ["watch"]
+    working_dir: /workspace/backend
+    command: ["cargo", "watch", "-w", "crates", "-w", "bins", "-w", "Cargo.toml", "-x", "run -p leaf-worker"]
+    environment:
+      <<: [*sccache-env, *panel-env]
+    extra_hosts: *panel-extra-hosts
+    volumes: *dev-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prep:
+        condition: service_completed_successfully
+
+  # The Vite dev server in the same stack, so its logs share the colored
+  # service prefixes. The proxy target is the compose API service.
+  web:
+    image: oven/bun:1.5.0
+    profiles: ["watch"]
+    user: "${LEAF_DEV_UID:-1000}:${LEAF_DEV_GID:-1000}"
+    working_dir: /app
+    environment:
+      HOME: /tmp
+      BUN_INSTALL_CACHE_DIR: /tmp/bun-cache
+      VITE_API_PROXY_TARGET: http://api:8080
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - if [ ! -d node_modules ]; then bun install --frozen-lockfile; fi; exec bun run dev -- --host 0.0.0.0 --port 5173
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend:/app
+    init: true
+
   # The panel runtime image: leaf-api, leaf-agent, leaf-worker and db-migration
-  # compiled inside docker/images.Dockerfile (target `panel`). The dev stack
+  # compiled inside docker/images.Dockerfile (target `panel`). The mock stack
   # runs the API and the job worker together through the image entrypoint;
   # passing a command runs that command instead.
   panel:
@@ -56,32 +172,10 @@ services:
       target: panel
     profiles: ["dev"]
     environment:
-      DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
-      API_BIND: 0.0.0.0:8080
-      API_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
-      API_PKI_DIR: /data/pki
-      # Logs, backups, extensions, and the installer state live under
-      # API_DATA_DIR; the mount keeps them on the host under ./data.
-      API_DATA_DIR: /data
-      API_LOG_DIR: /data/logs
-      API_INSTALLER_MARKER_PATH: /data/installed
-      API_INSTALLER_ENVIRONMENT_FILE: /data/.env
-      API_INSTALLER_EGG_CATALOG_FILE: /data/egg-catalog.json
-      API_SESSION_COOKIE_SECURE: "false"
-      API_STATS_INTERVAL_MS: "200"
-      API_MAIL__PUBLIC_URL: http://127.0.0.1:8080
-      WORKER_DATABASE_URL: ${LEAF_PANEL_DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}
-      WORKER_PKI_DIR: /data/pki
-      WORKER_DATA_DIR: /data
-      WORKER_LOG_DIR: /data/logs
-      WORKER_HEARTBEAT_SECONDS: "5"
+      <<: *panel-env
     ports:
       - "127.0.0.1:8080:8080"
-    extra_hosts:
-      - "node:host-gateway"
-      - "node-1:host-gateway"
-      - "agent:host-gateway"
-      - "host.docker.internal:host-gateway"
+    extra_hosts: *panel-extra-hosts
     volumes:
       - ./data:/data
     depends_on:
