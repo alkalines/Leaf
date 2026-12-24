@@ -1,14 +1,17 @@
 //! The action client: dispatch, answer decoding, error mapping, reconnection,
 //! and the operation handles long-running actions answer.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use agent_api::{ActionError, ActionRequest, ActionResponse, ErrorCode, Operation};
 use agent_client::{AgentPool, NodeAddress, PkiMaterial};
 use domain_nodes::gateway::{NodeGateway, NodeGatewayParity, ProgressObserver};
+use leaf_kernel::clock::{Clock as _, SystemClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use pki::CertificateAuthority;
+use pq_envelope::{Envelope, Hello, IdentityKeypair, IdentityPublic, Session};
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -24,6 +27,7 @@ type Handler = Arc<dyn Fn(ActionRequest) -> ActionResponse + Send + Sync>;
 /// The certificate material and a temporary directory for one test.
 struct Fixture {
     pki: TempDir,
+    node_identity: Arc<IdentityKeypair>,
 }
 
 impl Fixture {
@@ -34,7 +38,11 @@ impl Fixture {
         ca.issue_node_cert("node-1").expect("a node certificate");
         ca.issue_panel_client_cert("panel")
             .expect("a client certificate");
-        Self { pki }
+        pki::PanelIdentity::init(pki.path()).expect("a panel identity");
+        Self {
+            pki,
+            node_identity: Arc::new(IdentityKeypair::generate().expect("a node identity")),
+        }
     }
 
     fn material(&self) -> PkiMaterial {
@@ -74,6 +82,7 @@ impl Fixture {
 /// A running action server on one port.
 struct Agent {
     port: u16,
+    identity: IdentityPublic,
     handle: tokio::task::JoinHandle<()>,
 }
 
@@ -86,6 +95,7 @@ impl Agent {
             data_base_url: String::new(),
             data_listen_address: None,
             data_tls_mode: domain_nodes::DataTlsMode::External,
+            identity: Some(self.identity.clone()),
         }
     }
 }
@@ -119,18 +129,26 @@ async fn bind(port: u16) -> TcpListener {
 fn start_agent_on(fixture: &Fixture, listener: TcpListener, handler: Handler) -> Agent {
     let port = listener.local_addr().expect("an address").port();
     let acceptor = TlsAcceptor::from(fixture.server_config());
+    let node_identity = Arc::clone(&fixture.node_identity);
+    let panel = fixture.material().panel_identity().public();
+    let identity = node_identity.public();
     let handle = tokio::spawn(async move {
+        let sessions: Arc<Mutex<HashMap<[u8; 16], Arc<Session>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         loop {
             let Ok((stream, _)) = listener.accept().await else {
                 break;
             };
             let acceptor = acceptor.clone();
             let handler = Arc::clone(&handler);
+            let node_identity = Arc::clone(&node_identity);
+            let panel = panel.clone();
+            let sessions = Arc::clone(&sessions);
             tokio::spawn(async move {
                 let Ok(mut stream) = acceptor.accept(stream).await else {
                     return;
                 };
-                let Ok(body) = tokio::time::timeout(
+                let Ok((headers, body)) = tokio::time::timeout(
                     std::time::Duration::from_secs(2),
                     read_request(&mut stream),
                 )
@@ -138,8 +156,42 @@ fn start_agent_on(fixture: &Fixture, listener: TcpListener, handler: Handler) ->
                 .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())) else {
                     return;
                 };
-                let request = ActionRequest::from_json(&body).expect("a request envelope");
-                let answer = handler(request).to_json().expect("an encoded answer");
+                let answer = if headers.starts_with("POST /v1/session") {
+                    let hello: Hello = serde_json::from_slice(&body).expect("a hello");
+                    let now_ms = SystemClock.now().as_millisecond();
+                    let (reply, session) =
+                        pq_envelope::respond(&node_identity, &panel, &hello, now_ms)
+                            .expect("a reply");
+                    sessions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(session.session_id(), Arc::new(session));
+                    serde_json::to_vec(&reply).expect("a reply")
+                } else {
+                    let envelope = Envelope::from_json(&body).expect("an envelope");
+                    let fields = envelope.validate().expect("valid envelope");
+                    let Some(session) = sessions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get(&fields.session_id)
+                        .cloned()
+                    else {
+                        let head = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    };
+                    let now_ms = SystemClock.now().as_millisecond();
+                    let opened = session.open(&envelope, now_ms).expect("an opened envelope");
+                    let request =
+                        ActionRequest::from_json(&opened.plaintext).expect("a request envelope");
+                    let response = handler(request).to_json().expect("an encoded answer");
+                    session
+                        .seal_response(&opened.request_id, &response, now_ms)
+                        .expect("a sealed answer")
+                        .to_json()
+                        .expect("an answer envelope")
+                };
                 let head = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                     answer.len()
@@ -150,7 +202,11 @@ fn start_agent_on(fixture: &Fixture, listener: TcpListener, handler: Handler) ->
             });
         }
     });
-    Agent { port, handle }
+    Agent {
+        port,
+        identity,
+        handle,
+    }
 }
 
 async fn start_agent(fixture: &Fixture, handler: Handler) -> Agent {
@@ -158,7 +214,9 @@ async fn start_agent(fixture: &Fixture, handler: Handler) -> Agent {
     let listener = bind(port).await;
     start_agent_on(fixture, listener, handler)
 }
-async fn read_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> std::io::Result<Vec<u8>> {
+async fn read_request<S: AsyncReadExt + Unpin>(
+    stream: &mut S,
+) -> std::io::Result<(String, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -171,8 +229,9 @@ async fn read_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> std::io::Resul
             break position + 4;
         }
     };
-    let headers = String::from_utf8_lossy(&buffer[..header_end]).to_ascii_lowercase();
-    let length = headers
+    let headers = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
+    let lower = headers.to_ascii_lowercase();
+    let length = lower
         .lines()
         .find_map(|line| {
             line.strip_prefix("content-length:")
@@ -186,7 +245,7 @@ async fn read_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> std::io::Resul
         }
         buffer.extend_from_slice(&chunk[..read]);
     }
-    Ok(buffer[header_end..header_end + length].to_vec())
+    Ok((headers, buffer[header_end..header_end + length].to_vec()))
 }
 
 fn answer(handler: impl Fn(ActionRequest) -> ActionResponse + Send + Sync + 'static) -> Handler {

@@ -261,6 +261,7 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let config_yml = deployment["command"].as_str().expect("a config.yml");
     assert!(config_yml.contains("token_id:"), "{config_yml}");
     assert!(config_yml.contains("ca_certificate:"), "{config_yml}");
+    assert!(config_yml.contains("panel_identity:"), "{config_yml}");
     let config_path = std::env::var("E2E_AGENT_CONFIG")
         .unwrap_or_else(|_| "/workspace/data/e2e-agent-config.yml".to_owned());
     std::fs::write(&config_path, config_yml).expect("the node config.yml is written");

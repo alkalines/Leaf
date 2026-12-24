@@ -36,6 +36,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
+pq-envelope.workspace = true
 http-sessions.workspace = true
 http-settings.workspace = true
 app-settings.workspace = true

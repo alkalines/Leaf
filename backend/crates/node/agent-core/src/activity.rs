@@ -1,7 +1,11 @@
 //! The node-side client that reports daemon activity to the panel.
 
+use std::sync::Arc;
+
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
+
+use crate::e2ee::NodeE2eeClient;
 
 /// One activity event a node reports to the panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,31 +41,16 @@ struct ActivityReceipt {
     stored: usize,
 }
 
-/// Reports daemon activity batches to the panel over HTTP.
-///
-/// The panel authenticates the request with the node's own credential, sent as
-/// a bearer token; the node id in the path must be the node that owns it.
+/// Reports daemon activity batches to the panel over the node E2EE transport.
 pub struct ActivityClient {
-    client: reqwest::Client,
-    base_url: String,
-    node_id: String,
-    credential: String,
+    e2ee: Arc<NodeE2eeClient>,
 }
 
 impl ActivityClient {
-    /// Build a client for `node_id` against the panel's base URL.
+    /// Build a client that sends batches through `e2ee`.
     #[must_use]
-    pub fn new(
-        base_url: impl Into<String>,
-        node_id: impl Into<String>,
-        credential: impl Into<String>,
-    ) -> Self {
-        Self {
-            client: reqwest::Client::new(),
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
-            node_id: node_id.into(),
-            credential: credential.into(),
-        }
+    pub fn new(e2ee: Arc<NodeE2eeClient>) -> Self {
+        Self { e2ee }
     }
 
     /// Report a batch of events, returning how many the panel stored.
@@ -69,36 +58,27 @@ impl ActivityClient {
     /// # Errors
     ///
     /// Returns [`DomainError::Forbidden`] when the panel refuses the node
-    /// credential, and [`DomainError::Unavailable`] when the panel cannot be
+    /// identity, and [`DomainError::Unavailable`] when the panel cannot be
     /// reached or answers with an unexpected response.
     pub async fn report(&self, events: &[ActivityReport]) -> Result<usize, DomainError> {
         if events.is_empty() {
             return Ok(0);
         }
-        let url = format!("{}/api/v1/nodes/{}/activity", self.base_url, self.node_id);
-        let response = self
-            .client
-            .post(url)
-            .bearer_auth(&self.credential)
-            .json(&ActivityBatch { events })
-            .send()
-            .await
-            .map_err(|error| {
-                DomainError::unavailable(format!(
-                    "reporting node activity: {}",
-                    error.without_url()
-                ))
-            })?;
-        if response.status() == reqwest::StatusCode::FORBIDDEN {
+        let path = format!("/api/v1/nodes/{}/activity", self.e2ee.node_id());
+        let answer = self
+            .e2ee
+            .post_json(&path, &ActivityBatch { events })
+            .await?;
+        if answer.status == reqwest::StatusCode::FORBIDDEN {
             return Err(DomainError::Forbidden);
         }
-        if !response.status().is_success() {
+        if !answer.is_success() {
             return Err(DomainError::unavailable(format!(
                 "reporting node activity: status {}",
-                response.status()
+                answer.status
             )));
         }
-        let receipt: ActivityReceipt = response.json().await.map_err(|error| {
+        let receipt: ActivityReceipt = serde_json::from_slice(&answer.body).map_err(|error| {
             DomainError::unavailable(format!("reading the activity receipt: {error}"))
         })?;
         Ok(receipt.stored)
@@ -107,14 +87,17 @@ impl ActivityClient {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
 
-    async fn read_request(stream: &mut TcpStream) -> String {
+    use leaf_kernel::clock::{Clock, SystemClock};
+    use pq_envelope::{Envelope, Hello, IdentityKeypair, Reply, Session};
+
+    use super::*;
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
         let mut buffer = Vec::new();
-        let mut chunk = [0u8; 1024];
+        let mut chunk = [0u8; 4096];
         let header_end = loop {
             let read = stream.read(&mut chunk).await.expect("reads");
             if read == 0 {
@@ -126,92 +109,176 @@ mod tests {
             }
         };
         let headers = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
-        let content_length = headers
+        let length = headers
             .lines()
             .find_map(|line| {
                 let (name, value) = line.split_once(':')?;
                 name.eq_ignore_ascii_case("content-length")
-                    .then(|| value.trim().parse::<usize>().ok())
-                    .flatten()
+                    .then(|| value.trim().parse::<usize>().ok())?
             })
             .unwrap_or(0);
-        while buffer.len() < header_end + content_length {
+        while buffer.len() < header_end + length {
             let read = stream.read(&mut chunk).await.expect("reads");
             if read == 0 {
                 break;
             }
             buffer.extend_from_slice(&chunk[..read]);
         }
-        String::from_utf8_lossy(&buffer).into_owned()
+        (headers, buffer[header_end..header_end + length].to_vec())
     }
 
-    fn sample_report() -> ActivityReport {
-        ActivityReport {
-            event: "server:sftp.deny".to_owned(),
-            server: "srv-1".to_owned(),
-            timestamp: Some("2026-12-17T12:00:00Z".to_owned()),
-            actor_id: Some("user-1".to_owned()),
-            ip: Some("10.0.0.7".to_owned()),
-            description: None,
-            properties: json!({ "reason": "denied" }),
-        }
-    }
-
-    #[tokio::test]
-    async fn reports_the_batch_with_the_node_credential() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-        let address = listener.local_addr().expect("address");
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("accepts");
-            let request = read_request(&mut stream).await;
-            let body = r#"{"stored":1}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.expect("writes");
-            request
-        });
-
-        let client = ActivityClient::new(
-            format!("http://{address}/"),
-            "node-1",
-            "leafnode_read_secret",
+    async fn write_response(stream: &mut tokio::net::TcpStream, status: u16, body: &[u8]) {
+        use tokio::io::AsyncWriteExt;
+        let head = format!(
+            "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
         );
-        let stored = client.report(&[sample_report()]).await.expect("reported");
-
-        assert_eq!(stored, 1);
-        let request = server.await.expect("server completes");
-        let lower = request.to_ascii_lowercase();
-        assert!(request.starts_with("POST /api/v1/nodes/node-1/activity HTTP/1.1"));
-        assert!(lower.contains("authorization: bearer leafnode_read_secret"));
-        assert!(request.contains("\"events\""));
-        assert!(request.contains("\"server\":\"srv-1\""));
-        assert!(request.contains("\"actor_id\":\"user-1\""));
-        assert!(request.contains("\"reason\":\"denied\""));
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(body).await;
+        let _ = stream.shutdown().await;
     }
 
     #[tokio::test]
-    async fn forbidden_response_is_reported_as_forbidden() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    async fn reports_activity_inside_a_sealed_request() {
+        let panel = IdentityKeypair::generate().expect("panel identity");
+        let node = Arc::new(IdentityKeypair::generate().expect("node identity"));
+        let node_public = node.public();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
         let address = listener.local_addr().expect("address");
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("accepts");
-            let _ = read_request(&mut stream).await;
-            stream
-                .write_all(
-                    b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                )
-                .await
-                .expect("writes");
+        let panel_for_server = Arc::new(panel);
+        let server_panel = Arc::clone(&panel_for_server);
+        let server_node = node_public.clone();
+        let server = tokio::spawn(async move {
+            let mut session: Option<Session> = None;
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let (headers, body) = read_request(&mut stream).await;
+                if headers.starts_with("POST /api/v1/node-agent/handshake") {
+                    let hello: Hello = serde_json::from_slice(&body).expect("hello");
+                    let (reply, established) = pq_envelope::respond(
+                        &server_panel,
+                        &server_node,
+                        &hello,
+                        SystemClock.now().as_millisecond(),
+                    )
+                    .expect("reply");
+                    session = Some(established);
+                    let reply = serde_json::to_vec(&reply).expect("reply json");
+                    write_response(&mut stream, 200, &reply).await;
+                    continue;
+                }
+                let envelope: Envelope = serde_json::from_slice(&body).expect("envelope");
+                let established = session.as_ref().expect("handshake first");
+                let opened = established
+                    .open(&envelope, SystemClock.now().as_millisecond())
+                    .expect("opened");
+                assert!(opened.plaintext.windows(6).any(|w| w == b"events"));
+                let response = established
+                    .seal_response(
+                        &opened.request_id,
+                        br#"{"stored":2}"#,
+                        SystemClock.now().as_millisecond(),
+                    )
+                    .expect("sealed response");
+                let response = response.to_json().expect("response json");
+                write_response(&mut stream, 200, &response).await;
+                break;
+            }
         });
 
-        let client = ActivityClient::new(format!("http://{address}"), "node-1", "wrong");
-        let error = client
-            .report(&[sample_report()])
-            .await
-            .expect_err("refused");
+        let client = Arc::new(NodeE2eeClient::new(
+            format!("http://{address}"),
+            "node-1",
+            node,
+            panel_for_server.public(),
+            Arc::new(SystemClock),
+        ));
+        let activity = ActivityClient::new(client);
+        let events = vec![
+            ActivityReport {
+                event: "server:sftp.deny".to_owned(),
+                server: "srv-1".to_owned(),
+                timestamp: None,
+                actor_id: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+            ActivityReport {
+                event: "server:sftp.allow".to_owned(),
+                server: "srv-1".to_owned(),
+                timestamp: None,
+                actor_id: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+        ];
+        let stored = activity.report(&events).await.expect("reported");
+        assert_eq!(stored, 2);
+        server.abort();
+    }
 
-        assert_eq!(error, DomainError::Forbidden);
+    #[tokio::test]
+    async fn a_token_only_panel_answer_is_not_accepted() {
+        let panel = IdentityKeypair::generate().expect("panel identity");
+        let node = Arc::new(IdentityKeypair::generate().expect("node identity"));
+        let node_public = node.public();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        let panel_public = panel.public();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let (headers, body) = read_request(&mut stream).await;
+                if headers.starts_with("POST /api/v1/node-agent/handshake") {
+                    let hello: Hello = serde_json::from_slice(&body).expect("hello");
+                    let (reply, _) = pq_envelope::respond(
+                        &panel,
+                        &node_public,
+                        &hello,
+                        SystemClock.now().as_millisecond(),
+                    )
+                    .expect("reply");
+                    let reply: Reply = reply;
+                    write_response(&mut stream, 200, &serde_json::to_vec(&reply).expect("json"))
+                        .await;
+                    continue;
+                }
+                // A plaintext/token-only answer is not an envelope.
+                write_response(&mut stream, 200, br#"{"stored":2}"#).await;
+            }
+        });
+
+        let client = Arc::new(NodeE2eeClient::new(
+            format!("http://{address}"),
+            "node-1",
+            node,
+            panel_public,
+            Arc::new(SystemClock),
+        ));
+        let activity = ActivityClient::new(client);
+        let error = activity
+            .report(&[ActivityReport {
+                event: "server:sftp.deny".to_owned(),
+                server: "srv-1".to_owned(),
+                timestamp: None,
+                actor_id: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            }])
+            .await
+            .expect_err("plaintext answer refused");
+        assert!(matches!(error, DomainError::Unavailable(_)), "{error:?}");
+        server.abort();
     }
 }

@@ -21,7 +21,6 @@ use domain_backups::{
     BackupSettings, BackupStatus, BackupThrottle, BackupType, ConnectivityResult,
     PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreStatus,
 };
-use domain_nodes::{NODE_SCOPE, NODE_TOKEN_PREFIX};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery, SortDirection, resolve_actor,
@@ -1118,8 +1117,8 @@ pub async fn create_backup(
 pub enum BackupCaller {
     /// An authenticated user session or API key.
     User(Box<Actor>),
-    /// A node credential presented as a bearer token.
-    NodeCredential(String),
+    /// A node authenticated by its E2EE session.
+    Node(http_core::e2ee::E2eeNode),
 }
 
 impl BackupCaller {
@@ -1127,7 +1126,7 @@ impl BackupCaller {
     fn audit(&self) -> domain_audit::AuditContext {
         match self {
             Self::User(actor) => actor.audit(),
-            Self::NodeCredential(_) => domain_audit::AuditContext::system("node", None),
+            Self::Node(_) => domain_audit::AuditContext::system("node", None),
         }
     }
 }
@@ -1139,14 +1138,8 @@ impl FromRequestParts<AppState> for BackupCaller {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if let Some(token) = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            && (token.contains('.') || token.starts_with(NODE_TOKEN_PREFIX))
-        {
-            return Ok(Self::NodeCredential(token.to_owned()));
+        if let Some(node) = parts.extensions.get::<http_core::e2ee::E2eeNode>() {
+            return Ok(Self::Node(node.clone()));
         }
         Ok(Self::User(Box::new(resolve_actor(parts, state).await?)))
     }
@@ -1164,7 +1157,7 @@ async fn authorize_backup_report(
             actor.require(Permission::BackupUpdate)?;
             Ok(())
         }
-        BackupCaller::NodeCredential(token) => {
+        BackupCaller::Node(caller) => {
             let server = state
                 .servers
                 .servers()
@@ -1172,16 +1165,8 @@ async fn authorize_backup_report(
                 .await
                 .map_err(ApiError::from)?
                 .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
-            let grant = state
-                .nodes
-                .verify_token(server.node_id(), token)
-                .await
-                .map_err(|error| match error {
-                    DomainError::Forbidden => ApiError::unauthorized(),
-                    other => ApiError::from(other),
-                })?;
-            if !grant.allows(NODE_SCOPE) {
-                return Err(ApiError::unauthorized());
+            if server.node_id() != caller.node_id {
+                return Err(ApiError::forbidden());
             }
             Ok(())
         }
@@ -2867,7 +2852,14 @@ fn restore_view(record: &RestoreRecord) -> RestoreView {
 }
 
 /// Build the backups router.
-pub fn router() -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
+    let node_reports = Router::new()
+        .route("/api/v1/backups/{id}/complete", route_post(complete_backup))
+        .route("/api/v1/backups/{id}/fail", route_post(fail_backup))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            http_core::e2ee::authenticate_optional,
+        ));
     Router::new()
         .route(
             "/api/v1/backups/servers",
@@ -2909,8 +2901,7 @@ pub fn router() -> Router<AppState> {
                 .patch(update_backup)
                 .delete(delete_backup),
         )
-        .route("/api/v1/backups/{id}/complete", route_post(complete_backup))
-        .route("/api/v1/backups/{id}/fail", route_post(fail_backup))
+        .merge(node_reports)
         .route("/api/v1/backups/{id}/restore", route_post(restore_backup))
         .route("/api/v1/backups/{id}/download", route_post(download_backup))
         .route(

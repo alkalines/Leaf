@@ -56,6 +56,7 @@ async fn clear(connection: &DatabaseConnection) {
         "schedule_tasks",
         "schedules",
         "servers",
+        "node_identities",
         "nodes",
         "settings",
         "users",
@@ -96,6 +97,24 @@ async fn pg_node_repository_honours_the_contract() {
         async move {
             clear(&connection).await;
             Arc::new(PgNodeRepository::new(connection)) as Arc<dyn domain_nodes::NodeRepository>
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_node_identity_repository_honours_the_contract() {
+    use persistence::PgNodeIdentityRepository;
+
+    let connection = connect_locked().await;
+
+    domain_nodes::identity::run_contract(|| {
+        let connection = connection.clone();
+
+        async move {
+            clear(&connection).await;
+            Arc::new(PgNodeIdentityRepository::new(connection))
+                as Arc<dyn domain_nodes::NodeIdentityRepository>
         }
     })
     .await;

@@ -218,21 +218,29 @@ pub fn validate_permissions(permissions: &str) -> Result<(), FileError> {
     Ok(())
 }
 
-/// Verifies signed file transfer tokens minted by the panel and enforces the
-/// node's upload size limit.
+/// Verifies panel-identity-signed file transfer tokens and enforces the node's
+/// upload size limit.
 pub struct TransferVerifier {
-    key: Vec<u8>,
+    verifying: pq_envelope::HybridVerifyingKey,
+    node_id: String,
     clock: Arc<dyn Clock>,
     upload_limit_bytes: u64,
 }
 
 impl TransferVerifier {
-    /// Build a verifier over the shared signing key, a clock, and the node's
-    /// upload size limit. A zero limit falls back to the node default.
+    /// Build a verifier over the pinned panel signing key, this node's id, a
+    /// clock, and the node's upload size limit. A zero limit falls back to the
+    /// node default.
     #[must_use]
-    pub fn new(key: impl Into<Vec<u8>>, clock: Arc<dyn Clock>, upload_limit_bytes: u64) -> Self {
+    pub fn new(
+        verifying: pq_envelope::HybridVerifyingKey,
+        node_id: impl Into<String>,
+        clock: Arc<dyn Clock>,
+        upload_limit_bytes: u64,
+    ) -> Self {
         Self {
-            key: key.into(),
+            verifying,
+            node_id: node_id.into(),
             clock,
             upload_limit_bytes: if upload_limit_bytes == 0 {
                 DEFAULT_UPLOAD_LIMIT_BYTES
@@ -244,16 +252,25 @@ impl TransferVerifier {
 
     /// Build a verifier that reads the host clock.
     #[must_use]
-    pub fn system(key: impl Into<Vec<u8>>, upload_limit_bytes: u64) -> Self {
-        Self::new(key, Arc::new(SystemClock), upload_limit_bytes)
+    pub fn system(
+        verifying: pq_envelope::HybridVerifyingKey,
+        node_id: impl Into<String>,
+        upload_limit_bytes: u64,
+    ) -> Self {
+        Self::new(
+            verifying,
+            node_id,
+            Arc::new(SystemClock),
+            upload_limit_bytes,
+        )
     }
 
-    /// Verify a download token for one instance and path.
+    /// Verify a download token for one instance, path, and this node.
     ///
     /// # Errors
     ///
     /// Returns [`FileError::TransferRefused`] when the token is malformed,
-    /// altered, expired, or scoped to another instance, path, or action.
+    /// altered, expired, or scoped to another instance, path, action, or node.
     pub fn verify_download(
         &self,
         instance: &str,
@@ -263,12 +280,12 @@ impl TransferVerifier {
         self.verify(instance, path, token, TransferAction::Download)
     }
 
-    /// Verify an upload token for one instance and path.
+    /// Verify an upload token for one instance, path, and this node.
     ///
     /// # Errors
     ///
     /// Returns [`FileError::TransferRefused`] when the token is malformed,
-    /// altered, expired, or scoped to another instance, path, or action.
+    /// altered, expired, or scoped to another instance, path, action, or node.
     pub fn verify_upload(
         &self,
         instance: &str,
@@ -284,7 +301,7 @@ impl TransferVerifier {
     /// # Errors
     ///
     /// Returns [`FileError::TransferRefused`] when the credential is
-    /// malformed, altered, expired, or scoped to another transfer.
+    /// malformed, altered, expired, or scoped to another transfer or node.
     pub fn verify_instance_transfer(
         &self,
         instance: &str,
@@ -293,9 +310,14 @@ impl TransferVerifier {
         allocations: &[String],
         token: &str,
     ) -> Result<InstanceTransferGrant, FileError> {
+        if self.node_id != source_node && self.node_id != target_node {
+            return Err(FileError::TransferRefused(
+                "the transfer credential does not name this node".to_owned(),
+            ));
+        }
         InstanceTransferGrant::verify_for(
             token,
-            &self.key,
+            &self.verifying,
             self.clock.now(),
             instance,
             source_node,
@@ -316,13 +338,19 @@ impl TransferVerifier {
         token: &str,
         action: TransferAction,
     ) -> Result<TransferGrant, FileError> {
-        let grant =
-            TransferGrant::verify_for(token, &self.key, self.clock.now(), action, path.as_str())
-                .map_err(|_| {
-                    FileError::TransferRefused(
-                        "the transfer token is invalid, expired, or scoped elsewhere".to_owned(),
-                    )
-                })?;
+        let grant = TransferGrant::verify_for(
+            token,
+            &self.verifying,
+            self.clock.now(),
+            action,
+            path.as_str(),
+            &self.node_id,
+        )
+        .map_err(|_| {
+            FileError::TransferRefused(
+                "the transfer token is invalid, expired, or scoped elsewhere".to_owned(),
+            )
+        })?;
         if grant.instance() != instance {
             return Err(FileError::TransferRefused(
                 "the transfer token names another instance".to_owned(),
@@ -861,21 +889,30 @@ mod transfer_tests {
     use leaf_kernel::clock::SystemClock;
     use leaf_kernel::id::ServerId;
     use leaf_kernel::transfer::{TransferAction, TransferSigner};
+    use pq_envelope::{HybridSigningKey, HybridVerifyingKey, IdentityKeypair};
 
     use super::*;
 
-    const KEY: &[u8] = b"test-transfer-secret";
-
-    fn verifier() -> TransferVerifier {
-        TransferVerifier::system(KEY.to_vec(), 1024)
+    fn panel() -> (Arc<HybridSigningKey>, HybridVerifyingKey) {
+        let identity = IdentityKeypair::generate().expect("panel identity");
+        (
+            Arc::new(identity.signing().clone()),
+            identity.public().signing().clone(),
+        )
     }
 
-    fn signer(ttl_seconds: i64) -> TransferSigner {
-        TransferSigner::new(KEY.to_vec(), Arc::new(SystemClock), ttl_seconds)
+    fn verifier(verifying: HybridVerifyingKey, node_id: &str) -> TransferVerifier {
+        TransferVerifier::system(verifying, node_id, 1024)
     }
 
+    fn signer(signing: Arc<HybridSigningKey>, ttl_seconds: i64) -> TransferSigner {
+        TransferSigner::new(signing, Arc::new(SystemClock), ttl_seconds)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn token(
         signer: &TransferSigner,
+        node: &str,
         instance: &str,
         path: &str,
         action: TransferAction,
@@ -884,6 +921,7 @@ mod transfer_tests {
             .mint(
                 ServerId::new(),
                 instance.to_owned(),
+                node.to_owned(),
                 path.to_owned(),
                 action,
             )
@@ -893,10 +931,12 @@ mod transfer_tests {
 
     #[test]
     fn a_panel_minted_download_token_is_verified_by_the_agent() {
-        let verifier = verifier();
+        let (signing, verifying) = panel();
+        let verifier = verifier(verifying, "node-1");
         let path = RootPath::parse("/world.zip").expect("a valid path");
         let token = token(
-            &signer(900),
+            &signer(signing, 900),
+            "node-1",
             "instance-1",
             "/world.zip",
             TransferAction::Download,
@@ -908,14 +948,17 @@ mod transfer_tests {
         assert_eq!(grant.action(), TransferAction::Download);
         assert_eq!(grant.instance(), "instance-1");
         assert_eq!(grant.path(), "/world.zip");
+        assert_eq!(grant.node(), "node-1");
     }
 
     #[test]
     fn an_expired_transfer_token_is_refused() {
-        let verifier = verifier();
+        let (signing, verifying) = panel();
+        let verifier = verifier(verifying, "node-1");
         let path = RootPath::parse("/world.zip").expect("a valid path");
         let expired = token(
-            &signer(0),
+            &signer(signing, 0),
+            "node-1",
             "instance-1",
             "/world.zip",
             TransferAction::Download,
@@ -928,24 +971,35 @@ mod transfer_tests {
     }
 
     #[test]
-    fn a_token_is_refused_for_another_action_path_or_instance() {
-        let verifier = verifier();
+    fn a_token_is_refused_for_another_action_path_instance_or_node() {
+        let (signing, verifying) = panel();
+        let verifier = verifier(verifying, "node-1");
         let path = RootPath::parse("/world.zip").expect("a valid path");
         let upload = token(
-            &signer(900),
+            &signer(signing.clone(), 900),
+            "node-1",
             "instance-1",
             "/world.zip",
             TransferAction::Upload,
         );
         let other_path = token(
-            &signer(900),
+            &signer(signing.clone(), 900),
+            "node-1",
             "instance-1",
             "/other.zip",
             TransferAction::Download,
         );
         let other_instance = token(
-            &signer(900),
+            &signer(signing.clone(), 900),
+            "node-1",
             "instance-2",
+            "/world.zip",
+            TransferAction::Download,
+        );
+        let other_node = token(
+            &signer(signing, 900),
+            "node-2",
+            "instance-1",
             "/world.zip",
             TransferAction::Download,
         );
@@ -954,6 +1008,7 @@ mod transfer_tests {
             verifier.verify_download("instance-1", &path, &upload),
             verifier.verify_download("instance-1", &path, &other_path),
             verifier.verify_download("instance-1", &path, &other_instance),
+            verifier.verify_download("instance-1", &path, &other_node),
         ] {
             let error = refused.expect_err("the token is scoped elsewhere");
             assert!(matches!(error, FileError::TransferRefused(_)), "{error}");
@@ -962,10 +1017,12 @@ mod transfer_tests {
 
     #[test]
     fn an_altered_token_is_refused() {
-        let verifier = verifier();
+        let (signing, verifying) = panel();
+        let verifier = verifier(verifying, "node-1");
         let path = RootPath::parse("/world.zip").expect("a valid path");
         let token = token(
-            &signer(900),
+            &signer(signing, 900),
+            "node-1",
             "instance-1",
             "/world.zip",
             TransferAction::Download,
@@ -982,8 +1039,45 @@ mod transfer_tests {
     }
 
     #[test]
+    fn a_transfer_credential_is_refused_for_a_foreign_node_pair() {
+        let (signing, verifying) = panel();
+        let signer = signer(signing, 900);
+        let (credential, _) = signer
+            .mint_instance_transfer(
+                ServerId::new(),
+                "instance-1".to_owned(),
+                "node-a".to_owned(),
+                "node-b".to_owned(),
+                vec!["alloc-1".to_owned()],
+            )
+            .expect("minted");
+        let source = verifier(verifying.clone(), "node-a");
+        source
+            .verify_instance_transfer(
+                "instance-1",
+                "node-a",
+                "node-b",
+                &["alloc-1".to_owned()],
+                &credential,
+            )
+            .expect("the source node accepts its credential");
+        let foreign = verifier(verifying, "node-c");
+        let error = foreign
+            .verify_instance_transfer(
+                "instance-1",
+                "node-a",
+                "node-b",
+                &["alloc-1".to_owned()],
+                &credential,
+            )
+            .expect_err("a node outside the pair refuses the credential");
+        assert!(matches!(error, FileError::TransferRefused(_)), "{error}");
+    }
+
+    #[test]
     fn uploads_are_capped_by_the_node_upload_limit() {
-        let verifier = verifier();
+        let (_, verifying) = panel();
+        let verifier = verifier(verifying, "node-1");
 
         assert_eq!(
             verifier

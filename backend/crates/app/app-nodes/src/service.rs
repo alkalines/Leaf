@@ -12,8 +12,9 @@ use domain_audit::{
 use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemInfo};
 use domain_nodes::{
     DataEndpoint, DataRoots, IncusConfig, NODE_SCOPE, NODE_TOKEN_PREFIX, Node,
-    NodeCertificateAuthority, NodeConfig, NodeCredentialGrant, NodeRepository, NodeScheme,
-    NodeStatus, REDACTED_VALUE, StorageLocation,
+    NodeCertificateAuthority, NodeConfig, NodeCredentialGrant, NodeIdentity,
+    NodeIdentityRepository, NodeRepository, NodeScheme, NodeStatus, PanelIdentityPort,
+    REDACTED_VALUE, StorageLocation,
 };
 use domain_servers::ServerRepository;
 use jiff::Timestamp;
@@ -21,6 +22,7 @@ use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
+use pq_envelope::{IdentityPublic, NodeBinding, SealedBootstrap};
 use serde_json::json;
 
 /// What an administrator supplies to register a node.
@@ -139,6 +141,8 @@ pub struct NodeDeploymentPorts {
     pub authority: Arc<dyn NodeCertificateAuthority>,
     /// Encrypts credentials stored on the node record.
     pub cipher: Arc<dyn SecretCipher>,
+    /// The panel's long-term hybrid identity, pinned in node configurations.
+    pub panel_identity: Arc<dyn PanelIdentityPort>,
     /// The panel's public base URL, embedded in the generated node config.
     pub panel_url: String,
 }
@@ -200,6 +204,10 @@ pub struct NodeConfigDocument {
     pub enrollment_token_expires_at: Option<Timestamp>,
     /// The CA certificate nodes trust.
     pub ca_certificate: String,
+    /// The panel's pinned hybrid public identity and fingerprint.
+    pub panel_identity: IdentityPublic,
+    /// The node's active registered identity, when it has enrolled.
+    pub identity: Option<NodeIdentity>,
 }
 
 /// A node's generated `config.yml` and the token it carries.
@@ -242,6 +250,8 @@ pub struct EnrollmentResult {
     pub certificate_pem: String,
     /// The CA certificate, PEM encoded.
     pub ca_pem: String,
+    /// The panel-signed binding of the node's public identity.
+    pub binding: NodeBinding,
 }
 
 /// The outcome of a node update, including any push failure.
@@ -274,7 +284,44 @@ pub struct NodeService {
     gateway: Arc<dyn NodeGateway>,
     clock: Arc<dyn Clock>,
     deployment: Option<NodeDeploymentPorts>,
+    identities: Arc<dyn NodeIdentityRepository>,
     audit: Arc<dyn AuditSink>,
+}
+
+/// Identity storage used when a service is built without one, such as the
+/// heartbeat loop, which never enrolls or revokes a node.
+struct NoIdentities;
+
+#[async_trait::async_trait]
+impl NodeIdentityRepository for NoIdentities {
+    async fn bind(&self, _identity: &NodeIdentity) -> Result<(), DomainError> {
+        Err(DomainError::unavailable(
+            "node identities are not configured",
+        ))
+    }
+
+    async fn find_active(&self, _node_id: NodeId) -> Result<Option<NodeIdentity>, DomainError> {
+        Ok(None)
+    }
+
+    async fn find_active_by_fingerprint(
+        &self,
+        _fingerprint: &str,
+    ) -> Result<Option<NodeIdentity>, DomainError> {
+        Ok(None)
+    }
+
+    async fn revoke(&self, _node_id: NodeId, _at: Timestamp) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn delete_for_node(&self, _node_id: NodeId) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn list_for_node(&self, _node_id: NodeId) -> Result<Vec<NodeIdentity>, DomainError> {
+        Ok(Vec::new())
+    }
 }
 
 impl NodeService {
@@ -294,8 +341,16 @@ impl NodeService {
             gateway,
             clock,
             deployment: Some(deployment),
+            identities: Arc::new(NoIdentities),
             audit,
         }
+    }
+
+    /// Use `identities` for node enrollment and revocation.
+    #[must_use]
+    pub fn with_identities(mut self, identities: Arc<dyn NodeIdentityRepository>) -> Self {
+        self.identities = identities;
+        self
     }
 
     /// Build a service for the heartbeat loop, which never issues credentials.
@@ -313,6 +368,7 @@ impl NodeService {
             gateway,
             clock,
             deployment: None,
+            identities: Arc::new(NoIdentities),
             audit,
         }
     }
@@ -837,6 +893,8 @@ impl NodeService {
             return Err(DomainError::conflict("the node still hosts servers"));
         }
 
+        self.identities.delete_for_node(id).await?;
+        self.gateway.revoke_sessions(id).await?;
         self.nodes.delete(id).await?;
         let draft = node_audit_draft(
             &context,
@@ -1082,6 +1140,8 @@ impl NodeService {
             enrollment_token: None,
             enrollment_token_expires_at: None,
             ca_certificate: self.deployment_ports()?.authority.ca_pem(),
+            panel_identity: self.deployment_ports()?.panel_identity.public(),
+            identity: self.identities.find_active(id).await?,
         })
     }
 
@@ -1117,7 +1177,14 @@ impl NodeService {
             .trim_end_matches('/')
             .to_owned();
         let ca_certificate = self.deployment_ports()?.authority.ca_pem();
-        let config_yml = render_config_yml(&node, &credential, &panel_url, &ca_certificate);
+        let panel_identity = self.deployment_ports()?.panel_identity.public();
+        let config_yml = render_config_yml(
+            &node,
+            &credential,
+            &panel_url,
+            &ca_certificate,
+            &panel_identity,
+        );
 
         Ok(NodeDeployment {
             config_yml,
@@ -1142,6 +1209,8 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
         let credential = self.issue_token(&mut node)?;
         self.nodes.update(&node).await?;
+        self.identities.revoke(id, self.clock.now()).await?;
+        self.gateway.revoke_sessions(id).await?;
 
         Ok(credential)
     }
@@ -1194,20 +1263,23 @@ impl NodeService {
         Ok(NodeCredentialGrant::new(id, NODE_SCOPE))
     }
 
-    /// Sign a node's CSR when the request carries the node's valid token.
+    /// Sign a node's CSR and bind its identity public keys when the request
+    /// carries the node's valid token.
     ///
-    /// Enrollment is repeatable while the token remains valid.
+    /// Enrollment is repeatable while the token remains valid; binding new
+    /// keys revokes the previous active identity.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node,
     /// [`DomainError::Forbidden`] for a malformed or mismatched token, and
-    /// propagates CA, cipher, and storage failures.
+    /// propagates CA, cipher, identity, and storage failures.
     pub async fn enroll(
         &self,
         id: NodeId,
         token: &str,
         csr_pem: &str,
+        identity: &IdentityPublic,
     ) -> Result<EnrollmentResult, DomainError> {
         let node = self
             .nodes
@@ -1221,11 +1293,63 @@ impl NodeService {
             .authority
             .sign_node_csr(node.name(), csr_pem)
             .await?;
+        let now = self.clock.now();
+        let bound = NodeIdentity::new(id, identity.clone(), now);
+        self.identities.bind(&bound).await?;
+        self.gateway.revoke_sessions(id).await?;
+        let binding = self.deployment_ports()?.panel_identity.sign_node_binding(
+            &id.to_string(),
+            identity,
+            now.as_millisecond(),
+        )?;
 
         Ok(EnrollmentResult {
             certificate_pem,
             ca_pem: self.deployment_ports()?.authority.ca_pem(),
+            binding,
         })
+    }
+
+    /// Open a sealed enrollment request, bind the node identity, and seal the
+    /// panel's signed response to the node's KEM key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the sealed request is invalid,
+    /// [`DomainError::Forbidden`] for a bad token, and propagates CA, identity,
+    /// and storage failures.
+    pub async fn enroll_bootstrap(
+        &self,
+        id: NodeId,
+        sealed: &SealedBootstrap,
+    ) -> Result<SealedBootstrap, DomainError> {
+        let plaintext = self
+            .deployment_ports()?
+            .panel_identity
+            .open_bootstrap(ENROLL_REQUEST_PURPOSE, sealed)?;
+        let request: EnrollmentBootstrapRequest = serde_json::from_slice(&plaintext)
+            .map_err(|error| DomainError::validation("enrollment", error.to_string()))?;
+        let result = self
+            .enroll(id, &request.token, &request.csr_pem, &request.identity)
+            .await?;
+        let response = EnrollmentBootstrapResponse {
+            certificate_pem: result.certificate_pem,
+            ca_pem: result.ca_pem,
+            binding: result.binding,
+        };
+        let bytes = serde_json::to_vec(&response)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        pq_envelope::seal_bootstrap(request.identity.kem(), ENROLL_RESPONSE_PURPOSE, &bytes)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+
+    /// The node's active registered identity, when it has enrolled.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn identity(&self, id: NodeId) -> Result<Option<NodeIdentity>, DomainError> {
+        self.identities.find_active(id).await
     }
 
     fn verify_token_for_node(&self, node: &Node, token: &str) -> Result<(), DomainError> {
@@ -1295,8 +1419,31 @@ fn random_token(prefix: &str) -> String {
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
+const ENROLL_REQUEST_PURPOSE: &str = "enroll-request";
+const ENROLL_RESPONSE_PURPOSE: &str = "enroll-response";
+
+#[derive(Debug, serde::Deserialize)]
+struct EnrollmentBootstrapRequest {
+    token: String,
+    csr_pem: String,
+    identity: IdentityPublic,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct EnrollmentBootstrapResponse {
+    certificate_pem: String,
+    ca_pem: String,
+    binding: NodeBinding,
+}
+
 /// Render the node's `config.yml` from its record and token.
-fn render_config_yml(node: &Node, token: &str, panel_url: &str, ca_certificate: &str) -> String {
+fn render_config_yml(
+    node: &Node,
+    token: &str,
+    panel_url: &str,
+    ca_certificate: &str,
+    panel_identity: &IdentityPublic,
+) -> String {
     let mut yaml = String::new();
     let _ = writeln!(yaml, "uuid: {}", node.id());
     let _ = writeln!(yaml, "token_id: {}", node.id());
@@ -1305,6 +1452,12 @@ fn render_config_yml(node: &Node, token: &str, panel_url: &str, ca_certificate: 
     yaml.push_str("ca_certificate: |\n");
     for line in ca_certificate.lines() {
         let _ = writeln!(yaml, "  {line}");
+    }
+    yaml.push_str("panel_identity:\n");
+    if let Ok(identity_yaml) = serde_yaml::to_string(panel_identity) {
+        for line in identity_yaml.lines() {
+            let _ = writeln!(yaml, "  {line}");
+        }
     }
     let _ = writeln!(yaml, "api:\n  bind: 0.0.0.0:{}", node.port());
     yaml.push_str("system:\n  pki_dir: /etc/leaf/pki\n");

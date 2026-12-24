@@ -2490,9 +2490,15 @@ impl BackupService {
             .archive_path()
             .ok_or_else(|| DomainError::conflict("the backup has no archive"))?
             .to_owned();
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
         let (token, expires_at) = self.signer.mint(
             backup.server_id(),
             backup.id().to_string(),
+            server.node_id().to_string(),
             archive_path,
             TransferAction::Download,
         )?;
@@ -2538,6 +2544,9 @@ impl BackupService {
             .find_by_id(backup.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
+        if grant.node() != server.node_id().to_string().as_str() {
+            return Err(DomainError::Forbidden);
+        }
         let provider_id = server
             .provider_id()
             .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;

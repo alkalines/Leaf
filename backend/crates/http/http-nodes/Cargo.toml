@@ -16,6 +16,7 @@ domain-access.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

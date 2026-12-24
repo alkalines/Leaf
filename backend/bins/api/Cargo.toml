@@ -15,6 +15,7 @@ utoipa.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 app-extensions.workspace = true
 leaf-mailer.workspace = true
 app-auth.workspace = true

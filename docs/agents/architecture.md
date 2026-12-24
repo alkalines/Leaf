@@ -6,6 +6,7 @@
 shared/kernel        IDs (newtypes), DomainError, Clock port
 shared/config        config structs (figment)
 shared/telemetry     tracing init
+pq-envelope          hybrid PQ identity keys, handshakes, envelopes, replay and session cache
 agent-api            action contract: envelope, error codes, typed action payloads
 domain/domain-users     User, Email, PasswordHash · UserRepository port · `fakes` feature
 domain/domain-nodes     Node, NodeStatus · NodeRepository, NodeGateway ports · `fakes` feature
@@ -44,21 +45,28 @@ bins/api · bins/worker · bins/agent   composition roots
 | Crate | May depend on |
 |---|---|
 | `kernel` | nothing internal |
-| `domain-*` | `kernel` |
+| `pq-envelope` | no internal crates; shared by the panel and node sides |
+| `domain-*` | `kernel`, `pq-envelope` (node identity and public identity types) |
 | `app-*` | `domain-*`, `kernel` |
 | `persistence` | `domain-*`, `db-entities`, `kernel` |
 | `domain-audit` | `kernel` |
 | `app-audit` | `domain-*`, `kernel` |
 | `http-audit` | `http-core`, `app-audit`, `domain-audit` |
-| `agent-client` | `domain-nodes`, `agent-api`, `pki` |
-| `http-core` | `app-*`, `kernel` |
+| `agent-client` | `domain-nodes`, `agent-api`, `pki`, `pq-envelope` |
+| `http-core` | `app-*`, `kernel`, `pq-envelope` |
 | `http-*` | `http-core`, `app-*` |
-| `agent-core` | `kernel` |
-| `agent-http` | `agent-core`, `agent-api` |
+| `agent-core` | `kernel`, `pq-envelope` |
+| `agent-http` | `agent-core`, `agent-api`, `pq-envelope` |
 | `provider-*`, `wings-shim` | `agent-core` |
 | `bins/*` | whatever they need to wire |
 
-`domain-*` and `app-*` depend only on plain Rust, `serde`, `thiserror`, `async-trait` and `futures`. Check with `cargo tree -p <crate>`.
+`pq-envelope` has no transport, HTTP, or panel-only dependencies: both the
+panel and the node agent use the same key types, canonical handshake
+transcripts, envelope codec, and session cache. Panel identity keys live under
+`PKI_DIR/panel-identity.json`; node identity keys live under the node's
+`system.pki_dir/identity.json` and never leave the node.
+
+`domain-*` and `app-*` depend only on plain Rust, `serde`, `thiserror`, `async-trait`, `futures`, and (where identity types cross the boundary) `pq-envelope`. Check with `cargo tree -p <crate>`.
 
 ## Patterns
 

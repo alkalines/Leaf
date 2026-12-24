@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agent_api::{
@@ -6,15 +7,19 @@ use agent_api::{
 };
 use leaf_agent::start_agent;
 use leaf_config::AgentConfig;
+use leaf_kernel::clock::{Clock as _, SystemClock};
 use leaf_telemetry::LogBuffer;
 use pki::CertificateAuthority;
+use pq_envelope::{IdentityKeypair, IdentityPublic};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 struct TestAgent {
     _dir: TempDir,
     ca_pem: String,
-    panel_identity: String,
+    panel_identity_pem: String,
+    panel_keypair: Arc<IdentityKeypair>,
+    node_identity: IdentityPublic,
     addr: SocketAddr,
     running: leaf_agent::RunningAgent,
 }
@@ -36,16 +41,35 @@ impl TestAgent {
         )
         .expect("the node key is named for the agent");
         let ca_pem = ca.ca_pem().to_owned();
-        let panel_identity = format!(
+        let panel_identity_pem = format!(
             "{}{}",
             std::fs::read_to_string(dir.path().join("panel.pem")).expect("the panel cert"),
             std::fs::read_to_string(dir.path().join("panel-key.pem")).expect("the panel key")
         );
+        let panel = pki::PanelIdentity::init(dir.path()).expect("the panel identity");
+        let node_identity = IdentityKeypair::generate().expect("the node identity");
+        write_private(
+            &dir.path().join("identity.json"),
+            &node_identity.encode_secret().expect("secret identity"),
+        );
+        let binding = pq_envelope::sign_node_binding(
+            panel.keypair(),
+            "localhost",
+            &node_identity.public(),
+            SystemClock.now().as_millisecond(),
+        )
+        .expect("the node binding");
+        std::fs::write(
+            dir.path().join("node-binding.json"),
+            serde_json::to_vec(&binding).expect("binding json"),
+        )
+        .expect("the binding file");
         let config = AgentConfig {
             bind: "127.0.0.1:0".to_owned(),
             provider: "mock".to_owned(),
             pki_dir: dir.path().to_string_lossy().into_owned(),
             node_id: "localhost".to_owned(),
+            panel_identity: Some(panel.public()),
             ..AgentConfig::default()
         };
         let running = start_agent(config, LogBuffer::new(100))
@@ -55,7 +79,9 @@ impl TestAgent {
         Self {
             _dir: dir,
             ca_pem,
-            panel_identity,
+            panel_identity_pem,
+            panel_keypair: Arc::new(panel.keypair().clone()),
+            node_identity: node_identity.public(),
             addr,
             running,
         }
@@ -67,24 +93,73 @@ impl TestAgent {
                 reqwest::Certificate::from_pem(self.ca_pem.as_bytes()).expect("CA"),
             )
             .identity(
-                reqwest::Identity::from_pem(self.panel_identity.as_bytes()).expect("identity"),
+                reqwest::Identity::from_pem(self.panel_identity_pem.as_bytes()).expect("identity"),
             )
             .resolve("localhost", self.addr)
             .build()
             .expect("the client")
     }
 
+    async fn handshake(&self) -> pq_envelope::Session {
+        let client = self.client();
+        let now_ms = SystemClock.now().as_millisecond();
+        let (hello, pending) = pq_envelope::initiate(
+            &self.panel_keypair,
+            &self.node_identity,
+            "localhost",
+            now_ms,
+        )
+        .expect("a hello");
+        let response = client
+            .post(format!("https://localhost:{}/v1/session", self.addr.port()))
+            .json(&hello)
+            .send()
+            .await
+            .expect("the handshake completes");
+        assert_eq!(response.status(), 200);
+        let reply: pq_envelope::Reply = response.json().await.expect("a reply");
+        pending
+            .finish(&reply, &self.node_identity, now_ms)
+            .expect("a session")
+    }
+
     async fn action(&self, action: &str, data: Value) -> ActionResponse {
-        let response = self
-            .client()
+        let client = self.client();
+        let session = self.handshake().await;
+        let now_ms = SystemClock.now().as_millisecond();
+        let request_id = pq_envelope::new_request_id();
+        let body = serde_json::to_vec(&ActionRequest::new(action, data)).expect("request json");
+        let envelope = session
+            .seal(&request_id, &body, now_ms)
+            .expect("a sealed request");
+        let response = client
             .post(format!("https://localhost:{}/v1/actions", self.addr.port()))
-            .json(&ActionRequest::new(action, data))
+            .header("content-type", "application/json")
+            .body(envelope.to_json().expect("envelope json"))
             .send()
             .await
             .expect("the request completes");
         assert_eq!(response.status(), 200);
-        ActionResponse::from_json(&response.bytes().await.expect("body"))
-            .expect("an action envelope")
+        let bytes = response.bytes().await.expect("body");
+        let response_envelope =
+            pq_envelope::Envelope::from_json(&bytes).expect("a response envelope");
+        let opened = session
+            .open_response(
+                &response_envelope,
+                &request_id,
+                SystemClock.now().as_millisecond(),
+            )
+            .expect("an opened response");
+        ActionResponse::from_json(&opened.plaintext).expect("an action envelope")
+    }
+}
+
+fn write_private(path: &std::path::Path, contents: &str) {
+    std::fs::write(path, contents).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
     }
 }
 

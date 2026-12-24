@@ -26,8 +26,10 @@ use domain_nodes::gateway::{
     ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
     NodeStats, NodeSystemInfo, PowerAction, ProgressObserver, StoragePoolReading,
 };
+use leaf_kernel::clock::{Clock as _, SystemClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
+use pq_envelope::{Envelope, IdentityKeypair, IdentityPublic, Reply, Session, SessionCache};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -37,24 +39,41 @@ mod actions;
 mod parity;
 mod relay;
 
-/// The panel's certificate material, PEM encoded.
-#[derive(Debug, Clone)]
+/// The panel's certificate material and hybrid identity.
+#[derive(Clone)]
 pub struct PkiMaterial {
     ca_pem: Vec<u8>,
     identity_pem: Vec<u8>,
+    panel_identity: std::sync::Arc<IdentityKeypair>,
+}
+
+impl std::fmt::Debug for PkiMaterial {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PkiMaterial")
+            .field(
+                "panel_fingerprint",
+                &self.panel_identity.public().fingerprint(),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl PkiMaterial {
-    /// Read `ca.pem`, `panel.pem` and `panel-key.pem` from `PKI_DIR`.
+    /// Read `ca.pem`, `panel.pem`, `panel-key.pem` and the panel identity from
+    /// `PKI_DIR`.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Unavailable`] naming the file when the material is
-    /// missing, so the panel never dials a node without a certificate.
+    /// missing, so the panel never dials a node without a certificate or
+    /// identity.
     pub fn load(dir: &Path) -> Result<Self, DomainError> {
         let ca_pem = read(&dir.join("ca.pem"))?;
         let cert_pem = read(&dir.join("panel.pem"))?;
         let key_pem = read(&dir.join("panel-key.pem"))?;
+        let panel_identity = pki::PanelIdentity::load(dir)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
 
         let mut identity_pem = cert_pem;
         identity_pem.push(b'\n');
@@ -63,7 +82,28 @@ impl PkiMaterial {
         Ok(Self {
             ca_pem,
             identity_pem,
+            panel_identity: std::sync::Arc::new(panel_identity.keypair().clone()),
         })
+    }
+
+    /// Build material from explicit parts (for tests and alternate key stores).
+    #[must_use]
+    pub fn from_parts(
+        ca_pem: Vec<u8>,
+        identity_pem: Vec<u8>,
+        panel_identity: IdentityKeypair,
+    ) -> Self {
+        Self {
+            ca_pem,
+            identity_pem,
+            panel_identity: std::sync::Arc::new(panel_identity),
+        }
+    }
+
+    /// The panel's hybrid identity keypair.
+    #[must_use]
+    pub fn panel_identity(&self) -> &IdentityKeypair {
+        &self.panel_identity
     }
 }
 
@@ -87,6 +127,8 @@ pub struct NodeAddress {
     pub data_listen_address: Option<String>,
     /// How the node's data port presents TLS.
     pub data_tls_mode: domain_nodes::DataTlsMode,
+    /// The node's active registered identity public keys.
+    pub identity: Option<IdentityPublic>,
 }
 
 impl NodeAddress {
@@ -102,6 +144,7 @@ impl NodeAddress {
 struct Cached {
     client: reqwest::Client,
     url: String,
+    session_url: String,
 }
 
 /// The panel's pooled connection to every node agent.
@@ -112,6 +155,7 @@ pub struct AgentPool {
     material: PkiMaterial,
     lookup: Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync>,
     connections: Mutex<HashMap<NodeId, Cached>>,
+    sessions: Arc<SessionCache>,
     poll_interval: Duration,
 }
 
@@ -130,8 +174,22 @@ impl AgentPool {
             material,
             lookup,
             connections: Mutex::new(HashMap::new()),
+            sessions: Arc::new(SessionCache::default()),
             poll_interval: Duration::from_millis(25),
         }
+    }
+
+    /// Share an E2EE session cache with the panel HTTP state.
+    #[must_use]
+    pub fn with_sessions(mut self, sessions: Arc<SessionCache>) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
+    /// The shared E2EE session cache.
+    #[must_use]
+    pub fn sessions(&self) -> &Arc<SessionCache> {
+        &self.sessions
     }
 
     /// Set how long the pool waits between reads of a running operation.
@@ -165,9 +223,11 @@ impl AgentPool {
         Ok(cached)
     }
 
-    /// Forget a node's connection, so the next call dials again.
+    /// Forget a node's connection and session, so the next call dials and
+    /// handshakes again.
     pub async fn forget(&self, node: NodeId) {
         self.connections.lock().await.remove(&node);
+        let _ = self.sessions.revoke_node(&node.to_string());
     }
 
     /// How many nodes currently hold a connection; used by tests and metrics.
@@ -208,11 +268,12 @@ impl AgentPool {
         Ok(Cached {
             client,
             url: format!("{}/v1/actions", address.uri()),
+            session_url: format!("{}/v1/session", address.uri()),
         })
     }
 
-    /// Post one action, retrying once on a fresh connection when the agent
-    /// restarted, and decode the answer's payload.
+    /// Post one action inside an E2EE session, retrying once on a fresh
+    /// connection and session when the agent restarted or the session expired.
     pub(crate) async fn action<T: Serialize>(
         &self,
         node: NodeId,
@@ -227,15 +288,13 @@ impl AgentPool {
         let body = serde_json::to_vec(&payload)
             .map_err(|error| DomainError::validation("action", error.to_string()))?;
 
-        let bytes = match self.post_once(node, &body).await? {
+        let bytes = match self.post_action_once(node, &body).await {
             Ok(bytes) => bytes,
-            Err(_error) => {
+            Err(error) => {
                 self.forget(node).await;
-                match self.post_once(node, &body).await? {
+                match self.post_action_once(node, &body).await {
                     Ok(bytes) => bytes,
-                    Err(error) => {
-                        return Err(DomainError::unavailable(format!("node agent: {error}")));
-                    }
+                    Err(_) => return Err(error),
                 }
             }
         };
@@ -243,29 +302,93 @@ impl AgentPool {
         decode_answer(action, &bytes)
     }
 
-    /// Post one action and return the response body, or the transport error.
-    async fn post_once(
-        &self,
-        node: NodeId,
-        body: &[u8],
-    ) -> Result<Result<Vec<u8>, reqwest::Error>, DomainError> {
+    async fn session(&self, node: NodeId) -> Result<Arc<Session>, DomainError> {
+        let now_ms = SystemClock.now().as_millisecond();
+        if let Some(session) = self
+            .sessions
+            .find_for_node_with_role(&node.to_string(), Some(pq_envelope::Role::Initiator))
+            && !session.is_expired(now_ms)
+        {
+            return Ok(session);
+        }
+        let address = self.address(node).await?;
+        let node_identity = address.identity.clone().ok_or_else(|| {
+            DomainError::unavailable("the node has no registered identity; enroll it first")
+        })?;
         let cached = self.connection(node).await?;
+        let (hello, pending) = pq_envelope::initiate(
+            self.material.panel_identity(),
+            &node_identity,
+            &node.to_string(),
+            now_ms,
+        )
+        .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let response = cached
+            .client
+            .post(&cached.session_url)
+            .json(&hello)
+            .send()
+            .await
+            .map_err(|error| DomainError::unavailable(format!("node E2EE handshake: {error}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(match status.as_u16() {
+                401 | 403 => DomainError::Forbidden,
+                _ => {
+                    DomainError::unavailable(format!("node E2EE handshake answered HTTP {status}"))
+                }
+            });
+        }
+        let reply: Reply = response.json().await.map_err(|error| {
+            DomainError::unavailable(format!("reading the node E2EE reply: {error}"))
+        })?;
+        let now_ms = SystemClock.now().as_millisecond();
+        let session = pending
+            .finish(&reply, &node_identity, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let session = Arc::new(session);
+        self.sessions.insert(Arc::clone(&session));
+        Ok(session)
+    }
+
+    async fn post_action_once(&self, node: NodeId, body: &[u8]) -> Result<Vec<u8>, DomainError> {
+        let session = self.session(node).await?;
+        let cached = self.connection(node).await?;
+        let now_ms = SystemClock.now().as_millisecond();
+        let request_id = pq_envelope::new_request_id();
+        let envelope = session
+            .seal(&request_id, body, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let encoded = envelope
+            .to_json()
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
         let response = cached
             .client
             .post(&cached.url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_vec())
+            .body(encoded)
             .send()
-            .await;
-        match response {
-            Ok(response) => {
-                let bytes = response.bytes().await.map_err(|error| {
-                    DomainError::unavailable(format!("reading the node answer: {error}"))
-                })?;
-                Ok(Ok(bytes.to_vec()))
-            }
-            Err(error) => Ok(Err(error)),
+            .await
+            .map_err(|error| {
+                DomainError::unavailable(format!("node agent: {}", error.without_url()))
+            })?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(|error| {
+            DomainError::unavailable(format!("reading the node answer: {error}"))
+        })?;
+        if !status.is_success() {
+            return Err(match status.as_u16() {
+                401 | 403 => DomainError::Forbidden,
+                _ => DomainError::unavailable(format!("node agent answered HTTP {status}")),
+            });
         }
+        let response_envelope = Envelope::from_json(&bytes)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let now_ms = SystemClock.now().as_millisecond();
+        let opened = session
+            .open_response(&response_envelope, &request_id, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        Ok(opened.plaintext)
     }
 
     /// Start one long-running action and return its operation id.
@@ -538,6 +661,11 @@ pub(crate) fn percent_to_centi(percent: f64) -> u32 {
 
 #[async_trait]
 impl NodeGateway for AgentPool {
+    async fn revoke_sessions(&self, node: NodeId) -> Result<(), DomainError> {
+        self.forget(node).await;
+        Ok(())
+    }
+
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
         let info: agent_api::NodeInfo = decode(
             actions::NODE_INFO,
@@ -811,8 +939,7 @@ impl NodeGateway for AgentPool {
     }
 
     /// Console bytes travel on the node's data port, not on the action
-    /// endpoint; the panel relay connects to that port with its own client
-    /// certificate.
+    /// endpoint; the panel relay opens a data-port E2EE session.
     async fn open_console(
         &self,
         node: NodeId,

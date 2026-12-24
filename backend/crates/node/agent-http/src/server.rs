@@ -8,6 +8,7 @@ use agent_core::reconcile::ConfigReconciler;
 use agent_core::status::StatusProvider;
 use agent_core::{InstanceFirewallProvider, ProviderRegistry, TicketManager, TransferVerifier};
 use axum::Router;
+use axum::response::IntoResponse as _;
 use leaf_kernel::clock::{Clock, SystemClock};
 use tokio::sync::watch;
 
@@ -36,6 +37,7 @@ pub struct ActionServer {
     pub(crate) container_root: PathBuf,
     pub(crate) game_ports: Option<Arc<dyn GamePortOwnership>>,
     pub(crate) data_endpoint_watch: Option<watch::Sender<Option<DataEndpoint>>>,
+    pub(crate) e2ee: Option<Arc<crate::e2ee::NodeE2ee>>,
 }
 
 impl ActionServer {
@@ -68,7 +70,21 @@ impl ActionServer {
             container_root: PathBuf::from("/"),
             game_ports: None,
             data_endpoint_watch: None,
+            e2ee: None,
         }
+    }
+
+    /// Attach the node's E2EE identity and session state.
+    #[must_use]
+    pub fn with_e2ee(mut self, e2ee: Arc<crate::e2ee::NodeE2ee>) -> Self {
+        self.e2ee = Some(e2ee);
+        self
+    }
+
+    /// The node's E2EE state, when configured.
+    #[must_use]
+    pub fn e2ee(&self) -> Option<&Arc<crate::e2ee::NodeE2ee>> {
+        self.e2ee.as_ref()
     }
 
     /// The provider registry behind this server.
@@ -205,6 +221,7 @@ impl ActionServer {
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/readyz", axum::routing::get(ready))
+            .route("/v1/session", axum::routing::post(handle_session))
             .route("/v1/actions", axum::routing::post(handle_action))
             .with_state(Arc::clone(self))
     }
@@ -217,20 +234,123 @@ async fn ready() -> impl axum::response::IntoResponse {
     )
 }
 
+async fn handle_session(
+    axum::extract::State(server): axum::extract::State<Arc<ActionServer>>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    let Some(e2ee) = server.e2ee.as_ref() else {
+        return encode_answer(
+            axum::http::StatusCode::FORBIDDEN,
+            &ActionResponse::failure(
+                agent_api::ErrorCode::Forbidden,
+                "E2EE is not configured".to_owned(),
+            ),
+        );
+    };
+    let hello: pq_envelope::Hello = match serde_json::from_slice(&body) {
+        Ok(hello) => hello,
+        Err(error) => {
+            return encode_answer(
+                axum::http::StatusCode::BAD_REQUEST,
+                &ActionResponse::failure(agent_api::ErrorCode::Validation, error.to_string()),
+            );
+        }
+    };
+    match e2ee.handshake(&hello) {
+        Ok(reply) => match serde_json::to_vec(&reply) {
+            Ok(bytes) => (
+                axum::http::StatusCode::OK,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("application/json"),
+                )],
+                bytes,
+            )
+                .into_response(),
+            Err(error) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("encoding the handshake reply failed: {error}"),
+            )
+                .into_response(),
+        },
+        Err(error) => encode_answer(
+            axum::http::StatusCode::FORBIDDEN,
+            &ActionResponse::failure(agent_api::ErrorCode::Forbidden, error.to_string()),
+        ),
+    }
+}
+
 async fn handle_action(
     axum::extract::State(server): axum::extract::State<Arc<ActionServer>>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    match ActionRequest::from_json(&body) {
-        Ok(request) => {
-            let answer = server.dispatch(&request).await;
-            encode_answer(axum::http::StatusCode::OK, &answer)
-        }
+    let Some(e2ee) = server.e2ee.as_ref() else {
+        return encode_answer(
+            axum::http::StatusCode::FORBIDDEN,
+            &ActionResponse::failure(
+                agent_api::ErrorCode::Forbidden,
+                "E2EE is not configured".to_owned(),
+            ),
+        );
+    };
+    let envelope = match pq_envelope::Envelope::from_json(&body) {
+        Ok(envelope) => envelope,
         Err(error) => {
-            let answer =
-                ActionResponse::failure(agent_api::ErrorCode::Validation, error.to_string());
-            encode_answer(axum::http::StatusCode::BAD_REQUEST, &answer)
+            return encode_answer(
+                axum::http::StatusCode::BAD_REQUEST,
+                &ActionResponse::failure(agent_api::ErrorCode::Validation, error.to_string()),
+            );
         }
+    };
+    let (session, opened) = match e2ee.open(&envelope) {
+        Ok(opened) => opened,
+        Err(error) => {
+            return encode_answer(
+                axum::http::StatusCode::FORBIDDEN,
+                &ActionResponse::failure(agent_api::ErrorCode::Forbidden, error.to_string()),
+            );
+        }
+    };
+    let (status, answer) = match ActionRequest::from_json(&opened.plaintext) {
+        Ok(request) => (axum::http::StatusCode::OK, server.dispatch(&request).await),
+        Err(error) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            ActionResponse::failure(agent_api::ErrorCode::Validation, error.to_string()),
+        ),
+    };
+    let Ok(answer_bytes) = answer.to_json() else {
+        return encode_answer(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &ActionResponse::failure(
+                agent_api::ErrorCode::Internal,
+                "encoding the answer failed".to_owned(),
+            ),
+        );
+    };
+    let sealed = match session.seal_response(&opened.request_id, &answer_bytes, e2ee.now_ms()) {
+        Ok(sealed) => sealed,
+        Err(error) => {
+            return encode_answer(
+                axum::http::StatusCode::FORBIDDEN,
+                &ActionResponse::failure(agent_api::ErrorCode::Forbidden, error.to_string()),
+            );
+        }
+    };
+    match sealed.to_json() {
+        Ok(bytes) => (
+            status,
+            [(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/json"),
+            )],
+            bytes,
+        )
+            .into_response(),
+        Err(error) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("encoding the sealed answer failed: {error}"),
+        )
+            .into_response(),
     }
 }
 

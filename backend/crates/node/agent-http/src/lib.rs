@@ -5,6 +5,7 @@ pub mod actions;
 pub mod configure;
 pub mod convert;
 pub mod data_port;
+pub mod e2ee;
 pub mod error;
 pub mod operations;
 pub mod placement;
@@ -18,6 +19,7 @@ use tls::TlsListener;
 use tokio::net::TcpListener;
 
 pub use data_port::{RunningDataPort, start_data_port, supervise_data_port};
+pub use e2ee::NodeE2ee;
 pub use server::ActionServer;
 pub use system::{NodeIdentity, NodeStatsSource, NodeSystemSource};
 pub use tls::{ControlTls, TlsError};

@@ -8,6 +8,7 @@ pub mod activity;
 pub mod backup_store;
 pub mod backups;
 pub mod console;
+pub mod e2ee;
 pub mod exec;
 pub mod files;
 pub mod firewall;
@@ -49,6 +50,7 @@ pub use backup_store::{
     run_backup_store_contract,
 };
 pub use console::{ConsoleProvider, VncSession};
+pub use e2ee::{E2eeAnswer, NodeE2eeClient};
 pub use exec::{ExecOutput, ExecProvider};
 pub use files::{
     DEFAULT_READ_LIMIT_BYTES, DEFAULT_UPLOAD_LIMIT_BYTES, FileContent, FileEntry, FileError,

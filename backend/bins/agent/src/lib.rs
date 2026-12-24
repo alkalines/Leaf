@@ -17,15 +17,17 @@ use agent_api::{
 };
 use agent_core::status::StatusProvider;
 use agent_core::{
-    MockInstanceFirewall, MockProvider, MockStatusProvider, ProviderRegistry, TicketManager,
+    MockInstanceFirewall, MockProvider, MockStatusProvider, NodeE2eeClient, ProviderRegistry,
+    TicketManager,
 };
 use agent_http::{
-    ActionServer, ControlTls, NodeIdentity, WingsCredentials, serve_control_with_shutdown,
+    ActionServer, ControlTls, NodeE2ee, NodeIdentity, WingsCredentials, serve_control_with_shutdown,
 };
 use anyhow::{Context, bail};
 use leaf_config::AgentConfig;
 use leaf_kernel::clock::SystemClock;
 use leaf_telemetry::LogBuffer;
+use pq_envelope::{IdentityKeypair, IdentityPublic, NodeBinding, SealedBootstrap, SessionCache};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -63,20 +65,73 @@ async fn serve(config: AgentConfig, logs: Arc<LogBuffer>) -> anyhow::Result<()> 
 const NODE_CERT_FILE: &str = "node.pem";
 const NODE_KEY_FILE: &str = "node-key.pem";
 const CA_FILE: &str = "ca.pem";
+const IDENTITY_FILE: &str = "identity.json";
+const BINDING_FILE: &str = "node-binding.json";
+const ENROLL_REQUEST_PURPOSE: &str = "enroll-request";
+const ENROLL_RESPONSE_PURPOSE: &str = "enroll-response";
 
-#[derive(Debug)]
+#[derive(Debug, serde::Deserialize)]
 struct EnrollmentResponse {
-    certificate_pem: String,
-    ca_pem: String,
+    sealed: SealedBootstrap,
 }
 
-async fn ensure_node_certificate(config: &AgentConfig) -> anyhow::Result<()> {
+#[derive(Debug, serde::Deserialize)]
+struct EnrollmentPayload {
+    certificate_pem: String,
+    ca_pem: String,
+    binding: NodeBinding,
+}
+
+fn ensure_node_identity(config: &AgentConfig) -> anyhow::Result<IdentityKeypair> {
+    let pki = Path::new(&config.pki_dir);
+    let path = pki.join(IDENTITY_FILE);
+    if path.exists() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .with_context(|| format!("reading {}", path.display()))?
+                .permissions()
+                .mode()
+                & 0o777;
+            if mode & 0o077 != 0 {
+                bail!("{} has permissions {mode:o}; expected 0600", path.display());
+            }
+        }
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        return IdentityKeypair::from_secret(&text)
+            .context("decoding the node identity private key");
+    }
+    std::fs::create_dir_all(pki).with_context(|| format!("creating {}", pki.display()))?;
+    let identity = IdentityKeypair::generate().context("generating the node identity")?;
+    let secret = identity
+        .encode_secret()
+        .context("encoding the node identity")?;
+    write_private(&path, &secret)?;
+    Ok(identity)
+}
+
+async fn ensure_node_certificate(
+    config: &AgentConfig,
+) -> anyhow::Result<(IdentityKeypair, NodeBinding)> {
+    let panel_identity = config
+        .panel_identity
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("node config is missing panel_identity"))?;
+    let identity = ensure_node_identity(config)?;
     let pki = Path::new(&config.pki_dir);
     let cert_path = pki.join(NODE_CERT_FILE);
     let key_path = pki.join(NODE_KEY_FILE);
     let ca_path = pki.join(CA_FILE);
-    if cert_path.exists() && key_path.exists() && ca_path.exists() {
-        return Ok(());
+    let binding_path = pki.join(BINDING_FILE);
+    if cert_path.exists() && key_path.exists() && ca_path.exists() && binding_path.exists() {
+        let text = std::fs::read_to_string(&binding_path)
+            .with_context(|| format!("reading {}", binding_path.display()))?;
+        let binding: NodeBinding =
+            serde_json::from_str(&text).context("decoding the node identity binding")?;
+        verify_binding(panel_identity, &binding, &config.node_id, &identity)?;
+        return Ok((identity, binding));
     }
     if config.node_id.trim().is_empty()
         || config.token_id.trim().is_empty()
@@ -90,6 +145,15 @@ async fn ensure_node_certificate(config: &AgentConfig) -> anyhow::Result<()> {
     std::fs::create_dir_all(pki).with_context(|| format!("creating {}", pki.display()))?;
 
     let generated = pki::generate_csr(&config.node_id).context("generating the node CSR")?;
+    let request = json!({
+        "token": config.bearer(),
+        "csr_pem": generated.csr_pem,
+        "identity": identity.public(),
+    });
+    let request_bytes = serde_json::to_vec(&request).context("encoding the enrollment request")?;
+    let sealed_request =
+        pq_envelope::seal_bootstrap(panel_identity.kem(), ENROLL_REQUEST_PURPOSE, &request_bytes)
+            .context("sealing the enrollment request")?;
     let client = panel_client(config)?;
     let url = format!(
         "{}/api/v1/nodes/{}/enroll",
@@ -98,14 +162,7 @@ async fn ensure_node_certificate(config: &AgentConfig) -> anyhow::Result<()> {
     );
     let response = client
         .post(&url)
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", config.bearer()),
-        )
-        .json(&json!({
-            "token": config.bearer(),
-            "csr_pem": generated.csr_pem,
-        }))
+        .json(&json!({ "sealed": sealed_request }))
         .send()
         .await
         .with_context(|| format!("enrolling with the panel at {url}"))?;
@@ -114,22 +171,50 @@ async fn ensure_node_certificate(config: &AgentConfig) -> anyhow::Result<()> {
         let body = response.text().await.unwrap_or_default();
         bail!("the panel refused node enrollment with {status}: {body}");
     }
-    let enrollment_value: Value = response
+    let enrollment: EnrollmentResponse = response
         .json()
         .await
         .context("reading the node enrollment response")?;
-    let enrollment = EnrollmentResponse {
-        certificate_pem: string_field(&enrollment_value, "certificate_pem")?,
-        ca_pem: string_field(&enrollment_value, "ca_pem")?,
-    };
-    if enrollment.ca_pem.trim() != config.ca_certificate.trim() {
+    let plaintext =
+        pq_envelope::open_bootstrap(identity.kem(), ENROLL_RESPONSE_PURPOSE, &enrollment.sealed)
+            .context("opening the sealed enrollment response")?;
+    let payload: EnrollmentPayload =
+        serde_json::from_slice(&plaintext).context("decoding the enrollment response")?;
+    if payload.ca_pem.trim() != config.ca_certificate.trim() {
         bail!("the panel CA certificate does not match the node config");
     }
+    verify_binding(panel_identity, &payload.binding, &config.node_id, &identity)?;
+
     write_private(&key_path, &generated.key_pem)?;
-    std::fs::write(&cert_path, enrollment.certificate_pem.as_bytes())
+    std::fs::write(&cert_path, payload.certificate_pem.as_bytes())
         .with_context(|| format!("writing {}", cert_path.display()))?;
     std::fs::write(&ca_path, config.ca_certificate.as_bytes())
         .with_context(|| format!("writing {}", ca_path.display()))?;
+    std::fs::write(
+        &binding_path,
+        serde_json::to_vec(&payload.binding).context("encoding the node binding")?,
+    )
+    .with_context(|| format!("writing {}", binding_path.display()))?;
+    Ok((identity, payload.binding))
+}
+
+fn verify_binding(
+    panel: &IdentityPublic,
+    binding: &NodeBinding,
+    node_id: &str,
+    identity: &IdentityKeypair,
+) -> anyhow::Result<()> {
+    pq_envelope::verify_node_binding(panel, binding)
+        .context("the panel-signed node binding does not verify with the pinned panel identity")?;
+    if binding.node_id.as_str() != node_id {
+        bail!(
+            "the panel signed a binding for node {} but this node is {node_id}",
+            binding.node_id
+        );
+    }
+    if binding.identity != identity.public() {
+        bail!("the panel-signed binding does not match this node's identity");
+    }
     Ok(())
 }
 
@@ -154,27 +239,20 @@ fn panel_client(config: &AgentConfig) -> anyhow::Result<reqwest::Client> {
     builder.build().context("building the panel HTTP client")
 }
 
-async fn fetch_desired_config(config: AgentConfig, server: Arc<ActionServer>) {
-    if config.token_id.trim().is_empty() || config.token.trim().is_empty() {
-        return;
+async fn fetch_desired_config(
+    client: Arc<NodeE2eeClient>,
+    config: AgentConfig,
+    server: Arc<ActionServer>,
+) {
+    if let Err(error) = client.report_reset().await {
+        tracing::warn!(%error, "reporting the node reset to the panel failed");
     }
-    let client = match panel_client(&config) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::error!(%error, "cannot build the panel client for the node configuration");
-            return;
-        }
-    };
-    let url = format!(
-        "{}/api/v1/node-agent/nodes/{}/configuration",
-        config.panel_url.trim_end_matches('/'),
-        config.node_id
-    );
+    let path = format!("/api/v1/node-agent/nodes/{}/configuration", config.node_id);
     loop {
-        match client.get(&url).bearer_auth(config.bearer()).send().await {
-            Ok(response) if response.status().is_success() => {
-                match response.json::<Value>().await {
-                    Ok(view) => match desired_node_config(view, &config) {
+        match client.get(&path).await {
+            Ok(answer) if answer.is_success() => {
+                match serde_json::from_slice::<Value>(&answer.body) {
+                    Ok(view) => match desired_node_config(&view, &config) {
                         Ok(desired) => match server.apply_node_config(desired).await {
                             Ok(_) => {
                                 tracing::info!("desired node configuration applied");
@@ -202,9 +280,9 @@ async fn fetch_desired_config(config: AgentConfig, server: Arc<ActionServer>) {
                     }
                 }
             }
-            Ok(response) => {
+            Ok(answer) => {
                 tracing::warn!(
-                    status = %response.status(),
+                    status = %answer.status,
                     "the panel refused the node configuration read; retrying"
                 );
             }
@@ -216,8 +294,8 @@ async fn fetch_desired_config(config: AgentConfig, server: Arc<ActionServer>) {
     }
 }
 
-fn desired_node_config(value: Value, config: &AgentConfig) -> anyhow::Result<ApiNodeConfig> {
-    let id = string_field(&value, "id")?;
+fn desired_node_config(value: &Value, config: &AgentConfig) -> anyhow::Result<ApiNodeConfig> {
+    let id = string_field(value, "id")?;
     if id != config.node_id {
         bail!(
             "the panel returned configuration for node {} but this node is {}",
@@ -226,9 +304,9 @@ fn desired_node_config(value: Value, config: &AgentConfig) -> anyhow::Result<Api
         );
     }
     let data_roots: agent_api::DataRoots =
-        serde_json::from_value(field(&value, "data_roots")?.clone())
+        serde_json::from_value(field(value, "data_roots")?.clone())
             .context("decoding node data roots")?;
-    let data_endpoint = desired_data_endpoint(field(&value, "data_endpoint")?)?;
+    let data_endpoint = desired_data_endpoint(field(value, "data_endpoint")?)?;
     let storage_locations: Vec<ApiStorageLocation> = serde_json::from_value(
         value
             .get("storage_locations")
@@ -241,24 +319,24 @@ fn desired_node_config(value: Value, config: &AgentConfig) -> anyhow::Result<Api
             .context("decoding node Incus configuration")?;
     Ok(ApiNodeConfig {
         node_id: id,
-        name: string_field(&value, "name")?,
-        hostname: string_field(&value, "hostname")?,
-        port: u16_field(&value, "port")?,
-        scheme: string_field(&value, "scheme")?,
-        behind_proxy: bool_field(&value, "behind_proxy").unwrap_or(false),
-        daemon_listen_port: u16_field(&value, "daemon_listen_port")?,
-        daemon_connect_port: u16_field(&value, "daemon_connect_port")?,
-        daemon_sftp_port: u16_field(&value, "daemon_sftp_port")?,
-        sftp_alias: optional_string_field(&value, "sftp_alias"),
-        base_directory: string_field(&value, "base_directory")?,
+        name: string_field(value, "name")?,
+        hostname: string_field(value, "hostname")?,
+        port: u16_field(value, "port")?,
+        scheme: string_field(value, "scheme")?,
+        behind_proxy: bool_field(value, "behind_proxy").unwrap_or(false),
+        daemon_listen_port: u16_field(value, "daemon_listen_port")?,
+        daemon_connect_port: u16_field(value, "daemon_connect_port")?,
+        daemon_sftp_port: u16_field(value, "daemon_sftp_port")?,
+        sftp_alias: optional_string_field(value, "sftp_alias"),
+        base_directory: string_field(value, "base_directory")?,
         data_roots,
         data_endpoint,
-        allowed_storage_parents: string_vec_field(&value, "allowed_storage_parents"),
+        allowed_storage_parents: string_vec_field(value, "allowed_storage_parents"),
         storage_locations,
-        upload_size_bytes: u64_field(&value, "upload_size_bytes").unwrap_or(0),
-        public: bool_field(&value, "public").unwrap_or(false),
-        description: optional_string_field(&value, "description"),
-        tags: string_vec_field(&value, "tags"),
+        upload_size_bytes: u64_field(value, "upload_size_bytes").unwrap_or(0),
+        public: bool_field(value, "public").unwrap_or(false),
+        description: optional_string_field(value, "description"),
+        tags: string_vec_field(value, "tags"),
         incus,
         wings: WingsConfig::default(),
     })
@@ -338,14 +416,13 @@ fn string_vec_field(value: &Value, key: &str) -> Vec<String> {
     value
         .get(key)
         .and_then(Value::as_array)
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// A running mock or real agent whose listener can be stopped from a test.
@@ -403,7 +480,11 @@ pub async fn start_agent(
     config: AgentConfig,
     logs: Arc<LogBuffer>,
 ) -> anyhow::Result<RunningAgent> {
-    ensure_node_certificate(&config).await?;
+    let (identity, _binding) = ensure_node_certificate(&config).await?;
+    let panel_identity = config
+        .panel_identity
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("node config is missing panel_identity"))?;
     let tls = ControlTls::from_paths(
         &Path::new(&config.pki_dir).join(NODE_CERT_FILE),
         &Path::new(&config.pki_dir).join(NODE_KEY_FILE),
@@ -416,6 +497,17 @@ pub async fn start_agent(
             config.pki_dir
         )
     })?;
+    let panel_http = panel_client(&config).context("building the panel HTTP client")?;
+    let e2ee_client = Arc::new(
+        NodeE2eeClient::new(
+            config.panel_url.clone(),
+            config.node_id.clone(),
+            Arc::new(identity.clone()),
+            panel_identity.clone(),
+            Arc::new(SystemClock),
+        )
+        .with_http_client(panel_http),
+    );
 
     let (registry, status_providers, reconciler, game_ports) = match config.provider.as_str() {
         "mock" => {
@@ -427,7 +519,7 @@ pub async fn start_agent(
             (registry, status, None, None)
         }
         "real" => {
-            let real = providers::registry(&config)?;
+            let real = providers::registry(&config, &e2ee_client)?;
             (
                 real.registry,
                 real.status_providers,
@@ -444,8 +536,12 @@ pub async fn start_agent(
         spawn_upnp(&config, Arc::clone(&firewall))?;
     }
 
-    let secret = node_secret(&config);
-    let tickets = Arc::new(TicketManager::new(secret, Arc::new(SystemClock)));
+    let ticket_key = pq_envelope::derive_node_ticket_key(&identity)
+        .context("deriving the node data-port ticket key")?;
+    let tickets = Arc::new(TicketManager::new(
+        ticket_key.to_vec(),
+        Arc::new(SystemClock),
+    ));
     let wings_config_path = std::env::var("AGENT_WINGS_CONFIG_PATH")
         .map_or_else(|_| PathBuf::from("/etc/pelican/config.yml"), PathBuf::from);
     let wings_credentials = WingsCredentials {
@@ -476,6 +572,13 @@ pub async fn start_agent(
         (None, None)
     };
 
+    let e2ee = Arc::new(NodeE2ee::new(
+        config.node_id.clone(),
+        Arc::new(identity.clone()),
+        panel_identity.clone(),
+        Arc::new(SessionCache::default()),
+        Arc::new(SystemClock),
+    ));
     let mut server = ActionServer::new(
         registry,
         NodeIdentity {
@@ -489,12 +592,15 @@ pub async fn start_agent(
         Arc::new(host::HostSystem::new(&config, logs)),
     )
     .with_firewall(firewall)
-    .with_transfer_verifier(Arc::new(agent_core::TransferVerifier::system(
-        config.signed_url_secret.clone().into_bytes(),
+    .with_transfer_verifier(Arc::new(agent_core::TransferVerifier::new(
+        panel_identity.signing().clone(),
+        config.node_id.clone(),
+        Arc::new(SystemClock),
         config.upload_limit_bytes,
     )))
     .with_upload_limit_bytes(config.upload_limit_bytes)
     .with_ticket_manager(tickets)
+    .with_e2ee(Arc::clone(&e2ee))
     .with_wings_config_path(wings_config_path)
     .with_wings_credentials(wings_credentials)
     .with_wings_updates(wings_updates_tx)
@@ -510,6 +616,7 @@ pub async fn start_agent(
     }
     let server = Arc::new(server);
     let config_join = Some(tokio::spawn(fetch_desired_config(
+        Arc::clone(&e2ee_client),
         config.clone(),
         Arc::clone(&server),
     )));
@@ -575,11 +682,6 @@ fn spawn_upnp(
         }
     });
     Ok(())
-}
-
-fn node_secret(config: &AgentConfig) -> Vec<u8> {
-    let key_path = Path::new(&config.pki_dir).join(NODE_KEY_FILE);
-    std::fs::read(key_path).unwrap_or_else(|_| config.signed_url_secret.clone().into_bytes())
 }
 
 /// The node firewall for this agent: deterministic in mock mode, nftables for
@@ -673,4 +775,35 @@ fn read_cpu_percent() -> Option<f64> {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
 
     Some(load / f64::from(u32::try_from(cores).unwrap_or(1)) * 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding_for(panel: &IdentityKeypair, node: &IdentityKeypair, node_id: &str) -> NodeBinding {
+        pq_envelope::sign_node_binding(panel, node_id, &node.public(), 1_766_400_000_000)
+            .expect("binding")
+    }
+
+    #[test]
+    fn a_binding_signed_by_another_panel_is_refused() {
+        let panel = IdentityKeypair::generate().expect("panel");
+        let other = IdentityKeypair::generate().expect("other panel");
+        let node = IdentityKeypair::generate().expect("node");
+        let binding = binding_for(&panel, &node, "node-1");
+        let error = verify_binding(&other.public(), &binding, "node-1", &node)
+            .expect_err("another panel is refused");
+        assert!(error.to_string().contains("does not verify"), "{error}");
+    }
+
+    #[test]
+    fn a_binding_for_another_node_or_identity_is_refused() {
+        let panel = IdentityKeypair::generate().expect("panel");
+        let node = IdentityKeypair::generate().expect("node");
+        let other_node = IdentityKeypair::generate().expect("other node");
+        let binding = binding_for(&panel, &node, "node-1");
+        assert!(verify_binding(&panel.public(), &binding, "node-2", &node).is_err());
+        assert!(verify_binding(&panel.public(), &binding, "node-1", &other_node).is_err());
+    }
 }

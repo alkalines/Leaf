@@ -37,6 +37,7 @@ domain-settings.workspace = true
 domain-sso.workspace = true
 db-entities.workspace = true
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true

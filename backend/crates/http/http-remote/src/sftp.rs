@@ -3,7 +3,6 @@
 use app_access::{SftpLoginOutcome, SftpLoginRequest};
 use axum::Json;
 use axum::extract::State;
-use axum::http::HeaderMap;
 use domain_audit::{ActivityDraft, AuditEvent, AuditOutcome};
 use http_core::{ApiError, AppState};
 use leaf_kernel::id::NodeId;
@@ -37,10 +36,10 @@ fn default_kind() -> String {
 #[utoipa::path(post, path = "/api/remote/sftp/auth", operation_id = "remotePostSftpAuth", request_body = SftpRequest, responses((status = 200, body = serde_json::Value), (status = 401, description = "invalid credentials"), (status = 403, description = "refused"), (status = 429, description = "throttled")))]
 pub(crate) async fn post_sftp_auth(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Json(request): Json<SftpRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let outcome = state
         .subusers
         .authenticate_sftp(

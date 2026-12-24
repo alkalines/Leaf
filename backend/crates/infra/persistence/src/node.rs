@@ -175,10 +175,6 @@ impl NodeRepository for PgNodeRepository {
 }
 
 /// Map a row onto the domain entity, validating the values it stores.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the row-to-entity mapping restores every node column in one place"
-)]
 fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     let port = u16::try_from(row.port)
         .map_err(|_| DomainError::validation("port", "outside 1..=65535"))?;

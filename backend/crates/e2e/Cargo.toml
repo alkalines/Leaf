@@ -41,6 +41,7 @@ agent-client.workspace = true
 agent-core = { workspace = true, features = ["mock"] }
 agent-http.workspace = true
 pki.workspace = true
+pq-envelope.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true

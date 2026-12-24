@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeDeploymentPorts, NodeService};
 use domain_audit::{AuditContext, AuditSink};
-use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::fakes::{
+    FakeNodeCertificateAuthority, FakeNodeGateway, FakePanelIdentity,
+    InMemoryNodeIdentityRepository, InMemoryNodeRepository,
+};
 use domain_nodes::snapshot::{
     LocationSnapshot, PoolSnapshot, ReportedInstance, SnapshotReadings, StatusSnapshot,
     StorageLocationKind, StorageLocationPurpose,
@@ -43,6 +46,10 @@ impl Clock for ManualClock {
     }
 }
 
+fn identities() -> Arc<InMemoryNodeIdentityRepository> {
+    Arc::new(InMemoryNodeIdentityRepository::default())
+}
+
 fn node_service(
     clock: Arc<ManualClock>,
 ) -> (
@@ -61,7 +68,8 @@ fn node_service(
         clock,
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
 
     (service, nodes, servers)
 }
@@ -70,6 +78,7 @@ fn deployment_ports() -> NodeDeploymentPorts {
     NodeDeploymentPorts {
         authority: Arc::new(FakeNodeCertificateAuthority::new()),
         cipher: Arc::new(ReverseCipher),
+        panel_identity: Arc::new(FakePanelIdentity::new()),
         panel_url: "https://panel.example.com".to_owned(),
     }
 }
@@ -379,7 +388,8 @@ async fn probing_a_node_asks_its_agent() {
         clock.clone(),
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
     let node = service_for_registration
         .register(context(), new_node("node-a"))
         .await
@@ -394,7 +404,8 @@ async fn probing_a_node_asks_its_agent() {
         clock,
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
 
     let info = service.probe(node.id()).await.expect("the agent answers");
 
@@ -638,7 +649,8 @@ async fn service_with_node_at(
         clock,
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
 
     (service, gateway, node)
 }
@@ -725,10 +737,12 @@ fn service_with(
         NodeDeploymentPorts {
             authority,
             cipher: Arc::new(ReverseCipher),
+            panel_identity: Arc::new(FakePanelIdentity::new()),
             panel_url: "https://panel.example.com".to_owned(),
         },
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
     (service, nodes)
 }
 
@@ -774,6 +788,10 @@ async fn configuration_document_contains_address_ports_and_base_directory() {
     assert_eq!(document.base_directory, "/srv/leaf");
     assert_eq!(document.panel_url, "https://panel.example.com");
     assert_ne!(document.ca_certificate, "");
+    assert_eq!(
+        document.panel_identity.fingerprint(),
+        document.panel_identity.computed_fingerprint().as_str()
+    );
 }
 
 #[tokio::test]
@@ -836,6 +854,10 @@ async fn deployment_renders_config_yml_with_node_token_and_panel_ca() {
     assert!(yaml.contains("remote: https://panel.example.com"), "{yaml}");
     assert!(yaml.contains("ca_certificate: |"), "{yaml}");
     assert!(yaml.contains("fake-ca"), "{yaml}");
+    assert!(yaml.contains("panel_identity:"), "{yaml}");
+    assert!(yaml.contains("fingerprint:"), "{yaml}");
+    assert!(!yaml.contains("signing_ed25519"), "{yaml}");
+    assert!(!yaml.contains("kem_x25519"), "{yaml}");
     assert!(yaml.contains("api:\n  bind: 0.0.0.0:7171"), "{yaml}");
     assert!(yaml.contains("system:\n  pki_dir: /etc/leaf/pki"), "{yaml}");
     assert!(deployment.credential.starts_with("leafnode_"));
@@ -930,30 +952,159 @@ async fn node_token_signs_a_csr_and_can_enroll_again() {
         .credential
         .expect("a token");
 
+    let identity = pq_envelope::IdentityKeypair::generate()
+        .expect("node identity")
+        .public();
     let result = service
         .enroll(
             node.id(),
             &format!("{}.{token}", node.id()),
             "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----",
+            &identity,
         )
         .await
         .expect("the CSR is signed");
 
     assert!(result.certificate_pem.contains("node-a"));
     assert_eq!(result.ca_pem, authority.ca_pem());
+    let panel_identity = service
+        .configuration(node.id(), false)
+        .await
+        .expect("configuration")
+        .panel_identity;
+    pq_envelope::verify_node_binding(&panel_identity, &result.binding)
+        .expect("the panel signed the node binding");
+    let bound = service
+        .identity(node.id())
+        .await
+        .expect("lookup")
+        .expect("the node identity is bound");
+    assert_eq!(bound.identity(), &identity);
     let calls = authority.calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "node-a");
 
     let again = service
-        .enroll(node.id(), &token, "another-csr")
+        .enroll(node.id(), &token, "another-csr", &identity)
         .await
         .expect("enrollment is repeatable while the token is valid");
     assert!(again.certificate_pem.contains("node-a"));
     let wrong = service
-        .enroll(node.id(), "leafnode_wrong", "another-csr")
+        .enroll(node.id(), "leafnode_wrong", "another-csr", &identity)
         .await;
     assert!(matches!(wrong, Err(DomainError::Forbidden)));
+}
+
+#[tokio::test]
+async fn token_rotation_and_deletion_revoke_the_node_identity() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers")
+        .node;
+    let token = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a token");
+    let identity = pq_envelope::IdentityKeypair::generate()
+        .expect("node identity")
+        .public();
+    service
+        .enroll(node.id(), &token, "csr", &identity)
+        .await
+        .expect("enrolled");
+    assert!(service.identity(node.id()).await.expect("lookup").is_some());
+
+    service.rotate_credential(node.id()).await.expect("rotated");
+    assert!(service.identity(node.id()).await.expect("lookup").is_none());
+
+    let rotated = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a token");
+    service
+        .enroll(node.id(), &rotated, "csr", &identity)
+        .await
+        .expect("re-enrolled with the rotated token");
+    assert!(service.identity(node.id()).await.expect("lookup").is_some());
+    service.remove(context(), node.id()).await.expect("deleted");
+    assert!(service.identity(node.id()).await.expect("lookup").is_none());
+}
+
+#[tokio::test]
+async fn sealed_bootstrap_enrollment_returns_a_panel_signed_binding() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(context(), new_node("node-a"))
+        .await
+        .expect("registers")
+        .node;
+    let token = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a token");
+    let panel_identity = service
+        .configuration(node.id(), false)
+        .await
+        .expect("the document")
+        .panel_identity;
+    let node_identity = pq_envelope::IdentityKeypair::generate().expect("node identity");
+    let request = serde_json::json!({
+        "token": format!("{}.{token}", node.id()),
+        "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----",
+        "identity": node_identity.public(),
+    });
+    let sealed = pq_envelope::seal_bootstrap(
+        panel_identity.kem(),
+        "enroll-request",
+        &serde_json::to_vec(&request).expect("request json"),
+    )
+    .expect("sealed request");
+
+    let response = service
+        .enroll_bootstrap(node.id(), &sealed)
+        .await
+        .expect("sealed response");
+    let plaintext = pq_envelope::open_bootstrap(node_identity.kem(), "enroll-response", &response)
+        .expect("opened response");
+    let response: serde_json::Value = serde_json::from_slice(&plaintext).expect("response json");
+    assert!(
+        response["certificate_pem"]
+            .as_str()
+            .expect("certificate")
+            .contains("node-a")
+    );
+    let binding: pq_envelope::NodeBinding =
+        serde_json::from_value(response["binding"].clone()).expect("binding");
+    pq_envelope::verify_node_binding(&panel_identity, &binding).expect("binding verifies");
+    assert_eq!(binding.node_id, node.id().to_string());
+    assert_eq!(binding.identity, node_identity.public());
+    assert_eq!(
+        service
+            .identity(node.id())
+            .await
+            .expect("lookup")
+            .expect("bound")
+            .identity(),
+        &node_identity.public()
+    );
 }
 
 #[tokio::test]
@@ -1164,7 +1315,8 @@ async fn an_instance_the_panel_does_not_own_is_recorded_as_unmanaged() {
         clock,
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
 
     let reported = service.heartbeat(node.id()).await.expect("the node exists");
 
@@ -1210,7 +1362,8 @@ async fn node_creation_stores_configuration_without_pushing_before_enrollment() 
         clock,
         deployment_ports(),
         audit_sink(),
-    );
+    )
+    .with_identities(identities());
     let mut new = new_node("node-a");
     new.base_directory = Some("/srv/leaf".to_owned());
     new.allowed_storage_parents = Some(vec!["/data".to_owned()]);
@@ -1252,7 +1405,10 @@ async fn node_creation_stores_configuration_without_pushing_before_enrollment() 
     let outcome = service.register(context(), new).await.expect("registers");
 
     assert!(outcome.push_error.is_none());
-    assert!(gateway.pushed_configs().is_empty());
+    assert!(
+        gateway.pushed_configs().is_empty(),
+        "registration must not push configuration"
+    );
     assert_eq!(outcome.node.data_roots().volumes, "/srv/leaf/volumes");
     assert_eq!(outcome.node.data_roots().backups, "/srv/leaf/backups");
     assert_eq!(

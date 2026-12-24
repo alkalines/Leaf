@@ -1,5 +1,5 @@
 //! The browser-facing data port: console, VNC, and file transfers over a
-//! ticket or the panel's client certificate, never actions.
+//! browser ticket or a panel E2EE session, never actions.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -9,74 +9,62 @@ use std::sync::Arc;
 use crate::convert::file_entry_to_api;
 use crate::error::{action_error, file_error};
 use crate::server::ActionServer;
-use crate::tls::{TlsError, TlsListener, certificate_der, optional_client_server_config};
+use crate::tls::{TlsError, TlsListener, optional_client_server_config};
 use agent_api as api;
 use agent_core::TicketAction;
 use agent_core::files::{FileError, RootPath};
 use agent_core::provider::{ConsoleInput, ConsoleSession, ExternalId};
+use axum::Json;
 use axum::Router;
 use axum::extract::connect_info::Connected;
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path as AxumPath, Query, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::IncomingStream;
+use base64::Engine as _;
 use futures::{SinkExt, StreamExt};
+use leaf_kernel::clock::{Clock as _, SystemClock};
+use pq_envelope::{Envelope, Hello, Session, new_request_id, open_stream, seal_stream};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as UpstreamMessage;
 
-/// The peer certificates a data-port connection presented.
+/// The data-port connection metadata; the peer certificate alone is not
+/// trusted for relay access. Access comes from a signed browser ticket or an
+/// authenticated panel E2EE session.
 #[derive(Debug, Clone, Default)]
-pub struct DataPeer {
-    peer_certs: Vec<Vec<u8>>,
-}
+pub struct DataPeer;
 
 impl Connected<IncomingStream<'_, TcpListener>> for DataPeer {
     fn connect_info(_stream: IncomingStream<'_, TcpListener>) -> Self {
-        Self::default()
+        Self
     }
 }
 
 impl Connected<IncomingStream<'_, TlsListener>> for DataPeer {
-    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
-        Self {
-            peer_certs: stream.io().peer_certificates().to_vec(),
-        }
+    fn connect_info(_stream: IncomingStream<'_, TlsListener>) -> Self {
+        Self
     }
 }
 
 struct DataPortState {
     server: Arc<ActionServer>,
-    panel_certificate: Option<Vec<u8>>,
     upload_limit_bytes: u64,
 }
 
 impl DataPortState {
-    fn is_panel(&self, peer: &DataPeer) -> bool {
-        self.panel_certificate
-            .as_ref()
-            .is_some_and(|panel| peer.peer_certs.iter().any(|cert| cert == panel))
-    }
-
-    fn authorize(
+    fn verify_ticket(
         &self,
-        peer: &DataPeer,
         instance: &str,
         action: TicketAction,
         path: Option<&str>,
-        ticket: Option<&str>,
+        ticket: &str,
     ) -> Result<(), Response> {
-        if self.is_panel(peer) {
-            return Ok(());
-        }
         let Some(tickets) = &self.server.tickets else {
             return Err((StatusCode::FORBIDDEN, "tickets are not configured").into_response());
-        };
-        let Some(ticket) = ticket.filter(|ticket| !ticket.trim().is_empty()) else {
-            return Err((StatusCode::FORBIDDEN, "a ticket is required").into_response());
         };
         tickets
             .verify(ticket, instance, action, path)
@@ -89,15 +77,67 @@ impl DataPortState {
                 (status, error.to_string()).into_response()
             })
     }
+
+    fn panel_session(&self, session_id: Option<&str>) -> Result<Option<Arc<Session>>, Response> {
+        let Some(session_id) = session_id.filter(|id| !id.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(session_id)
+            .map_err(|_| (StatusCode::FORBIDDEN, "invalid session id").into_response())?;
+        let id: [u8; 16] = bytes
+            .try_into()
+            .map_err(|_| (StatusCode::FORBIDDEN, "invalid session id").into_response())?;
+        let Some(e2ee) = self.server.e2ee() else {
+            return Err((StatusCode::FORBIDDEN, "E2EE is not configured").into_response());
+        };
+        let session = e2ee
+            .sessions()
+            .get(&id)
+            .ok_or_else(|| (StatusCode::FORBIDDEN, "unknown session").into_response())?;
+        if session.role() != pq_envelope::Role::Responder
+            || session.node_id() != e2ee.node_id()
+            || session.peer_fingerprint() != e2ee.panel().fingerprint()
+        {
+            return Err((StatusCode::FORBIDDEN, "session is not the panel's").into_response());
+        }
+        Ok(Some(session))
+    }
 }
 
 fn router(state: Arc<DataPortState>) -> Router {
     Router::new()
+        .route("/v1/session", post(session_handshake))
         .route("/v1/console/{instance}", get(console))
         .route("/v1/vnc/{instance}", get(vnc))
         .route("/v1/files/{instance}/download", get(download))
         .route("/v1/files/{instance}/upload", post(upload))
         .with_state(state)
+}
+
+async fn session_handshake(
+    State(state): State<Arc<DataPortState>>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(e2ee) = state.server.e2ee() else {
+        return (StatusCode::FORBIDDEN, "E2EE is not configured").into_response();
+    };
+    let hello: Hello = match serde_json::from_slice(&body) {
+        Ok(hello) => hello,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    match e2ee.handshake(&hello) {
+        Ok(reply) => match serde_json::to_vec(&reply) {
+            Ok(bytes) => (
+                StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                bytes,
+            )
+                .into_response(),
+            Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+        },
+        Err(error) => (StatusCode::FORBIDDEN, error.to_string()).into_response(),
+    }
 }
 
 /// A running data-port listener.
@@ -128,7 +168,6 @@ pub async fn start_data_port(
     server: Arc<ActionServer>,
     endpoint: &api::DataEndpoint,
     ca_pem: Option<&str>,
-    panel_certificate_pem: Option<&str>,
 ) -> Result<RunningDataPort, TlsError> {
     let addr: SocketAddr = endpoint
         .listen_address
@@ -144,11 +183,9 @@ pub async fn start_data_port(
         path: PathBuf::from(&endpoint.listen_address),
         source,
     })?;
-    let panel_certificate = panel_certificate_pem.map(certificate_der).transpose()?;
     let state = Arc::new(DataPortState {
         upload_limit_bytes: server.upload_limit_bytes,
         server,
-        panel_certificate,
     });
     let app = router(state);
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
@@ -227,15 +264,7 @@ pub async fn supervise_data_port(
             Some(endpoint) => {
                 if running.is_none() {
                     let ca_pem = std::fs::read_to_string(pki_dir.join("ca.pem")).ok();
-                    let panel_pem = std::fs::read_to_string(pki_dir.join("panel.pem")).ok();
-                    match start_data_port(
-                        Arc::clone(&server),
-                        &endpoint,
-                        ca_pem.as_deref(),
-                        panel_pem.as_deref(),
-                    )
-                    .await
-                    {
+                    match start_data_port(Arc::clone(&server), &endpoint, ca_pem.as_deref()).await {
                         Ok(started) => {
                             tracing::info!(addr = %started.addr, "data port serving");
                             running = Some(started);
@@ -271,20 +300,41 @@ fn read(path: &str) -> Result<String, TlsError> {
     })
 }
 
+fn ticket_param(params: &HashMap<String, String>) -> Option<&str> {
+    params
+        .get("ticket")
+        .map(String::as_str)
+        .filter(|ticket| !ticket.trim().is_empty())
+}
+
+fn session_param(params: &HashMap<String, String>) -> Option<&str> {
+    params
+        .get("session_id")
+        .map(String::as_str)
+        .filter(|session| !session.trim().is_empty())
+}
+
 async fn console(
     State(state): State<Arc<DataPortState>>,
-    ConnectInfo(peer): ConnectInfo<DataPeer>,
     AxumPath(instance): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if let Err(response) = state.authorize(
-        &peer,
-        &instance,
-        TicketAction::Console,
-        None,
-        params.get("ticket").map(String::as_str),
-    ) {
+    let ticket = ticket_param(&params);
+    let panel_session = if ticket.is_none() {
+        match state.panel_session(session_param(&params)) {
+            Ok(Some(session)) => Some(session),
+            Ok(None) => {
+                return (StatusCode::FORBIDDEN, "a ticket or session is required").into_response();
+            }
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    if let Some(ticket) = ticket
+        && let Err(response) = state.verify_ticket(&instance, TicketAction::Console, None, ticket)
+    {
         return response;
     }
     let id = ExternalId::new(&instance);
@@ -296,7 +346,12 @@ async fn console(
         Ok(session) => session,
         Err(error) => return action_failure(&error),
     };
-    ws.on_upgrade(move |socket| bridge_console(socket, session))
+    match panel_session {
+        Some(crypto) => {
+            ws.on_upgrade(move |socket| bridge_console_sealed_session(socket, crypto, session))
+        }
+        None => ws.on_upgrade(move |socket| bridge_console(socket, session)),
+    }
 }
 
 async fn bridge_console(socket: WebSocket, session: ConsoleSession) {
@@ -335,20 +390,72 @@ async fn bridge_console(socket: WebSocket, session: ConsoleSession) {
     }
 }
 
+async fn bridge_console_sealed_session(
+    socket: WebSocket,
+    crypto: Arc<Session>,
+    session: ConsoleSession,
+) {
+    let ConsoleSession { output, input } = session;
+    let (mut sender, mut receiver) = socket.split();
+    let mut output = output;
+    loop {
+        tokio::select! {
+            message = receiver.next() => {
+                let bytes = match message {
+                    Some(Ok(WsMessage::Text(text))) => text.as_str().as_bytes().to_vec(),
+                    Some(Ok(WsMessage::Binary(bytes))) => bytes.to_vec(),
+                    Some(Ok(WsMessage::Close(_)) | Err(_)) | None => break,
+                    Some(Ok(_)) => continue,
+                };
+                let Ok(envelope) = Envelope::from_json(&bytes) else { break; };
+                let now_ms = SystemClock.now().as_millisecond();
+                let Ok(opened) = crypto.open(&envelope, now_ms) else { break; };
+                if input
+                    .send(ConsoleInput::Data(opened.plaintext))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            chunk = output.next() => {
+                match chunk {
+                    Some(bytes) => {
+                        let now_ms = SystemClock.now().as_millisecond();
+                        let Ok(envelope) = crypto.seal(&new_request_id(), &bytes, now_ms) else { break; };
+                        let Ok(text) = serde_json::to_string(&envelope) else { break; };
+                        if sender.send(WsMessage::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+}
+
 async fn vnc(
     State(state): State<Arc<DataPortState>>,
-    ConnectInfo(peer): ConnectInfo<DataPeer>,
     AxumPath(instance): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if let Err(response) = state.authorize(
-        &peer,
-        &instance,
-        TicketAction::Vnc,
-        None,
-        params.get("ticket").map(String::as_str),
-    ) {
+    let ticket = ticket_param(&params);
+    let panel_session = if ticket.is_none() {
+        match state.panel_session(session_param(&params)) {
+            Ok(Some(session)) => Some(session),
+            Ok(None) => {
+                return (StatusCode::FORBIDDEN, "a ticket or session is required").into_response();
+            }
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    if let Some(ticket) = ticket
+        && let Err(response) = state.verify_ticket(&instance, TicketAction::Vnc, None, ticket)
+    {
         return response;
     }
     let keymap = params
@@ -374,7 +481,10 @@ async fn vnc(
         format!("/{path}")
     };
     let upstream = format!("ws://{}:{}{}", session.host, session.port, path);
-    ws.on_upgrade(move |socket| bridge_vnc(socket, upstream))
+    match panel_session {
+        Some(crypto) => ws.on_upgrade(move |socket| bridge_vnc_sealed(socket, upstream, crypto)),
+        None => ws.on_upgrade(move |socket| bridge_vnc(socket, upstream)),
+    }
 }
 
 async fn bridge_vnc(socket: WebSocket, upstream_url: String) {
@@ -425,39 +535,129 @@ async fn bridge_vnc(socket: WebSocket, upstream_url: String) {
     }
 }
 
+async fn bridge_vnc_sealed(socket: WebSocket, upstream_url: String, crypto: Arc<Session>) {
+    let upstream = match tokio_tungstenite::connect_async(&upstream_url).await {
+        Ok((stream, _)) => stream,
+        Err(error) => {
+            tracing::warn!(%error, url = %upstream_url, "VNC upstream refused");
+            return;
+        }
+    };
+    let (mut client_sender, mut client_receiver) = socket.split();
+    let (mut upstream_sender, mut upstream_receiver) = upstream.split();
+    loop {
+        tokio::select! {
+            message = client_receiver.next() => {
+                let bytes = match message {
+                    Some(Ok(WsMessage::Text(text))) => text.as_str().as_bytes().to_vec(),
+                    Some(Ok(WsMessage::Binary(bytes))) => bytes.to_vec(),
+                    Some(Ok(WsMessage::Close(_)) | Err(_)) | None => break,
+                    Some(Ok(_)) => continue,
+                };
+                let Ok(envelope) = Envelope::from_json(&bytes) else { break; };
+                let now_ms = SystemClock.now().as_millisecond();
+                let Ok(opened) = crypto.open(&envelope, now_ms) else { break; };
+                if upstream_sender
+                    .send(UpstreamMessage::binary(opened.plaintext))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            message = upstream_receiver.next() => {
+                let plaintext = match message {
+                    Some(Ok(UpstreamMessage::Text(text))) => text.as_str().as_bytes().to_vec(),
+                    Some(Ok(UpstreamMessage::Binary(bytes))) => bytes.to_vec(),
+                    Some(Ok(UpstreamMessage::Close(_)) | Err(_)) | None => break,
+                    Some(Ok(_)) => continue,
+                };
+                let now_ms = SystemClock.now().as_millisecond();
+                let Ok(envelope) = crypto.seal(&new_request_id(), &plaintext, now_ms) else { break; };
+                let Ok(text) = serde_json::to_string(&envelope) else { break; };
+                if client_sender.send(WsMessage::Text(text.into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PathRequest {
+    path: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SealedUpload {
+    path: String,
+    frames: Vec<Envelope>,
+}
+
 async fn download(
     State(state): State<Arc<DataPortState>>,
-    ConnectInfo(peer): ConnectInfo<DataPeer>,
     AxumPath(instance): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
 ) -> Response {
+    let id = ExternalId::new(&instance);
+    if let Some(session_id) = session_param(&params) {
+        let session = match state.panel_session(Some(session_id)) {
+            Ok(Some(session)) => session,
+            Ok(None) => return (StatusCode::FORBIDDEN, "unknown session").into_response(),
+            Err(response) => return response,
+        };
+        let now_ms = SystemClock.now().as_millisecond();
+        let envelope = match Envelope::from_json(&body) {
+            Ok(envelope) => envelope,
+            Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+        };
+        let opened = match session.open(&envelope, now_ms) {
+            Ok(opened) => opened,
+            Err(error) => return (StatusCode::FORBIDDEN, error.to_string()).into_response(),
+        };
+        let request: PathRequest = match serde_json::from_slice(&opened.plaintext) {
+            Ok(request) => request,
+            Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+        };
+        let path = match RootPath::parse(&request.path) {
+            Ok(path) => path,
+            Err(error) => return file_failure(&error),
+        };
+        let provider = match state.server.registry.files_for_instance(&id).await {
+            Ok(provider) => provider,
+            Err(error) => return action_failure(&error),
+        };
+        return match provider.download_file(&id, &path, session_id).await {
+            Ok(bytes) => match seal_stream(&session, &bytes, now_ms) {
+                Ok(frames) => Json(frames).into_response(),
+                Err(error) => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
+                }
+            },
+            Err(error) => file_failure(&error),
+        };
+    }
     let Some(path) = params.get("path") else {
         return (StatusCode::BAD_REQUEST, "a path is required").into_response();
     };
-    if let Err(response) = state.authorize(
-        &peer,
-        &instance,
-        TicketAction::Download,
-        Some(path),
-        params.get("ticket").map(String::as_str),
-    ) {
+    let Some(ticket) = ticket_param(&params) else {
+        return (StatusCode::FORBIDDEN, "a ticket or session is required").into_response();
+    };
+    if let Err(response) =
+        state.verify_ticket(&instance, TicketAction::Download, Some(path), ticket)
+    {
         return response;
     }
     let path = match RootPath::parse(path) {
         Ok(path) => path,
         Err(error) => return file_failure(&error),
     };
-    let id = ExternalId::new(&instance);
     let provider = match state.server.registry.files_for_instance(&id).await {
         Ok(provider) => provider,
         Err(error) => return action_failure(&error),
     };
-    let token = params
-        .get("ticket")
-        .filter(|ticket| !ticket.trim().is_empty())
-        .cloned()
-        .unwrap_or_else(|| "panel-certificate".to_owned());
-    match provider.download_file(&id, &path, &token).await {
+    match provider.download_file(&id, &path, ticket).await {
         Ok(bytes) => (
             StatusCode::OK,
             [(
@@ -473,21 +673,65 @@ async fn download(
 
 async fn upload(
     State(state): State<Arc<DataPortState>>,
-    ConnectInfo(peer): ConnectInfo<DataPeer>,
     AxumPath(instance): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
     body: axum::body::Bytes,
 ) -> Response {
+    let id = ExternalId::new(&instance);
+    if let Some(session_id) = session_param(&params) {
+        let session = match state.panel_session(Some(session_id)) {
+            Ok(Some(session)) => session,
+            Ok(None) => return (StatusCode::FORBIDDEN, "unknown session").into_response(),
+            Err(response) => return response,
+        };
+        let now_ms = SystemClock.now().as_millisecond();
+        let upload: SealedUpload = match serde_json::from_slice(&body) {
+            Ok(upload) => upload,
+            Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+        };
+        let content = match open_stream(&session, &upload.frames, now_ms) {
+            Ok(content) => content,
+            Err(error) => return (StatusCode::FORBIDDEN, error.to_string()).into_response(),
+        };
+        let path = match RootPath::parse(&upload.path) {
+            Ok(path) => path,
+            Err(error) => return file_failure(&error),
+        };
+        let size = u64::try_from(content.len()).unwrap_or(u64::MAX);
+        let limit = match agent_core::check_upload_size(state.upload_limit_bytes, 0, size) {
+            Ok(limit) => limit,
+            Err(error) => return file_failure(&error),
+        };
+        let provider = match state.server.registry.files_for_instance(&id).await {
+            Ok(provider) => provider,
+            Err(error) => return action_failure(&error),
+        };
+        return match provider
+            .upload_file(&id, &path, &content, session_id, limit)
+            .await
+        {
+            Ok(entry) => {
+                let json = serde_json::json!({ "entry": file_entry_to_api(entry) });
+                match serde_json::to_vec(&json)
+                    .map_err(|error| error.to_string())
+                    .and_then(|bytes| {
+                        seal_stream(&session, &bytes, now_ms).map_err(|error| error.to_string())
+                    }) {
+                    Ok(frames) => Json(frames).into_response(),
+                    Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+                }
+            }
+            Err(error) => file_failure(&error),
+        };
+    }
     let Some(path) = params.get("path") else {
         return (StatusCode::BAD_REQUEST, "a path is required").into_response();
     };
-    if let Err(response) = state.authorize(
-        &peer,
-        &instance,
-        TicketAction::Upload,
-        Some(path),
-        params.get("ticket").map(String::as_str),
-    ) {
+    let Some(ticket) = ticket_param(&params) else {
+        return (StatusCode::FORBIDDEN, "a ticket or session is required").into_response();
+    };
+    if let Err(response) = state.verify_ticket(&instance, TicketAction::Upload, Some(path), ticket)
+    {
         return response;
     }
     let path = match RootPath::parse(path) {
@@ -499,17 +743,11 @@ async fn upload(
         Ok(limit) => limit,
         Err(error) => return file_failure(&error),
     };
-    let id = ExternalId::new(&instance);
     let provider = match state.server.registry.files_for_instance(&id).await {
         Ok(provider) => provider,
         Err(error) => return action_failure(&error),
     };
-    let token = params
-        .get("ticket")
-        .filter(|ticket| !ticket.trim().is_empty())
-        .cloned()
-        .unwrap_or_else(|| "panel-certificate".to_owned());
-    match provider.upload_file(&id, &path, &body, &token, limit).await {
+    match provider.upload_file(&id, &path, &body, ticket, limit).await {
         Ok(entry) => axum::Json(serde_json::json!({
             "entry": file_entry_to_api(entry),
         }))

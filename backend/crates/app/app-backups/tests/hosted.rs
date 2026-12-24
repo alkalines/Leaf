@@ -75,7 +75,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     ));
     let clock_dyn: Arc<dyn Clock> = clock.clone();
     let signer = Arc::new(TransferSigner::new(
-        b"test-backup-secret".to_vec(),
+        test_signing(),
         Arc::clone(&clock_dyn),
         900,
     ));
@@ -131,11 +131,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
 /// Build a fresh service over the same repositories, as a panel restart would.
 fn restarted_service(fixture: &Fixture) -> BackupService {
     let clock: Arc<dyn Clock> = fixture.clock.clone();
-    let signer = Arc::new(TransferSigner::new(
-        b"test-backup-secret".to_vec(),
-        Arc::clone(&clock),
-        900,
-    ));
+    let signer = Arc::new(TransferSigner::new(test_signing(), Arc::clone(&clock), 900));
     let activity = domain_audit::fakes::in_memory_contract();
     BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
@@ -174,6 +170,19 @@ async fn run_jobs(fixture: &Fixture) {
             other => panic!("unexpected job {other:?}"),
         }
     }
+}
+
+fn test_signing() -> Arc<pq_envelope::HybridSigningKey> {
+    static KEY: std::sync::LazyLock<Arc<pq_envelope::HybridSigningKey>> =
+        std::sync::LazyLock::new(|| {
+            Arc::new(
+                pq_envelope::IdentityKeypair::generate()
+                    .expect("test panel identity")
+                    .signing()
+                    .clone(),
+            )
+        });
+    Arc::clone(&KEY)
 }
 
 fn fixture() -> Fixture {
@@ -706,12 +715,13 @@ async fn download_link_serves_the_archive_and_expires() {
     let expired = TransferGrant::new(
         server.id(),
         backup.id().to_string(),
+        server.node_id().to_string(),
         "/backups/seeded.tar.gz".to_owned(),
         TransferAction::Download,
         0,
     )
     .expect("valid grant")
-    .mint(b"test-backup-secret")
+    .mint(&test_signing())
     .expect("minted");
     let refused = fixture
         .service
@@ -723,12 +733,13 @@ async fn download_link_serves_the_archive_and_expires() {
     let wrong_action = TransferGrant::new(
         server.id(),
         backup.id().to_string(),
+        server.node_id().to_string(),
         "/backups/seeded.tar.gz".to_owned(),
         TransferAction::Upload,
         fixture.clock.now().as_second() + 100,
     )
     .expect("valid grant")
-    .mint(b"test-backup-secret")
+    .mint(&test_signing())
     .expect("minted");
     let refused = fixture
         .service

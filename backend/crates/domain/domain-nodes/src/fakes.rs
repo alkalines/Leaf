@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
-use crate::config::{NodeCertificateAuthority, NodeConfig};
+use crate::config::{NodeCertificateAuthority, NodeConfig, PanelIdentityPort};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
     FirewallRuleSpec, FirewallTargetSpec, InstanceConfiguration, InstanceRequest, InstanceState,
@@ -15,6 +15,7 @@ use crate::gateway::{
     NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, OsImage, PoolConfig, PoolSource,
     PowerAction, StoragePoolReading,
 };
+use crate::identity::{NodeIdentity, NodeIdentityRepository};
 use crate::node::Node;
 use crate::repository::NodeRepository;
 use crate::snapshot::{PoolSnapshot, SnapshotReadings, StatusSnapshot};
@@ -2055,6 +2056,146 @@ struct FakeFile {
     permissions: String,
     editable: bool,
     archive: Option<Vec<(String, Vec<u8>, String)>>,
+}
+
+/// A [`NodeIdentityRepository`] that keeps identity rows in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryNodeIdentityRepository {
+    rows: Mutex<Vec<NodeIdentity>>,
+}
+
+impl InMemoryNodeIdentityRepository {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<NodeIdentity>> {
+        self.rows
+            .lock()
+            .expect("the node identity lock is not poisoned")
+    }
+}
+
+#[async_trait]
+impl NodeIdentityRepository for InMemoryNodeIdentityRepository {
+    async fn bind(&self, identity: &NodeIdentity) -> Result<(), DomainError> {
+        let mut rows = self.lock();
+        let now = identity.enrolled_at();
+        for row in rows.iter_mut() {
+            if row.node_id() == identity.node_id() && row.is_active() {
+                row.revoke(now);
+            }
+        }
+        rows.push(identity.clone());
+        Ok(())
+    }
+
+    async fn find_active(&self, node_id: NodeId) -> Result<Option<NodeIdentity>, DomainError> {
+        Ok(self
+            .lock()
+            .iter()
+            .rev()
+            .find(|row| row.node_id() == node_id && row.is_active())
+            .cloned())
+    }
+
+    async fn find_active_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> Result<Option<NodeIdentity>, DomainError> {
+        Ok(self
+            .lock()
+            .iter()
+            .rev()
+            .find(|row| row.is_active() && row.fingerprint() == fingerprint)
+            .cloned())
+    }
+
+    async fn revoke(&self, node_id: NodeId, at: jiff::Timestamp) -> Result<(), DomainError> {
+        for row in self.lock().iter_mut() {
+            if row.node_id() == node_id {
+                row.revoke(at);
+            }
+        }
+        Ok(())
+    }
+
+    async fn delete_for_node(&self, node_id: NodeId) -> Result<(), DomainError> {
+        self.lock().retain(|row| row.node_id() != node_id);
+        Ok(())
+    }
+
+    async fn list_for_node(&self, node_id: NodeId) -> Result<Vec<NodeIdentity>, DomainError> {
+        let mut rows: Vec<NodeIdentity> = self
+            .lock()
+            .iter()
+            .filter(|row| row.node_id() == node_id)
+            .cloned()
+            .collect();
+        rows.reverse();
+        Ok(rows)
+    }
+}
+
+/// A panel identity that signs bindings and opens sealed messages in memory.
+#[derive(Debug)]
+pub struct FakePanelIdentity {
+    keypair: Arc<pq_envelope::IdentityKeypair>,
+}
+
+impl FakePanelIdentity {
+    /// Generate a fresh fake panel identity.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the test identity cannot be generated.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            keypair: Arc::new(
+                pq_envelope::IdentityKeypair::generate().expect("a fake panel identity"),
+            ),
+        }
+    }
+
+    /// The underlying keypair, for tests that seal to the panel.
+    #[must_use]
+    pub fn keypair(&self) -> &pq_envelope::IdentityKeypair {
+        &self.keypair
+    }
+
+    /// The shared keypair, for tests that wire the panel E2EE state.
+    #[must_use]
+    pub fn shared_keypair(&self) -> Arc<pq_envelope::IdentityKeypair> {
+        Arc::clone(&self.keypair)
+    }
+}
+
+impl Default for FakePanelIdentity {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PanelIdentityPort for FakePanelIdentity {
+    fn public(&self) -> pq_envelope::IdentityPublic {
+        self.keypair.public()
+    }
+
+    fn sign_node_binding(
+        &self,
+        node_id: &str,
+        identity: &pq_envelope::IdentityPublic,
+        issued_at_ms: i64,
+    ) -> Result<pq_envelope::NodeBinding, DomainError> {
+        pq_envelope::sign_node_binding(&self.keypair, node_id, identity, issued_at_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+
+    fn open_bootstrap(
+        &self,
+        purpose: &str,
+        sealed: &pq_envelope::SealedBootstrap,
+    ) -> Result<Vec<u8>, DomainError> {
+        pq_envelope::open_bootstrap(self.keypair.kem(), purpose, sealed)
+            .map_err(|error| DomainError::validation("enrollment", error.to_string()))
+    }
 }
 
 /// A [`NodeCertificateAuthority`] that records signing requests.

@@ -29,6 +29,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
+pq-envelope.workspace = true
 domain-settings.workspace = true
 domain-extensions.workspace = true
 domain-backups = { workspace = true, features = ["fakes"] }

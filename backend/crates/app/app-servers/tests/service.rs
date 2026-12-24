@@ -3431,7 +3431,7 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),
         Arc::new(leaf_kernel::transfer::TransferSigner::new(
-            b"test-transfer-secret".to_vec(),
+            test_signing(),
             Arc::new(leaf_kernel::clock::SystemClock),
             900,
         )),
@@ -3485,6 +3485,19 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
     );
 }
 
+fn test_signing() -> Arc<pq_envelope::HybridSigningKey> {
+    static KEY: std::sync::LazyLock<Arc<pq_envelope::HybridSigningKey>> =
+        std::sync::LazyLock::new(|| {
+            Arc::new(
+                pq_envelope::IdentityKeypair::generate()
+                    .expect("test panel identity")
+                    .signing()
+                    .clone(),
+            )
+        });
+    Arc::clone(&KEY)
+}
+
 #[tokio::test]
 async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
     let fixture = fixture(NodeStatus::Online).await;
@@ -3503,7 +3516,7 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
     let server = provisioned(actor.user_id, source);
     fixture.servers.create(&server).await.expect("stored");
     let signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        b"test-transfer-secret".to_vec(),
+        test_signing(),
         Arc::new(leaf_kernel::clock::SystemClock),
         900,
     ));

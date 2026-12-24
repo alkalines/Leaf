@@ -37,6 +37,7 @@ domain-operations = { path = "../../domain/domain-operations", features = ["fake
 domain-notifications = { workspace = true, features = ["fakes"] }
 domain-settings = { workspace = true, features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+pq-envelope.workspace = true
 tokio.workspace = true
 
 [lints]

@@ -35,6 +35,9 @@ use serde_json::Value;
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
 
+/// Node-facing E2EE handshake and envelope middleware.
+pub mod e2ee;
+
 /// A router harness over fakes, for the HTTP crates' own tests.
 ///
 /// Behind the `testing` feature so it ships only to `[dev-dependencies]`, and
@@ -152,6 +155,8 @@ pub struct AppState {
     pub extensions: Arc<domain_extensions::ExtensionPointRegistry>,
     /// Extension management, hub, and host settings.
     pub extension_service: Arc<app_extensions::ExtensionService>,
+    /// Node-facing E2EE identity, identity registry, and session cache.
+    pub e2ee: Option<Arc<e2ee::NodeE2ee>>,
 }
 
 impl AppState {
@@ -1438,7 +1443,7 @@ pub fn health_router() -> axum::Router<AppState> {
 #[must_use]
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
-    #[openapi(paths(health), components(schemas(Health)))]
+    #[openapi(paths(health, e2ee::handshake), components(schemas(Health)))]
     struct Document;
 
     use utoipa::OpenApi as _;

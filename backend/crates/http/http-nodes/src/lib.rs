@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
@@ -173,6 +173,10 @@ pub struct NodeView {
     /// The result of pushing the update to the agent, on update responses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub push: Option<NodePushView>,
+    /// The node's active registered identity public keys and fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub identity: Option<pq_envelope::IdentityPublic>,
 }
 
 /// Whether a node update reached its agent.
@@ -291,6 +295,13 @@ pub struct NodeConfigurationView {
     pub enrollment_token_expires_at: Option<String>,
     /// The CA certificate nodes trust.
     pub ca_certificate: String,
+    /// The panel's pinned hybrid public identity and fingerprint.
+    #[schema(value_type = Object)]
+    pub panel_identity: pq_envelope::IdentityPublic,
+    /// The node's active registered identity public keys and fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub identity: Option<pq_envelope::IdentityPublic>,
 }
 
 /// The node's generated `config.yml` and the token it carries.
@@ -334,22 +345,20 @@ pub struct EnrollmentTokenView {
     pub expires_at: String,
 }
 
-/// What a node posts to enroll its certificate.
+/// What a node posts to enroll its certificate and identity public keys.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct EnrollNode {
-    /// The one-time enrollment token.
-    pub token: String,
-    /// The certificate signing request, PEM encoded.
-    pub csr_pem: String,
+    /// The bootstrap envelope sealed to the panel's long-term KEM key.
+    #[schema(value_type = Object)]
+    pub sealed: pq_envelope::SealedBootstrap,
 }
 
-/// The certificate material returned after enrollment.
+/// The sealed enrollment response returned after enrollment.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct EnrollmentView {
-    /// The signed node certificate, PEM encoded.
-    pub certificate_pem: String,
-    /// The CA certificate, PEM encoded.
-    pub ca_pem: String,
+    /// The response sealed to the node's long-term KEM key.
+    #[schema(value_type = Object)]
+    pub sealed: pq_envelope::SealedBootstrap,
 }
 
 /// What an administrator changes about a node.
@@ -985,33 +994,26 @@ pub async fn configuration(
 }
 
 /// `GET /node-agent/nodes/{id}/configuration`: a node reads its configuration
-/// with its node token.
+/// through its E2EE session.
 ///
 /// # Errors
 ///
-/// Returns `401` for a missing, invalid, or expired credential.
+/// Returns `403` for a missing, invalid, or revoked session.
 #[utoipa::path(
     get,
     path = "/api/v1/node-agent/nodes/{id}/configuration",
     operation_id = "getNodeAgentConfiguration",
     params(("id" = String, description = "The node id")),
-    responses((status = 200, body = NodeConfigurationView), (status = 401, description = "invalid credential"))
+    responses((status = 200, body = NodeConfigurationView), (status = 403, description = "refused"))
 )]
 pub async fn agent_configuration(
     State(state): State<AppState>,
+    caller: http_core::e2ee::E2eeNode,
     Path(id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<Json<NodeConfigurationView>, ApiError> {
     let id = parse_node(&id)?;
-    let token = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or_else(ApiError::unauthorized)?;
-    match state.nodes.verify_token(id, token).await {
-        Ok(_grant) => {}
-        Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
-        Err(error) => return Err(ApiError::from(error)),
+    if caller.node_id != id {
+        return Err(ApiError::forbidden());
     }
     let document = state
         .nodes
@@ -1027,29 +1029,22 @@ pub async fn agent_configuration(
 ///
 /// # Errors
 ///
-/// Returns `401` for a missing, invalid, or expired credential.
+/// Returns `403` for a missing, invalid, or revoked session.
 #[utoipa::path(
     post,
     path = "/api/v1/node-agent/nodes/{id}/reset",
     operation_id = "reportNodeReset",
     params(("id" = String, description = "The node id")),
-    responses((status = 204, description = "recovery queued"), (status = 401, description = "invalid credential"))
+    responses((status = 204, description = "recovery queued"), (status = 403, description = "refused"))
 )]
 pub async fn agent_reset(
     State(state): State<AppState>,
+    caller: http_core::e2ee::E2eeNode,
     Path(id): Path<String>,
-    headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_node(&id)?;
-    let token = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or_else(ApiError::unauthorized)?;
-    match state.nodes.verify_token(id, token).await {
-        Ok(_grant) => {}
-        Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
-        Err(error) => return Err(ApiError::from(error)),
+    if caller.node_id != id {
+        return Err(ApiError::forbidden());
     }
     state
         .servers
@@ -1184,15 +1179,8 @@ pub async fn enroll(
     Json(request): Json<EnrollNode>,
 ) -> Result<Json<EnrollmentView>, ApiError> {
     let id = parse_node(&id)?;
-    match state
-        .nodes
-        .enroll(id, &request.token, &request.csr_pem)
-        .await
-    {
-        Ok(result) => Ok(Json(EnrollmentView {
-            certificate_pem: result.certificate_pem,
-            ca_pem: result.ca_pem,
-        })),
+    match state.nodes.enroll_bootstrap(id, &request.sealed).await {
+        Ok(sealed) => Ok(Json(EnrollmentView { sealed })),
         Err(leaf_kernel::error::DomainError::Forbidden) => Err(ApiError::unauthorized()),
         Err(error) => Err(ApiError::from(error)),
     }
@@ -1958,6 +1946,7 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         description: node.description().map(str::to_owned),
         tags: node.tags().iter().cloned().collect(),
         push: None,
+        identity: None,
     }
 }
 
@@ -1981,6 +1970,12 @@ async fn view_with_details(
         .software_versions(node.id())
         .await
         .map_err(ApiError::from)?;
+    rendered.identity = state
+        .nodes
+        .identity(node.id())
+        .await
+        .map_err(ApiError::from)?
+        .map(|identity| identity.identity().clone());
     Ok(rendered)
 }
 
@@ -2015,6 +2010,10 @@ fn configuration_view(document: app_nodes::NodeConfigDocument) -> NodeConfigurat
             .enrollment_token_expires_at
             .map(|at| at.to_string()),
         ca_certificate: document.ca_certificate,
+        panel_identity: document.panel_identity,
+        identity: document
+            .identity
+            .map(|identity| identity.identity().clone()),
     }
 }
 
@@ -2808,7 +2807,20 @@ async fn require_visible(state: &AppState, actor: &Actor, node: NodeId) -> Resul
 }
 
 /// Build the node and allocation routers.
-pub fn router() -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
+    let node_agent = Router::new()
+        .route(
+            "/api/v1/node-agent/nodes/{id}/configuration",
+            route_get(agent_configuration),
+        )
+        .route(
+            "/api/v1/node-agent/nodes/{id}/reset",
+            axum::routing::post(agent_reset),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            http_core::e2ee::authenticate,
+        ));
     Router::new()
         .route("/api/v1/nodes", route_get(list).post(register))
         // Registered before the `{id}` route so the literal path wins.
@@ -2841,14 +2853,7 @@ pub fn router() -> Router<AppState> {
             axum::routing::post(issue_enrollment_token),
         )
         .route("/api/v1/nodes/{id}/enroll", axum::routing::post(enroll))
-        .route(
-            "/api/v1/node-agent/nodes/{id}/configuration",
-            route_get(agent_configuration),
-        )
-        .route(
-            "/api/v1/node-agent/nodes/{id}/reset",
-            axum::routing::post(agent_reset),
-        )
+        .merge(node_agent)
         .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),

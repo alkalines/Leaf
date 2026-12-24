@@ -50,6 +50,7 @@ domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
 domain-mounts = { path = "../../domain/domain-mounts", features = ["fakes"] }
 domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+pq-envelope.workspace = true
 app-notifications.workspace = true
 domain-users = { workspace = true, features = ["fakes"] }
 tokio.workspace = true

@@ -62,7 +62,10 @@ fn credentials(config: &AgentConfig) -> wings_shim::Credentials {
 ///
 /// Returns an error when a provider cannot be built: the Incus socket is not
 /// reachable, or the shim cannot bind.
-pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
+pub fn registry(
+    config: &AgentConfig,
+    e2ee: &Arc<agent_core::NodeE2eeClient>,
+) -> anyhow::Result<RealProviders> {
     let mut registry = ProviderRegistry::new();
     let mut status_providers: Vec<Arc<dyn StatusProvider>> = Vec::new();
     let reconciler: Option<Arc<dyn ConfigReconciler>>;
@@ -93,13 +96,10 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     // (`remote: http://<host>:<port>` in `/etc/pelican/config.yml`). It runs in
     // this process: the agent is the panel's stand-in on the node.
     let mut shim = wings_shim::Shim::new(credentials(config));
-    if !config.panel_url.trim().is_empty() && !config.token.trim().is_empty() {
-        shim = shim.with_panel_sftp(Arc::new(wings_shim::HttpPanelSftp::new(
-            &config.panel_url,
-            config.bearer(),
-        )));
+    if !config.panel_url.trim().is_empty() {
+        shim = shim.with_panel_sftp(Arc::new(wings_shim::HttpPanelSftp::new(Arc::clone(e2ee))));
     }
-    spawn_activity_reporter(config, &shim);
+    spawn_activity_reporter(Arc::clone(e2ee), &shim);
     let transport: Arc<dyn WingsTransport> = Arc::new(HttpTransport::new(config));
     let wings = Arc::new(provider_wings::WingsProvider::new(
         provider_wings::WingsClient::new(transport),
@@ -140,16 +140,9 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<RealProviders> {
     })
 }
 
-/// Forward the shim's activity records to the panel when a node token is set.
-fn spawn_activity_reporter(config: &AgentConfig, shim: &wings_shim::Shim) {
-    if config.panel_url.trim().is_empty() || config.token.trim().is_empty() {
-        return;
-    }
-    let client = agent_core::ActivityClient::new(
-        config.panel_url.clone(),
-        config.node_id.clone(),
-        config.bearer(),
-    );
+/// Forward the shim's activity records to the panel over E2EE.
+fn spawn_activity_reporter(e2ee: Arc<agent_core::NodeE2eeClient>, shim: &wings_shim::Shim) {
+    let client = agent_core::ActivityClient::new(e2ee);
     let shim = shim.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));

@@ -64,3 +64,36 @@ Page-based list endpoints accept the shared page, search, and structured-filter 
 
 Audit list endpoints support both cursor pagination (`cursor`, `limit`, `meta.next_cursor`) and page-numbered pagination (`page`, `per_page`, `meta.total`): they return `{ "data": [...], "meta": { "next_cursor": ..., "total": ... } }` newest first, apply filters and search in SQL, and send `Cache-Control: no-store`. Audit entries are never pruned by application settings.
 A new resource = an `http-<resource>` crate, one handler per method, its own DTOs, routes registered with `utoipa-axum`. Requests that create, delete or trigger power actions only enqueue jobs; the worker talks to the agent.
+
+## Node transport
+
+Node-facing routes do not accept a bearer token as authentication. Both directions
+use a hybrid post-quantum E2EE session:
+
+- `POST /api/v1/node-agent/handshake` establishes a session. The node sends a
+  signed `Hello` naming the node id, suite, session id, ephemeral keys, nonce,
+  and timestamp; the panel answers a signed `Reply` only when the node has an
+  active registered identity. The panel verifies the node identity and rejects
+  unknown or revoked nodes with `403`.
+- Every node request body is an `Envelope` carrying the version, suite,
+  session id, direction, sequence, request id, timestamp, ciphertext, and
+  authentication tag. The panel authenticates the envelope against the active
+  node identity, decrypts the body, runs the route, and seals the response with
+  the same request id. Token-only, tampered, replayed, foreign-node, and
+  expired-session requests are refused.
+- The protected routes are `/api/v1/node-agent/nodes/{id}/configuration`,
+  `/api/v1/node-agent/nodes/{id}/reset`, `/api/v1/nodes/{id}/activity`,
+  `/api/remote/*`, backup completion/failure reports, and transfer reports.
+  The envelope fields and suite match `pq-envelope`'s codec and codec tests.
+- `POST /api/v1/nodes/{id}/enroll` carries a bootstrap message sealed to the
+  panel's long-term KEM key. It contains the one-time enrollment token, CSR, and
+  the node's public signing and KEM keys; the response carries the certificate,
+  CA, and a panel-signed node binding sealed to the node's KEM key.
+- Rotating a node credential revokes its active identity and closes its active
+  sessions; deletion revokes and removes the identity. Re-enrollment is possible
+  only with the current token. Rotating the panel identity changes every pinned
+  fingerprint and requires re-enrolling every node.
+- Private identity keys never appear in API responses, OpenAPI documents, logs,
+  database rows, or generated node configuration. Only public keys and the
+  SHA-256 fingerprint are exposed in `config.yml`, node configuration, and
+  administrator node views.

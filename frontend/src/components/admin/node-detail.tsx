@@ -3,7 +3,10 @@ import type { ColumnDef } from "@tanstack/react-table"
 import {
   ArrowLeft,
   ArrowRightLeft,
+  Check,
   ClipboardList,
+  Copy,
+  Download,
   Plus,
   RefreshCw,
   RotateCw,
@@ -12,6 +15,7 @@ import {
   Zap,
 } from "lucide-react"
 import { useMemo, useState } from "react"
+import { toast } from "sonner"
 import {
   type AllocationView,
   type BatchView,
@@ -49,6 +53,7 @@ import {
   StatusBadge,
 } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { Checkbox } from "@/components/ui/checkbox"
 import { tableColumns } from "@/features/admin/columns"
 import { allocationAddressLabel } from "@/lib/allocation"
@@ -611,6 +616,7 @@ function NodeConfiguration({
   canUpdate: boolean
 }) {
   const [rotating, setRotating] = useState(false)
+  const [configCopied, setConfigCopied] = useState(false)
   const configuration = useRead(
     ["nodes", node.id, "configuration"],
     async () => {
@@ -646,14 +652,39 @@ function NodeConfiguration({
     })
   }, invalidate)
 
-  const document = configuration.data
+  const configurationView = configuration.data
   const configYml = canUpdate ? deployment.data?.command : undefined
+
+  async function copyConfig() {
+    if (configYml === undefined) {
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(configYml)
+      setConfigCopied(true)
+    } catch {
+      toast.error("Could not copy the node configuration.")
+    }
+  }
+
+  function downloadConfig() {
+    if (configYml === undefined) {
+      return
+    }
+    const blob = new Blob([configYml], { type: "text/plain" })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = "config.yml"
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <SettingsGroup
         title="Configuration"
-        description="The node's generated config.yml and node token. Save the file on the node and start the agent."
+        description="Connection details and the node credential shown to the panel."
         actions={
           canUpdate ? (
             <Button
@@ -669,33 +700,69 @@ function NodeConfiguration({
         }
       >
         <SettingsRow title="Panel URL">
-          {document?.panel_url ?? "—"}
+          {configurationView?.panel_url ?? "—"}
         </SettingsRow>
         <SettingsRow title="Address">
-          {document
-            ? `${document.scheme}://${document.hostname}:${document.port}`
+          {configurationView
+            ? `${configurationView.scheme}://${configurationView.hostname}:${configurationView.port}`
             : "—"}
         </SettingsRow>
         <SettingsRow title="Daemon ports">
-          {document
-            ? `${document.daemon_listen_port} listen, ${document.daemon_connect_port} connect, ${document.daemon_sftp_port} SFTP`
+          {configurationView
+            ? `${configurationView.daemon_listen_port} listen, ${configurationView.daemon_connect_port} connect, ${configurationView.daemon_sftp_port} SFTP`
             : "—"}
         </SettingsRow>
         <SettingsRow title="Base directory">
-          {document?.base_directory ?? "—"}
+          {configurationView?.base_directory ?? "—"}
         </SettingsRow>
         <SettingsRow title="Behind proxy">
-          {document ? (document.behind_proxy ? "yes" : "no") : "—"}
+          {configurationView
+            ? configurationView.behind_proxy
+              ? "yes"
+              : "no"
+            : "—"}
         </SettingsRow>
         <SettingsRow title="Token">
-          {document ? (document.credential ?? "redacted") : "—"}
+          {configurationView
+            ? (configurationView.credential ?? "redacted")
+            : "—"}
         </SettingsRow>
       </SettingsGroup>
       <ErrorAlert
         error={configuration.error ?? deployment.error ?? rotate.error}
       />
       {configYml === undefined ? null : (
-        <Surface className="p-4">
+        <SettingsGroup
+          title="Node configuration file"
+          description="Save this file as /etc/leaf/config.yml on the node, or as data/node-config.yml and run just node-up in the dev stack."
+          actions={
+            <ButtonGroup aria-label="Node configuration file actions">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void copyConfig()}
+              >
+                {configCopied ? (
+                  <Check className="size-4" />
+                ) : (
+                  <Copy className="size-4" />
+                )}
+                Copy config
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={downloadConfig}
+              >
+                <Download className="size-4" />
+                Download config
+              </Button>
+            </ButtonGroup>
+          }
+          surfaceClassName="p-4"
+        >
           {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- config.yml is shown as preformatted text; a code element would lose the status live region. */}
           <pre
             role="status"
@@ -704,7 +771,7 @@ function NodeConfiguration({
             {configYml}
           </pre>
           {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
-        </Surface>
+        </SettingsGroup>
       )}
       <ConfirmDialog
         open={rotating}

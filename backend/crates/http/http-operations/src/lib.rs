@@ -992,7 +992,16 @@ fn alert_view(alert: &Alert) -> AlertView {
 }
 
 /// Build the operations router.
-pub fn router() -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
+    let node_activity = Router::new()
+        .route(
+            "/api/v1/nodes/{id}/activity",
+            route_post(activity::ingest_node_activity),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            http_core::e2ee::authenticate,
+        ));
     Router::new()
         .route("/api/v1/tasks", route_get(list_tasks).post(queue_task))
         .route("/api/v1/tasks/{id}", route_get(get_task))
@@ -1027,10 +1036,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/activity",
             route_get(activity::list_server_activity),
         )
-        .route(
-            "/api/v1/nodes/{id}/activity",
-            route_post(activity::ingest_node_activity),
-        )
+        .merge(node_activity)
         .route(
             "/api/v1/webhooks",
             route_get(webhooks::list).post(webhooks::create),

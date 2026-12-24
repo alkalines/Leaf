@@ -1591,7 +1591,13 @@ pub async fn create_signed_url(
         .to_owned();
     let (token, expires) = state
         .transfer_signer
-        .mint(server.id(), instance, path, action)
+        .mint(
+            server.id(),
+            instance,
+            server.node_id().to_string(),
+            path,
+            action,
+        )
         .map_err(ApiError::from)?;
     Ok(Json(SignedUrlView {
         url: format!("/api/v1/signed/files/{token}"),
@@ -1690,7 +1696,9 @@ async fn signed_server(state: &AppState, grant: &TransferGrant) -> Result<Server
         .await
         .map_err(ApiError::from)?
         .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
-    if server.provider_id() != Some(grant.instance()) {
+    if server.provider_id() != Some(grant.instance())
+        || server.node_id().to_string().as_str() != grant.node()
+    {
         return Err(ApiError::from(DomainError::Forbidden));
     }
     Ok(server)

@@ -32,7 +32,7 @@ fn app(harness: &Harness) -> Router {
         .merge(http_sessions::router())
         .merge(http_users::router())
         .merge(http_servers::router())
-        .merge(http_remote::router())
+        .merge(http_remote::router(&harness.state))
         .layer(SessionManagerLayer::new(harness.store.clone()))
         .with_state(harness.state.clone())
 }
@@ -79,12 +79,26 @@ fn bearer(node: NodeId, token: &str) -> String {
 }
 
 async fn call(
+    harness: &Harness,
     app: &Router,
     method: &str,
     uri: &str,
     authorization: Option<&str>,
     body: Option<Value>,
 ) -> Response {
+    if let Some(value) = authorization
+        && let Some(rest) = value.strip_prefix("Bearer ")
+        && let Some((node_text, _)) = rest.split_once('.')
+        && let Ok(node) = node_text.parse::<NodeId>()
+        && let Ok((request, session, request_id)) = harness
+            .sealed_node_request(method, uri, node, value, body.clone())
+            .await
+    {
+        let response = send(app, request).await;
+        return harness
+            .open_node_response(&session, &request_id, response)
+            .await;
+    }
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -263,19 +277,44 @@ async fn node_credentials_are_required_and_scoped_to_the_calling_node() {
     let app = app(&harness);
     let path = format!("/api/remote/servers/{}", server.id());
 
-    let missing = call(&app, "GET", &path, None, None).await;
+    let missing = call(&harness, &app, "GET", &path, None, None).await;
     assert_eq!(missing.status(), StatusCode::FORBIDDEN);
-    let wrong = call(&app, "GET", &path, Some("Bearer leaf-dev-node.wrong"), None).await;
-    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
-    let foreign = call(&app, "GET", &path, Some(&bearer(node_b, &token_b)), None).await;
-    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
-    let allowed = call(&app, "GET", &path, Some(&bearer(node_a, &token_a)), None).await;
-    assert_eq!(allowed.status(), StatusCode::OK);
-    let by_name = call(
+    let wrong = call(
+        &harness,
         &app,
         "GET",
         &path,
-        Some(&format!("Bearer node-a.{token_a}")),
+        Some("Bearer leaf-dev-node.wrong"),
+        None,
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+    let foreign = call(
+        &harness,
+        &app,
+        "GET",
+        &path,
+        Some(&bearer(node_b, &token_b)),
+        None,
+    )
+    .await;
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    let allowed = call(
+        &harness,
+        &app,
+        "GET",
+        &path,
+        Some(&bearer(node_a, &token_a)),
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let by_name = call(
+        &harness,
+        &app,
+        "GET",
+        &path,
+        Some(&bearer(node_a, &token_a)),
         None,
     )
     .await;
@@ -295,6 +334,7 @@ async fn a_rotated_node_token_is_refused_with_403() {
         .await
         .expect("a new token");
     let old = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/servers?page=0&per_page=50",
@@ -304,6 +344,7 @@ async fn a_rotated_node_token_is_refused_with_403() {
     .await;
     assert_eq!(old.status(), StatusCode::FORBIDDEN);
     let new = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/servers?page=0&per_page=50",
@@ -326,6 +367,7 @@ async fn the_boot_list_carries_only_the_calling_nodes_servers_and_configuration(
     let app = app(&harness);
 
     let response = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/servers?page=0&per_page=50",
@@ -346,6 +388,7 @@ async fn the_boot_list_carries_only_the_calling_nodes_servers_and_configuration(
 
     let empty_node = add_node(&harness, NodeId::new(), "node-c").await;
     let empty = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/servers?page=0&per_page=50",
@@ -368,6 +411,7 @@ async fn server_details_install_script_and_transfer_reads() {
     let app = app(&harness);
 
     let details = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/servers/{}", server.id()),
@@ -381,6 +425,7 @@ async fn server_details_install_script_and_transfer_reads() {
     assert!(details["process_configuration"].is_object());
 
     let install = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/servers/{}/install", server.id()),
@@ -410,6 +455,7 @@ async fn server_details_install_script_and_transfer_reads() {
         .await
         .expect("stored");
     let new_node = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/servers/{}", server.id()),
@@ -419,6 +465,7 @@ async fn server_details_install_script_and_transfer_reads() {
     .await;
     assert_eq!(new_node.status(), StatusCode::OK);
     let stranger = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/servers/{}", server.id()),
@@ -428,6 +475,7 @@ async fn server_details_install_script_and_transfer_reads() {
     .await;
     assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
     let unknown = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/servers/nope",
@@ -453,6 +501,7 @@ async fn install_reports_update_state_and_start_a_pending_restore() {
     let auth = bearer(node, &token);
 
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/install", server.id()),
@@ -476,6 +525,7 @@ async fn install_reports_update_state_and_start_a_pending_restore() {
     probe.start_install().expect("installing");
     harness.servers.update(&probe).await.expect("updated");
     let failed = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/install", reinstall.id()),
@@ -504,6 +554,7 @@ async fn install_reports_update_state_and_start_a_pending_restore() {
         .await
         .expect("updated");
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/install", suspended.id()),
@@ -534,6 +585,7 @@ async fn install_reports_update_state_and_start_a_pending_restore() {
     );
     harness.restores.create(&restore).await.expect("stored");
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/install", from_backup.id()),
@@ -623,7 +675,15 @@ async fn node_reset_clears_transient_states_fails_restores_and_transfers() {
         .await
         .expect("stored");
 
-    let response = call(&app, "POST", "/api/remote/servers/reset", Some(&auth), None).await;
+    let response = call(
+        &harness,
+        &app,
+        "POST",
+        "/api/remote/servers/reset",
+        Some(&auth),
+        None,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
     let installing = harness
@@ -777,6 +837,7 @@ async fn transfer_success_moves_the_server_and_settles_backups() {
         .expect("stored");
 
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/transfer/success", server.id()),
@@ -898,6 +959,7 @@ async fn transfer_success_from_the_old_node_is_forbidden_and_failure_releases_re
         .expect("stored");
 
     let refused = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/transfer/success", server.id()),
@@ -919,6 +981,7 @@ async fn transfer_success_from_the_old_node_is_forbidden_and_failure_releases_re
     );
 
     let failed = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/transfer/failure", server.id()),
@@ -960,6 +1023,7 @@ async fn transfer_success_from_the_old_node_is_forbidden_and_failure_releases_re
     let without_transfer = create_server(&harness, owner, old_node, "idle").await;
     for state in ["success", "failure"] {
         let response = call(
+            &harness,
             &app,
             "POST",
             &format!(
@@ -995,6 +1059,7 @@ async fn container_status_is_reported_while_fresh_and_discarded_when_stale() {
     let auth = bearer(node, &token);
 
     let posted = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/servers/{}/container/status", server.id()),
@@ -1061,6 +1126,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     let foreign = bearer(foreign_node, &foreign_token);
 
     let parts = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/backups/{}?size=12582912", backup.id()),
@@ -1081,6 +1147,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     assert_ne!(harness.archive_transport.started().len(), 0);
 
     let foreign_parts = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/backups/{}?size=1024", backup.id()),
@@ -1091,6 +1158,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     assert_eq!(foreign_parts.status(), StatusCode::FORBIDDEN);
 
     let report = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}", backup.id()),
@@ -1137,6 +1205,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     );
 
     let completed = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/backups/{}?size=1024", backup.id()),
@@ -1147,6 +1216,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     assert_eq!(completed.status(), StatusCode::CONFLICT);
 
     let foreign_report = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}", backup.id()),
@@ -1157,6 +1227,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     assert_eq!(foreign_report.status(), StatusCode::FORBIDDEN);
 
     let unknown = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/backups/not-a-backup?size=1024",
@@ -1169,6 +1240,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     let local_host = create_host(&harness, "node_local", vec![node]).await;
     let local_backup = create_pending_backup(&harness, &server, &local_host).await;
     let local = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/backups/{}?size=1024", local_backup.id()),
@@ -1180,6 +1252,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
 
     let failing = create_pending_backup(&harness, &server, &host).await;
     let parts = call(
+        &harness,
         &app,
         "GET",
         &format!("/api/remote/backups/{}?size=1024", failing.id()),
@@ -1189,6 +1262,7 @@ async fn backup_upload_parts_reports_notify_and_store_the_server_configuration()
     .await;
     assert_eq!(parts.status(), StatusCode::OK);
     let report = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}", failing.id()),
@@ -1256,6 +1330,7 @@ async fn restore_reports_clear_the_restoring_state_and_notify() {
     let auth = bearer(node, &token);
 
     let foreign = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}/restore", backup.id()),
@@ -1266,6 +1341,7 @@ async fn restore_reports_clear_the_restoring_state_and_notify() {
     assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
 
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}/restore", backup.id()),
@@ -1332,6 +1408,7 @@ async fn restore_reports_clear_the_restoring_state_and_notify() {
         .await
         .expect("stored");
     let response = call(
+        &harness,
         &app,
         "POST",
         &format!("/api/remote/backups/{}/restore", failing_backup.id()),
@@ -1440,6 +1517,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     let auth = bearer(node, &token);
 
     let owner_login = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1459,6 +1537,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     assert_eq!(body["permissions"], json!(["*"]));
 
     let key_login = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1473,6 +1552,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     assert_eq!(key_login.status(), StatusCode::OK);
 
     let member_login = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1495,6 +1575,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     );
 
     let denied_login = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1527,6 +1608,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     assert_eq!(records[0].properties()["user"], "denied");
 
     let stranger_login = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1565,6 +1647,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     });
     for _ in 0..5 {
         let response = call(
+            &harness,
             &app,
             "POST",
             "/api/remote/sftp/auth",
@@ -1575,6 +1658,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
     let throttled = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1585,6 +1669,7 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
     assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
     harness.fixed_clock.advance(61);
     let after_window = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1608,6 +1693,7 @@ async fn remote_activity_is_ingested_for_the_calling_nodes_servers() {
     let auth = bearer(node, &token);
 
     let response = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/activity",
@@ -1654,6 +1740,7 @@ async fn unknown_remote_paths_answer_404_naming_the_path() {
     let (_node, token) = add_node(&harness, known, "node-a").await;
     let app = app(&harness);
     let response = call(
+        &harness,
         &app,
         "GET",
         "/api/remote/unknown/path",
@@ -1715,6 +1802,7 @@ async fn remote_activity_dispatches_each_webhook_once() {
         .expect("webhook created");
     let app = app(&harness);
     let response = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/activity",
@@ -1756,6 +1844,7 @@ async fn sftp_auth_answers_a_node_credential_and_records_invalid_credentials() {
     let auth = bearer(node, &token);
 
     let wrong = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",
@@ -1771,6 +1860,7 @@ async fn sftp_auth_answers_a_node_credential_and_records_invalid_credentials() {
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
 
     let accepted = call(
+        &harness,
         &app,
         "POST",
         "/api/remote/sftp/auth",

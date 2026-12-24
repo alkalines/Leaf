@@ -24,9 +24,20 @@ $ git clone --recurse-submodules <this repository>
 $ just dev               # build every image, start the real-node stack, and start Vite
 ```
 
-`just dev` builds every Docker image, starts Postgres and the panel container running both the API and the job worker, and starts the Vite dev server on `http://localhost:5173`. The panel starts with no nodes, IP groups, storage pools, or allocations. Sign in, create a node in **Admin -> Nodes**, open its configuration section, and save the generated `config.yml` to `data/node-config.yml`; then run `just node-up` to start the node container with the real-provider agent, Wings, and the node firewall. `just dev-up` starts the mock stack (Postgres and the panel); save the mock node's `config.yml` to `data/agent-config.yml` and run `just agent-up`. `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
+`just dev` builds every Docker image, starts Postgres and the panel container running both the API and the job worker, and starts the Vite dev server on `http://localhost:5173`. If `data/node-config.yml` exists, it also starts the node container; if the file is missing, it prints how to create it and continues without the node. The panel starts with no nodes, IP groups, storage pools, or allocations. Sign in, create a node in **Admin -> Nodes**, open its detail screen, and use the **Node configuration file** card (**Copy config** or **Download config**). Save the file to `data/node-config.yml` and run `just node-up` to start the node container with the real-provider agent, Wings, and the node firewall. `just dev-up` starts the mock stack (Postgres and the panel); save the mock node's configuration to `data/agent-config.yml` and run `just agent-up`. `just dev-logs` follows the dev stack and `just dev-down` stops it. Run `sudo bash scripts/setup-host.sh` once on the host so Incus is available at `/var/lib/incus/unix.socket`. Read [`docs/agents/environment.md`](docs/agents/environment.md) for host setup, the node container, per-instance subnets, and the firewall. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
 The node container can also be managed directly: `just node-up` checks the host sockets and starts the node container (agent, Wings, nftables firewall), the same command on Linux and WSL2.
+
+## Add a node
+
+1. Sign in and open **Admin -> Nodes**. Create the node; when the node container runs on the same host as the panel, use hostname `host.docker.internal` (or `node` / `node-1`) and port `7171`.
+2. Open the node's detail screen. The **Node configuration file** card shows the generated `config.yml` with **Copy config** and **Download config** actions. The file contains the node token and the panel's public identity keys; keep it private.
+3. Save the file where the agent expects it:
+   - **Dev, real node:** save it as `data/node-config.yml`, then run `just node-up`. The compose service sets `AGENT_PKI_DIR=/data/node-pki`, so the node identity persists under `data/node-pki`.
+   - **Dev, mock agent:** save it as `data/agent-config.yml`, then run `just agent-up`. The mock agent persists its identity under `data/agent-pki`.
+   - **Normal host or container:** save it as `/etc/leaf/config.yml` (or set `AGENT_CONFIG_PATH` to its path), make it readable only by the agent user, make `system.pki_dir` persistent and writable by the agent, and start `leaf-agent`. The node container entrypoint starts the agent for you.
+
+On first start the agent generates its private identity and TLS key under `system.pki_dir`, enrolls with the panel using the token in `config.yml`, and stores the panel-signed identity binding there. Keep that directory across restarts and upgrades. The panel must have its own identity under `PKI_DIR/panel-identity.json` before nodes can enroll; the dev recipes create it, and in a normal deployment run `leaf-api pki init` once and mount the same `PKI_DIR` for both `leaf-api` and `leaf-worker`.
 
 ## Virtual machines
 
@@ -39,7 +50,7 @@ $ just dev-real
 $ just web
 ```
 
-`just dev-real` builds the panel image, starts Postgres and the panel (API and worker), issues the panel's development CA and client certificate when missing, and applies migrations. It leaves the panel unconfigured. Create a node in the panel (use hostname `host.docker.internal` and port `7171` when the node container runs on the same host), save its generated `config.yml` to `data/node-config.yml`, then run `just node-up`. `just dev-up` is the mock stack and does not create real Incus instances.
+`just dev-real` builds the panel image, starts Postgres and the panel (API and worker), issues the panel's development CA, client certificate, and `panel-identity.json` when missing, and applies migrations. It leaves the panel unconfigured. Create a node in the panel (use hostname `host.docker.internal` and port `7171` when the node container runs on the same host), copy or download its configuration from the **Node configuration file** card, save it to `data/node-config.yml`, then run `just node-up`. `just dev-up` is the mock stack and does not create real Incus instances.
 
 Open `http://localhost:5173`, sign in, create the node and save its `config.yml`, start the node, then go to **Virtual machines -> New server**. Use that node, image `images:alpine/3.22`, 2 cores, 2048 MB of memory, and 10 GB of disk, leaving Template, ISO and Plan empty. The panel records the server as `provisioning`, the worker asks the node agent to create the Incus instance, and the server turns `running` after the VM boots.
 
@@ -90,7 +101,7 @@ If the console does not attach, check the node logs with `just dev-logs`, confir
 
 ### Troubleshooting VMs
 
-- **Node exits with a missing node configuration:** the node agent reads its identity and token from `data/node-config.yml`. Create a node in the panel, save its generated configuration file to `data/node-config.yml`, then run `just node-up` (or `just agent-up` for the mock stack).
+- **Node exits with a missing node configuration:** the node agent reads its identity and token from `data/node-config.yml`. Create a node in the panel, use **Download config** or **Copy config** in its **Node configuration file** card, save it to `data/node-config.yml`, then run `just node-up` (or `just agent-up` for the mock stack).
 
 - **`just node-up` reports a missing socket:** run `sudo bash scripts/setup-host.sh` on the host for Incus and start Docker on the host for `/var/run/docker.sock`.
 - **`virtual machines UNAVAILABLE` or VM creation fails:** confirm `/dev/kvm` exists on the host and is usable. Containers and game servers keep working without KVM.

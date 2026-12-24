@@ -78,6 +78,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     extra_hosts:
+      - "node:host-gateway"
       - "node-1:host-gateway"
       - "agent:host-gateway"
       - "host.docker.internal:host-gateway"
@@ -118,6 +119,9 @@ services:
     cap_drop:
       - ALL
     cap_add:
+      # The image runs as root with every capability dropped; DAC_OVERRIDE
+      # lets it write the host-owned ./data mount for PKI and firewall state.
+      - DAC_OVERRIDE
       - NET_ADMIN
       - NET_RAW
     environment:

@@ -35,7 +35,7 @@ shots="frontend/screenshots"
 # worker). The screenshots spec creates a node and saves its config.yml to
 # data/agent-config.yml; the watcher below starts the mock agent from it.
 mkdir -p data/pki
-[ -f data/pki/ca.pem ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+[ -f data/pki/ca.pem ] && [ -f data/pki/panel-identity.json ] || "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
 "${docker_cmd[@]}" compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
 rm -f data/agent-config.yml
 rm -rf data/agent-pki

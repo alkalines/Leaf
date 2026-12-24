@@ -25,12 +25,13 @@ use agent_core::transfer::TransferProvider;
 use agent_core::{
     InstanceKind, InstanceSpec, InstanceState, InstanceStats, ProviderRegistry, TicketManager,
 };
-use agent_http::{ActionServer, RunningDataPort, start_data_port};
+use agent_http::{ActionServer, NodeE2ee, RunningDataPort, start_data_port};
 use async_trait::async_trait;
 use axum::Router;
 use futures::{SinkExt, StreamExt};
-use leaf_kernel::clock::SystemClock;
+use leaf_kernel::clock::{Clock as _, SystemClock};
 use leaf_kernel::error::DomainError;
+use pq_envelope::{Envelope, SessionCache, new_request_id, open_stream};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,7 +45,7 @@ where
     loop {
         let message = socket.next().await.expect("a message").expect("ok");
         match message {
-            Message::Text(text) => return text.to_string(),
+            Message::Text(text) => return text.as_str().to_owned(),
             Message::Binary(bytes) => return String::from_utf8_lossy(&bytes).into_owned(),
             _ => {}
         }
@@ -85,7 +86,7 @@ impl Fixture {
             key_path: None,
             relay_policy: RelayPolicy::Fallback,
         };
-        let data_port = start_data_port(Arc::clone(&server), &endpoint, None, None)
+        let data_port = start_data_port(Arc::clone(&server), &endpoint, None)
             .await
             .expect("the data port starts");
         let addr = data_port.addr;
@@ -347,7 +348,7 @@ async fn a_vnc_session_proxies_through_the_data_port() {
         key_path: None,
         relay_policy: RelayPolicy::Fallback,
     };
-    let data_port = start_data_port(Arc::clone(&server), &endpoint, None, None)
+    let data_port = start_data_port(Arc::clone(&server), &endpoint, None)
         .await
         .expect("the data port starts");
     let addr = data_port.addr;
@@ -467,12 +468,14 @@ async fn the_data_port_refuses_a_missing_ticket_and_actions() {
 async fn direct_fixture() -> (
     TempDir,
     common::TestPki,
+    common::E2eeFixture,
     Arc<ActionServer>,
     RunningDataPort,
     SocketAddr,
 ) {
     let pki = common::TestPki::new();
     let root = tempfile::tempdir().expect("a temp root");
+    let e2ee = common::E2eeFixture::new();
     let server = Arc::new(
         ActionServer::new(
             common::mock_registry(),
@@ -484,6 +487,13 @@ async fn direct_fixture() -> (
         .with_wings_config_path(root.path().join("etc/config.yml"))
         .with_ticket_manager(Arc::new(TicketManager::new(
             "node-secret",
+            Arc::new(SystemClock),
+        )))
+        .with_e2ee(Arc::new(NodeE2ee::new(
+            "localhost",
+            Arc::new(e2ee.node.clone()),
+            e2ee.panel.public(),
+            Arc::new(SessionCache::default()),
             Arc::new(SystemClock),
         ))),
     );
@@ -510,25 +520,19 @@ async fn direct_fixture() -> (
         relay_policy: RelayPolicy::Fallback,
     };
     let ca_pem = pki.ca_pem();
-    let panel_pem = std::fs::read_to_string(pki.dir.path().join("panel.pem")).expect("panel cert");
-    let data_port = start_data_port(
-        Arc::clone(&server),
-        &endpoint,
-        Some(&ca_pem),
-        Some(&panel_pem),
-    )
-    .await
-    .expect("the direct data port starts");
+    let data_port = start_data_port(Arc::clone(&server), &endpoint, Some(&ca_pem))
+        .await
+        .expect("the direct data port starts");
     let addr = data_port.addr;
     let mut config = node_config(&root, endpoint);
     config.data_endpoint.public_base_url = format!("https://localhost:{}", addr.port());
     configure(&server, &config).await;
-    (root, pki, server, data_port, addr)
+    (root, pki, e2ee, server, data_port, addr)
 }
 
 #[tokio::test]
 async fn the_direct_data_port_refuses_plaintext() {
-    let (_root, _pki, _server, data_port, addr) = direct_fixture().await;
+    let (_root, _pki, _e2ee, _server, data_port, addr) = direct_fixture().await;
     let mut stream = TcpStream::connect(addr).await.expect("connect");
     stream
         .write_all(b"GET /v1/console/x HTTP/1.1\r\nHost: localhost\r\n\r\n")
@@ -545,8 +549,42 @@ async fn the_direct_data_port_refuses_plaintext() {
 }
 
 #[tokio::test]
-async fn the_panel_certificate_opens_a_relay_connection_without_a_ticket() {
-    let (_root, pki, server, data_port, addr) = direct_fixture().await;
+async fn the_panel_certificate_alone_is_refused_on_the_data_port() {
+    let (_root, pki, _e2ee, server, data_port, addr) = direct_fixture().await;
+    let provider_id = create_mock_instance(&server).await;
+    let url = format!(
+        "https://localhost:{}/v1/files/{provider_id}/download?path=/hello.txt",
+        addr.port()
+    );
+
+    let panel = common::mtls_client(addr, &pki.ca_pem(), Some(&pki.identity_pem("panel")));
+    let response = panel.get(&url).send().await.expect("the request completes");
+    assert_eq!(response.status(), 403);
+
+    let foreign = common::TestPki::new();
+    let foreign_client =
+        common::mtls_client(addr, &pki.ca_pem(), Some(&foreign.identity_pem("panel")));
+    if let Ok(response) = foreign_client.get(&url).send().await {
+        assert!(
+            response.status() == 401 || response.status() == 403,
+            "a foreign certificate was accepted: {}",
+            response.status()
+        );
+    }
+
+    let anonymous = common::mtls_client(addr, &pki.ca_pem(), None);
+    let response = anonymous
+        .get(&url)
+        .send()
+        .await
+        .expect("the anonymous request completes");
+    assert_eq!(response.status(), 403);
+    data_port.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_panel_e2ee_session_opens_file_and_console_relay() {
+    let (_root, pki, e2ee, server, data_port, addr) = direct_fixture().await;
     let provider_id = create_mock_instance(&server).await;
     let write = serde_json::to_value(WriteFileRequest {
         provider_id: provider_id.clone(),
@@ -560,18 +598,33 @@ async fn the_panel_certificate_opens_a_relay_connection_without_a_ticket() {
         .expect("the file is written");
 
     let client = common::mtls_client(addr, &pki.ca_pem(), Some(&pki.identity_pem("panel")));
+    let session = common::handshake(&client, addr, &e2ee).await;
+
+    let now_ms = SystemClock.now().as_millisecond();
+    let request = serde_json::to_vec(&json!({ "path": "/hello.txt" })).expect("request json");
+    let envelope = session
+        .seal(&new_request_id(), &request, now_ms)
+        .expect("sealed download request");
+    let mut url = url::Url::parse(&format!(
+        "https://localhost:{}/v1/files/{provider_id}/download",
+        addr.port()
+    ))
+    .expect("download url");
+    url.query_pairs_mut()
+        .append_pair("session_id", &session.session_id_b64());
     let response = client
-        .get(format!(
-            "https://localhost:{}/v1/files/{provider_id}/download?path=/hello.txt",
-            addr.port()
-        ))
+        .request(reqwest::Method::GET, url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(&envelope).expect("envelope json"))
         .send()
         .await
-        .expect("the request completes");
+        .expect("the download completes");
     assert_eq!(response.status(), 200);
-    assert_eq!(response.bytes().await.expect("body").as_ref(), b"hello");
+    let frames: Vec<Envelope> = response.json().await.expect("sealed frames");
+    let bytes = open_stream(&session, &frames, SystemClock.now().as_millisecond())
+        .expect("opened download frames");
+    assert_eq!(bytes.as_slice(), b"hello");
 
-    // The same certificate opens a console socket without a ticket.
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = agent_http::tls::root_store(&pki.ca_pem()).expect("roots");
     let chain = agent_http::tls::certificate_chain(&pki.identity_pem("panel")).expect("chain");
@@ -586,45 +639,54 @@ async fn the_panel_certificate_opens_a_relay_connection_without_a_ticket() {
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let server_name = rustls::pki_types::ServerName::try_from("localhost").expect("name");
     let tls = connector.connect(server_name, tcp).await.expect("tls");
-    let (mut socket, _) = tokio_tungstenite::client_async(
-        format!("wss://localhost:{}/v1/console/{provider_id}", addr.port()),
-        tls,
-    )
-    .await
-    .expect("the relay console opens");
-    socket.send(Message::text("hello\n")).await.expect("input");
+    let mut console_url = url::Url::parse(&format!(
+        "wss://localhost:{}/v1/console/{provider_id}",
+        addr.port()
+    ))
+    .expect("console url");
+    console_url
+        .query_pairs_mut()
+        .append_pair("session_id", &session.session_id_b64());
+    let (mut socket, _) = tokio_tungstenite::client_async(console_url.to_string(), tls)
+        .await
+        .expect("the relay console opens");
+    let input = session
+        .seal(
+            &new_request_id(),
+            b"hello\n",
+            SystemClock.now().as_millisecond(),
+        )
+        .expect("sealed console input");
+    socket
+        .send(Message::text(
+            serde_json::to_string(&input).expect("input json"),
+        ))
+        .await
+        .expect("input");
     let output = next_text(&mut socket).await;
-    assert!(output.contains("hello"), "{output}");
+    let envelope = Envelope::from_json(output.as_bytes()).expect("sealed console output");
+    let opened = session
+        .open(&envelope, SystemClock.now().as_millisecond())
+        .expect("opened console output");
+    assert!(opened.plaintext.windows(5).any(|w| w == b"hello"));
     data_port.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_foreign_certificate_and_no_certificate_are_refused() {
-    let (_root, pki, server, data_port, addr) = direct_fixture().await;
-    let provider_id = create_mock_instance(&server).await;
-
-    let foreign = common::TestPki::new();
-    let foreign_client =
-        common::mtls_client(addr, &pki.ca_pem(), Some(&foreign.identity_pem("panel")));
-    let url = format!(
-        "https://localhost:{}/v1/files/{provider_id}/download?path=/hello.txt",
-        addr.port()
-    );
-    let foreign_result = foreign_client.get(&url).send().await;
-    if let Ok(response) = foreign_result {
-        assert!(
-            response.status() == 401 || response.status() == 403,
-            "a foreign certificate was accepted: {}",
-            response.status()
-        );
-    }
-
-    let anonymous = common::mtls_client(addr, &pki.ca_pem(), None);
-    let response = anonymous
-        .get(&url)
+async fn a_foreign_e2ee_identity_is_refused_on_the_data_port() {
+    let (_root, pki, _e2ee, _server, data_port, addr) = direct_fixture().await;
+    let foreign = common::E2eeFixture::new();
+    let client = common::mtls_client(addr, &pki.ca_pem(), Some(&pki.identity_pem("panel")));
+    let now_ms = SystemClock.now().as_millisecond();
+    let (hello, _pending) =
+        pq_envelope::initiate(&foreign.panel, &foreign.node.public(), "localhost", now_ms)
+            .expect("a hello");
+    let response = client
+        .post(format!("https://localhost:{}/v1/session", addr.port()))
+        .json(&hello)
         .send()
         .await
-        .expect("the anonymous request completes");
+        .expect("the handshake request completes");
     assert_eq!(response.status(), 403);
     data_port.shutdown().await;
 }

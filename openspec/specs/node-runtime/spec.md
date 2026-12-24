@@ -31,17 +31,22 @@ A `just node-clean` invocation SHALL stop and remove the node container while le
 
 ### Requirement: Real-provider agent runs in the node container
 
-The real-provider agent SHALL run inside the node container from the agent binary built into the node image, reach the host Incus daemon through the mounted unix socket, and reach Wings on loopback. The container entrypoint SHALL start only the agent, and the agent SHALL start Wings as a supervised child so both log to Docker and both stop when the container stops.
+The real-provider agent SHALL run inside the node container, reach Incus through the mounted socket and Wings on loopback, start only the agent, and start Wings as a supervised child. The agent SHALL read its node configuration from `/etc/leaf/config.yml` or `AGENT_CONFIG_PATH`/`--config`, failing startup with a message naming the path when it is missing.
 
 #### Scenario: Agent serves real providers from the container
 
-- **WHEN** the node container is up
+- **WHEN** the node container is up with a valid node configuration
 - **THEN** the agent serves its control endpoint with the Incus and Wings providers registered, and the panel connects to it over mTLS
 
 #### Scenario: Agent starts Wings
 
-- **WHEN** the node container starts
+- **WHEN** the node container starts with a valid node configuration
 - **THEN** the agent starts the Wings fork against the shim it serves
+
+#### Scenario: Missing node configuration fails clearly
+
+- **WHEN** the agent starts without a node configuration file
+- **THEN** it exits with an error naming the expected file path and the panel step that creates it
 
 #### Scenario: Agent and Wings logs reach Docker
 
@@ -55,12 +60,17 @@ The real-provider agent SHALL run inside the node container from the agent binar
 
 ### Requirement: Node is reachable from the panel and its Incus is reachable from the host
 
-The node container SHALL be reachable from the panel only through the agent's control endpoint, and from browsers only through the agent's data port with a ticket. The node container SHALL NOT run an Incus daemon; it SHALL mount the host's Incus unix socket and the agent SHALL talk to the host Incus through it. Wings and the host Incus API SHALL listen on loopback with the agent as their only client, and the node container SHALL NOT publish either listener.
+The node container SHALL be reachable from the panel only through the agent's control endpoint over mTLS and from browsers only through the data port with a ticket. It SHALL NOT run Incus, mount the host Incus socket, and keep Wings and the Incus API on loopback. The agent SHALL verify the panel client certificate against the CA pinned in its node configuration.
 
 #### Scenario: Panel reaches the real node
 
 - **WHEN** the panel calls the node's control endpoint
 - **THEN** the real-provider agent in the node container answers over mTLS with the certificate issued for the node
+
+#### Scenario: Node rejects a panel with another CA
+
+- **WHEN** a client presents a certificate signed by a CA other than the one in the node configuration
+- **THEN** the node refuses the connection
 
 #### Scenario: Node uses the host Incus socket
 
@@ -232,7 +242,7 @@ The node SHALL create an Incus instance from a dynamic template by resolving the
 
 ### Requirement: Node agent renders the Wings configuration
 
-The agent SHALL render the Wings configuration from the node configuration the panel pushes — the node's data roots, the loopback API address, the shim as the panel remote, and the node's credential — write it where Wings reads it, and restart Wings when the rendered configuration changes. No Wings configuration file SHALL need hand editing on a node.
+The agent SHALL render the Wings configuration from the node configuration the panel pushes — the node's data roots, the loopback API address, the shim as the panel remote, and the node token pair as Wings' `token_id` and `token` — write it where Wings reads it, and restart Wings when the rendered configuration changes. No Wings configuration file SHALL need hand editing on a node.
 
 #### Scenario: Wings configuration written from the node configuration
 
@@ -248,6 +258,30 @@ The agent SHALL render the Wings configuration from the node configuration the p
 
 - **WHEN** the agent restarts
 - **THEN** it renders the Wings configuration from the configuration it holds and Wings boots against it
+
+### Requirement: Node agent enrolls and fetches its desired configuration
+
+On startup the agent SHALL use its `config.yml` token to enroll a certificate when none exists, write the certificate, key, and CA to its PKI directory, serve its control endpoint over mTLS, and fetch and apply its desired configuration. The node token pair SHALL authenticate Wings, activity, and SFTP-forwarding calls to the panel.
+
+#### Scenario: Fresh node enrolls from config.yml
+
+- **WHEN** the agent starts with a `config.yml` from the panel and no certificate material
+- **THEN** it posts a CSR with its node token, writes the returned certificate and CA, and serves its control endpoint over mTLS
+
+#### Scenario: Agent fetches desired configuration
+
+- **WHEN** the node enrollment succeeds
+- **THEN** the agent fetches its desired configuration from the panel and applies it
+
+#### Scenario: Wings and panel calls use the node token
+
+- **WHEN** the agent renders Wings' configuration or reports activity to the panel
+- **THEN** the node's `token_id` and `token` from `config.yml` are used
+
+#### Scenario: Panel CA mismatch is refused
+
+- **WHEN** the panel's enrollment response carries a CA certificate different from the one in the node's `config.yml`
+- **THEN** the agent refuses the enrollment and does not serve the control endpoint
 
 ### Requirement: Node agent configures Incus
 

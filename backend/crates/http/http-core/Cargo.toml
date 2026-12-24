@@ -87,6 +87,7 @@ domain-organizations.workspace = true
 domain-installer.workspace = true
 domain-sso.workspace = true
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 axum.workspace = true
 tower.workspace = true
 serde.workspace = true

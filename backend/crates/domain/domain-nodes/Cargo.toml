@@ -11,6 +11,7 @@ fakes = []
 
 [dependencies]
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true

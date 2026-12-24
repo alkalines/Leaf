@@ -27,27 +27,27 @@ The local Docker development workflow: images built from source inside Docker, a
 
 ### Requirement: Dev stack runs prebuilt binaries
 
-`just dev-up` SHALL start the mock dev stack with three containers — Postgres, the panel container running both the API and the job worker, and the mock agent — without compiling source inside any container. `just dev-real` SHALL start the real-node stack with three containers — Postgres, the panel container running both the API and the job worker, and the node container — and `just dev` SHALL additionally run the Vite web server.
+`just dev-up` SHALL start the mock dev stack with Postgres and the panel container running both the API and the job worker, without compiling source inside any container. `just dev-real` SHALL start the real-node stack with Postgres and the panel container, and `just dev` SHALL additionally run the Vite web server. The mock and real node containers SHALL start only after an administrator creates the node in the panel and saves the generated `config.yml` to the node configuration path.
 
 #### Scenario: Stack starts without compiling
 
 - **WHEN** `just dev-up` runs against an already-built panel image
-- **THEN** the panel, mock agent and Postgres containers start their binaries directly, the health route answers on `127.0.0.1:8080`, and no container invokes Cargo
+- **THEN** the panel and Postgres containers start their binaries directly, the health route answers on `127.0.0.1:8080`, and no container invokes Cargo
 
 #### Scenario: Migrations and certificates precede the services
 
 - **WHEN** `just dev-up` runs on a clean database with no certificates
-- **THEN** it applies the migrations and issues the development certificates before starting the panel and mock agent services
+- **THEN** it applies the migrations and creates the panel's development CA and client certificate before starting the panel services
 
 #### Scenario: Mock stack starts without compiling
 
 - **WHEN** `just dev-up` runs against an already-built panel image
-- **THEN** exactly three containers start (Postgres, panel, mock agent), the health route answers on `127.0.0.1:8080`, and the worker heartbeat runs inside the panel container
+- **THEN** Postgres and the panel container start, the health route answers on `127.0.0.1:8080`, and the worker heartbeat runs inside the panel container
 
 #### Scenario: Real stack has three containers plus the web server
 
 - **WHEN** `just dev` runs on a host with Docker access and a host Incus socket
-- **THEN** Postgres, the panel container, and the node container are running, the Vite dev server starts on `http://localhost:5173`, and no separate worker or mock-agent container is running
+- **THEN** Postgres and the panel container are running, the Vite dev server starts on `http://localhost:5173`, and the node container starts only after its `config.yml` exists
 
 #### Scenario: Panel logs include the worker
 
@@ -59,38 +59,19 @@ The local Docker development workflow: images built from source inside Docker, a
 - **WHEN** an operator runs `docker compose logs node`
 - **THEN** both agent and Wings log lines appear in the Docker log stream
 
-### Requirement: Mock node is ready to host a server
-
-Before starting the services, `just dev-up` SHALL reconcile the mock node `agent` record so it points at the compose agent on port `7171` and SHALL seed free port allocations on that node, so a server can be created without adding an allocation by hand. `just dev-up` SHALL wait until the worker heartbeat reports that node online.
-
-#### Scenario: Stale mock node record is repaired
-
-- **WHEN** `just dev-up` runs against a database where the `agent` node points at a loopback address or another hostname
-- **THEN** the seed updates the record to hostname `agent` on port `7171` before the services start, and the worker heartbeat brings the node online
-
-#### Scenario: Mock node is online when dev-up returns
-
-- **WHEN** `just dev-up` completes against the running stack
-- **THEN** the `agent` node reports status `online`
-
-#### Scenario: Mock node has free allocations when dev-up returns
-
-- **WHEN** `just dev-up` completes, on a clean database or one left by an earlier run
-- **THEN** the `agent` node has at least one free port allocation, so creating a VM or container succeeds without adding an allocation by hand
-
 ### Requirement: Real node dev stack runs on Incus
 
-`just dev-real` SHALL start the dev stack against the real-provider node in the node container and wait until the panel reads `node-1` online from its status snapshot. `just dev` SHALL build every Docker image, start this real-node stack, and start the frontend dev server with `just web`.
+`just dev-real` SHALL start Postgres and the panel container and SHALL NOT seed a node or allocations. `just node-up` SHALL start the real-provider node container only when `data/node-config.yml` exists, and SHALL report the panel step and file path when it does not. `just dev` SHALL build every Docker image, start the panel and Vite, and let the administrator register a node and save its `config.yml` before starting the node.
 
 #### Scenario: Real node is online when dev-real returns
 
-- **WHEN** `just dev-real` completes against a host with Docker access and KVM
-- **THEN** the `node-1` node reports status `online`, the mock node `agent` is offline, and creating a VM on `node-1` reaches the real-provider agent in the node container
+- **WHEN** an administrator creates a node in the panel, saves its `config.yml` to `data/node-config.yml`, and runs `just node-up`
+- **THEN** the node container starts, the agent enrolls and fetches its configuration, and the panel reads the node online
 
 #### Scenario: One command builds, starts the real stack, and serves the frontend
 
 - **WHEN** `just dev` runs on a host with Docker access and Bun
-- **THEN** every Docker image is built, the node runtime and real-provider agent are running, `node-1` is online, and Vite starts on `http://localhost:5173`
+- **THEN** every Docker image is built, Postgres and the panel are running, Vite starts on `http://localhost:5173`, and the panel has no nodes until an administrator creates one
 
 #### Scenario: Missing host Incus socket is reported
 
@@ -99,16 +80,21 @@ Before starting the services, `just dev-up` SHALL reconcile the mock node `agent
 
 ### Requirement: Mock stack remains available
 
-`just dev-up` SHALL start the mock stack without requiring the node container.
+`just dev-up` SHALL start the mock stack without requiring the node container. Starting the mock agent SHALL require `data/agent-config.yml` from a node the administrator created; `just dev-up` SHALL report the panel step and file path when it is missing.
 
 #### Scenario: Mock stack starts independently
 
 - **WHEN** `just dev-up` runs
-- **THEN** the mock agent and mock node `agent` start without requiring the node container
+- **THEN** Postgres and the panel start without requiring the node container
+
+#### Scenario: Mock agent starts after its configuration exists
+
+- **WHEN** an administrator creates the mock node in the panel, saves its `config.yml` to `data/agent-config.yml`, and runs `just agent-up`
+- **THEN** the mock agent enrolls and the panel reads the node online
 
 ### Requirement: Database tests run in a dedicated database
 
-`just test-db` SHALL run the database-backed suites against a dedicated `leaf_test` database on the dev Postgres, creating and migrating it when needed, so the suites never share the dev stack's `leaf` database or race with its services.
+`just test-db` SHALL run the database-backed suites against a dedicated `leaf_test` database on the dev Postgres, creating and migrating it when needed, so the suites never share the dev stack's `leaf` database or race with its services. `just e2e` SHALL run the API and browser suites against a dedicated `leaf_e2e` database and SHALL NOT drop, migrate, or write fixtures into the dev stack's `leaf` database.
 
 #### Scenario: Database tests run while the dev stack is up
 
@@ -120,9 +106,14 @@ Before starting the services, `just dev-up` SHALL reconcile the mock node `agent
 - **WHEN** `just test-db` runs and the `leaf_test` database does not exist
 - **THEN** it creates `leaf_test` on the dev Postgres, applies the migrations to it, and runs the suites
 
+#### Scenario: E2E leaves the dev database untouched
+
+- **WHEN** `just e2e` runs while the dev stack is using `leaf`
+- **THEN** the suites create, migrate, and use `leaf_e2e`, and the dev database's nodes, IP groups, storage pools, and allocations are unchanged
+
 ### Requirement: Node container starts only the agent
 
-The node container entrypoint SHALL start the agent and nothing else. The agent SHALL start Wings and render its configuration, so no Wings configuration file is baked into the node image or the compose stack.
+The node container entrypoint SHALL start the agent and nothing else. The agent SHALL start Wings and render its configuration, so no Wings configuration file is baked into the node image or the compose stack. The container SHALL mount the shared data directory and read `data/node-config.yml` through `AGENT_CONFIG_PATH`.
 
 #### Scenario: One process in the node container
 
@@ -133,6 +124,11 @@ The node container entrypoint SHALL start the agent and nothing else. The agent 
 
 - **WHEN** the node image is built and the container starts
 - **THEN** no Wings configuration file comes from the image or compose and Wings runs against the file the agent rendered
+
+#### Scenario: Node configuration comes from the panel file
+
+- **WHEN** the node container starts
+- **THEN** the agent reads the node identity, token pair, panel URL, and CA from `data/node-config.yml`
 
 ### Requirement: Node container sees the host root
 

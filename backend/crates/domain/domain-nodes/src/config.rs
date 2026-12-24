@@ -509,6 +509,36 @@ impl NodeCredentialGrant {
     }
 }
 
+/// The panel's long-term hybrid identity as the node services see it.
+pub trait PanelIdentityPort: Send + Sync {
+    /// The panel's public identity and fingerprint.
+    fn public(&self) -> pq_envelope::IdentityPublic;
+
+    /// Sign a node's identity binding with the panel signing key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unavailable error when the panel identity cannot sign.
+    fn sign_node_binding(
+        &self,
+        node_id: &str,
+        identity: &pq_envelope::IdentityPublic,
+        issued_at_ms: i64,
+    ) -> Result<pq_envelope::NodeBinding, DomainError>;
+
+    /// Open a bootstrap message sealed to the panel identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error when the sealed message is invalid or
+    /// cannot be opened.
+    fn open_bootstrap(
+        &self,
+        purpose: &str,
+        sealed: &pq_envelope::SealedBootstrap,
+    ) -> Result<Vec<u8>, DomainError>;
+}
+
 /// Signs a node's certificate signing request with the panel's CA.
 #[async_trait]
 pub trait NodeCertificateAuthority: Send + Sync {

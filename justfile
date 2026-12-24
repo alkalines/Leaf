@@ -89,9 +89,22 @@ build-images: build-panel
     {{docker-cmd}} compose --profile node build node
 
 # Build every Docker image, start the real-node dev stack, and start the
-# frontend dev server.
-dev: build-images dev-real
+# frontend dev server. The node container starts only when its configuration
+# file exists; a missing file never blocks the panel or frontend.
+dev: build-images dev-real dev-node
     just web
+
+# Start the node container when its configuration exists, or explain how to
+# create it without stopping the rest of `just dev`.
+dev-node:
+    @if [ ! -f data/node-config.yml ]; then \
+        echo "dev: skipping the node container; data/node-config.yml is missing."; \
+        echo "dev: create a node in the panel, save its configuration file to data/node-config.yml, then run just node-up."; \
+    elif just node-up; then \
+        :; \
+    else \
+        echo "dev: the node container did not start; the panel and frontend can still run. Fix the error above and run just node-up." >&2; \
+    fi
 
 # Start Postgres for local development.
 dev-db:
@@ -122,9 +135,8 @@ user *args:
 dev-up: build-panel
     {{docker-cmd}} compose up -d --wait postgres
     mkdir -p data/pki
-    # `pki init` replaces the CA, which would invalidate every issued
-    # certificate, so it runs only when its files are missing.
-    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    # `pki init` creates missing files without replacing an existing CA.
+    [ -f data/pki/ca.pem ] && [ -f data/pki/panel-identity.json ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
     {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
     {{docker-cmd}} compose --profile dev up -d panel
     @ok=0; for _ in $(seq 1 120); do \
@@ -152,8 +164,8 @@ agent-up:
 # `just node-up`.
 dev-real: build-panel
     mkdir -p data/pki data/logs
-    # `pki init` replaces the CA, so it runs only when its files are missing.
-    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    # `pki init` creates missing files without replacing an existing CA.
+    [ -f data/pki/ca.pem ] && [ -f data/pki/panel-identity.json ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
     {{docker-cmd}} compose up -d --wait postgres
     {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
     {{docker-cmd}} compose --profile dev up -d panel
@@ -177,7 +189,7 @@ dev-logs:
 dev-down:
     {{docker-cmd}} compose --profile dev --profile node stop panel agent node
 
-# Create the development certificate authority and the panel client certificate.
+# Create the development certificate authority, panel client certificate, and panel identity.
 pki-init: cache-init
     {{run-db-pki}} cargo run -q -p leaf-api -- pki init
 

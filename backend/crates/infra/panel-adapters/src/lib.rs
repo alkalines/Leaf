@@ -29,5 +29,5 @@ pub use host::SystemPanelHost;
 pub use host_resolver::SystemHostResolver;
 pub use logs::{FilePanelLogStore, HttpLogUploader};
 pub use mail::SmtpMailer;
-pub use node_pki::NodePki;
+pub use node_pki::{NodePki, PanelIdentityKeys};
 pub use updates::HttpUpdateSource;

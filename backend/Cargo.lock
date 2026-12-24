@@ -97,6 +97,7 @@ dependencies = [
  "futures",
  "leaf-kernel",
  "pki",
+ "pq-envelope",
  "reqwest 0.13.5",
  "rustls",
  "serde",
@@ -118,6 +119,7 @@ dependencies = [
  "futures",
  "hmac 0.13.0",
  "leaf-kernel",
+ "pq-envelope",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -142,6 +144,7 @@ dependencies = [
  "leaf-kernel",
  "nft-firewall",
  "pki",
+ "pq-envelope",
  "reqwest 0.13.5",
  "rustls",
  "serde",
@@ -430,6 +433,7 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -651,9 +655,11 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "rand 0.10.5",
  "serde",
  "serde_json",
+ "serde_yaml",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -798,6 +804,7 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -2801,6 +2808,7 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3038,6 +3046,7 @@ dependencies = [
  "futures",
  "leaf-kernel",
  "pki",
+ "pq-envelope",
  "reqwest 0.13.5",
  "serde_json",
  "tempfile",
@@ -3823,6 +3832,7 @@ dependencies = [
  "http-sessions",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3937,6 +3947,7 @@ dependencies = [
  "domain-users",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4185,6 +4196,7 @@ dependencies = [
  "http-sessions",
  "http-users",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4322,6 +4334,7 @@ dependencies = [
  "http-settings",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5201,9 +5214,11 @@ dependencies = [
  "leaf-telemetry",
  "nft-firewall",
  "pki",
+ "pq-envelope",
  "provider-incus",
  "provider-wings",
  "reqwest 0.13.5",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -5310,6 +5325,7 @@ dependencies = [
  "persistence",
  "pki",
  "plugin-host",
+ "pq-envelope",
  "rand 0.10.5",
  "russh",
  "russh-sftp",
@@ -5339,7 +5355,9 @@ version = "0.1.0"
 dependencies = [
  "figment",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
+ "serde_yaml",
  "workspace-hack",
 ]
 
@@ -5353,6 +5371,7 @@ dependencies = [
  "hmac 0.13.0",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5421,7 +5440,9 @@ dependencies = [
  "leaf-telemetry",
  "panel-adapters",
  "persistence",
+ "pki",
  "plugin-host",
+ "pq-envelope",
  "sea-orm",
  "semver",
  "serde_json",
@@ -5715,6 +5736,7 @@ version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
 dependencies = [
+ "const-oid 0.10.3",
  "crypto-common 0.2.2",
  "ctutils",
  "hybrid-array",
@@ -6220,6 +6242,7 @@ dependencies = [
  "leaf-kernel",
  "lettre",
  "pki",
+ "pq-envelope",
  "rcgen",
  "reqwest 0.13.5",
  "sea-orm",
@@ -6377,6 +6400,7 @@ dependencies = [
  "domain-users",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -6521,10 +6545,12 @@ name = "pki"
 version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
+ "pq-envelope",
  "rcgen",
  "rustls",
  "rustls-pemfile",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -6663,6 +6689,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "pq-envelope"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "hex",
+ "hkdf",
+ "ml-dsa",
+ "ml-kem",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "workspace-hack",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -10313,6 +10360,7 @@ dependencies = [
  "axum",
  "jiff 1.1.1",
  "leaf-kernel",
+ "pq-envelope",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -10545,6 +10593,17 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+dependencies = [
+ "curve25519-dalek",
+ "rand_core 0.10.1",
+ "zeroize",
+]
 
 [[package]]
 name = "x509-cert"

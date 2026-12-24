@@ -59,6 +59,19 @@ struct Fixture {
     activity: domain_audit::AuditContract,
 }
 
+fn test_signing() -> std::sync::Arc<pq_envelope::HybridSigningKey> {
+    static KEY: std::sync::LazyLock<std::sync::Arc<pq_envelope::HybridSigningKey>> =
+        std::sync::LazyLock::new(|| {
+            std::sync::Arc::new(
+                pq_envelope::IdentityKeypair::generate()
+                    .expect("test panel identity")
+                    .signing()
+                    .clone(),
+            )
+        });
+    std::sync::Arc::clone(&KEY)
+}
+
 fn fixture() -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
     let restores = Arc::new(InMemoryRestoreRepository::default());
@@ -69,11 +82,7 @@ fn fixture() -> Fixture {
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
     ));
-    let signer = Arc::new(TransferSigner::new(
-        b"test-backup-secret".to_vec(),
-        Arc::clone(&clock),
-        900,
-    ));
+    let signer = Arc::new(TransferSigner::new(test_signing(), Arc::clone(&clock), 900));
     let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
@@ -309,11 +318,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
     ));
-    let signer = Arc::new(TransferSigner::new(
-        b"test-backup-secret".to_vec(),
-        Arc::clone(&clock),
-        900,
-    ));
+    let signer = Arc::new(TransferSigner::new(test_signing(), Arc::clone(&clock), 900));
     let activity = domain_audit::fakes::in_memory_contract();
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),

@@ -10,6 +10,7 @@ pub mod databases;
 pub mod eggs;
 pub mod mount;
 pub mod node;
+pub mod node_identity;
 pub mod organization;
 pub mod parity;
 pub mod pending_uploads;

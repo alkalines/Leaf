@@ -67,7 +67,11 @@ use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
-use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::NodeIdentityRepository as _;
+use domain_nodes::fakes::{
+    FakeNodeCertificateAuthority, FakeNodeGateway, FakePanelIdentity,
+    InMemoryNodeIdentityRepository, InMemoryNodeRepository,
+};
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
@@ -95,6 +99,7 @@ use domain_users::fakes::{
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::{FixedClock, InMemoryArchiveStore, ReverseCipher as FakeCipher};
+use pq_envelope::SessionCache;
 use tower_sessions::MemoryStore;
 
 use crate::AppState;
@@ -337,6 +342,14 @@ pub struct Harness {
     pub sessions: Arc<InMemorySessionRepository>,
     /// The nodes.
     pub nodes: Arc<InMemoryNodeRepository>,
+    /// Registered node identities.
+    pub identities: Arc<InMemoryNodeIdentityRepository>,
+    /// The panel identity shared by node configuration and E2EE.
+    pub panel_identity: Arc<FakePanelIdentity>,
+    /// Node keypairs used by the E2EE request helpers, keyed by node.
+    node_keypairs: std::sync::Mutex<
+        std::collections::HashMap<leaf_kernel::id::NodeId, pq_envelope::IdentityKeypair>,
+    >,
     /// The servers.
     pub servers: Arc<InMemoryServerRepository>,
     /// The jobs the services enqueued.
@@ -448,6 +461,8 @@ impl Harness {
         let roles = Arc::new(InMemoryRoleRepository::default());
         let sessions = Arc::new(InMemorySessionRepository::default());
         let nodes = Arc::new(InMemoryNodeRepository::default());
+        let identities = Arc::new(InMemoryNodeIdentityRepository::default());
+        let panel_identity = Arc::new(FakePanelIdentity::new());
         let servers = Arc::new(InMemoryServerRepository::default());
         let jobs = Arc::new(FakeJobQueue::default());
         let tasks = Arc::new(InMemoryTaskRepository::default());
@@ -455,7 +470,12 @@ impl Harness {
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
         let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-            b"test-transfer-secret".to_vec(),
+            Arc::new(
+                pq_envelope::IdentityKeypair::generate()
+                    .expect("test panel identity")
+                    .signing()
+                    .clone(),
+            ),
             Arc::clone(&clock),
             900,
         ));
@@ -527,18 +547,22 @@ impl Harness {
             leaf_kernel::policy::SessionPolicy::default(),
             audit_sink.clone(),
         ));
-        let node_service = Arc::new(NodeService::new(
-            nodes.clone(),
-            servers.clone(),
-            gateway.clone(),
-            Arc::clone(&clock),
-            app_nodes::NodeDeploymentPorts {
-                authority: Arc::new(FakeNodeCertificateAuthority::new()),
-                cipher: Arc::new(FakeCipher),
-                panel_url: "https://panel.example.com".to_owned(),
-            },
-            audit_sink.clone(),
-        ));
+        let node_service = Arc::new(
+            NodeService::new(
+                nodes.clone(),
+                servers.clone(),
+                gateway.clone(),
+                Arc::clone(&clock),
+                app_nodes::NodeDeploymentPorts {
+                    authority: Arc::new(FakeNodeCertificateAuthority::new()),
+                    cipher: Arc::new(FakeCipher),
+                    panel_identity: panel_identity.clone(),
+                    panel_url: "https://panel.example.com".to_owned(),
+                },
+                audit_sink.clone(),
+            )
+            .with_identities(identities.clone()),
+        );
         let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
             Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
         let transfer_batches =
@@ -952,7 +976,16 @@ impl Harness {
                 extension_service: Arc::new(app_extensions::ExtensionService::new(Arc::new(
                     StubExtensionHost,
                 ))),
+                e2ee: Some(Arc::new(crate::e2ee::NodeE2ee::new(
+                    panel_identity.shared_keypair(),
+                    identities.clone(),
+                    Arc::new(SessionCache::default()),
+                    clock.clone(),
+                ))),
             },
+            identities,
+            panel_identity,
+            node_keypairs: std::sync::Mutex::new(std::collections::HashMap::new()),
             users,
             roles,
             sessions,
@@ -1095,6 +1128,132 @@ impl Harness {
             .expect("audit entry recorded")
             .actor()
             .token_id()
+    }
+
+    /// Open a node E2EE session after verifying its token, binding a test
+    /// identity when the node has no matching active identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the token, storage, or handshake error.
+    pub async fn node_session(
+        &self,
+        node: leaf_kernel::id::NodeId,
+        token: &str,
+    ) -> Result<pq_envelope::Session, DomainError> {
+        let token = token.strip_prefix("Bearer ").unwrap_or(token);
+        let _ = self.state.nodes.verify_token(node, token).await?;
+        let repository: &dyn domain_nodes::NodeIdentityRepository = self.identities.as_ref();
+        let active = repository.find_active(node).await?;
+        let existing = self
+            .node_keypairs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&node)
+            .cloned();
+        let keypair = match (existing, active) {
+            (Some(keypair), Some(identity))
+                if identity.fingerprint() == keypair.public().fingerprint() =>
+            {
+                keypair
+            }
+            _ => {
+                let keypair = pq_envelope::IdentityKeypair::generate()
+                    .map_err(|error| DomainError::unavailable(error.to_string()))?;
+                let bound =
+                    domain_nodes::NodeIdentity::new(node, keypair.public(), self.clock.now());
+                self.identities.bind(&bound).await?;
+                self.node_keypairs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(node, keypair.clone());
+                keypair
+            }
+        };
+        let e2ee = self
+            .state
+            .e2ee
+            .as_ref()
+            .ok_or_else(|| DomainError::unavailable("E2EE is not configured"))?;
+        let panel_public = self.panel_identity.keypair().public();
+        let now_ms = self.clock.now().as_millisecond();
+        let (hello, pending) =
+            pq_envelope::initiate(&keypair, &panel_public, &node.to_string(), now_ms)
+                .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let reply = e2ee
+            .handshake(&hello)
+            .await
+            .map_err(|_| DomainError::Forbidden)?;
+        pending
+            .finish(&reply, &panel_public, self.clock.now().as_millisecond())
+            .map_err(|error| DomainError::unavailable(error.to_string()))
+    }
+
+    /// Build a sealed node request and the session needed to open its answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the token, serialization, or sealing error.
+    pub async fn sealed_node_request(
+        &self,
+        method: &str,
+        uri: &str,
+        node: leaf_kernel::id::NodeId,
+        token: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<
+        (
+            axum::http::Request<axum::body::Body>,
+            pq_envelope::Session,
+            [u8; 16],
+        ),
+        DomainError,
+    > {
+        let session = self.node_session(node, token).await?;
+        let bytes = match body {
+            Some(value) => serde_json::to_vec(&value)
+                .map_err(|error| DomainError::validation("body", error.to_string()))?,
+            None => Vec::new(),
+        };
+        let request_id = pq_envelope::new_request_id();
+        let envelope = session
+            .seal(&request_id, &bytes, self.clock.now().as_millisecond())
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let encoded = envelope
+            .to_json()
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(encoded))
+            .map_err(|error| DomainError::validation("request", error.to_string()))?;
+        Ok((request, session, request_id))
+    }
+
+    /// Open a sealed node response, leaving a plaintext refusal untouched.
+    pub async fn open_node_response(
+        &self,
+        session: &pq_envelope::Session,
+        request_id: &[u8; 16],
+        response: axum::response::Response,
+    ) -> axum::response::Response {
+        let (parts, body) = response.into_parts();
+        let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+            return axum::response::Response::from_parts(parts, axum::body::Body::empty());
+        };
+        let opened = pq_envelope::Envelope::from_json(&bytes)
+            .ok()
+            .and_then(|envelope| {
+                session
+                    .open_response(&envelope, request_id, self.clock.now().as_millisecond())
+                    .ok()
+            });
+        let body = opened.map_or_else(
+            || axum::body::Body::from(bytes),
+            |opened| axum::body::Body::from(opened.plaintext),
+        );
+        axum::response::Response::from_parts(parts, body)
     }
 }
 

@@ -354,6 +354,15 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     async fn drain_activity(&self, _node: NodeId) -> Result<Vec<NodeActivityRecord>, DomainError> {
         Ok(Vec::new())
     }
+
+    /// Close every active E2EE session for a node whose identity was revoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an unavailable error when the session store cannot be reached.
+    async fn revoke_sessions(&self, _node: NodeId) -> Result<(), DomainError> {
+        Ok(())
+    }
 }
 
 /// One daemon activity record reported by a node agent.

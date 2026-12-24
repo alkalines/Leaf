@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::RoleRepository as _;
-use domain_nodes::NodeRepository as _;
+use domain_nodes::{NodeRepository as _, PanelIdentityPort as _};
 use domain_servers::ServerRepository;
 use domain_servers::{
     BatchItem, BatchItemStatus, BatchStatus, TransferBatch, TransferBatchRepository as _,
@@ -22,7 +22,7 @@ fn app(harness: &Harness) -> Router {
     Router::new()
         .merge(http_sessions::router())
         .merge(http_users::router())
-        .merge(http_nodes::router())
+        .merge(http_nodes::router(&harness.state))
         .merge(http_servers::router())
         .layer(SessionManagerLayer::new(harness.store.clone()))
         .with_state(harness.state.clone())
@@ -1793,6 +1793,10 @@ async fn configuration_document_contains_address_ports_and_base_directory() {
     assert_eq!(document["daemon_sftp_port"], 2222);
     assert_eq!(document["base_directory"], "/srv/leaf");
     assert_eq!(document["panel_url"], "https://panel.example.com");
+    assert!(document["panel_identity"]["fingerprint"].is_string());
+    let serialized = document.to_string();
+    assert!(!serialized.contains("signing_ed25519"), "{serialized}");
+    assert!(!serialized.contains("kem_x25519"), "{serialized}");
     assert!(
         document["credential"]
             .as_str()
@@ -1947,16 +1951,17 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
         .expect("a token")
         .to_owned();
     let old_pair = format!("{node_id}.{old}");
+    let node: NodeId = node_id.parse().expect("uuid");
+    let path = format!("/api/v1/node-agent/nodes/{node_id}/configuration");
 
-    let accepted = send(
-        &app,
-        Request::builder()
-            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {old_pair}"))
-            .body(Body::empty())
-            .expect("a valid request"),
-    )
-    .await;
+    let (request, old_session, request_id) = harness
+        .sealed_node_request("GET", &path, node, &old_pair, None)
+        .await
+        .expect("a sealed configuration request");
+    let response = send(&app, request).await;
+    let accepted = harness
+        .open_node_response(&old_session, &request_id, response)
+        .await;
     assert_eq!(accepted.status(), StatusCode::OK);
 
     let rotated = send(
@@ -1976,26 +1981,40 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
     assert_eq!(rotated["scope"], "node");
     assert_eq!(rotated["expires_at"], "never");
 
+    let stale = old_session
+        .seal(
+            &pq_envelope::new_request_id(),
+            &[],
+            harness.clock.now().as_millisecond(),
+        )
+        .expect("a stale envelope");
     let rejected = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {old_pair}"))
-            .body(Body::empty())
+            .method("GET")
+            .uri(&path)
+            .header("content-type", "application/json")
+            .body(Body::from(stale.to_json().expect("json")))
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    assert!(
+        harness
+            .sealed_node_request("GET", &path, node, &old_pair, None)
+            .await
+            .is_err(),
+        "the old token cannot establish a new session"
+    );
 
-    let accepted = send(
-        &app,
-        Request::builder()
-            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
-            .header("authorization", format!("Bearer {node_id}.{new}"))
-            .body(Body::empty())
-            .expect("a valid request"),
-    )
-    .await;
+    let (request, new_session, request_id) = harness
+        .sealed_node_request("GET", &path, node, &format!("{node_id}.{new}"), None)
+        .await
+        .expect("a sealed configuration request with the rotated token");
+    let response = send(&app, request).await;
+    let accepted = harness
+        .open_node_response(&new_session, &request_id, response)
+        .await;
     assert_eq!(accepted.status(), StatusCode::OK);
 }
 
@@ -2034,6 +2053,7 @@ async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_re
         .expect("a token")
         .to_owned();
 
+    let node: NodeId = node_id.parse().expect("uuid");
     let anonymous = send(
         &app,
         Request::builder()
@@ -2043,26 +2063,59 @@ async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_re
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(anonymous.status(), StatusCode::FORBIDDEN);
 
-    let reported = send(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/node-agent/nodes/{node_id}/reset"))
-            .header("authorization", format!("Bearer {node_id}.{credential}"))
-            .body(Body::empty())
-            .expect("a valid request"),
-    )
-    .await;
+    let (request, session, request_id) = harness
+        .sealed_node_request(
+            "POST",
+            &format!("/api/v1/node-agent/nodes/{node_id}/reset"),
+            node,
+            &format!("{node_id}.{credential}"),
+            None,
+        )
+        .await
+        .expect("a sealed reset report");
+    let response = send(&app, request).await;
+    let reported = harness
+        .open_node_response(&session, &request_id, response)
+        .await;
     assert_eq!(reported.status(), StatusCode::NO_CONTENT);
-    let node: NodeId = node_id.parse().expect("uuid");
     assert!(
         harness.jobs.enqueued().iter().any(
             |job| matches!(job, domain_servers::job::Job::NodeReset { node_id } if *node_id == node)
         ),
         "the reset recovery job is queued"
     );
+}
+
+async fn post_enrollment(app: &Router, node_id: &str, body: String) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+fn sealed_enrollment(
+    panel: &pq_envelope::IdentityPublic,
+    identity: &pq_envelope::IdentityKeypair,
+    token: &str,
+    csr_pem: &str,
+) -> String {
+    let payload = serde_json::json!({
+        "token": token,
+        "csr_pem": csr_pem,
+        "identity": identity.public(),
+    });
+    let bytes = serde_json::to_vec(&payload).expect("payload json");
+    let sealed = pq_envelope::seal_bootstrap(panel.kem(), "enroll-request", &bytes)
+        .expect("sealed enrollment");
+    serde_json::json!({ "sealed": sealed }).to_string()
 }
 
 #[tokio::test]
@@ -2100,77 +2153,64 @@ async fn node_token_enrolls_a_csr_and_can_enroll_again() {
         .expect("a token")
         .to_owned();
     let pair = format!("{node_id}.{token}");
+    let panel = harness.panel_identity.public();
+    let identity = pq_envelope::IdentityKeypair::generate().expect("node identity");
 
-    let bad_csr = send(
+    let bad_csr = post_enrollment(
         &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({"token": pair, "csr_pem": ""}).to_string(),
-            ))
-            .expect("a valid request"),
+        &node_id,
+        sealed_enrollment(&panel, &identity, &pair, ""),
     )
     .await;
     assert_eq!(bad_csr.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    let enrolled = send(
+    let enrolled = post_enrollment(
         &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({
-                    "token": pair,
-                    "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----"
-                })
-                .to_string(),
-            ))
-            .expect("a valid request"),
+        &node_id,
+        sealed_enrollment(
+            &panel,
+            &identity,
+            &pair,
+            "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----",
+        ),
     )
     .await;
     assert_eq!(enrolled.status(), StatusCode::OK);
     let enrolled = node_json(enrolled).await;
+    let sealed: pq_envelope::SealedBootstrap =
+        serde_json::from_value(enrolled["sealed"].clone()).expect("sealed response");
+    let plaintext = pq_envelope::open_bootstrap(identity.kem(), "enroll-response", &sealed)
+        .expect("opened enrollment");
+    let payload: serde_json::Value =
+        serde_json::from_slice(&plaintext).expect("enrollment payload");
     assert!(
-        enrolled["certificate_pem"]
+        payload["certificate_pem"]
             .as_str()
             .expect("a certificate")
             .contains("node-a")
     );
     assert!(
-        enrolled["ca_pem"]
+        payload["ca_pem"]
             .as_str()
             .expect("the CA")
             .contains("fake-ca")
     );
+    let binding: pq_envelope::NodeBinding =
+        serde_json::from_value(payload["binding"].clone()).expect("binding");
+    pq_envelope::verify_node_binding(&panel, &binding).expect("binding verifies");
 
-    let again = send(
+    let again = post_enrollment(
         &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({"token": pair, "csr_pem": "another-csr"}).to_string(),
-            ))
-            .expect("a valid request"),
+        &node_id,
+        sealed_enrollment(&panel, &identity, &pair, "another-csr"),
     )
     .await;
     assert_eq!(again.status(), StatusCode::OK);
 
-    let wrong = send(
+    let wrong = post_enrollment(
         &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({"token": "leafnode_wrong", "csr_pem": "another-csr"})
-                    .to_string(),
-            ))
-            .expect("a valid request"),
+        &node_id,
+        sealed_enrollment(&panel, &identity, "leafnode_wrong", "another-csr"),
     )
     .await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);

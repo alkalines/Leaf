@@ -37,10 +37,11 @@ use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgAuditRepository, PgAuditSink, PgAuditUnitOfWork, PgBackupHostRepository,
     PgBackupPlanRepository, PgBackupServerRepository, PgBackupSettingsRepository, PgEggRepository,
-    PgEggVariableRepository, PgEmailTemplateRepository, PgMountRepository, PgNodeRepository,
-    PgOrganizationRepository, PgPanelSettingsRepository, PgPendingUploadRepository,
-    PgScheduleRepository, PgServerRepository, PgSettingsRepository, PgTaskRepository,
-    PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
+    PgEggVariableRepository, PgEmailTemplateRepository, PgMountRepository,
+    PgNodeIdentityRepository, PgNodeRepository, PgOrganizationRepository,
+    PgPanelSettingsRepository, PgPendingUploadRepository, PgScheduleRepository, PgServerRepository,
+    PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository, PgTransferRepository,
+    PgWebhookRepository,
 };
 use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::Database;
@@ -81,8 +82,14 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(PgOrganizationRepository::new(connection.clone()));
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
-    let lookup = node_lookup(Arc::clone(&nodes));
-    let gateway: Arc<dyn NodeGateway> = Arc::new(AgentPool::new(material, lookup));
+    let panel_identity = pki::PanelIdentity::load(std::path::Path::new(&config.pki_dir))
+        .context("loading the panel identity")?;
+    let panel_signing = Arc::new(panel_identity.keypair().signing().clone());
+    let node_identities = Arc::new(PgNodeIdentityRepository::new(connection.clone()));
+    let sessions = Arc::new(pq_envelope::SessionCache::default());
+    let lookup = node_lookup(Arc::clone(&nodes), Arc::clone(&node_identities));
+    let gateway: Arc<dyn NodeGateway> =
+        Arc::new(AgentPool::new(material, lookup).with_sessions(sessions));
     let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
     let heartbeat_service = Arc::new(NodeService::for_heartbeat(
         Arc::clone(&node_repository),
@@ -215,8 +222,7 @@ async fn main() -> anyhow::Result<()> {
         databases,
         notifications,
         panel_settings: settings_repository.clone(),
-        secret_key: config.secret_key.clone(),
-        signed_url_secret: config.signed_url_secret.clone(),
+        panel_signing,
         signed_url_ttl_seconds: config.signed_url_ttl_seconds,
     };
     let backup = build_backup_service(&ports);
@@ -414,8 +420,7 @@ struct WorkerPorts {
     databases: Arc<app_databases::DatabaseService>,
     notifications: Arc<dyn domain_notifications::Notifier>,
     panel_settings: Arc<dyn SettingsRepository>,
-    secret_key: String,
-    signed_url_secret: String,
+    panel_signing: Arc<pq_envelope::HybridSigningKey>,
     signed_url_ttl_seconds: i64,
 }
 
@@ -439,7 +444,7 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::clone(&ports.gateway),
             Arc::clone(&ports.cipher),
             Arc::new(TransferSigner::new(
-                ports.secret_key.clone().into_bytes(),
+                Arc::clone(&ports.panel_signing),
                 Arc::new(SystemClock),
                 900,
             )),
@@ -531,7 +536,7 @@ fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
         Arc::new(SystemClock),
         Arc::clone(&ports.queue),
         Arc::new(TransferSigner::new(
-            ports.signed_url_secret.clone().into_bytes(),
+            Arc::clone(&ports.panel_signing),
             Arc::new(SystemClock),
             ports.signed_url_ttl_seconds,
         )),
@@ -866,12 +871,22 @@ impl Heartbeat {
 }
 
 /// Resolve a node id to the address its agent listens on.
-fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync> {
+fn node_lookup(
+    nodes: Arc<PgNodeRepository>,
+    identities: Arc<PgNodeIdentityRepository>,
+) -> Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync> {
     Arc::new(move |id| {
         let repository = Arc::clone(&nodes);
+        let identities = Arc::clone(&identities);
 
         Box::pin(async move {
             let node = NodeRepository::find_by_id(repository.as_ref(), id).await?;
+            let identity_repository: &dyn domain_nodes::NodeIdentityRepository =
+                identities.as_ref();
+            let identity = identity_repository
+                .find_active(id)
+                .await?
+                .map(|row| row.identity().clone());
 
             Ok(node.map(|node| {
                 let endpoint = node.data_endpoint();
@@ -882,6 +897,7 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
                     data_base_url: endpoint.public_base_url.clone(),
                     data_listen_address: Some(endpoint.listen_address.clone()),
                     data_tls_mode: endpoint.tls.clone(),
+                    identity,
                 }
             }))
         })

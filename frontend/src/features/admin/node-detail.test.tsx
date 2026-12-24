@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NodeView, UserView } from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
@@ -252,6 +252,11 @@ describe("the node detail screen", () => {
           log_lines: ["agent started"],
         }),
       )
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      })
 
       renderApp(`/admin/nodes/${node.id}`)
 
@@ -268,6 +273,19 @@ describe("the node detail screen", () => {
       expect(
         await screen.findByText(/token: leafnode_secret/),
       ).toBeInTheDocument()
+      expect(screen.getByText("Node configuration file")).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          "Save this file as /etc/leaf/config.yml on the node, or as data/node-config.yml and run just node-up in the dev stack.",
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Download config" }),
+      ).toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "Copy config" }))
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining("token: leafnode_secret"),
+      )
       expect(
         screen.getByRole("button", { name: "Add allocation" }),
       ).toBeInTheDocument()
@@ -304,6 +322,8 @@ describe("the node detail screen", () => {
       expect(await screen.findByText("redacted")).toBeInTheDocument()
       for (const name of [
         "Rotate token",
+        "Copy config",
+        "Download config",
         "Add allocation",
         "Add block",
         "Remove",
@@ -311,6 +331,7 @@ describe("the node detail screen", () => {
       ]) {
         expect(screen.queryByRole("button", { name })).toBeNull()
       }
+      expect(screen.queryByText("Node configuration file")).toBeNull()
       expect(
         within(screen.getByRole("main")).queryByRole("heading", {
           name: "Servers",

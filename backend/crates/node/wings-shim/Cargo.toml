@@ -21,6 +21,7 @@ tower = { workspace = true, features = ["util"] }
 
 [dev-dependencies]
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+pq-envelope.workspace = true
 
 [lints]
 workspace = true

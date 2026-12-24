@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod gateway;
+pub mod identity;
 pub mod node;
 pub mod repository;
 pub mod scheme;
@@ -14,7 +15,7 @@ pub mod fakes;
 pub use config::{
     DataEndpoint, DataRoots, DataTlsMode, IncusConfig, IncusNetworkConfig, IncusPoolConfig,
     IncusProfileConfig, NODE_SCOPE, NODE_TOKEN_PREFIX, NodeCertificateAuthority, NodeConfig,
-    NodeCredentialGrant, REDACTED_VALUE, RelayPolicy, StorageLocation,
+    NodeCredentialGrant, PanelIdentityPort, REDACTED_VALUE, RelayPolicy, StorageLocation,
 };
 pub use gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DataPortTicket,
@@ -24,6 +25,7 @@ pub use gateway::{
     PassthroughDeviceInfo, PoolConfig, PoolInfo, PoolSource, RaidArrayInfo, SmartDiskInfo,
     StoragePoolReading, VncSessionInfo, VolumeInfo,
 };
+pub use identity::{NodeIdentity, NodeIdentityRepository};
 pub use node::{CapacityShortage, Node, NodeReadings};
 pub use repository::NodeRepository;
 pub use scheme::NodeScheme;

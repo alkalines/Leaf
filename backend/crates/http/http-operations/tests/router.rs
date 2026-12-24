@@ -16,7 +16,7 @@ use tower_sessions::SessionManagerLayer;
 fn app(harness: &Harness) -> Router {
     Router::new()
         .merge(http_sessions::router())
-        .merge(http_operations::router())
+        .merge(http_operations::router(&harness.state))
         .layer(SessionManagerLayer::new(harness.store.clone()))
         .with_state(harness.state.clone())
 }
@@ -77,11 +77,31 @@ async fn call(
 }
 
 async fn post_node_activity(
+    harness: &Harness,
     app: &Router,
     node: NodeId,
     authorization: Option<&str>,
     body: serde_json::Value,
 ) -> Response {
+    if let Some(value) = authorization
+        && let Some(rest) = value.strip_prefix("Bearer ")
+        && let Some((node_text, _)) = rest.split_once('.')
+        && let Ok(sealed_node) = node_text.parse::<NodeId>()
+        && let Ok((request, session, request_id)) = harness
+            .sealed_node_request(
+                "POST",
+                &format!("/api/v1/nodes/{node}/activity"),
+                sealed_node,
+                value,
+                Some(body.clone()),
+            )
+            .await
+    {
+        let response = send(app, request).await;
+        return harness
+            .open_node_response(&session, &request_id, response)
+            .await;
+    }
     let mut builder = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/nodes/{node}/activity"))
@@ -1073,14 +1093,16 @@ async fn daemon_ingestion_requires_the_node_credential() {
     .await;
     assert_eq!(admin_session.status(), StatusCode::FORBIDDEN);
     let foreign_credential = post_node_activity(
+        &fixture.harness,
         &app,
         fixture.node,
-        Some(&format!("Bearer {foreign_credential}")),
+        Some(&format!("Bearer {}.{foreign_credential}", foreign.id())),
         batch.clone(),
     )
     .await;
     assert_eq!(foreign_credential.status(), StatusCode::FORBIDDEN);
     let wrong_credential = post_node_activity(
+        &fixture.harness,
         &app,
         fixture.node,
         Some("Bearer leafnode_wrong"),
@@ -1090,9 +1112,10 @@ async fn daemon_ingestion_requires_the_node_credential() {
     assert_eq!(wrong_credential.status(), StatusCode::FORBIDDEN);
 
     let response = post_node_activity(
+        &fixture.harness,
         &app,
         fixture.node,
-        Some(&format!("Bearer {credential}")),
+        Some(&format!("Bearer {}.{credential}", node.id())),
         batch,
     )
     .await;

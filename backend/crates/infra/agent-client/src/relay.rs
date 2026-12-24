@@ -1,16 +1,19 @@
-//! Panel relay to a node's data port over the panel's client certificate.
+//! Panel relay to a node's data port inside a panel-initiated E2EE session.
 //!
 //! Console and signed file routes use this path when the browser cannot reach
-//! the node's direct data URL. The node accepts the panel certificate as an
-//! alternative to a browser ticket.
+//! the node's direct data URL. The panel still presents its client certificate
+//! for transport TLS, but the data port refuses that certificate alone: relay
+//! traffic is authenticated and encrypted by the E2EE session handshake.
 
 use std::sync::Arc;
 
 use base64::Engine as _;
 use domain_nodes::gateway::{ConsoleFrame, FileEntry};
 use futures::{SinkExt, StreamExt};
+use leaf_kernel::clock::{Clock as _, SystemClock};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
+use pq_envelope::{Envelope, Reply, Session, new_request_id, open_stream, seal_stream};
 use rustls::pki_types::{
     CertificateDer, PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer,
     ServerName,
@@ -22,8 +25,7 @@ use url::Url;
 use crate::{AgentPool, NodeAddress};
 
 impl AgentPool {
-    /// Relay a console session to the node's data port over the panel
-    /// certificate.
+    /// Relay a console session to the node's data port inside an E2EE session.
     pub(crate) async fn open_console_relay(
         &self,
         node: NodeId,
@@ -32,7 +34,9 @@ impl AgentPool {
         output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError> {
         let address = self.address(node).await?;
-        let url = data_url(&address)?;
+        let (session, base) = self.data_session(&address, node).await?;
+        let url = Url::parse(&base)
+            .map_err(|error| DomainError::validation("data_endpoint", error.to_string()))?;
         let port = url.port_or_known_default().unwrap_or(443);
         let host = url
             .host_str()
@@ -49,26 +53,33 @@ impl AgentPool {
                 let stream = connector.connect(server_name, tcp).await.map_err(|error| {
                     DomainError::unavailable(format!("node data port TLS: {error}"))
                 })?;
-                let target = format!("wss://{}:{port}{path}", address.server_name);
-                let (socket, _) = tokio_tungstenite::client_async(target, stream)
+                let mut target = Url::parse(&format!("wss://{}:{port}{path}", address.server_name))
+                    .map_err(|error| DomainError::validation("data_endpoint", error.to_string()))?;
+                target
+                    .query_pairs_mut()
+                    .append_pair("session_id", &session.session_id_b64());
+                let (socket, _) = tokio_tungstenite::client_async(target.to_string(), stream)
                     .await
                     .map_err(|error| {
                         DomainError::unavailable(format!("node data port console: {error}"))
                     })?;
-                relay_console_socket(socket, input, output).await
+                relay_console_socket(socket, session, input, output).await
             }
             "http" => {
                 let tcp = TcpStream::connect((host, port)).await.map_err(|error| {
                     DomainError::unavailable(format!("node data port: {error}"))
                 })?;
-                let target = format!("ws://{host}:{port}{path}");
-                let (socket, _) =
-                    tokio_tungstenite::client_async(target, tcp)
-                        .await
-                        .map_err(|error| {
-                            DomainError::unavailable(format!("node data port console: {error}"))
-                        })?;
-                relay_console_socket(socket, input, output).await
+                let mut target = Url::parse(&format!("ws://{host}:{port}{path}"))
+                    .map_err(|error| DomainError::validation("data_endpoint", error.to_string()))?;
+                target
+                    .query_pairs_mut()
+                    .append_pair("session_id", &session.session_id_b64());
+                let (socket, _) = tokio_tungstenite::client_async(target.to_string(), tcp)
+                    .await
+                    .map_err(|error| {
+                        DomainError::unavailable(format!("node data port console: {error}"))
+                    })?;
+                relay_console_socket(socket, session, input, output).await
             }
             other => Err(DomainError::validation(
                 "data_endpoint",
@@ -77,20 +88,33 @@ impl AgentPool {
         }
     }
 
-    /// Relay a file download through the node's data port with the panel
-    /// certificate.
+    /// Relay a file download through the node's data port inside an E2EE
+    /// session.
     pub(crate) async fn relay_download_file(
         &self,
         node: NodeId,
         provider_id: &str,
         path: &str,
     ) -> Result<Vec<u8>, DomainError> {
-        let (client, base) = self.data_http_client(node).await?;
+        let address = self.address(node).await?;
+        let (session, base) = self.data_session(&address, node).await?;
+        let (client, _) = self.data_http_client(node).await?;
         let mut url = Url::parse(&format!("{base}/v1/files/{provider_id}/download"))
             .map_err(|error| DomainError::validation("data_endpoint", error.to_string()))?;
-        url.query_pairs_mut().append_pair("path", path);
+        url.query_pairs_mut()
+            .append_pair("session_id", &session.session_id_b64());
+        let now_ms = SystemClock.now().as_millisecond();
+        let request = serde_json::to_vec(&serde_json::json!({ "path": path }))
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let envelope = session
+            .seal(&new_request_id(), &request, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let body = serde_json::to_vec(&envelope)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
         let response = client
-            .get(url)
+            .request(reqwest::Method::GET, url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
             .send()
             .await
             .map_err(|error| DomainError::unavailable(format!("node data port: {error}")))?;
@@ -100,15 +124,17 @@ impl AgentPool {
                 response.status()
             )));
         }
-        let bytes = response
-            .bytes()
+        let frames: Vec<Envelope> = response
+            .json()
             .await
             .map_err(|error| DomainError::unavailable(format!("node data port body: {error}")))?;
-        Ok(bytes.to_vec())
+        let now_ms = SystemClock.now().as_millisecond();
+        open_stream(&session, &frames, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))
     }
 
-    /// Relay a file upload through the node's data port with the panel
-    /// certificate.
+    /// Relay a file upload through the node's data port inside an E2EE
+    /// session.
     pub(crate) async fn relay_upload_file(
         &self,
         node: NodeId,
@@ -116,13 +142,25 @@ impl AgentPool {
         path: &str,
         content: &[u8],
     ) -> Result<FileEntry, DomainError> {
-        let (client, base) = self.data_http_client(node).await?;
+        let address = self.address(node).await?;
+        let (session, base) = self.data_session(&address, node).await?;
+        let (client, _) = self.data_http_client(node).await?;
         let mut url = Url::parse(&format!("{base}/v1/files/{provider_id}/upload"))
             .map_err(|error| DomainError::validation("data_endpoint", error.to_string()))?;
-        url.query_pairs_mut().append_pair("path", path);
+        url.query_pairs_mut()
+            .append_pair("session_id", &session.session_id_b64());
+        let now_ms = SystemClock.now().as_millisecond();
+        let frames = seal_stream(&session, content, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let body = serde_json::to_vec(&serde_json::json!({
+            "path": path,
+            "frames": frames,
+        }))
+        .map_err(|error| DomainError::unavailable(error.to_string()))?;
         let response = client
             .post(url)
-            .body(content.to_vec())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
             .send()
             .await
             .map_err(|error| DomainError::unavailable(format!("node data port: {error}")))?;
@@ -132,12 +170,59 @@ impl AgentPool {
                 response.status()
             )));
         }
-
-        let uploaded: Uploaded = response
+        let frames: Vec<Envelope> = response
             .json()
             .await
             .map_err(|error| DomainError::unavailable(format!("node data port answer: {error}")))?;
+        let now_ms = SystemClock.now().as_millisecond();
+        let bytes = open_stream(&session, &frames, now_ms)
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let uploaded: Uploaded = serde_json::from_slice(&bytes)
+            .map_err(|error| DomainError::unavailable(format!("node data port answer: {error}")))?;
         Ok(crate::parity::file_entry_from_api(uploaded.entry))
+    }
+
+    async fn data_session(
+        &self,
+        address: &NodeAddress,
+        node: NodeId,
+    ) -> Result<(Arc<Session>, String), DomainError> {
+        let identity = address.identity.clone().ok_or_else(|| {
+            DomainError::unavailable("the node has no registered identity; enroll it first")
+        })?;
+        let (client, base) = self.data_http_client(node).await?;
+        let now_ms = SystemClock.now().as_millisecond();
+        let (hello, pending) = pq_envelope::initiate(
+            self.material.panel_identity(),
+            &identity,
+            &node.to_string(),
+            now_ms,
+        )
+        .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        let response = client
+            .post(format!("{base}/v1/session"))
+            .json(&hello)
+            .send()
+            .await
+            .map_err(|error| {
+                DomainError::unavailable(format!("node data port handshake: {error}"))
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(match status.as_u16() {
+                401 | 403 => DomainError::Forbidden,
+                _ => DomainError::unavailable(format!(
+                    "node data port handshake answered HTTP {status}"
+                )),
+            });
+        }
+        let reply: Reply = response.json().await.map_err(|error| {
+            DomainError::unavailable(format!("reading the node data port reply: {error}"))
+        })?;
+        let session = pending
+            .finish(&reply, &identity, SystemClock.now().as_millisecond())
+            .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        Ok((Arc::new(session), base))
     }
 
     async fn data_http_client(
@@ -243,6 +328,7 @@ fn data_url(address: &NodeAddress) -> Result<Url, DomainError> {
 
 async fn relay_console_socket<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
+    session: Arc<Session>,
     mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
     output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
 ) -> Result<(), DomainError>
@@ -254,7 +340,13 @@ where
         tokio::select! {
             frame = input.recv() => match frame {
                 Some(ConsoleFrame::Input(bytes)) => {
-                    if sender.send(Message::Binary(bytes.into())).await.is_err() {
+                    let now_ms = SystemClock.now().as_millisecond();
+                    let envelope = session
+                        .seal(&new_request_id(), &bytes, now_ms)
+                        .map_err(|error| DomainError::unavailable(error.to_string()))?;
+                    let text = serde_json::to_string(&envelope)
+                        .map_err(|error| DomainError::unavailable(error.to_string()))?;
+                    if sender.send(Message::text(text)).await.is_err() {
                         break;
                     }
                 }
@@ -262,13 +354,27 @@ where
                 None => break,
             },
             message = receiver.next() => match message {
-                Some(Ok(Message::Binary(bytes))) => {
-                    if output.send(ConsoleFrame::Output(bytes.to_vec())).is_err() {
+                Some(Ok(Message::Text(text))) => {
+                    let envelope = Envelope::from_json(text.as_str().as_bytes()).map_err(|error| {
+                        DomainError::unavailable(error.to_string())
+                    })?;
+                    let now_ms = SystemClock.now().as_millisecond();
+                    let opened = session.open(&envelope, now_ms).map_err(|error| {
+                        DomainError::unavailable(error.to_string())
+                    })?;
+                    if output.send(ConsoleFrame::Output(opened.plaintext)).is_err() {
                         break;
                     }
                 }
-                Some(Ok(Message::Text(text))) => {
-                    if output.send(ConsoleFrame::Output(text.as_bytes().to_vec())).is_err() {
+                Some(Ok(Message::Binary(bytes))) => {
+                    let envelope = Envelope::from_json(&bytes).map_err(|error| {
+                        DomainError::unavailable(error.to_string())
+                    })?;
+                    let now_ms = SystemClock.now().as_millisecond();
+                    let opened = session.open(&envelope, now_ms).map_err(|error| {
+                        DomainError::unavailable(error.to_string())
+                    })?;
+                    if output.send(ConsoleFrame::Output(opened.plaintext)).is_err() {
                         break;
                     }
                 }
@@ -354,6 +460,7 @@ mod tests {
             data_base_url: public.to_owned(),
             data_listen_address: listen.map(str::to_owned),
             data_tls_mode: tls,
+            identity: None,
         }
     }
 

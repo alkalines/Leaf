@@ -1012,15 +1012,17 @@ async fn signed_file_urls_transfer_without_a_session_and_expire() {
     .await;
     assert_eq!(wrong_action.status(), StatusCode::FORBIDDEN);
 
+    let signing = pq_envelope::IdentityKeypair::generate().expect("test panel identity");
     let expired = TransferGrant::new(
         server,
         "fake-1".to_owned(),
+        "node-a".to_owned(),
         "/etc/b.txt".to_owned(),
         TransferAction::Download,
         0,
     )
     .expect("a valid grant")
-    .mint(b"test-transfer-secret")
+    .mint(signing.signing())
     .expect("minted");
     let expired = send(
         &app,

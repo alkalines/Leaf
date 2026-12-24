@@ -18,7 +18,7 @@ use http_core::{ApiError, AppState};
 use leaf_kernel::error::DomainError;
 
 /// Build the daemon-facing router.
-pub fn router() -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/remote/servers", get(servers::list_servers))
         .route("/api/remote/servers/reset", post(servers::reset))
@@ -50,6 +50,10 @@ pub fn router() -> Router<AppState> {
             post(backups::post_restore),
         )
         .fallback(not_implemented)
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            http_core::e2ee::authenticate,
+        ))
 }
 
 /// The `OpenAPI` paths this crate owns.

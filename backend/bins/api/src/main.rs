@@ -1,9 +1,10 @@
 //! Composition root for the HTTP panel: config, services, adapters and axum.
 //!
 //! `leaf-api openapi` prints the `OpenAPI` document on stdout, which is what
-//! `just gen-api` feeds to the frontend generator. `pki init` creates the
-//! deployment CA and panel client certificate, so an operator never hand-edits
-//! a key; nodes enroll their own certificates from the generated config.yml.
+//! `just gen-api` feeds to the frontend generator. `pki init` creates missing
+//! deployment CA, panel identity, and panel client certificate files without
+//! replacing an existing CA, so an operator never hand-edits a key; nodes
+//! enroll their own certificates from the generated config.yml.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -54,8 +55,8 @@ use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
     AcmeChallenges, CertificateService, FilePanelLogStore, HttpEggCatalogSource,
     HttpEggUpdateSource, HttpLogUploader, HttpUpdateSource, LdapDirectoryAuthenticator,
-    LocalArchiveStore, NodePki, PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost,
-    SystemHealthProbe, SystemPanelHost,
+    LocalArchiveStore, NodePki, PanelIdentityKeys, PgDatabaseMaintenance, SmtpMailer,
+    SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditRepository,
@@ -70,16 +71,16 @@ use persistence::{
     PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
     PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
     PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
-    PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
-    PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
-    PgPasskeyRepository, PgPassthroughDeviceRepository, PgPendingUploadRepository,
-    PgPoolRepository, PgRecipeRepository, PgRestoreRepository, PgRoleRepository,
-    PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
-    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
-    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
-    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
-    PgTransferBatchRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore,
-    PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
+    PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeIdentityRepository,
+    PgNodeRepository, PgNoticeRepository, PgNotificationPreferenceRepository,
+    PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
+    PgPassthroughDeviceRepository, PgPendingUploadRepository, PgPoolRepository, PgRecipeRepository,
+    PgRestoreRepository, PgRoleRepository, PgScheduleRepository, PgSecurityGroupRepository,
+    PgServerDatabaseRepository, PgServerFirewallRepository, PgServerGroupRepository,
+    PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
+    PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
+    PgTokenRepository, PgTransferBatchRepository, PgUserPlanRepository, PgUserRepository,
+    PgVirtAiStore, PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use plugin_host::{ExtensionHostAdapter, HostConfig};
@@ -183,15 +184,78 @@ fn pki_command() -> anyhow::Result<()> {
 
     match std::env::args().nth(2).as_deref() {
         Some("init") => {
-            let ca = CertificateAuthority::init(&config.pki_dir)
-                .with_context(|| format!("creating the CA in {}", config.pki_dir))?;
-            ca.issue_panel_client_cert("panel")
-                .context("issuing the panel client certificate")?;
+            let identity = init_pki(std::path::Path::new(&config.pki_dir))
+                .with_context(|| format!("initializing PKI in {}", config.pki_dir))?;
 
-            println!("certificate authority ready in {}", config.pki_dir);
+            println!(
+                "certificate authority and panel identity ready in {} (fingerprint {})",
+                config.pki_dir,
+                identity.public().fingerprint()
+            );
             Ok(())
         }
         _ => bail!("expected `pki init`"),
+    }
+}
+
+fn init_pki(dir: &std::path::Path) -> anyhow::Result<pki::PanelIdentity> {
+    let identity = match pki::PanelIdentity::load(dir) {
+        Ok(identity) => identity,
+        Err(pki::PkiError::MissingIdentity { .. }) => pki::PanelIdentity::init(dir)
+            .with_context(|| format!("creating the panel identity in {}", dir.display()))?,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("loading the panel identity in {}", dir.display()));
+        }
+    };
+    let ca = CertificateAuthority::load_or_init(dir)
+        .with_context(|| format!("loading or creating the CA in {}", dir.display()))?;
+    let cert = dir.join("panel.pem");
+    let key = dir.join("panel-key.pem");
+    if !cert.exists() || !key.exists() {
+        ca.issue_panel_client_cert("panel")
+            .context("issuing the panel client certificate")?;
+    }
+    Ok(identity)
+}
+
+#[cfg(test)]
+mod pki_init_tests {
+    use super::*;
+
+    #[test]
+    fn pki_init_adds_a_missing_identity_to_an_existing_ca() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        CertificateAuthority::init(dir.path()).expect("the CA");
+        let ca_before = std::fs::read(dir.path().join("ca.pem")).expect("the CA certificate");
+
+        let identity = init_pki(dir.path()).expect("the identity is created");
+
+        assert_eq!(
+            std::fs::read(dir.path().join("ca.pem")).expect("the CA certificate"),
+            ca_before
+        );
+        assert_eq!(
+            pki::PanelIdentity::load(dir.path())
+                .expect("the identity loads")
+                .public(),
+            identity.public()
+        );
+        assert!(dir.path().join("panel.pem").exists());
+        assert!(dir.path().join("panel-key.pem").exists());
+        let panel_before = std::fs::read(dir.path().join("panel.pem")).expect("the panel cert");
+
+        let again = init_pki(dir.path()).expect("repeated init loads existing files");
+
+        assert_eq!(again.public(), identity.public());
+        assert_eq!(
+            std::fs::read(dir.path().join("ca.pem")).expect("the CA certificate"),
+            ca_before
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("panel.pem")).expect("the panel cert"),
+            panel_before
+        );
     }
 }
 
@@ -580,10 +644,27 @@ async fn serve() -> anyhow::Result<()> {
     let repositories = Repositories::new(&connection, &config.default_language);
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
-    let lookup = node_lookup(Arc::clone(&repositories.nodes));
-    let gateway = Arc::new(AgentPool::new(material, lookup));
+    let panel_identity = pki::PanelIdentity::load(std::path::Path::new(&config.pki_dir))
+        .context("loading the panel identity")?;
+    let panel_keypair = Arc::new(panel_identity.keypair().clone());
+    let panel_signing = Arc::new(panel_identity.keypair().signing().clone());
+    let panel_identity_port: Arc<dyn domain_nodes::PanelIdentityPort> =
+        Arc::new(PanelIdentityKeys::new(panel_identity));
+    let node_identities = Arc::new(PgNodeIdentityRepository::new(connection.clone()));
+    let sessions = Arc::new(pq_envelope::SessionCache::default());
+    let lookup = node_lookup(
+        Arc::clone(&repositories.nodes),
+        Arc::clone(&node_identities),
+    );
+    let gateway = Arc::new(AgentPool::new(material, lookup).with_sessions(Arc::clone(&sessions)));
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let e2ee = Arc::new(http_core::e2ee::NodeE2ee::new(
+        panel_keypair,
+        Arc::clone(&node_identities) as Arc<dyn domain_nodes::NodeIdentityRepository>,
+        sessions,
+        Arc::clone(&clock),
+    ));
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect(&config.database_url)
@@ -600,6 +681,12 @@ async fn serve() -> anyhow::Result<()> {
         queue,
         clock,
         acme_challenges.clone(),
+        PanelWiring {
+            identity: panel_identity_port,
+            signing: panel_signing,
+            identities: node_identities,
+            e2ee,
+        },
     )
     .await?;
 
@@ -659,9 +746,21 @@ impl Repositories {
     }
 }
 
+/// The panel identity pieces shared by node deployment and E2EE.
+struct PanelWiring {
+    identity: Arc<dyn domain_nodes::PanelIdentityPort>,
+    signing: Arc<pq_envelope::HybridSigningKey>,
+    identities: Arc<PgNodeIdentityRepository>,
+    e2ee: Arc<http_core::e2ee::NodeE2ee>,
+}
+
 /// Assemble every service over the repositories and the running config.
 #[expect(
     clippy::too_many_lines,
+    reason = "the composition root wires every repository and service in one place"
+)]
+#[expect(
+    clippy::too_many_arguments,
     reason = "the composition root wires every repository and service in one place"
 )]
 async fn build_state(
@@ -672,6 +771,7 @@ async fn build_state(
     queue: Arc<ApalisJobQueue>,
     clock: Arc<dyn Clock>,
     acme_challenges: Arc<AcmeChallenges>,
+    panel: PanelWiring,
 ) -> anyhow::Result<http_core::AppState> {
     let Repositories {
         users,
@@ -796,18 +896,24 @@ async fn build_state(
     ));
     let authority = CertificateAuthority::load(&config.pki_dir)
         .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
-    let node_service = Arc::new(NodeService::new(
-        nodes.clone(),
-        servers.clone(),
-        gateway.clone(),
-        Arc::clone(&clock),
-        app_nodes::NodeDeploymentPorts {
-            authority: Arc::new(NodePki::new(authority)),
-            cipher: cipher.clone(),
-            panel_url: config.mail.public_url.clone(),
-        },
-        audit_sink.clone(),
-    ));
+    let node_service = Arc::new(
+        NodeService::new(
+            nodes.clone(),
+            servers.clone(),
+            gateway.clone(),
+            Arc::clone(&clock),
+            app_nodes::NodeDeploymentPorts {
+                authority: Arc::new(NodePki::new(authority)),
+                cipher: cipher.clone(),
+                panel_identity: panel.identity.clone(),
+                panel_url: config.mail.public_url.clone(),
+            },
+            audit_sink.clone(),
+        )
+        .with_identities(
+            Arc::clone(&panel.identities) as Arc<dyn domain_nodes::NodeIdentityRepository>
+        ),
+    );
 
     let networking = Arc::new(
         NetworkingService::new(
@@ -825,7 +931,7 @@ async fn build_state(
         .with_template_mailer(notifications.clone()),
     );
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        config.signed_url_secret.clone().into_bytes(),
+        panel.signing.clone(),
         Arc::clone(&clock),
         config.signed_url_ttl_seconds,
     ));
@@ -945,6 +1051,8 @@ async fn build_state(
         });
     }
 
+    let panel_signing = panel.signing.clone();
+    let panel_e2ee = panel.e2ee;
     let panel = Arc::new(PanelService::new(PanelPorts {
         host: Arc::new(
             SystemPanelHost::new(
@@ -1010,7 +1118,7 @@ async fn build_state(
         .with_addresses(networking.clone()),
     );
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        config.signed_url_secret.clone().into_bytes(),
+        panel_signing,
         Arc::clone(&clock),
         config.signed_url_ttl_seconds,
     ));
@@ -1237,6 +1345,7 @@ async fn build_state(
         health_secret: config.health_secret.clone(),
         extensions,
         extension_service,
+        e2ee: Some(panel_e2ee),
     };
     state
         .apply_panel_settings(&effective_panel_settings)
@@ -1391,8 +1500,8 @@ fn app(
         .merge(rate_limit_login(http_sessions::login_router()))
         .merge(http_sessions::router_without_login())
         .merge(http_users::router())
-        .merge(http_nodes::router())
-        .merge(http_remote::router())
+        .merge(http_nodes::router(&state))
+        .merge(http_remote::router(&state))
         .merge(http_servers::router())
         .merge(http_access::router())
         .merge(http_settings::router())
@@ -1403,9 +1512,9 @@ fn app(
         .merge(http_storage::router())
         .merge(http_networking::router())
         .merge(http_firewall::router())
-        .merge(http_backups::router())
+        .merge(http_backups::router(&state))
         .merge(http_databases::router())
-        .merge(http_operations::router())
+        .merge(http_operations::router(&state))
         .merge(http_audit::router())
         .merge(http_platform::router())
         .merge(http_eggs::router())
@@ -1446,6 +1555,7 @@ fn app(
             ),
         )
         .merge(http_core::health_router())
+        .merge(http_core::e2ee::router())
         .merge(http_ops::health_router())
         .merge(resources)
         .merge(openapi_router())
@@ -1543,12 +1653,22 @@ where
 /// The lookup reads the node record on every dial, so a node whose address an
 /// administrator changed is reached at the new one as soon as its channel is
 /// rebuilt.
-fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync> {
+fn node_lookup(
+    nodes: Arc<PgNodeRepository>,
+    identities: Arc<PgNodeIdentityRepository>,
+) -> Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync> {
     Arc::new(move |id| {
         let repository = Arc::clone(&nodes);
+        let identities = Arc::clone(&identities);
 
         Box::pin(async move {
             let node = domain_nodes::NodeRepository::find_by_id(repository.as_ref(), id).await?;
+            let identity_repository: &dyn domain_nodes::NodeIdentityRepository =
+                identities.as_ref();
+            let identity = identity_repository
+                .find_active(id)
+                .await?
+                .map(|row| row.identity().clone());
 
             Ok(node.map(|node| {
                 let endpoint = node.data_endpoint();
@@ -1559,6 +1679,7 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
                     data_base_url: endpoint.public_base_url.clone(),
                     data_listen_address: Some(endpoint.listen_address.clone()),
                     data_tls_mode: endpoint.tls.clone(),
+                    identity,
                 }
             }))
         })

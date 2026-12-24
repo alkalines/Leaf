@@ -1,6 +1,7 @@
 //! Configuration structs loaded with figment.
 use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Yaml};
+use pq_envelope::IdentityPublic;
 use serde::{Deserialize, Serialize};
 
 pub mod panel;
@@ -23,6 +24,8 @@ pub struct NodeConfigFile {
     pub remote: String,
     /// The panel CA certificate, PEM encoded.
     pub ca_certificate: String,
+    /// The panel's pinned hybrid public identity and fingerprint.
+    pub panel_identity: IdentityPublic,
     /// The node agent's local control settings.
     #[serde(default)]
     pub api: NodeConfigFileApi,
@@ -103,6 +106,8 @@ pub struct AgentConfig {
     pub token: String,
     /// The panel CA certificate from the node's `config.yml`.
     pub ca_certificate: String,
+    /// The panel identity public keys pinned in the node's `config.yml`.
+    pub panel_identity: Option<IdentityPublic>,
     /// Where the agent reads its node configuration file.
     pub config_path: String,
     /// The panel base URL the agent reports activity to.
@@ -111,8 +116,6 @@ pub struct AgentConfig {
     pub wings_url: String,
     /// Where the shim answers Wings' remote calls.
     pub shim_bind: String,
-    /// The shared secret that signs file transfer tokens, matching the panel.
-    pub signed_url_secret: String,
     /// The node's upload size limit in bytes.
     pub upload_limit_bytes: u64,
     /// The egress interface the node firewall source-NATs through.
@@ -149,11 +152,11 @@ impl Default for AgentConfig {
             token_id: String::new(),
             token: String::new(),
             ca_certificate: String::new(),
+            panel_identity: None,
             config_path: "/etc/leaf/config.yml".to_owned(),
             panel_url: "http://127.0.0.1:8080".to_owned(),
             wings_url: "http://127.0.0.1:8082".to_owned(),
             shim_bind: "127.0.0.1:8081".to_owned(),
-            signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             upload_limit_bytes: 64 * 1024 * 1024,
             firewall_uplink: "eth0".to_owned(),
             firewall_state_path: "./data/firewall-state.json".to_owned(),
@@ -173,6 +176,7 @@ struct NodeConfigOverrides {
     token: String,
     panel_url: String,
     ca_certificate: String,
+    panel_identity: IdentityPublic,
     bind: String,
     pki_dir: String,
 }
@@ -210,12 +214,13 @@ impl AgentConfig {
             token: file.token,
             panel_url: file.remote.trim_end_matches('/').to_owned(),
             ca_certificate: file.ca_certificate,
+            panel_identity: file.panel_identity,
             bind: file.api.bind,
             pki_dir: file.system.pki_dir,
         };
         Figment::from(Serialized::defaults(AgentConfig::default()))
             .merge(Yaml::file("agent.yml"))
-            .merge(Serialized::from(overrides, "node-config"))
+            .merge(Serialized::defaults(overrides))
             .merge(Env::prefixed("AGENT_").split("__"))
             .extract()
             .map_err(Box::new)
@@ -261,15 +266,27 @@ mod tests {
                 .expect("a clock")
                 .as_nanos()
         ));
+        let panel_identity = pq_envelope::IdentityKeypair::generate()
+            .expect("panel identity")
+            .public();
+        let file = NodeConfigFile {
+            uuid: "01a29f05-9a48-75b9-8d9f-a6b1d280c2aa".to_owned(),
+            token_id: "01a29f05-9a48-75b9-8d9f-a6b1d280c2aa".to_owned(),
+            token: "leafnode_secret".to_owned(),
+            remote: "https://panel.example.com/".to_owned(),
+            ca_certificate: "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n"
+                .to_owned(),
+            panel_identity: panel_identity.clone(),
+            api: NodeConfigFileApi {
+                bind: "0.0.0.0:7171".to_owned(),
+            },
+            system: NodeConfigFileSystem {
+                pki_dir: "/var/lib/leaf/pki".to_owned(),
+            },
+        };
         std::fs::write(
             &path,
-            "uuid: 01a29f05-9a48-75b9-8d9f-a6b1d280c2aa\n\
-             token_id: 01a29f05-9a48-75b9-8d9f-a6b1d280c2aa\n\
-             token: leafnode_secret\n\
-             remote: https://panel.example.com/\n\
-             ca_certificate: |\n  -----BEGIN CERTIFICATE-----\n  fake\n  -----END CERTIFICATE-----\n\
-             api:\n  bind: 0.0.0.0:7171\n\
-             system:\n  pki_dir: /var/lib/leaf/pki\n",
+            serde_yaml::to_string(&file).expect("serialized node config"),
         )
         .expect("the config file");
 
@@ -282,11 +299,34 @@ mod tests {
         assert_eq!(config.panel_url, "https://panel.example.com");
         assert_eq!(config.bind, "0.0.0.0:7171");
         assert_eq!(config.pki_dir, "/var/lib/leaf/pki");
+        assert_eq!(config.panel_identity, Some(panel_identity));
         assert!(
             config
                 .bearer()
                 .starts_with("01a29f05-9a48-75b9-8d9f-a6b1d280c2aa.")
         );
+    }
+
+    #[test]
+    fn a_node_config_file_without_panel_identity_is_refused() {
+        let path = std::env::temp_dir().join(format!(
+            "leaf-config-missing-identity-{}.yml",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            "uuid: 01a29f05-9a48-75b9-8d9f-a6b1d280c2aa\n\
+             token_id: 01a29f05-9a48-75b9-8d9f-a6b1d280c2aa\n\
+             token: leafnode_secret\n\
+             remote: https://panel.example.com/\n\
+             ca_certificate: fake\n",
+        )
+        .expect("the config file");
+
+        let error = AgentConfig::load_file(path.to_str().expect("a path"))
+            .expect_err("panel_identity is required");
+        std::fs::remove_file(&path).ok();
+        assert!(error.to_string().contains("panel_identity"), "{error}");
     }
 
     #[test]

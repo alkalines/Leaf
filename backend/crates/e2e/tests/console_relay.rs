@@ -17,13 +17,15 @@ use agent_core::mock::MockProvider;
 use agent_core::ticket::TicketManager;
 use agent_core::{NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry};
 use agent_http::{
-    ActionServer, ControlTls, NodeIdentity, NodeSystemSource, serve_control, supervise_data_port,
+    ActionServer, ControlTls, NodeE2ee, NodeIdentity, NodeSystemSource, serve_control,
+    supervise_data_port,
 };
 use domain_nodes::gateway::{ConsoleFrame, NodeGateway, NodeGatewayParity};
 use domain_nodes::{DataEndpoint, DataTlsMode, Node, NodeConfig, NodeStatus, RelayPolicy};
 use leaf_kernel::clock::SystemClock;
 use leaf_kernel::id::NodeId;
 use pki::CertificateAuthority;
+use pq_envelope::{IdentityKeypair, IdentityPublic, SessionCache};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
@@ -68,6 +70,8 @@ struct Stack {
     control: SocketAddr,
     data_port: u16,
     pki_dir: std::path::PathBuf,
+    node_id: NodeId,
+    node_identity: IdentityPublic,
 }
 
 async fn stack() -> Stack {
@@ -75,6 +79,9 @@ async fn stack() -> Stack {
     let ca = CertificateAuthority::init(dir.path()).expect("the test CA");
     ca.issue_panel_client_cert("panel").expect("the panel cert");
     ca.issue_node_cert("localhost").expect("the node cert");
+    let panel = pki::PanelIdentity::init(dir.path()).expect("the panel identity");
+    let node_identity = IdentityKeypair::generate().expect("the node identity");
+    let node_id = NodeId::new();
 
     let provider = Arc::new(MockProvider::every_kind());
     let mut registry = ProviderRegistry::new();
@@ -88,7 +95,7 @@ async fn stack() -> Stack {
         ActionServer::new(
             Arc::new(registry),
             NodeIdentity {
-                node_id: "node-1".to_owned(),
+                node_id: node_id.to_string(),
                 software_versions: BTreeMap::from([("agent".to_owned(), "test".to_owned())]),
             },
             Arc::new(stats),
@@ -98,6 +105,13 @@ async fn stack() -> Stack {
         .with_wings_config_path(dir.path().join("etc/config.yml"))
         .with_ticket_manager(Arc::new(TicketManager::new(
             "node-secret",
+            Arc::new(SystemClock),
+        )))
+        .with_e2ee(Arc::new(NodeE2ee::new(
+            node_id.to_string(),
+            Arc::new(node_identity.clone()),
+            panel.public(),
+            Arc::new(SessionCache::default()),
             Arc::new(SystemClock),
         )))
         .with_data_endpoint_watch(endpoint_tx),
@@ -129,13 +143,15 @@ async fn stack() -> Stack {
         server,
         control,
         data_port,
+        node_id,
+        node_identity: node_identity.public(),
     }
 }
 
 fn node_config(stack: &Stack) -> NodeConfig {
     let base = stack.pki_dir.join("base");
     let mut node = Node::new(
-        NodeId::new(),
+        stack.node_id,
         "node-1".to_owned(),
         "node-1.example.com".to_owned(),
         stack.control.port(),
@@ -188,6 +204,7 @@ fn pool(stack: &Stack, node: NodeId) -> AgentPool {
                 .to_string_lossy()
                 .into_owned(),
         },
+        identity: Some(stack.node_identity.clone()),
     };
     AgentPool::new(
         material,
@@ -247,7 +264,7 @@ async fn create_mock_instance(stack: &Stack) -> String {
 #[tokio::test]
 async fn the_panel_relays_a_console_echo_through_the_configured_data_port() {
     let stack = stack().await;
-    let node_id = NodeId::new();
+    let node_id = stack.node_id;
     let config = node_config(&stack);
     let pool = pool(&stack, node_id);
 

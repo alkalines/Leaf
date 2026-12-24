@@ -503,4 +503,15 @@ mod tests {
             .expect_err("a file ticket needs a path");
         assert!(matches!(error, TicketError::Validation { .. }), "{error:?}");
     }
+
+    #[test]
+    fn ticket_keys_are_derived_from_node_identity_and_unique() {
+        let first = pq_envelope::IdentityKeypair::generate().expect("node identity");
+        let second = pq_envelope::IdentityKeypair::generate().expect("node identity");
+        let key = pq_envelope::derive_node_ticket_key(&first).expect("derived");
+        let same = pq_envelope::derive_node_ticket_key(&first).expect("derived");
+        let other = pq_envelope::derive_node_ticket_key(&second).expect("derived");
+        assert_eq!(key, same);
+        assert_ne!(key, other);
+    }
 }

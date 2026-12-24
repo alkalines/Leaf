@@ -21,7 +21,7 @@ use tower_sessions::SessionManagerLayer;
 fn app(harness: &Harness) -> Router {
     Router::new()
         .merge(http_sessions::router())
-        .merge(http_backups::router())
+        .merge(http_backups::router(&harness.state))
         .layer(SessionManagerLayer::new(harness.store.clone()))
         .with_state(harness.state.clone())
 }
@@ -446,15 +446,17 @@ async fn hosted_backup_completes_locks_renames_downloads_restores_and_deletes() 
     assert_eq!(&bytes[..], b"archive-bytes");
 
     let archive_path = backup["archive_path"].as_str().expect("an archive");
+    let signing = pq_envelope::IdentityKeypair::generate().expect("test panel identity");
     let expired = TransferGrant::new(
         record.id(),
         backup_id.clone(),
+        record.node_id().to_string(),
         archive_path.to_owned(),
         TransferAction::Download,
         0,
     )
     .expect("valid grant")
-    .mint(b"test-transfer-secret")
+    .mint(signing.signing())
     .expect("minted");
     let expired_response = send(
         &app,

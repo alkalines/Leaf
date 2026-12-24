@@ -17,6 +17,11 @@ incremental = false
 codegen-backend = "llvm"
 opt-level = 1
 
+# The post-quantum dependencies use AVX2 intrinsics through monomorphized
+# generic code; Cranelift does not support them yet.
+[profile.dev.package.pq-envelope]
+codegen-backend = "llvm"
+
 # Release stays on the default LLVM backend.
 
 [target.x86_64-unknown-linux-gnu]

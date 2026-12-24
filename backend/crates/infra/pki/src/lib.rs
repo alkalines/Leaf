@@ -38,6 +38,148 @@ pub enum PkiError {
         /// Why it failed.
         reason: String,
     },
+
+    /// A panel identity file already exists and will not be overwritten.
+    #[error("{path} already exists; rotate the panel identity explicitly")]
+    AlreadyExists {
+        /// The existing identity file.
+        path: PathBuf,
+    },
+
+    /// A panel identity is missing from an existing PKI directory.
+    #[error("{path} is missing; generate it explicitly with `pki init`")]
+    MissingIdentity {
+        /// The missing identity file.
+        path: PathBuf,
+    },
+
+    /// A private key file is readable by other users.
+    #[error("{path} has permissions {mode:o}; expected 0600")]
+    InsecurePermissions {
+        /// The file involved.
+        path: PathBuf,
+        /// Its current mode.
+        mode: u32,
+    },
+
+    /// The hybrid identity key material was invalid.
+    #[error("panel identity: {0}")]
+    Identity(#[from] pq_envelope::E2eeError),
+}
+
+/// The panel's long-term hybrid identity, stored under `PKI_DIR`.
+pub struct PanelIdentity {
+    keypair: pq_envelope::IdentityKeypair,
+}
+
+impl std::fmt::Debug for PanelIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PanelIdentity")
+            .field("fingerprint", &self.keypair.public().fingerprint())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PanelIdentity {
+    /// The identity file name under `PKI_DIR`.
+    pub const FILE: &'static str = "panel-identity.json";
+
+    /// Generate a new panel identity in `dir`, refusing to overwrite one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PkiError::AlreadyExists`] when the identity file exists, or an
+    /// IO error while writing the owner-only file.
+    pub fn init(dir: impl AsRef<Path>) -> Result<Self, PkiError> {
+        let dir = dir.as_ref().to_path_buf();
+        let path = dir.join(Self::FILE);
+        if path.exists() {
+            return Err(PkiError::AlreadyExists { path });
+        }
+        std::fs::create_dir_all(&dir).map_err(|source| PkiError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        let keypair = pq_envelope::IdentityKeypair::generate()?;
+        let secret = keypair.encode_secret()?;
+        write_private(&path, secret.as_bytes())?;
+        Ok(Self { keypair })
+    }
+
+    /// Load the panel identity from `dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PkiError::MissingIdentity`] when the file is absent,
+    /// [`PkiError::InsecurePermissions`] when other users can read it, or a
+    /// parse error when the document is invalid.
+    pub fn load(dir: impl AsRef<Path>) -> Result<Self, PkiError> {
+        let dir = dir.as_ref().to_path_buf();
+        let path = dir.join(Self::FILE);
+        if !path.exists() {
+            return Err(PkiError::MissingIdentity { path });
+        }
+        check_private(&path)?;
+        let text = read(&path)?;
+        let keypair = pq_envelope::IdentityKeypair::from_secret(&text)?;
+        Ok(Self { keypair })
+    }
+
+    /// Load the panel identity, generating one only when the whole PKI
+    /// directory is new.
+    ///
+    /// An existing CA without a panel identity is a migration error: the panel
+    /// never silently replaces a pinned identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PkiError::MissingIdentity`] when the CA exists without an
+    /// identity, or the load or init errors.
+    pub fn load_or_init(dir: impl AsRef<Path>) -> Result<Self, PkiError> {
+        let dir = dir.as_ref();
+        let identity_path = dir.join(Self::FILE);
+        if identity_path.exists() {
+            return Self::load(dir);
+        }
+        if dir.join("ca.pem").exists() {
+            return Err(PkiError::MissingIdentity {
+                path: identity_path,
+            });
+        }
+        Self::init(dir)
+    }
+
+    /// The panel's public identity and fingerprint.
+    #[must_use]
+    pub fn public(&self) -> pq_envelope::IdentityPublic {
+        self.keypair.public()
+    }
+
+    /// The underlying keypair, for signing and decryption on the panel.
+    #[must_use]
+    pub fn keypair(&self) -> &pq_envelope::IdentityKeypair {
+        &self.keypair
+    }
+
+    /// Sign a node's public identity binding.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a signing error.
+    pub fn sign_node_binding(
+        &self,
+        node_id: &str,
+        identity: &pq_envelope::IdentityPublic,
+        issued_at_ms: i64,
+    ) -> Result<pq_envelope::NodeBinding, PkiError> {
+        Ok(pq_envelope::sign_node_binding(
+            &self.keypair,
+            node_id,
+            identity,
+            issued_at_ms,
+        )?)
+    }
 }
 
 /// The material written for one issued certificate.
@@ -250,6 +392,43 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), PkiError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), PkiError> {
+    write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
+            |source| PkiError::Io {
+                path: path.to_path_buf(),
+                source,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn check_private(path: &Path) -> Result<(), PkiError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|source| PkiError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?
+            .permissions()
+            .mode()
+            & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(PkiError::InsecurePermissions {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<String, PkiError> {

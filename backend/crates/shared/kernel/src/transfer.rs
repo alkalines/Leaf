@@ -1,24 +1,25 @@
-//! Signed, expiring transfer grants for direct file downloads and uploads.
+//! Signed, expiring transfer grants for direct file downloads, uploads, and
+//! instance transfers.
 //!
-//! The panel mints a grant as `base64url(payload).base64url(hmac)`. The
-//! payload names one server, one instance, one path, one action, and its
-//! expiry, so neither the scope nor the deadline can be altered without
-//! invalidating the signature.
+//! The panel mints a grant as `base64url(payload).base64url(signature)`, where
+//! the signature is the panel's hybrid Ed25519 + ML-DSA-65 signature. The
+//! payload names the server, the instance, the node scope, the action and path
+//! where applicable, and the expiry, so neither scope nor deadline can be
+//! altered without invalidating the signature. Nodes verify with the panel
+//! identity pinned in their configuration; no shared secret is stored on a
+//! node.
 
 use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
+use pq_envelope::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 
 use crate::clock::Clock;
 use crate::error::DomainError;
 use crate::id::ServerId;
-
-type HmacSha256 = Hmac<Sha256>;
 
 /// How long a transfer grant stays valid by default (fifteen minutes).
 pub const DEFAULT_TRANSFER_TTL_SECONDS: i64 = 900;
@@ -129,21 +130,14 @@ impl InstanceTransferGrant {
         self.expires_at
     }
 
-    /// Sign the grant into a URL-safe token.
+    /// Sign the grant into a URL-safe token with the panel signing key.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Unavailable`] when the payload cannot be encoded
-    /// or the key is unusable.
-    pub fn mint(&self, key: &[u8]) -> Result<String, DomainError> {
-        let payload = serde_json::to_vec(self)
-            .map_err(|_| DomainError::unavailable("encoding the transfer grant"))?;
-        let signature = mac(key, &payload)?;
-        Ok(format!(
-            "{}.{}",
-            URL_SAFE_NO_PAD.encode(&payload),
-            URL_SAFE_NO_PAD.encode(signature)
-        ))
+    /// or signed.
+    pub fn mint(&self, key: &HybridSigningKey) -> Result<String, DomainError> {
+        sign_grant(self, key)
     }
 
     /// Verify a token and return the grant it carries.
@@ -152,18 +146,12 @@ impl InstanceTransferGrant {
     ///
     /// Returns [`DomainError::Forbidden`] when the token is malformed, its
     /// signature does not match, or it has expired at `now`.
-    pub fn verify(token: &str, key: &[u8], now: Timestamp) -> Result<Self, DomainError> {
-        let (payload_b64, signature_b64) = token.split_once('.').ok_or(DomainError::Forbidden)?;
-        let payload = URL_SAFE_NO_PAD
-            .decode(payload_b64)
-            .map_err(|_| DomainError::Forbidden)?;
-        let presented = URL_SAFE_NO_PAD
-            .decode(signature_b64)
-            .map_err(|_| DomainError::Forbidden)?;
-        let expected = mac(key, &payload)?;
-        if !constant_time_eq(&presented, &expected) {
-            return Err(DomainError::Forbidden);
-        }
+    pub fn verify(
+        token: &str,
+        key: &HybridVerifyingKey,
+        now: Timestamp,
+    ) -> Result<Self, DomainError> {
+        let payload = verify_grant(token, key)?;
         let grant: Self = serde_json::from_slice(&payload).map_err(|_| DomainError::Forbidden)?;
         if grant.expires_at <= now.as_second() {
             return Err(DomainError::Forbidden);
@@ -179,7 +167,7 @@ impl InstanceTransferGrant {
     /// or scoped to another instance, node, or allocation set.
     pub fn verify_for(
         token: &str,
-        key: &[u8],
+        key: &HybridVerifyingKey,
         now: Timestamp,
         instance: &str,
         source_node: &str,
@@ -203,6 +191,7 @@ impl InstanceTransferGrant {
 pub struct TransferGrant {
     server_id: ServerId,
     instance: String,
+    node: String,
     path: String,
     action: TransferAction,
     expires_at: i64,
@@ -213,10 +202,11 @@ impl TransferGrant {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the instance is blank.
+    /// Returns [`DomainError::Validation`] when the instance or node is blank.
     pub fn new(
         server_id: ServerId,
         instance: String,
+        node: String,
         path: String,
         action: TransferAction,
         expires_at: i64,
@@ -224,9 +214,13 @@ impl TransferGrant {
         if instance.trim().is_empty() {
             return Err(DomainError::validation("instance", "blank"));
         }
+        if node.trim().is_empty() {
+            return Err(DomainError::validation("node", "blank"));
+        }
         Ok(Self {
             server_id,
             instance,
+            node,
             path,
             action,
             expires_at,
@@ -243,6 +237,12 @@ impl TransferGrant {
     #[must_use]
     pub fn instance(&self) -> &str {
         &self.instance
+    }
+
+    /// The node the grant is scoped to.
+    #[must_use]
+    pub fn node(&self) -> &str {
+        &self.node
     }
 
     /// The file path the grant is scoped to.
@@ -263,21 +263,14 @@ impl TransferGrant {
         self.expires_at
     }
 
-    /// Sign the grant into a URL-safe token.
+    /// Sign the grant into a URL-safe token with the panel signing key.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Unavailable`] when the payload cannot be encoded
-    /// or the key is unusable.
-    pub fn mint(&self, key: &[u8]) -> Result<String, DomainError> {
-        let payload = serde_json::to_vec(self)
-            .map_err(|_| DomainError::unavailable("encoding the transfer grant"))?;
-        let signature = mac(key, &payload)?;
-        Ok(format!(
-            "{}.{}",
-            URL_SAFE_NO_PAD.encode(&payload),
-            URL_SAFE_NO_PAD.encode(signature)
-        ))
+    /// or signed.
+    pub fn mint(&self, key: &HybridSigningKey) -> Result<String, DomainError> {
+        sign_grant(self, key)
     }
 
     /// Verify a token and return the grant it carries.
@@ -286,18 +279,12 @@ impl TransferGrant {
     ///
     /// Returns [`DomainError::Forbidden`] when the token is malformed, its
     /// signature does not match, or it has expired at `now`.
-    pub fn verify(token: &str, key: &[u8], now: Timestamp) -> Result<Self, DomainError> {
-        let (payload_b64, signature_b64) = token.split_once('.').ok_or(DomainError::Forbidden)?;
-        let payload = URL_SAFE_NO_PAD
-            .decode(payload_b64)
-            .map_err(|_| DomainError::Forbidden)?;
-        let presented = URL_SAFE_NO_PAD
-            .decode(signature_b64)
-            .map_err(|_| DomainError::Forbidden)?;
-        let expected = mac(key, &payload)?;
-        if !constant_time_eq(&presented, &expected) {
-            return Err(DomainError::Forbidden);
-        }
+    pub fn verify(
+        token: &str,
+        key: &HybridVerifyingKey,
+        now: Timestamp,
+    ) -> Result<Self, DomainError> {
+        let payload = verify_grant(token, key)?;
         let grant: Self = serde_json::from_slice(&payload).map_err(|_| DomainError::Forbidden)?;
         if grant.expires_at <= now.as_second() {
             return Err(DomainError::Forbidden);
@@ -305,46 +292,86 @@ impl TransferGrant {
         Ok(grant)
     }
 
-    /// Verify that the token authorizes `action` and `path` at `now`.
+    /// Verify that the token authorizes `action`, `path`, and `node` at `now`.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Forbidden`] when the token is invalid, expired,
-    /// or scoped to another action or path.
+    /// or scoped to another action, path, or node.
     pub fn verify_for(
         token: &str,
-        key: &[u8],
+        key: &HybridVerifyingKey,
         now: Timestamp,
         action: TransferAction,
         path: &str,
+        node: &str,
     ) -> Result<Self, DomainError> {
         let grant = Self::verify(token, key, now)?;
-        if grant.action != action || grant.path != path {
+        if grant.action != action || grant.path != path || grant.node != node {
             return Err(DomainError::Forbidden);
         }
         Ok(grant)
     }
 }
 
-/// Mints and verifies transfer grants with a configured key and clock.
+fn sign_grant<T: Serialize>(grant: &T, key: &HybridSigningKey) -> Result<String, DomainError> {
+    let payload =
+        serde_json::to_vec(grant).map_err(|_| DomainError::unavailable("encoding the grant"))?;
+    let signature = key
+        .sign(&payload)
+        .map_err(|error| DomainError::unavailable(error.to_string()))?;
+    let signature_json = serde_json::to_vec(&signature)
+        .map_err(|_| DomainError::unavailable("encoding the grant signature"))?;
+    Ok(format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(&payload),
+        URL_SAFE_NO_PAD.encode(signature_json)
+    ))
+}
+
+fn verify_grant(token: &str, key: &HybridVerifyingKey) -> Result<Vec<u8>, DomainError> {
+    let (payload_b64, signature_b64) = token.split_once('.').ok_or(DomainError::Forbidden)?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .map_err(|_| DomainError::Forbidden)?;
+    let signature_bytes = URL_SAFE_NO_PAD
+        .decode(signature_b64)
+        .map_err(|_| DomainError::Forbidden)?;
+    let signature: HybridSignature =
+        serde_json::from_slice(&signature_bytes).map_err(|_| DomainError::Forbidden)?;
+    key.verify(&payload, &signature)
+        .map_err(|_| DomainError::Forbidden)?;
+    Ok(payload)
+}
+
+/// Mints and verifies transfer grants with the panel signing key and clock.
 pub struct TransferSigner {
-    key: Vec<u8>,
+    signing: Arc<HybridSigningKey>,
+    verifying: HybridVerifyingKey,
     clock: Arc<dyn Clock>,
     ttl_seconds: i64,
 }
 
 impl TransferSigner {
-    /// Build a signer over the configured key, clock, and lifetime.
+    /// Build a signer over the panel signing key, clock, and lifetime.
     #[must_use]
-    pub fn new(key: impl Into<Vec<u8>>, clock: Arc<dyn Clock>, ttl_seconds: i64) -> Self {
+    pub fn new(signing: Arc<HybridSigningKey>, clock: Arc<dyn Clock>, ttl_seconds: i64) -> Self {
+        let verifying = signing.verifying_key();
         Self {
-            key: key.into(),
+            signing,
+            verifying,
             clock,
             ttl_seconds,
         }
     }
 
-    /// Mint a token for one transfer, returning the token and its expiry.
+    /// The panel verifying key credentials are checked against.
+    #[must_use]
+    pub fn verifying_key(&self) -> &HybridVerifyingKey {
+        &self.verifying
+    }
+
+    /// Mint a token for one file transfer, returning the token and its expiry.
     ///
     /// # Errors
     ///
@@ -353,12 +380,13 @@ impl TransferSigner {
         &self,
         server_id: ServerId,
         instance: String,
+        node: String,
         path: String,
         action: TransferAction,
     ) -> Result<(String, Timestamp), DomainError> {
         let expires_at = self.clock.now().as_second() + self.ttl_seconds;
-        let grant = TransferGrant::new(server_id, instance, path, action, expires_at)?;
-        let token = grant.mint(&self.key)?;
+        let grant = TransferGrant::new(server_id, instance, node, path, action, expires_at)?;
+        let token = grant.mint(&self.signing)?;
         let expiry = Timestamp::from_second(expires_at)
             .map_err(|_| DomainError::unavailable("transfer expiry"))?;
         Ok((token, expiry))
@@ -370,7 +398,7 @@ impl TransferSigner {
     ///
     /// Returns [`DomainError::Forbidden`] for an invalid or expired token.
     pub fn verify(&self, token: &str) -> Result<TransferGrant, DomainError> {
-        TransferGrant::verify(token, &self.key, self.clock.now())
+        TransferGrant::verify(token, &self.verifying, self.clock.now())
     }
 
     /// Mint a token for one instance transfer, returning the token and expiry.
@@ -395,7 +423,7 @@ impl TransferSigner {
             allocations,
             expires_at,
         )?;
-        let token = grant.mint(&self.key)?;
+        let token = grant.mint(&self.signing)?;
         let expiry = Timestamp::from_second(expires_at)
             .map_err(|_| DomainError::unavailable("transfer expiry"))?;
         Ok((token, expiry))
@@ -410,43 +438,33 @@ impl TransferSigner {
         &self,
         token: &str,
     ) -> Result<InstanceTransferGrant, DomainError> {
-        InstanceTransferGrant::verify(token, &self.key, self.clock.now())
+        InstanceTransferGrant::verify(token, &self.verifying, self.clock.now())
     }
-}
-
-fn mac(key: &[u8], payload: &[u8]) -> Result<Vec<u8>, DomainError> {
-    let mut mac = HmacSha256::new_from_slice(key)
-        .map_err(|_| DomainError::unavailable("transfer signing key"))?;
-    mac.update(payload);
-    Ok(mac.finalize().into_bytes().to_vec())
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (a, b) in left.iter().zip(right) {
-        diff |= a ^ b;
-    }
-    diff == 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::clock::FixedClock;
-
-    const KEY: &[u8] = b"test-transfer-secret";
+    use pq_envelope::IdentityKeypair;
 
     fn now() -> Timestamp {
         "2026-12-17T12:00:00Z".parse().expect("valid instant")
     }
 
-    fn grant(action: TransferAction) -> TransferGrant {
+    fn panel() -> (Arc<HybridSigningKey>, HybridVerifyingKey) {
+        let identity = IdentityKeypair::generate().expect("panel identity");
+        (
+            Arc::new(identity.signing().clone()),
+            identity.public().signing().clone(),
+        )
+    }
+
+    fn grant(node: &str, action: TransferAction) -> TransferGrant {
         TransferGrant::new(
             ServerId::new(),
             "instance-1".to_owned(),
+            node.to_owned(),
             "/data/world.zip".to_owned(),
             action,
             now().as_second() + 300,
@@ -456,81 +474,105 @@ mod tests {
 
     #[test]
     fn a_grant_round_trips_through_its_token() {
-        let grant = grant(TransferAction::Download);
-        let token = grant.mint(KEY).expect("minted");
+        let (signing, verifying) = panel();
+        let grant = grant("node-a", TransferAction::Download);
+        let token = grant.mint(&signing).expect("minted");
 
-        let verified = TransferGrant::verify(&token, KEY, now()).expect("verified");
-
+        let verified = TransferGrant::verify(&token, &verifying, now()).expect("verified");
         assert_eq!(verified, grant);
     }
 
     #[test]
     fn an_expired_grant_is_rejected() {
-        let grant = grant(TransferAction::Download);
-        let token = grant.mint(KEY).expect("minted");
+        let (signing, verifying) = panel();
+        let grant = grant("node-a", TransferAction::Download);
+        let token = grant.mint(&signing).expect("minted");
         let later = now() + jiff::SignedDuration::from_secs(301);
-
         assert_eq!(
-            TransferGrant::verify(&token, KEY, later),
+            TransferGrant::verify(&token, &verifying, later),
             Err(DomainError::Forbidden)
         );
     }
 
     #[test]
     fn an_altered_token_is_rejected() {
-        let grant = grant(TransferAction::Download);
-        let token = grant.mint(KEY).expect("minted");
+        let (signing, verifying) = panel();
+        let grant = grant("node-a", TransferAction::Download);
+        let token = grant.mint(&signing).expect("minted");
         let mut altered = token.into_bytes();
         let last = altered.last_mut().expect("a non-empty token");
         *last = if *last == b'A' { b'B' } else { b'A' };
-
         assert_eq!(
-            TransferGrant::verify(std::str::from_utf8(&altered).expect("ascii"), KEY, now()),
+            TransferGrant::verify(
+                std::str::from_utf8(&altered).expect("ascii"),
+                &verifying,
+                now()
+            ),
             Err(DomainError::Forbidden)
         );
     }
 
     #[test]
-    fn a_token_signed_with_another_key_is_rejected() {
-        let token = grant(TransferAction::Download).mint(KEY).expect("minted");
-
+    fn a_token_signed_by_another_key_is_rejected() {
+        let (signing, _) = panel();
+        let (_, other) = panel();
+        let token = grant("node-a", TransferAction::Download)
+            .mint(&signing)
+            .expect("minted");
         assert_eq!(
-            TransferGrant::verify(&token, b"another-key", now()),
+            TransferGrant::verify(&token, &other, now()),
             Err(DomainError::Forbidden)
         );
     }
 
     #[test]
-    fn a_token_is_bound_to_its_action_and_path() {
-        let token = grant(TransferAction::Upload).mint(KEY).expect("minted");
+    fn a_token_is_bound_to_its_action_path_and_node() {
+        let (signing, verifying) = panel();
+        let token = grant("node-a", TransferAction::Upload)
+            .mint(&signing)
+            .expect("minted");
 
         assert_eq!(
             TransferGrant::verify_for(
                 &token,
-                KEY,
+                &verifying,
                 now(),
                 TransferAction::Download,
-                "/data/world.zip"
+                "/data/world.zip",
+                "node-a"
             ),
             Err(DomainError::Forbidden)
         );
         assert_eq!(
             TransferGrant::verify_for(
                 &token,
-                KEY,
+                &verifying,
                 now(),
                 TransferAction::Upload,
-                "/data/other.zip"
+                "/data/other.zip",
+                "node-a"
+            ),
+            Err(DomainError::Forbidden)
+        );
+        assert_eq!(
+            TransferGrant::verify_for(
+                &token,
+                &verifying,
+                now(),
+                TransferAction::Upload,
+                "/data/world.zip",
+                "node-b"
             ),
             Err(DomainError::Forbidden)
         );
         assert!(
             TransferGrant::verify_for(
                 &token,
-                KEY,
+                &verifying,
                 now(),
                 TransferAction::Upload,
-                "/data/world.zip"
+                "/data/world.zip",
+                "node-a"
             )
             .is_ok()
         );
@@ -538,8 +580,9 @@ mod tests {
 
     #[test]
     fn the_signer_mints_with_the_configured_lifetime() {
+        let (signing, verifying) = panel();
         let signer = TransferSigner::new(
-            KEY.to_vec(),
+            signing,
             Arc::new(FixedClock::new(now())),
             DEFAULT_TRANSFER_TTL_SECONDS,
         );
@@ -547,22 +590,24 @@ mod tests {
             .mint(
                 ServerId::new(),
                 "instance-1".to_owned(),
+                "node-a".to_owned(),
                 "/data/world.zip".to_owned(),
                 TransferAction::Download,
             )
             .expect("minted");
-
         assert_eq!(
             expires.as_second(),
             now().as_second() + DEFAULT_TRANSFER_TTL_SECONDS
         );
         assert!(signer.verify(&token).is_ok());
+        assert_eq!(signer.verifying_key(), &verifying);
     }
 
     #[test]
     fn an_instance_transfer_grant_round_trips_and_is_scoped() {
+        let (signing, verifying) = panel();
         let signer = TransferSigner::new(
-            KEY.to_vec(),
+            signing,
             Arc::new(FixedClock::new(now())),
             DEFAULT_TRANSFER_TTL_SECONDS,
         );
@@ -577,7 +622,6 @@ mod tests {
                 allocations.clone(),
             )
             .expect("minted");
-
         assert_eq!(
             expires.as_second(),
             now().as_second() + DEFAULT_TRANSFER_TTL_SECONDS
@@ -589,7 +633,7 @@ mod tests {
         assert_eq!(
             InstanceTransferGrant::verify_for(
                 &token,
-                KEY,
+                &verifying,
                 now(),
                 "leaf-other",
                 "node-a",
@@ -601,7 +645,7 @@ mod tests {
         assert_eq!(
             InstanceTransferGrant::verify_for(
                 &token,
-                KEY,
+                &verifying,
                 now(),
                 "leaf-abc",
                 "node-a",
@@ -612,7 +656,7 @@ mod tests {
         );
         let later = now() + jiff::SignedDuration::from_secs(901);
         assert_eq!(
-            InstanceTransferGrant::verify(&token, KEY, later),
+            InstanceTransferGrant::verify(&token, &verifying, later),
             Err(DomainError::Forbidden)
         );
     }

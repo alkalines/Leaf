@@ -16,6 +16,7 @@ domain-ops.workspace = true
 domain-users.workspace = true
 leaf-kernel.workspace = true
 pki.workspace = true
+pq-envelope.workspace = true
 db-migration.workspace = true
 sea-orm-migration.workspace = true
 async-trait.workspace = true

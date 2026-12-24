@@ -18,7 +18,7 @@ use tower_sessions::SessionManagerLayer;
 fn app(harness: &Harness) -> Router {
     Router::new()
         .merge(http_sessions::router())
-        .merge(http_backups::router())
+        .merge(http_backups::router(&harness.state))
         .layer(SessionManagerLayer::new(harness.store.clone()))
         .with_state(harness.state.clone())
 }
@@ -1040,25 +1040,7 @@ async fn a_node_credential_reports_backup_completion_and_failure() {
     assert_eq!(first.status(), StatusCode::CREATED);
     let first_id = json(first).await["id"].as_str().expect("an id").to_owned();
 
-    let foreign = send(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/backups/{first_id}/complete"))
-            .header(
-                "authorization",
-                format!("Bearer {}", other_credential.token),
-            )
-            .header("content-type", "application/json")
-            .body(Body::from(
-                r#"{"archive_path":"/backups/web.tar.gz","size_bytes":10}"#,
-            ))
-            .expect("a valid request"),
-    )
-    .await;
-    assert_eq!(foreign.status(), StatusCode::UNAUTHORIZED);
-
-    let completed = send(
+    let token_only = send(
         &app,
         Request::builder()
             .method("POST")
@@ -1071,23 +1053,70 @@ async fn a_node_credential_reports_backup_completion_and_failure() {
             .expect("a valid request"),
     )
     .await;
+    assert_eq!(token_only.status(), StatusCode::FORBIDDEN);
+
+    let (request, session, request_id) = fixture
+        .harness
+        .sealed_node_request(
+            "POST",
+            &format!("/api/v1/backups/{first_id}/complete"),
+            other_node.id(),
+            &other_credential.token,
+            Some(serde_json::json!({
+                "archive_path": "/backups/web.tar.gz",
+                "size_bytes": 10,
+            })),
+        )
+        .await
+        .expect("a sealed foreign report");
+    let response = send(&app, request).await;
+    let foreign = fixture
+        .harness
+        .open_node_response(&session, &request_id, response)
+        .await;
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+
+    let (request, session, request_id) = fixture
+        .harness
+        .sealed_node_request(
+            "POST",
+            &format!("/api/v1/backups/{first_id}/complete"),
+            fixture.node,
+            &credential.token,
+            Some(serde_json::json!({
+                "archive_path": "/backups/web.tar.gz",
+                "size_bytes": 10,
+            })),
+        )
+        .await
+        .expect("a sealed completion report");
+    let response = send(&app, request).await;
+    let completed = fixture
+        .harness
+        .open_node_response(&session, &request_id, response)
+        .await;
     assert_eq!(completed.status(), StatusCode::OK);
     assert_eq!(json(completed).await["status"], "successful");
 
     let second = create().await;
     assert_eq!(second.status(), StatusCode::CREATED);
     let second_id = json(second).await["id"].as_str().expect("an id").to_owned();
-    let failed = send(
-        &app,
-        Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/backups/{second_id}/fail"))
-            .header("authorization", format!("Bearer {}", credential.token))
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"reason":"disk full"}"#))
-            .expect("a valid request"),
-    )
-    .await;
+    let (request, session, request_id) = fixture
+        .harness
+        .sealed_node_request(
+            "POST",
+            &format!("/api/v1/backups/{second_id}/fail"),
+            fixture.node,
+            &credential.token,
+            Some(serde_json::json!({ "reason": "disk full" })),
+        )
+        .await
+        .expect("a sealed failure report");
+    let response = send(&app, request).await;
+    let failed = fixture
+        .harness
+        .open_node_response(&session, &request_id, response)
+        .await;
     assert_eq!(failed.status(), StatusCode::OK);
     assert_eq!(json(failed).await["status"], "failed: disk full");
 }

@@ -2,7 +2,6 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
 use domain_access::{Permission, ServerPermission};
 use domain_audit::{
     ActivityDraft, ActivityEntry, ActivityQuery as AuditActivityQuery, ActivityScope,
@@ -266,17 +265,14 @@ pub async fn list_admin_activity(
 #[utoipa::path(post, path = "/api/v1/nodes/{id}/activity", operation_id = "ingestNodeActivity", request_body = NodeActivityBatch, params(("id" = String, description = "The reporting node id")), responses((status = 200, body = NodeActivityReport), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn ingest_node_activity(
     State(state): State<AppState>,
+    caller: http_core::e2ee::E2eeNode,
     Path(id): Path<String>,
-    headers: HeaderMap,
     Json(batch): Json<NodeActivityBatch>,
 ) -> Result<Json<NodeActivityReport>, ApiError> {
     let node = id.parse::<NodeId>().map_err(ApiError::from)?;
-    let token = bearer_token(&headers).ok_or_else(ApiError::forbidden)?;
-    state
-        .nodes
-        .verify_token(node, token)
-        .await
-        .map_err(|_| ApiError::forbidden())?;
+    if caller.node_id != node {
+        return Err(ApiError::forbidden());
+    }
     let servers = state
         .servers
         .servers()
@@ -390,15 +386,6 @@ fn paged_views(
             view.description.clone().unwrap_or_default()
         )
     })))
-}
-
-/// The bearer token of a request, when the authorization header carries one.
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
 }
 
 fn views(

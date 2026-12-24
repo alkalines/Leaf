@@ -172,10 +172,23 @@ fn signer(
     clock: &Arc<dyn leaf_kernel::clock::Clock>,
 ) -> Arc<leaf_kernel::transfer::TransferSigner> {
     Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        b"test-transfer-secret".to_vec(),
+        test_signing(),
         Arc::clone(clock),
         900,
     ))
+}
+
+fn test_signing() -> Arc<pq_envelope::HybridSigningKey> {
+    static KEY: std::sync::LazyLock<Arc<pq_envelope::HybridSigningKey>> =
+        std::sync::LazyLock::new(|| {
+            Arc::new(
+                pq_envelope::IdentityKeypair::generate()
+                    .expect("test panel identity")
+                    .signing()
+                    .clone(),
+            )
+        });
+    Arc::clone(&KEY)
 }
 
 /// Run the queued transfer jobs the way the worker does.

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use domain_servers::{Server, ServerStatus};
 use http_core::{ApiError, AppState};
 use leaf_kernel::id::{ServerId, UserId};
@@ -124,10 +124,10 @@ async fn server_documents(state: &AppState, server: &Server) -> Result<(Value, V
 #[utoipa::path(get, path = "/api/remote/servers", operation_id = "remoteListServers", params(PageParams), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused")))]
 pub(crate) async fn list_servers(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Query(query): Query<PageParams>,
 ) -> Result<Json<Value>, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let mut servers = state
         .servers
         .servers()
@@ -174,10 +174,10 @@ pub(crate) async fn list_servers(
 #[utoipa::path(get, path = "/api/remote/servers/{uuid}", operation_id = "remoteGetServer", params(("uuid" = String, description = "The server id")), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn get_server(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path(uuid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let server = load_authorized_server(&state, node, &uuid).await?;
     let (settings, process_configuration) = server_documents(&state, &server).await?;
     Ok(Json(json!({
@@ -194,10 +194,10 @@ pub(crate) async fn get_server(
 #[utoipa::path(get, path = "/api/remote/servers/{uuid}/install", operation_id = "remoteGetInstall", params(("uuid" = String, description = "The server id")), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn get_install(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path(uuid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let server = load_authorized_server(&state, node, &uuid).await?;
     let script = match server.egg_id() {
         Some(id) => match state.eggs.get_egg(id).await {
@@ -237,11 +237,11 @@ pub(crate) struct InstallReport {
 #[utoipa::path(post, path = "/api/remote/servers/{uuid}/install", operation_id = "remotePostInstall", request_body = InstallReport, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_install(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path(uuid): Path<String>,
     Json(report): Json<InstallReport>,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let server = load_authorized_server(&state, node, &uuid).await?;
     state
         .servers
@@ -265,11 +265,11 @@ pub(crate) struct SuccessFlag {
 #[utoipa::path(post, path = "/api/remote/servers/{uuid}/archive", operation_id = "remotePostArchive", request_body = SuccessFlag, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_archive(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path(uuid): Path<String>,
     Json(flag): Json<SuccessFlag>,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let server = load_authorized_server(&state, node, &uuid).await?;
     state
         .servers
@@ -289,10 +289,10 @@ pub(crate) async fn post_archive(
 #[utoipa::path(post, path = "/api/remote/servers/{uuid}/transfer/{state}", operation_id = "remotePostTransfer", params(("uuid" = String, description = "The server id"), ("state" = String, description = "success or failure")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict")))]
 pub(crate) async fn post_transfer(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path((uuid, report)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let success = match report.as_str() {
         "success" => true,
         "failure" => false,
@@ -397,11 +397,11 @@ fn status_from_wings(name: &str) -> ServerStatus {
 #[utoipa::path(post, path = "/api/remote/servers/{uuid}/container/status", operation_id = "remotePostStatus", request_body = StateChange, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_status(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Path(uuid): Path<String>,
     Json(change): Json<StateChange>,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let server = load_authorized_server(&state, node, &uuid).await?;
     state
         .servers
@@ -419,9 +419,9 @@ pub(crate) async fn post_status(
 #[utoipa::path(post, path = "/api/remote/servers/reset", operation_id = "remoteResetNode", responses((status = 204, description = "recorded"), (status = 403, description = "refused")))]
 pub(crate) async fn reset(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     state
         .servers
         .remote_reset_node(node)
@@ -472,10 +472,10 @@ pub(crate) struct RemoteActivityItem {
 #[utoipa::path(post, path = "/api/remote/activity", operation_id = "remotePostActivity", request_body = ActivityEnvelope, responses((status = 204, description = "recorded"), (status = 403, description = "refused")))]
 pub(crate) async fn post_activity(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    caller: http_core::e2ee::E2eeNode,
     Json(envelope): Json<ActivityEnvelope>,
 ) -> Result<StatusCode, ApiError> {
-    let node = authenticate(&state, &headers).await?;
+    let node = authenticate(&caller);
     let servers = state
         .servers
         .servers()

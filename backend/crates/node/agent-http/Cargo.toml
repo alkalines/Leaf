@@ -9,6 +9,7 @@ publish.workspace = true
 agent-api.workspace = true
 agent-core = { workspace = true, features = ["mock"] }
 leaf-kernel.workspace = true
+pq-envelope.workspace = true
 axum.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
